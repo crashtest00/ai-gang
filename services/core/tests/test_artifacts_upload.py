@@ -66,8 +66,10 @@ def test_upload_accepts_unlike_file_types_and_never_inspects_them(artifact_env):
 
 def test_no_record_field_is_derived_from_content(artifact_env):
     """Two uploads of the same bytes under different names differ only in
-    the fields identity supplies — there is no type, status or
-    content-derived column to disagree about (PRD §8)."""
+    the fields identity supplies — there is no content-derived column to
+    disagree about (PRD §8). The record's document-metadata fields (PRD §10's
+    one exception) are set only through Core's call or admin, never derived
+    from the bytes: an upload leaves them empty."""
     client = admin_client()
 
     first = upload(client, content=PNG_BYTES, filename='a.png')
@@ -77,7 +79,12 @@ def test_no_record_field_is_derived_from_content(artifact_env):
     assert first.path != second.path
     assert {f.name for f in Artifact._meta.get_fields()} == {
         'id', 'file', 'original_filename', 'uploaded_by', 'created_at', 'updated_at',
+        # v7.0 Document Declarations: Core's document metadata.
+        'document_type', 'status', 'latest_commit', 'status_changes', 'supersedes_links', 'superseded_by_links',
     }
+    for artifact in (first, second):
+        assert artifact.document_type is None
+        assert artifact.status is None
 
 
 def test_every_upload_gets_its_own_canonical_id_and_path(artifact_env):
