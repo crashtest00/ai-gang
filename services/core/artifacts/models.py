@@ -237,7 +237,7 @@ def apply_metadata(artifact_id, *, actor: str, document_type=UNSET, status=UNSET
     from . import events
 
     with transaction.atomic():
-        artifact = Artifact.objects.select_for_update().select_related('document_type').filter(pk=artifact_id).first()
+        artifact = Artifact.objects.select_for_update(of=('self',)).select_related('document_type').filter(pk=artifact_id).first()
         if artifact is None:
             raise MetadataRefused(f'no artifact {artifact_id}')
         changed: list[str] = []

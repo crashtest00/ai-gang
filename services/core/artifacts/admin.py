@@ -79,9 +79,10 @@ class ArtifactAdmin(admin.ModelAdmin):
         file_uploaded = 'file' in form.changed_data
         # A retype goes through apply_metadata, so it clears a status the new
         # type cannot hold and is announced; the plain save below must not
-        # carry the new type on its own.
-        retype = change and 'document_type' in form.changed_data
-        if retype:
+        # carry the new type on its own. A form that does not post the type field (a script re-uploading the
+        # file) leaves the type as it is, not removes it.
+        retype = change and 'document_type' in form.changed_data and 'document_type' in form.data
+        if change:
             new_type = obj.document_type_id
             obj.document_type_id = Artifact.objects.values_list('document_type_id', flat=True).get(pk=obj.pk)
 

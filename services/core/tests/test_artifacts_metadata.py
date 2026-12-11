@@ -117,7 +117,7 @@ def test_the_admin_offers_the_types_as_a_single_choice_and_sets_one(env):
 
     page = client.get(change_url(artifact.id))
     field = page.context['adminform'].form.fields['document_type']
-    offered = [value for value, _label in field.choices if value]
+    offered = [str(value) for value, _label in field.choices if value]
     assert sorted(offered) == sorted(name for name, _t, _s in SIX_TYPES)
 
     response = client.post(change_url(artifact.id), {'original_filename': 'spec.md', 'document_type': 'Test Plan'})
