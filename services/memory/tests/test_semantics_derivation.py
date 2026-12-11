@@ -388,3 +388,27 @@ def test_the_resolver_runs_once_per_step_over_the_whole_parsed_layer(tmp_path):
     record(new_id(), document('B-ID', 'Doc B', cites=['A-ID']))
     semantics.step()
     assert resolver.runs == 2
+
+
+def test_a_long_catch_up_is_derived_in_bounded_steps(tmp_path, monkeypatch):
+    from semantics import driver
+    semantics = open_semantics(tmp_path / 'store', _profile(tmp_path), make_registry())
+    monkeypatch.setattr(driver, 'STEP_KEYS', 2)
+    for n in range(3):
+        record(new_id(), document(f'D{n}-ID', f'Doc {n}'))
+    assert semantics.step()['derived'] == 2
+    assert semantics.status()['behind'] == {'extraction': 1}
+    assert semantics.step()['derived'] == 1
+    assert semantics.status()['incomplete'] is False
+
+
+def test_what_a_deriver_keeps_for_resolvers_is_never_served(tmp_path):
+    from tests.semantics_support import RAW_CITATION
+    a, b = new_id(), new_id()
+    record(a, document('A-ID', 'Doc A'))
+    record(b, document('B-ID', 'Doc B', cites=['A-ID']))
+    store = open_semantics(tmp_path / 'store', _profile(tmp_path), make_registry()).store
+    assert has(store, doc_iri(b), AIG_CITES, doc_iri(a))
+    assert not any(p == str(RAW_CITATION) for _s, p, _o in statements(store))
+    kept = [q for q in store if q.predicate == RAW_CITATION]
+    assert len(kept) == 1 and kept[0].graph_name.value.startswith('urn:aigang:semantics:stash:')

@@ -516,7 +516,7 @@ The volume must exist before any project is initialised: `init-project.sh`
 (3.1) refuses without it. Memory's compose file and every project's name it
 `external`, so no `docker compose down -v` deletes it.
 
-Memory runs eight containers: `memory-postgres` (its own database),
+Memory runs 8 containers: `memory-postgres` (its own database),
 `migrate` (one-shot), `memory-copier` (copies sessions, as root, because the
 harness writes transcripts readable only by its own user), `memory-api`
 (reads sessions, notes and counts, and answers questions against the corpus
