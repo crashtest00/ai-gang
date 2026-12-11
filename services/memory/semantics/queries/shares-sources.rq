@@ -1,0 +1,47 @@
+# shares-sources — an entity's restatement candidates (Specification
+# Semantics REQ-05): the entities outside it (neither it nor under it by
+# aig:parent) that name at least N of the repository paths it names, most
+# shared first. One row per candidate, shared path and source reference of
+# the candidate's statement naming that path, with ?shared, the candidate's
+# count of shared paths (REQ-05, REQ-07). A candidate list for a person, not
+# a relation.
+#
+# Parameter: $entity, as in get.rq: the entity's IRI, or its identifier or
+# identity as a string literal. ?ambiguous marks an identifier two artifacts
+# declare (Document Declarations REQ-06). N is 2, the specification's
+# default: the number in the HAVING clause below.
+PREFIX aig: <urn:aigang:ontology:>
+
+SELECT DISTINCT ?node ?ambiguous ?other ?otherIdentity ?shared ?path ?category ?inferredBy
+       ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord
+WHERE {
+  {
+    SELECT ?node ?other (COUNT(DISTINCT ?sharedPath) AS ?shared)
+    WHERE {
+      { BIND($entity AS ?node) FILTER(isIRI(?node)) }
+      UNION { ?node aig:identity $entity }
+      UNION { ?node aig:documentIdentifier $entity }
+      ?node aig:namesPath ?sharedPath .
+      ?other aig:namesPath ?sharedPath .
+      FILTER NOT EXISTS { ?other aig:parent* ?node }
+    }
+    GROUP BY ?node ?other
+    HAVING (COUNT(DISTINCT ?sharedPath) >= 2)
+  }
+  BIND(EXISTS { ?node aig:inDocument?/aig:ambiguousIdentifier ?anyIdentifier } AS ?ambiguous)
+  ?node aig:namesPath ?path .
+  GRAPH ?g { ?other aig:namesPath ?path }
+  ?g aig:category ?category .
+  OPTIONAL { ?g aig:inferredBy ?inferredBy }
+  OPTIONAL { ?other aig:identity ?otherIdentity }
+  OPTIONAL {
+    ?g aig:sourceReference ?source .
+    OPTIONAL { ?source aig:artifactId ?artifact }
+    OPTIONAL { ?source aig:sourceUpdatedAt ?sourceUpdatedAt }
+    OPTIONAL { ?source aig:sourceSha256 ?sourceSha256 }
+    OPTIONAL { ?source aig:lineStart ?lineStart }
+    OPTIONAL { ?source aig:lineEnd ?lineEnd }
+    OPTIONAL { ?source aig:coreRecord ?coreRecord }
+  }
+}
+ORDER BY ?node DESC(?shared) ?other ?path ?source

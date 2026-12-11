@@ -1,0 +1,19 @@
+# untyped — the number of library files Core has no type for, as Memory last
+# read Core (Document Declarations REQ-03), with the statement's category
+# and source reference (Semantic Query Interface REQ-05, REQ-07). The
+# reference names the Core record it was read from, "artifact library", and
+# no artifact (an empty artifact id).
+#
+# No parameter. One row, or none before Memory has first read Core.
+PREFIX aig: <urn:aigang:ontology:>
+
+SELECT ?count ?category ?source ?artifact ?coreRecord
+WHERE {
+  GRAPH ?g { aig:library aig:untypedDocumentCount ?count }
+  ?g aig:category ?category .
+  OPTIONAL {
+    ?g aig:sourceReference ?source .
+    OPTIONAL { ?source aig:artifactId ?artifact }
+    OPTIONAL { ?source aig:coreRecord ?coreRecord }
+  }
+}

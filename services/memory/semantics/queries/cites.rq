@@ -1,0 +1,34 @@
+# cites — the relations from an entity and from everything under it: each
+# aig:cites whose citing entity is the entity or reaches it by aig:parent,
+# with the relation's category and source reference (Specification
+# Semantics REQ-04; Semantic Query Interface REQ-05, REQ-07).
+#
+# Parameter: $entity, as in get.rq: the entity's IRI, or its identifier or
+# identity as a string literal. ?ambiguous marks an identifier two artifacts
+# declare (Document Declarations REQ-06).
+PREFIX aig: <urn:aigang:ontology:>
+
+SELECT DISTINCT ?node ?ambiguous ?from ?fromIdentity ?to ?toIdentity ?category ?inferredBy
+       ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord
+WHERE {
+  { BIND($entity AS ?node) FILTER(isIRI(?node)) }
+  UNION { ?node aig:identity $entity }
+  UNION { ?node aig:documentIdentifier $entity }
+  BIND(EXISTS { ?node aig:inDocument?/aig:ambiguousIdentifier ?anyIdentifier } AS ?ambiguous)
+  ?from aig:parent* ?node .
+  GRAPH ?g { ?from aig:cites ?to }
+  ?g aig:category ?category .
+  OPTIONAL { ?g aig:inferredBy ?inferredBy }
+  OPTIONAL { ?from aig:identity ?fromIdentity }
+  OPTIONAL { ?to aig:identity ?toIdentity }
+  OPTIONAL {
+    ?g aig:sourceReference ?source .
+    OPTIONAL { ?source aig:artifactId ?artifact }
+    OPTIONAL { ?source aig:sourceUpdatedAt ?sourceUpdatedAt }
+    OPTIONAL { ?source aig:sourceSha256 ?sourceSha256 }
+    OPTIONAL { ?source aig:lineStart ?lineStart }
+    OPTIONAL { ?source aig:lineEnd ?lineEnd }
+    OPTIONAL { ?source aig:coreRecord ?coreRecord }
+  }
+}
+ORDER BY ?node ?from ?to ?source

@@ -537,7 +537,8 @@ extracted text under the ontology profile built into Memory, infers by OWL 2
 RL and checks them against the profile's SHACL shapes, and keeps them in an
 embedded RDF store on its own `memory-semantics` volume, of which it is the
 only process; it reads Memory's database and sends nothing outside the
-deployment). Memory is healthy when the six long-running containers
+deployment; it also answers the semantic query interface, below). Memory is
+healthy when the six long-running containers
 `memory-copier`, `memory-api`, `memory-extraction`, `memory-extractor`,
 `memory-indexer` and `memory-semantics` are running — the `memory` line of
 `scripts/startup/confirm-health.sh`. Startup step 6 holds `memory-indexer` and
@@ -547,6 +548,37 @@ inference are CPU-heavy while the project image builds.
 Its store is rebuilt from its inputs when empty and whenever a release changes
 the profile; to rebuild it by hand, stop it and run
 `docker compose run --rm memory-semantics python manage.py rebuild_semantics`.
+
+**The semantic query interface.** `memory-semantics` also answers read-only
+SPARQL 1.1 queries about the project's typed documents, on port 9300 inside
+the `ai-gang` network, as `semantics` (`http://semantics:9300/sparql`; not
+published on the host), beside `memory-api`'s `memory`:9200:
+
+- `GET /sparql?query=…`, or `POST /sparql` with an
+  `application/sparql-query` body or a form `query` field. `SELECT` and `ASK`
+  answer in SPARQL JSON results, `CONSTRUCT` and `DESCRIBE` in Turtle.
+- Any update (`INSERT`, `DELETE`, `LOAD`, `CLEAR` …, by either protocol
+  operation) and any `SERVICE` clause are refused with 403 and the reason;
+  a `FROM` clause, a graph parameter or any other parameter (there is no
+  scope) with 400.
+- A query is stopped at 10 seconds or 10,000 rows (or triples), and then
+  gets 422 naming the bound, with no partial result.
+- Every response carries `AIGang-Incomplete: true` while the semantic layer
+  is still deriving (the reasons in `AIGang-Incomplete-Reasons`), and
+  `AIGang-Query-Record: <id>`: every request is recorded with its full
+  response, which `GET /sparql/queries/<id>` returns.
+
+The named questions ship as SPARQL files in
+`services/memory/semantics/queries/`: `get`, `children`, `cites`, `cited-by`,
+`shares-sources`, `check` and `untyped`. Each file's header says what it
+returns; replace its `$entity` with an entity's IRI or identifier. For
+example, on the host, from the Source checkout:
+
+```bash
+sed 's/\$entity/"FEATURE-X#REQ-03"/g' services/memory/semantics/queries/cited-by.rq \
+  | docker exec -i memory-semantics curl -s -H 'Content-Type: application/sparql-query' \
+      --data-binary @- http://localhost:9300/sparql
+```
 
 **Two costs of the embedding index.** Upgrading to the release that adds it runs
 Memory index migration `0004_unit_embedding`, which empties the index; the

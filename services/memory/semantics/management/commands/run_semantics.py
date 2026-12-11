@@ -17,7 +17,12 @@ Core's artifact event stream so that nothing announced from then on is
 missed. From then on a thread applies Core's metadata notifications
 (``semantics.declarations.events``); the loop itself never reads Core.
 
-``--once`` runs one pass and exits.
+It serves the Semantic Query Interface (``semantics.query``) from the same
+process, on ``--port`` (9300): once the store is open, the endpoint's
+threads answer queries while the loop derives, and after each pass the loop
+brings the endpoint's copy of the served statements up to the store.
+
+``--once`` runs one pass and exits, serving nothing.
 """
 
 import logging
@@ -30,10 +35,12 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 
 from extraction.core_client import CoreUnavailable
-from semantics import driver, profile
+from semantics import driver, profile, query
 from semantics.declarations import CORE
 from semantics.declarations.events import MetadataConsumer
 from semantics.derivation import REGISTRY
+from semantics.query.endpoint import serve
+from semantics.query.served import QueryFailed
 
 log = logging.getLogger('memory.semantics')
 
@@ -44,6 +51,8 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--once', action='store_true', help='One pass, then exit.')
         parser.add_argument('--max-seconds', type=float, default=None, help='Stop after this long.')
+        parser.add_argument('--port', type=int, default=query.PORT,
+                            help='The Semantic Query Interface\'s port (not with --once).')
 
     def _catch_up(self, once, max_seconds):
         """Read Core's metadata whole. Without it nothing can be derived
@@ -58,7 +67,7 @@ class Command(BaseCommand):
                 log.warning('Core\'s document metadata could not be read, trying again: %s', err)
                 time.sleep(settings.MEMORY_SEMANTICS_FOLLOW_SECONDS)
 
-    def handle(self, *args, once=False, max_seconds=None, **options):
+    def handle(self, *args, once=False, max_seconds=None, port=query.PORT, **options):
         consumer, stop = None, threading.Event()
         if not once:
             consumer = MetadataConsumer(CORE, settings.MEMORY_REDIS_URL, socket.gethostname())
@@ -75,11 +84,17 @@ class Command(BaseCommand):
                  settings.MEMORY_SEMANTICS_STORE)
         if consumer is not None:
             threading.Thread(target=consumer.run, args=(stop,), name='core-metadata-events', daemon=True).start()
+        endpoint = None if once else serve(semantics, port=port)
         started, report_due = time.monotonic(), 0.0
         try:
             while max_seconds is None or time.monotonic() - started < max_seconds:
                 close_old_connections()
                 done = semantics.step()
+                if endpoint is not None:
+                    try:
+                        endpoint.sync()
+                    except QueryFailed as err:   # the next pass, or the next query, starts it again
+                        log.error('the query process could not take the derived statements: %s', err)
                 if done.get('derived') or done.get('removed'):
                     log.info('derived %s input(s), removed %s, %s failed, in %ss', done['derived'], done['removed'],
                              done['failed'], done.get('seconds'))
@@ -95,3 +110,5 @@ class Command(BaseCommand):
                     time.sleep(settings.MEMORY_SEMANTICS_FOLLOW_SECONDS)
         finally:
             stop.set()
+            if endpoint is not None:
+                endpoint.close()
