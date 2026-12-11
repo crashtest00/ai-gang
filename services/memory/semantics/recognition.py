@@ -110,7 +110,7 @@ def read(triples) -> tuple[Recognition, list[tuple[object, RecognitionProblem]]]
     if len(subjects) > 1:
         extra = sorted(declaring, key=lambda t: str(t.subject))[-1]
         problems.append((extra, RecognitionProblem(
-            str(extra.predicate), 'the profile declares recognition on more than one node; one rec:Recognition '
+            _short(extra.predicate), 'the profile declares recognition on more than one node; one rec:Recognition '
             'node carries every declaration')))
         return Recognition(), problems
     values: dict = {}
@@ -119,29 +119,29 @@ def read(triples) -> tuple[Recognition, list[tuple[object, RecognitionProblem]]]
     for predicate, found in values.items():
         if predicate in _LITERAL_ONCE and len(found) > 1:
             problems.append((found[1], RecognitionProblem(
-                str(predicate), f'{_short(predicate)} is declared {len(found)} times; it takes one value')))
+                _short(predicate), f'{_short(predicate)} is declared {len(found)} times; it takes one value')))
         for t in found:
             literal_wanted = predicate in _LITERAL_ONCE or predicate == LOCAL_IDENTIFIER
             if literal_wanted and not isinstance(t.object, Literal):
-                problems.append((t, RecognitionProblem(str(predicate), f'{_short(predicate)} takes a literal')))
+                problems.append((t, RecognitionProblem(_short(predicate), f'{_short(predicate)} takes a literal')))
             elif predicate in _PATTERNS and isinstance(t.object, Literal):
                 try:
                     re.compile(t.object.value)
                 except re.error as err:
                     problems.append((t, RecognitionProblem(
-                        str(predicate), f'{_short(predicate)} is not a valid regular expression ({err})')))
+                        _short(predicate), f'{_short(predicate)} is not a valid regular expression ({err})')))
             elif predicate == CITATION_FORM_PROPERTY and t.object not in FORMS:
                 problems.append((t, RecognitionProblem(
-                    str(t.object), 'rec:citationForm names one of rec:Qualified, rec:LinkIds, rec:Anchor, '
+                    _short(t.object), 'rec:citationForm names one of rec:Qualified, rec:LinkIds, rec:Anchor, '
                     'rec:Bare')))
             elif predicate == TITLE_SOURCE and t.object != FIRST_LEVEL_ONE_HEADING:
                 problems.append((t, RecognitionProblem(
-                    str(t.object), 'rec:titleSource takes rec:FirstLevelOneHeading')))
+                    _short(t.object), 'rec:titleSource takes rec:FirstLevelOneHeading')))
             elif predicate == SPECIFICATION_CLASS and not isinstance(t.object, NamedNode):
-                problems.append((t, RecognitionProblem(str(predicate), 'rec:specificationClass names a class IRI')))
+                problems.append((t, RecognitionProblem(_short(predicate), 'rec:specificationClass names a class IRI')))
     if TITLE_FIELD in values and TITLE_SOURCE in values:
         problems.append((values[TITLE_SOURCE][0], RecognitionProblem(
-            str(TITLE_SOURCE), 'a title is declared both by a header field and by the first heading')))
+            _short(TITLE_SOURCE), 'a title is declared both by a header field and by the first heading')))
     if problems:
         return Recognition(), problems
 

@@ -13,9 +13,9 @@ fetch from (Ontology Profile REQ-10: loading the profile fetches nothing):
            urn:aigang:semantics:    the store's own graph names and its
                                     internal bookkeeping, never profile terms
 
-A document is the artifact it was read from: ``artifact_iri`` names it by
-the artifact's canonical id (Document Declarations REQ-04, REQ-06: each
-artifact is its own node).
+A document is the artifact it was read from, named by the artifact's
+canonical id, ``urn:aigang:artifact:<id>`` (Document Declarations REQ-04,
+REQ-06: each artifact is its own node).
 """
 
 from __future__ import annotations
@@ -51,7 +51,6 @@ XSD_DATETIME = NamedNode(XSD + 'dateTime')
 # deriver's own "error" is sh:Violation and its "warning" sh:Warning.
 SH_VIOLATION = NamedNode(SH + 'Violation')
 SH_WARNING = NamedNode(SH + 'Warning')
-SH_INFO = NamedNode(SH + 'Info')
 
 # Statement metadata (Semantic Query Interface REQ-05; Document Declarations
 # REQ-07; Ontology Profile REQ-09).
@@ -88,9 +87,7 @@ LOCAL_IDENTIFIER = aig('localIdentifier')
 INTERNAL_GRAPH = NamedNode(SEMANTICS + 'internal')
 STATE_NODE = NamedNode(SEMANTICS + 'state')
 I_PROFILE_DIGEST = NamedNode(SEMANTICS + 'profileDigest')
-I_LAYER = NamedNode(SEMANTICS + 'layer')
 I_OWNER = NamedNode(SEMANTICS + 'owner')
-I_KIND = NamedNode(SEMANTICS + 'kind')
 I_STAMP = NamedNode(SEMANTICS + 'stamp')
 I_KEY = NamedNode(SEMANTICS + 'key')
 
@@ -101,17 +98,3 @@ def digest(*parts: str) -> str:
         h.update(part.encode('utf-8'))
         h.update(b'\x00')
     return h.hexdigest()[:40]
-
-
-def graph_iri(name: str) -> NamedNode:
-    return NamedNode(f'{SEMANTICS}graph:{name}')
-
-
-def meta_iri(graph: NamedNode) -> NamedNode:
-    """The companion graph holding ``graph``'s metadata."""
-    return NamedNode(graph.value.replace(f'{SEMANTICS}graph:', f'{SEMANTICS}meta:', 1))
-
-
-def artifact_iri(artifact_id: str) -> NamedNode:
-    """A document's node: the artifact it was read from, by canonical id."""
-    return NamedNode(f'urn:aigang:artifact:{artifact_id}')

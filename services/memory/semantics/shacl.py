@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import rdflib
-from pyoxigraph import BlankNode, Literal, NamedNode, Triple
+from pyoxigraph import BlankNode, Literal, NamedNode
 
 from .vocabulary import SH
 
@@ -107,7 +107,3 @@ def validate(shapes: rdflib.Graph, triples) -> list[Result]:
             message=str(message) if message is not None else None,
         ))
     return results
-
-
-def triple(s, p, o) -> Triple:
-    return Triple(s, p, o)

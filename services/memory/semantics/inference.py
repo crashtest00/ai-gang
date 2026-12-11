@@ -30,7 +30,8 @@ incremental derivation and a rebuild hold the same justifications. A
 statement about one of the profile's own blank class expressions (``x
 rdf:type [ owl:onProperty … ]``) is an intermediate step, never stored: a
 stored statement inferred through one lists the intermediate's own
-premises, and the rule names both steps.
+premises (one premise set for each way it rests on stored statements),
+and the rule names both steps.
 """
 
 from __future__ import annotations
@@ -51,6 +52,9 @@ SUBCLASS_OF, SUBPROPERTY_OF = NamedNode(RDFS + 'subClassOf'), NamedNode(RDFS + '
 DOMAIN, RANGE = NamedNode(RDFS + 'domain'), NamedNode(RDFS + 'range')
 FIRST, REST, NIL = NamedNode(RDF + 'first'), NamedNode(RDF + 'rest'), NamedNode(RDF + 'nil')
 THING, NOTHING = _o('Thing'), _o('Nothing')
+# A bound on the premise sets one stored statement can rest on through the
+# profile's blank class expressions.
+_MAX_ALTERNATIVES = 256
 
 
 @dataclass(frozen=True)
@@ -438,41 +442,44 @@ class _Engine:
         blanks = self.r.profile_blanks
         return triple.subject in blanks or triple.object in blanks
 
-    def _expand(self, premises, memo, stack=()) -> tuple[frozenset, frozenset]:
-        """Stored premises, with each intermediate replaced by its own
-        premises, and the rules of the intermediate steps."""
-        stored, rules = set(), set()
+    def _alternatives(self, premises, stack=()) -> list[tuple[frozenset, frozenset]]:
+        """The ways ``premises`` rest on stored statements: each intermediate
+        premise replaced by the premises of one of its own justifications.
+        Each alternative is (stored premises, rules of the intermediate
+        steps). A path through a cycle of intermediates is not one."""
+        alternatives = [(frozenset(), frozenset())]
         for p in premises:
             if not self._intermediate(p):
-                stored.add(p)
-                continue
-            if p in stack:
-                continue
-            if p not in memo:
-                inner_stored, inner_rules = set(), set()
-                for j in self.justifications.get(p, ()):
-                    s2, r2 = self._expand(j.premises, memo, stack + (p,))
-                    inner_stored |= s2
-                    inner_rules |= r2 | {j.rule}
-                memo[p] = (frozenset(inner_stored), frozenset(inner_rules))
-            stored |= memo[p][0]
-            rules |= memo[p][1]
-        return frozenset(stored), frozenset(rules)
+                options = [(frozenset((p,)), frozenset())]
+            elif p in stack:
+                return []
+            else:
+                options = []
+                for j in sorted(self.justifications.get(p, ()), key=lambda j: (j.rule, [_key(x) for x in j.premises])):
+                    options += [(stored, rules | {j.rule})
+                                for stored, rules in self._alternatives(j.premises, stack + (p,))]
+            combined = {(a | b, r | q) for a, r in alternatives for b, q in options}
+            alternatives = sorted(combined, key=lambda alt: (sorted(_key(x) for x in alt[0]), sorted(alt[1])))
+            alternatives = alternatives[:_MAX_ALTERNATIVES]
+            if not alternatives:
+                return []
+        return alternatives
 
     def results(self):
-        memo: dict = {}
         inferred = set()
         for triple, justifications in self.justifications.items():
             if self._intermediate(triple):
                 continue
             for j in justifications:
-                premises, via = self._expand(j.premises, memo)
-                rule = j.rule if not via else f'{j.rule} via {"+".join(sorted(via))}'
-                inferred.add(Inferred(triple, rule, tuple(sorted(premises, key=_key))))
+                for premises, via in self._alternatives(j.premises):
+                    if triple in premises:
+                        continue   # it rests on itself
+                    rule = j.rule if not via else f'{j.rule} via {"+".join(sorted(via))}'
+                    inferred.add(Inferred(triple, rule, tuple(sorted(premises, key=_key))))
         clashes = set()
         for c in self.inconsistencies:
-            premises, via = self._expand(c.premises, memo)
-            rule = c.rule if not via else f'{c.rule} via {"+".join(sorted(via))}'
-            clashes.add(Inconsistency(rule, tuple(sorted(premises, key=_key))))
+            for premises, via in self._alternatives(c.premises):
+                rule = c.rule if not via else f'{c.rule} via {"+".join(sorted(via))}'
+                clashes.add(Inconsistency(rule, tuple(sorted(premises, key=_key))))
         order = lambda x: (_key(x.triple), x.rule, [_key(p) for p in x.premises])  # noqa: E731
         return sorted(inferred, key=order), sorted(clashes, key=lambda c: (c.rule, [_key(p) for p in c.premises]))

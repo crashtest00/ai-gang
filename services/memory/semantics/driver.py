@@ -44,7 +44,7 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from pyoxigraph import Literal, NamedNode, Quad, Triple
@@ -53,7 +53,7 @@ from . import shacl
 from .derivation import Derivation, SourceReference, View
 from .inference import materialize
 from .vocabulary import (ABOUT, ARTIFACT_ID, CATEGORY, CODE, CONSTRAINT, CORE_RECORD, DERIVED_FACT, DIAGNOSTIC,
-                         I_KEY, I_KIND, I_LAYER, I_OWNER, I_PROFILE_DIGEST, I_STAMP, INFERRED_BY, INTERNAL_GRAPH,
+                         I_KEY, I_OWNER, I_PROFILE_DIGEST, I_STAMP, INFERRED_BY, INTERNAL_GRAPH,
                          LEVEL, LINE_END, LINE_START, LOCAL_IDENTIFIER, MESSAGE, PATH, PREMISE, RDF_OBJECT,
                          RDF_PREDICATE, RDF_SUBJECT, RDF_TYPE, SEMANTICS, SHAPE, SH_VIOLATION, SOURCE_REFERENCE,
                          SOURCE_REFERENCE_CLASS, SOURCE_SHA256, SOURCE_UPDATED_AT, STATE_NODE, VALUE, XSD_DATETIME,
@@ -64,6 +64,9 @@ log = logging.getLogger('memory.semantics')
 PARSED, INTERNAL, RESOLVED, INFERRED, VALIDATION = 'parsed', 'internal', 'resolved', 'inferred', 'validation'
 DATA, DIAGNOSTICS = 'data', 'diagnostic'
 _ASSERTED = (PARSED, INTERNAL, RESOLVED)
+# The most inputs one step derives, so a long catch-up is written in
+# transactions of bounded size; the loop runs the next step at once.
+STEP_KEYS = 100
 
 
 @dataclass(frozen=True)
@@ -83,9 +86,7 @@ class Graph:
         return _companion(self.iri)
 
     def bookkeeping(self) -> list[Quad]:
-        return [Quad(self.iri, I_LAYER, Literal(self.layer), INTERNAL_GRAPH),
-                Quad(self.iri, I_OWNER, Literal(self.owner), INTERNAL_GRAPH),
-                Quad(self.iri, I_KIND, Literal(self.kind), INTERNAL_GRAPH)]
+        return [Quad(self.iri, I_OWNER, Literal(json.dumps([self.layer, self.kind, self.owner])), INTERNAL_GRAPH)]
 
     def quads(self) -> list[Quad]:
         meta = self.meta_iri
@@ -138,7 +139,8 @@ def _reference_from(store, node, meta) -> SourceReference:
         return int(values[p].value) if p in values else None
 
     updated = text(SOURCE_UPDATED_AT)
-    return SourceReference(artifact_id=text(ARTIFACT_ID), updated_at=datetime.fromisoformat(updated) if updated else None,
+    return SourceReference(artifact_id=text(ARTIFACT_ID),
+                           updated_at=datetime.fromisoformat(updated) if updated else None,
                            sha256=text(SOURCE_SHA256), line_start=number(LINE_START), line_end=number(LINE_END),
                            core_record=text(CORE_RECORD))
 
@@ -232,8 +234,8 @@ class Semantics:
             if I_KEY in values:
                 source, key = json.loads(values[I_KEY])
                 self.stamps[(source, key)] = values.get(I_STAMP, '')
-            elif I_LAYER in values:
-                layer, owner, kind = values[I_LAYER], values[I_OWNER], values[I_KIND]
+            elif I_OWNER in values:
+                layer, kind, owner = json.loads(values[I_OWNER])
                 shell = Graph(subject, layer, owner, kind, ())
                 if layer in _ASSERTED:
                     meta = shell.meta_iri
@@ -273,11 +275,17 @@ class Semantics:
     # --- one step -------------------------------------------------------------
 
     def step(self) -> dict:
-        """Derive whatever is behind, re-resolve, re-infer and re-validate,
-        and write it in one transaction. Returns what was done."""
+        """Derive what is behind (at most ``STEP_KEYS`` inputs), re-resolve,
+        re-infer and re-validate, and write it in one transaction. Returns
+        what was done; the next step takes the rest."""
+        return self._step(limit=STEP_KEYS, bulk=False)
+
+    def _step(self, *, limit, bulk) -> dict:
         with self._lock:
             started = time.monotonic()
             work, removals = self._compare(self._poll())
+            if limit is not None:
+                work = work[:limit]
             if not work and not removals:
                 return {'derived': 0, 'removed': 0, 'failed': 0}
             new_graphs: dict = {}
@@ -313,7 +321,7 @@ class Semantics:
             asserted = {iri: g for iri, g in self.graphs.items() if iri not in dropped and g.layer != RESOLVED}
             asserted.update(new_graphs)
             derived_layers = self._derive_layers(asserted)
-            self._write(asserted, derived_layers, stamps_set, stamps_dropped)
+            self._write(asserted, derived_layers, stamps_set, stamps_dropped, bulk=bulk)
             self.last_step = {
                 'derived': len(stamps_set), 'removed': len(stamps_dropped), 'failed': failed,
                 'seconds': round(time.monotonic() - started, 3),
@@ -330,7 +338,7 @@ class Semantics:
             with self._state:
                 self.failures.clear()
             self._load()
-            result = self.step()
+            result = self._step(limit=None, bulk=True)
             if self.profile_digest != self.profile.digest:  # nothing to derive: record the profile anyway
                 self._write({}, {RESOLVED: {}, INFERRED: {}, VALIDATION: {}}, {}, [])
                 self.last_step = {**result, 'at': datetime.now(timezone.utc).isoformat()}
@@ -431,7 +439,13 @@ class Semantics:
 
     # --- the write ------------------------------------------------------------
 
-    def _write(self, asserted: dict, derived_layers: dict, stamps_set: dict, stamps_dropped: list) -> None:
+    def _write(self, asserted: dict, derived_layers: dict, stamps_set: dict, stamps_dropped: list, *,
+               bulk: bool = False) -> None:
+        """Write a step in one transaction. ``bulk``: the store was just
+        cleared, so the statements are loaded in bulk (not transactionally,
+        and in far less memory) and the stamps and profile digest after them,
+        in one transaction: a rebuild cut short leaves no digest, and the
+        next start rebuilds again."""
         before_asserted = set(self.graphs)
         after = dict(asserted)
         after.update(derived_layers[RESOLVED])
@@ -443,34 +457,40 @@ class Semantics:
             add += [g for iri, g in wanted.items() if iri not in self.derived[layer]]
 
         delete_internal: list[Quad] = []
-        insert: list[Quad] = []
+        extra: list[Quad] = []
         for graph in drop:
             delete_internal += graph.bookkeeping()
-        for graph in add:
-            insert += graph.quads()
         for key in list(stamps_set) + list(stamps_dropped):
             node = NamedNode(f'{SEMANTICS}key:' + digest(*key))
             if key in self.stamps:
                 delete_internal += [Quad(node, I_KEY, Literal(json.dumps(list(key))), INTERNAL_GRAPH),
                                     Quad(node, I_STAMP, Literal(self.stamps[key]), INTERNAL_GRAPH)]
             if key in stamps_set:
-                insert += [Quad(node, I_KEY, Literal(json.dumps(list(key))), INTERNAL_GRAPH),
+                extra += [Quad(node, I_KEY, Literal(json.dumps(list(key))), INTERNAL_GRAPH),
                            Quad(node, I_STAMP, Literal(stamps_set[key]), INTERNAL_GRAPH)]
         if self.profile_digest != self.profile.digest:
             if self.profile_digest is not None:
                 delete_internal.append(Quad(STATE_NODE, I_PROFILE_DIGEST, Literal(self.profile_digest), INTERNAL_GRAPH))
-            insert.append(Quad(STATE_NODE, I_PROFILE_DIGEST, Literal(self.profile.digest), INTERNAL_GRAPH))
+            extra.append(Quad(STATE_NODE, I_PROFILE_DIGEST, Literal(self.profile.digest), INTERNAL_GRAPH))
 
-        if not drop and not delete_internal:
-            self.store.extend(insert)   # one transaction
+        def insert():
+            for graph in add:
+                yield from graph.quads()
+            yield from extra
+
+        if bulk and not drop and not delete_internal:
+            self.store.bulk_extend(q for graph in add for q in graph.quads())
+            self.store.extend(extra)
+        elif not drop and not delete_internal:
+            self.store.extend(insert())   # one transaction
         else:
             operations = []
             for graph in drop:
                 operations.append(f'DROP SILENT GRAPH {graph.iri} ; DROP SILENT GRAPH {graph.meta_iri}')
             if delete_internal:
                 operations.append('DELETE DATA { ' + _quads_text(delete_internal) + ' }')
-            if insert:
-                operations.append('INSERT DATA { ' + _quads_text(insert) + ' }')
+            if add or extra:
+                operations.append('INSERT DATA { ' + _quads_text(insert()) + ' }')
             self.store.update(' ;\n'.join(operations))   # one transaction
 
         # The cache follows the store.
@@ -483,7 +503,7 @@ class Semantics:
             self.owned[graph.owner].discard(graph.iri)
         for graph in add:
             if graph.layer in _ASSERTED:
-                self.graphs[graph.iri] = graph
+                self.graphs[graph.iri] = replace(graph, meta=())   # the metadata is in the store
             else:
                 self.derived[graph.layer].add(graph.iri)
                 self.derived_bookkeeping[graph.iri] = Graph(graph.iri, graph.layer, graph.owner, graph.kind, ())
