@@ -10,17 +10,29 @@ behind (``Semantics.step``), so a document is derived once its extraction
 record becomes current, and catch-up after downtime is the first pass. It
 logs the lag every minute while the store may be incomplete.
 
+Before it opens the store it reads Core's document metadata whole (catch-up,
+Ontology Profile REQ-07: a notification missed during downtime cannot leave a
+type or a supersession link stale), after creating its consumer group on
+Core's artifact event stream so that nothing announced from then on is
+missed. From then on a thread applies Core's metadata notifications
+(``semantics.declarations.events``); the loop itself never reads Core.
+
 ``--once`` runs one pass and exits.
 """
 
 import logging
+import socket
+import threading
 import time
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 
+from extraction.core_client import CoreUnavailable
 from semantics import driver, profile
+from semantics.declarations import CORE
+from semantics.declarations.events import MetadataConsumer
 from semantics.derivation import REGISTRY
 
 log = logging.getLogger('memory.semantics')
@@ -33,27 +45,53 @@ class Command(BaseCommand):
         parser.add_argument('--once', action='store_true', help='One pass, then exit.')
         parser.add_argument('--max-seconds', type=float, default=None, help='Stop after this long.')
 
+    def _catch_up(self, once, max_seconds):
+        """Read Core's metadata whole. Without it nothing can be derived
+        correctly, so an unreachable Core is waited for (not with ``--once``)."""
+        started = time.monotonic()
+        while True:
+            try:
+                return CORE.catch_up()
+            except CoreUnavailable as err:
+                if once or (max_seconds is not None and time.monotonic() - started >= max_seconds):
+                    raise CommandError(f'Core\'s document metadata could not be read: {err}') from None
+                log.warning('Core\'s document metadata could not be read, trying again: %s', err)
+                time.sleep(settings.MEMORY_SEMANTICS_FOLLOW_SECONDS)
+
     def handle(self, *args, once=False, max_seconds=None, **options):
+        consumer, stop = None, threading.Event()
+        if not once:
+            consumer = MetadataConsumer(CORE, settings.MEMORY_REDIS_URL, socket.gethostname())
+            try:
+                consumer.ensure_group()
+            except OSError as err:   # Redis down: the consumer joins, and catches up again, once it is up
+                log.warning('Core\'s event stream is not reachable yet: %s', err)
+        self._catch_up(once, max_seconds)
         try:
             semantics = driver.open_store(settings.MEMORY_SEMANTICS_STORE, profile.BUILT_IN, REGISTRY)
         except profile.ProfileRefused as refused:
             raise CommandError(str(refused)) from None
         log.info('memory-semantics started (profile %s, store %s)', semantics.profile_digest,
                  settings.MEMORY_SEMANTICS_STORE)
+        if consumer is not None:
+            threading.Thread(target=consumer.run, args=(stop,), name='core-metadata-events', daemon=True).start()
         started, report_due = time.monotonic(), 0.0
-        while max_seconds is None or time.monotonic() - started < max_seconds:
-            close_old_connections()
-            done = semantics.step()
-            if done.get('derived') or done.get('removed'):
-                log.info('derived %s input(s), removed %s, %s failed, in %ss', done['derived'], done['removed'],
-                         done['failed'], done.get('seconds'))
-            now = time.monotonic()
-            if once:
-                return
-            if now >= report_due:
-                status = semantics.status()
-                if status['incomplete']:
-                    log.info('semantic layer incomplete: %s', '; '.join(status['reasons']))
-                report_due = now + 60
-            if not done.get('derived'):
-                time.sleep(settings.MEMORY_SEMANTICS_FOLLOW_SECONDS)
+        try:
+            while max_seconds is None or time.monotonic() - started < max_seconds:
+                close_old_connections()
+                done = semantics.step()
+                if done.get('derived') or done.get('removed'):
+                    log.info('derived %s input(s), removed %s, %s failed, in %ss', done['derived'], done['removed'],
+                             done['failed'], done.get('seconds'))
+                now = time.monotonic()
+                if once:
+                    return
+                if now >= report_due:
+                    status = semantics.status()
+                    if status['incomplete']:
+                        log.info('semantic layer incomplete: %s', '; '.join(status['reasons']))
+                    report_due = now + 60
+                if not done.get('derived'):
+                    time.sleep(settings.MEMORY_SEMANTICS_FOLLOW_SECONDS)
+        finally:
+            stop.set()
