@@ -1,0 +1,37 @@
+"""Drop the derived store and rebuild it from its inputs alone (Ontology
+Profile REQ-06): V6's extraction records, Core's document metadata, the
+records V6 reads, and AI Gang's profile.
+
+The store has one owning process, so stop ``memory-semantics`` first and run
+this in its place:
+
+    docker compose stop memory-semantics
+    docker compose run --rm memory-semantics python manage.py rebuild_semantics
+    docker compose start memory-semantics
+
+Deleting the ``memory-semantics`` volume and starting the container again
+rebuilds it as well: an empty store is derived in full on start.
+"""
+
+import json
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+
+from semantics import driver, profile
+from semantics.derivation import REGISTRY
+
+
+class Command(BaseCommand):
+    help = 'Drop and rebuild the semantic layer from its inputs (REQ-06).'
+
+    def handle(self, *args, **options):
+        try:
+            semantics = driver.open_store(settings.MEMORY_SEMANTICS_STORE, profile.BUILT_IN, REGISTRY,
+                                          rebuild=True)
+        except profile.ProfileRefused as refused:
+            raise CommandError(str(refused)) from None
+        except OSError as err:
+            raise CommandError(f'could not open the store at {settings.MEMORY_SEMANTICS_STORE} ({err}); '
+                               'stop memory-semantics first, which holds it') from None
+        self.stdout.write(json.dumps(semantics.last_step, sort_keys=True))

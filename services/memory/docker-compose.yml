@@ -33,6 +33,13 @@
 #                       history; keeps the index in memory-postgres, each
 #                       unit embedded by the local model baked into the
 #                       image (index/embedding.py; nothing is downloaded)
+#   - memory-semantics — the semantic layer
+#                       (strategy/v7.0/features/ontology-profile.md): derives
+#                       each document's statements from its current extraction
+#                       record, infers by OWL 2 RL without equality, validates
+#                       against the built-in profile's SHACL shapes, and keeps
+#                       the result in an embedded RDF store on its own named
+#                       volume, of which it is the only process
 #
 # scripts/startup/start-memory.sh creates the shared harness volume
 # (`docker volume create aigang-harness`) and then brings this stack up.
@@ -177,6 +184,28 @@ services:
       memory-api:
         condition: service_started
 
+  memory-semantics:
+    build: .
+    image: aigang-memory
+    container_name: memory-semantics
+    env_file: .env
+    command: python manage.py run_semantics
+    environment:
+      - MEMORY_SEMANTICS_STORE=/var/lib/aigang/memory/semantics
+    volumes:
+      # The derived store (REQ-06): rebuildable from the extraction records,
+      # Core's document metadata and the built-in profile, so disposable.
+      # One process owns it; rebuild_semantics runs with this one stopped.
+      - memory-semantics:/var/lib/aigang/memory/semantics
+    # Reads the extraction record in memory-postgres. It sends nothing
+    # outside the deployment (REQ-08).
+    networks:
+      - ai-gang
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 networks:
   ai-gang:
     external: true
@@ -190,6 +219,10 @@ volumes:
   # results. Disposable: a lost spool costs a retry of the jobs in flight,
   # which the job store in memory-postgres still holds (REQ-07).
   memory-extraction-spool:
+  # The semantic layer's derived store (memory-semantics). Disposable: it is
+  # rebuilt from its inputs in full when empty, and whenever a release
+  # changes the ontology profile.
+  memory-semantics:
   # The shared harness volume. External, as in every project's compose file,
   # so no `docker compose down -v` here or in a project deletes it.
   aigang-harness:

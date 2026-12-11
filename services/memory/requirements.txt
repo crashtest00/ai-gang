@@ -12,6 +12,16 @@ redis>=5.0,<6.0
 onnxruntime>=1.20,<2.0
 tokenizers>=0.20,<1.0
 numpy>=2.0,<3.0
+# The semantic layer (semantics/; strategy/v7.0/features/ontology-profile.md):
+# Oxigraph, the embedded RDF store with SPARQL 1.1 and named graphs, which
+# also parses the profile's Turtle; rdflib and pySHACL for SHACL validation
+# (pySHACL brings owlrl, which Memory does not use: its own OWL 2 RL rules,
+# without equality, are semantics/inference.py). Pinned exactly: the store's
+# on-disk format and the validator's results are part of what a rebuild
+# reproduces.
+pyoxigraph==0.5.14
+rdflib==7.6.0
+pyshacl==0.40.2
 
 # Test tooling.
 pytest>=8.0

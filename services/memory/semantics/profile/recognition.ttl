@@ -1,0 +1,38 @@
+# How AI Gang's terms are found in a document (Ontology Profile REQ-02,
+# REQ-03), in the recognition vocabulary semantics/recognition.py defines.
+# Memory's fixed parsers interpret these declarations; nothing here is code.
+
+@prefix aig: <urn:aigang:ontology:> .
+@prefix rec: <urn:aigang:recognition:> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+<urn:aigang:ontology:recognition> a owl:Ontology ;
+    rdfs:label "How AI Gang's document conventions are recognized" .
+
+aig:recognition a rec:Recognition ;
+    # The header field carrying the document identifier.
+    rec:identifierField "Document ID" ;
+    # AI Gang's templates carry the title in the first level-one heading.
+    rec:titleSource rec:FirstLevelOneHeading ;
+    rec:targetVersionField "Target version" ;
+    # A document's own repository path. AI Gang's templates do not carry it
+    # today; a document without it resolves links by original filename.
+    rec:pathField "Path" ;
+    # Documents Core types with a specification type.
+    rec:specificationClass aig:SpecificationDocument ;
+    # Local identifiers: a number of one or more digits, with an optional
+    # letter suffix; and a numbered heading's section number, as §7.1.
+    rec:localIdentifier "REQ-[0-9]+[A-Za-z]?" ,
+                        "GOAL-[0-9]+[A-Za-z]?" ,
+                        "SUCCESS-[0-9]+[A-Za-z]?" ,
+                        "AC-[0-9]+[A-Za-z]?" ,
+                        "OQ-[0-9]+[A-Za-z]?" ,
+                        "INV-[0-9]+[A-Za-z]?" ;
+    rec:sectionNumberSign "§" ;
+    rec:citationForm rec:Qualified , rec:LinkIds , rec:Anchor , rec:Bare ;
+    # A token of two or more /-separated segments, the first starting with a
+    # letter or underscore, the last ending in a file extension, such as
+    # services/core/artifacts/models.py; a line suffix (:213-241) is not part
+    # of it.
+    rec:repositoryPath "(?<![\\w./-])[A-Za-z_][\\w.-]*(?:/[\\w.-]+)*/[\\w.-]*\\.[A-Za-z0-9]+(?![\\w/])" .
