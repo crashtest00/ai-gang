@@ -83,18 +83,23 @@ class MetadataConsumer:
             pass
         return None, None
 
+    def _read_entries(self, block_ms: int) -> list:
+        response = self.client.xreadgroup(self.group, self.consumer, {self.stream: '0' if self._backlog else '>'},
+                                          count=100,
+                                          # BLOCK 0 would wait forever: no block at all instead.
+                                          block=None if self._backlog or block_ms <= 0 else block_ms)
+        return response[0][1] if response else []
+
     def poll(self, block_ms: int = 1000) -> int:
         """Read once (blocking up to ``block_ms``), apply what the entries
         name, and acknowledge them. Returns how many entries were handled.
         Raises ``CoreUnavailable`` with the entries left pending."""
         if self.ensure_group() and self.core.loaded:
             self.core.catch_up()
-        start = '0' if self._backlog else '>'
-        response = self.client.xreadgroup(self.group, self.consumer, {self.stream: start}, count=100,
-                                          block=None if self._backlog or block_ms <= 0 else block_ms)
-        entries = response[0][1] if response else []
-        if self._backlog and not entries:
+        entries = self._read_entries(block_ms)
+        if self._backlog and not entries:   # nothing of this consumer's own left pending: on to new entries
             self._backlog = False
+            entries = self._read_entries(block_ms)
         artifacts, types_changed = [], False
         for _entry_id, fields in entries:
             kind, artifact_id = self._read(fields or {})
