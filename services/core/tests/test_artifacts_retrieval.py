@@ -63,6 +63,14 @@ def test_record_flag_returns_identity_and_nothing_else(artifact_env):
         'uploadedBy': 'curator',
         'createdAt': artifact.created_at.isoformat(),
         'updatedAt': artifact.updated_at.isoformat(),
+        # PRD §10's one exception (v7.0 Document Declarations REQ-01): the
+        # document metadata. A new upload has none of it set.
+        'documentType': None,
+        'status': None,
+        'statusHistory': [],
+        'latestCommit': None,
+        'supersedes': [],
+        'supersededBy': [],
     }
 
 

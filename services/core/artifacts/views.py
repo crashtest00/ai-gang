@@ -14,13 +14,14 @@ a self-declared header (product owner, September 20, 2026).
 
 from __future__ import annotations
 
+import json
 import uuid
 
 from django.http import FileResponse, JsonResponse
 from django.views.decorators.http import require_http_methods
 
 from . import readstore
-from .models import Artifact
+from .models import Artifact, MetadataRefused, UNSET, apply_metadata
 
 # Never sniffed from the bytes and never taken from the original filename:
 # V4 does not interpret content (PRD §9), and a guessed content type is an
@@ -36,6 +37,7 @@ def _serialize(artifact: Artifact) -> dict:
         'uploadedBy': artifact.uploaded_by,
         'createdAt': artifact.created_at.isoformat(),
         'updatedAt': artifact.updated_at.isoformat(),
+        **readstore.artifact_metadata(artifact),
     }
 
 
@@ -90,3 +92,61 @@ def list_artifacts(request):
         'nextCursor': str(rows[-1].id) if rows else request.GET.get('cursor') or None,
         'hasMore': has_more,
     })
+
+
+@require_http_methods(['GET'])
+def list_document_types(request):
+    """``GET /artifacts/document-types`` — Core's whole valid-types table."""
+    return JsonResponse({'documentTypes': readstore.list_document_types()})
+
+
+@require_http_methods(['POST'])
+def set_metadata(request, artifact_id):
+    """``POST /artifacts/<id>/metadata`` — Core's authenticated call to set a
+    document's type, status and supersession links (REQ-04, REQ-05, REQ-08).
+
+    Authenticated as Core authenticates a person: the Django admin's session
+    login, the one an upload uses, and the same ``change_artifact``
+    permission the admin's change view needs. The actor recorded is that
+    user's name. This is NOT the unauthenticated ``X-Actor`` pattern of the
+    ``/admin/work-items`` routes, and the route is not ``csrf_exempt``: a
+    session-authenticated write carries the CSRF token like any admin POST.
+
+    Body (JSON, every key optional): ``type`` (a type name, or null to
+    remove the type), ``status`` (one of the six), ``supersedes`` (a list of
+    artifact ids this artifact supersedes). Responds with the record.
+    """
+    user = request.user
+    if not user.is_authenticated:
+        return JsonResponse({'error': 'authentication required'}, status=401)
+    if not user.is_active or not user.has_perm('artifacts.change_artifact'):
+        return JsonResponse({'error': 'not permitted'}, status=403)
+    try:
+        body = json.loads(request.body or b'{}')
+        if not isinstance(body, dict):
+            raise ValueError('body must be an object')
+        supersedes = body.get('supersedes', [])
+        if not isinstance(supersedes, list):
+            raise ValueError('supersedes must be a list of artifact ids')
+        supersedes = [uuid.UUID(str(i)) for i in supersedes]
+    except ValueError as err:
+        return JsonResponse({'error': str(err)}, status=400)
+    unknown = set(body) - {'type', 'status', 'supersedes'}
+    if unknown:
+        return JsonResponse({'error': f'unknown keys: {sorted(unknown)}'}, status=400)
+    for key in ('type', 'status'):
+        if key in body and not (isinstance(body[key], str) or (key == 'type' and body[key] is None)):
+            return JsonResponse({'error': f'{key} must be a string' + (' or null' if key == 'type' else '')},
+                                status=400)
+    if not Artifact.objects.filter(pk=artifact_id).exists():
+        return JsonResponse({'error': 'not found'}, status=404)
+    try:
+        apply_metadata(
+            artifact_id, actor=user.get_username(),
+            document_type=body['type'] if 'type' in body else UNSET,
+            status=body['status'] if 'status' in body else UNSET,
+            supersedes=supersedes,
+        )
+    except MetadataRefused as err:
+        return JsonResponse({'error': str(err)}, status=400)
+    return JsonResponse(_serialize(Artifact.objects.get(pk=artifact_id)))

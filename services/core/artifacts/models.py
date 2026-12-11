@@ -1,10 +1,11 @@
 """
 The artifact record — artifact-ingress.md REQ-01.
 
-Identity and nothing else: the canonical id, the path the file was stored
-at, the original filename, the uploading actor, and the times. No type, no
-status, no size class, no content-derived field of any kind (PRD §8,
-"custody without interpretation").
+Identity, plus the document metadata a person sets on it (v7.0 Document
+Declarations REQ-04, REQ-05, REQ-08): a type from ``DocumentType``, a status
+and its history, the latest-commit field, and supersession links. Nothing is
+derived from the file's content (PRD §8, "custody without interpretation");
+every metadata field is set by a person through ``apply_metadata``.
 
 Tables live in the same Postgres instance as canonical work items so the
 work-item side's "does this artifact id resolve" check is a local read
@@ -16,10 +17,57 @@ from __future__ import annotations
 
 import uuid
 
-from django.db import models
+from django.db import models, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from . import storage
+
+
+# REQ-08: the only specification types. The CheckConstraint below
+# (ck_document_type_specification_fixed) makes the database refuse any row
+# whose flag disagrees with this list, so no row gains or loses the flag.
+SPECIFICATION_TYPE_NAMES = ('Major-version PRD', 'Feature Specification')
+
+# REQ-05's six statuses, enforced by ck_artifact_status.
+STATUS_CHOICES = [
+    ('Draft', 'Draft'),
+    ('WIP', 'WIP'),
+    ('Ready for Audit', 'Ready for Audit'),
+    ('Audited', 'Audited'),
+    ('In Progress', 'In Progress'),
+    ('Delivered', 'Delivered'),
+]
+STATUS_VALUES = [value for value, _label in STATUS_CHOICES]
+
+
+class DocumentType(models.Model):
+    """One row of Core's table of valid document types (REQ-08).
+
+    The name is the key, so an artifact's type column holds the name and
+    a type row a document names cannot be removed (the foreign key is
+    ``PROTECT`` in the ORM and a plain constraint in the database). A new
+    type is a new row; its specification flag is never set by hand: the
+    check constraint fixes the flag to the two names above.
+    """
+
+    name = models.TextField(primary_key=True)
+    template = models.TextField()
+    is_specification = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'document_type'
+        constraints = [
+            models.CheckConstraint(
+                check=Q(is_specification=True, name__in=SPECIFICATION_TYPE_NAMES)
+                | (Q(is_specification=False) & ~Q(name__in=SPECIFICATION_TYPE_NAMES)),
+                name='ck_document_type_specification_fixed',
+            ),
+        ]
+        ordering = ['name']
+
+    def __str__(self) -> str:
+        return self.name
 
 
 class Artifact(models.Model):
@@ -55,10 +103,30 @@ class Artifact(models.Model):
     # volume, which the platform does not observe (REQ-06).
     updated_at = models.DateTimeField(default=timezone.now)
 
+    # REQ-08: one value from the valid-types table, or none. The foreign key
+    # is the database's refusal of any other value. Setting it never touches
+    # ``updated_at``: V6 reads that as moving only on a re-upload.
+    document_type = models.ForeignKey(
+        DocumentType, null=True, blank=True, on_delete=models.PROTECT, db_column='document_type',
+        related_name='artifacts',
+    )
+    # REQ-05: empty until first set; only a specification type has one
+    # (``apply_metadata`` refuses otherwise and clears it on a retype).
+    status = models.TextField(null=True, blank=True, choices=STATUS_CHOICES)
+    # REQ-05: the most recent commit that changed the document. Set by the
+    # platform component that commits a change to the document; no v7.0
+    # component does, so it stays empty.
+    latest_commit = models.TextField(null=True, blank=True)
+
     class Meta:
         db_table = 'artifact'
         indexes = [
             models.Index(fields=['created_at'], name='idx_artifact_created'),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                check=Q(status__isnull=True) | Q(status__in=STATUS_VALUES), name='ck_artifact_status',
+            ),
         ]
 
     @property
@@ -98,3 +166,128 @@ class ArtifactAccessLog(models.Model):
 
     def __str__(self) -> str:
         return f'{self.operation} @ {self.occurred_at}'
+
+
+class ArtifactStatusChange(models.Model):
+    """One change of an artifact's status: who, when, and the previous value
+    (REQ-05). A retype that clears the status writes one of these too."""
+
+    id = models.BigAutoField(primary_key=True)
+    artifact = models.ForeignKey(Artifact, on_delete=models.PROTECT, related_name='status_changes')
+    previous_status = models.TextField(null=True, blank=True)
+    new_status = models.TextField(null=True, blank=True)
+    # A person's name, or an agent as ``<agentId>:<sessionId>``.
+    actor = models.TextField()
+    changed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'artifact_status_change'
+        ordering = ['id']
+
+    def __str__(self) -> str:
+        return f'{self.artifact_id}: {self.previous_status} -> {self.new_status}'
+
+
+class ArtifactSupersession(models.Model):
+    """A link from the artifact that supersedes to the one it supersedes
+    (REQ-04), with its actor and the time it was added. A document is
+    superseded when a link names it; ``Superseded`` is not a status."""
+
+    id = models.BigAutoField(primary_key=True)
+    superseding = models.ForeignKey(Artifact, on_delete=models.PROTECT, related_name='supersedes_links')
+    superseded = models.ForeignKey(Artifact, on_delete=models.PROTECT, related_name='superseded_by_links')
+    actor = models.TextField()
+    added_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'artifact_supersession'
+        ordering = ['id']
+
+    def __str__(self) -> str:
+        return f'{self.superseding_id} supersedes {self.superseded_id}'
+
+
+class MetadataRefused(ValueError):
+    """The metadata call refused the request; nothing was written."""
+
+
+UNSET = object()
+
+
+def apply_metadata(artifact_id, *, actor: str, document_type=UNSET, status=UNSET, supersedes=()) -> bool:
+    """Core's metadata write — the one path that sets a document's type,
+    status and supersession links (REQ-04, REQ-05, REQ-08). Both the
+    authenticated HTTP call (``views.set_metadata``) and the admin's type
+    choice go through it.
+
+    ``document_type`` is a type name or ``None`` (remove the type); ``status``
+    is one of the six values; ``supersedes`` is artifact ids this artifact
+    supersedes. An argument left at ``UNSET`` is not touched. The whole call
+    is one transaction: it either commits every change with its history and
+    its announcement, or raises ``MetadataRefused`` and writes nothing.
+
+    - A status is refused for a document whose resulting type is not a
+      specification type, and for an untyped one.
+    - A retype to a type without a status, or removing the type, clears the
+      status, with that change in the status history.
+    - ``updated_at`` is never touched.
+
+    Returns whether anything changed (an unchanged call announces nothing).
+    """
+    from . import events
+
+    with transaction.atomic():
+        artifact = Artifact.objects.select_for_update(of=('self',)).select_related('document_type').filter(pk=artifact_id).first()
+        if artifact is None:
+            raise MetadataRefused(f'no artifact {artifact_id}')
+        changed: list[str] = []
+        now = timezone.now()
+
+        if document_type is not UNSET:
+            new_type = None
+            if document_type is not None:
+                new_type = DocumentType.objects.filter(pk=document_type).first()
+                if new_type is None:
+                    raise MetadataRefused(f'{document_type!r} is not a valid document type')
+            if (new_type.pk if new_type else None) != artifact.document_type_id:
+                artifact.document_type = new_type
+                changed.append('type')
+
+        has_status = artifact.document_type is not None and artifact.document_type.is_specification
+        new_status = artifact.status
+        if status is not UNSET:
+            if status not in STATUS_VALUES:
+                raise MetadataRefused(f'{status!r} is not a valid status')
+            if not has_status:
+                raise MetadataRefused(
+                    'a status is held only on a document of a specification type '
+                    f'(this document is {artifact.document_type_id or "untyped"})')
+            new_status = status
+        elif not has_status:
+            new_status = None
+        if new_status != artifact.status:
+            ArtifactStatusChange.objects.create(
+                artifact=artifact, previous_status=artifact.status, new_status=new_status, actor=actor,
+                changed_at=now,
+            )
+            artifact.status = new_status
+            changed.append('status')
+
+        if changed:
+            # Only the metadata columns: never ``updated_at``.
+            artifact.save(update_fields=['document_type', 'status'])
+
+        added = []
+        for target_id in supersedes:
+            target = Artifact.objects.filter(pk=target_id).first()
+            if target is None:
+                raise MetadataRefused(f'no artifact {target_id} to supersede')
+            if not ArtifactSupersession.objects.filter(superseding=artifact, superseded=target).exists():
+                ArtifactSupersession.objects.create(superseding=artifact, superseded=target, actor=actor, added_at=now)
+                added.append(str(target.pk))
+        if added:
+            changed.append('supersedes')
+
+        if changed:
+            events.record_metadata_change(artifact, changed=changed, actor=actor, changed_at=now, added=added)
+        return bool(changed)
