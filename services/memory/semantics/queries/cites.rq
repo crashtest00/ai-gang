@@ -5,10 +5,12 @@
 #
 # Parameter: $entity, as in get.rq: the entity's IRI, or its identifier or
 # identity as a string literal. ?ambiguous marks an identifier two artifacts
-# declare (Document Declarations REQ-06).
+# declare (Document Declarations REQ-06). ?form is the citation's form, a
+# recognition term (rec:Qualified, rec:LinkIds, rec:Anchor, rec:Bare).
 PREFIX aig: <urn:aigang:ontology:>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 
-SELECT DISTINCT ?node ?ambiguous ?from ?fromIdentity ?to ?toIdentity ?category ?inferredBy
+SELECT DISTINCT ?node ?ambiguous ?from ?fromIdentity ?to ?toIdentity ?form ?category ?inferredBy
        ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord
 WHERE {
   { BIND($entity AS ?node) FILTER(isIRI(?node)) }
@@ -19,6 +21,7 @@ WHERE {
   GRAPH ?g { ?from aig:cites ?to }
   ?g aig:category ?category .
   OPTIONAL { ?g aig:inferredBy ?inferredBy }
+  OPTIONAL { GRAPH ?g { ?relation rdf:subject ?from ; rdf:object ?to ; aig:citationForm ?form } }
   OPTIONAL { ?from aig:identity ?fromIdentity }
   OPTIONAL { ?to aig:identity ?toIdentity }
   OPTIONAL {
