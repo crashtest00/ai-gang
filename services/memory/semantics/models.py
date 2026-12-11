@@ -1,0 +1,53 @@
+"""The semantic layer's one database table: the Semantic Query Interface's
+query record (strategy/v7.0/features/semantic-query-interface.md REQ-03).
+
+Every request to the endpoint leaves one row: its SPARQL text, the response
+in full exactly as it was returned, whether that response reported possible
+incompleteness (REQ-08), and the bound it reached (REQ-06) or the reason it
+was refused (REQ-02, REQ-04, REQ-10). ``GET /sparql/queries/<id>`` reads it
+back, as memory-api's ``/retrieve/queries/<id>`` reads V6's retrieval log.
+
+The record is not corpus content. It is a table in Memory's database, which
+derivation never reads: the derived store's inputs are the extraction
+records, Core's metadata and the profile (Ontology Profile REQ-06). So no
+SPARQL query can return it as a statement.
+"""
+
+from django.db import models
+
+OPERATIONS = ('query', 'update')
+BOUNDS = ('time', 'result-size')
+
+
+class SemanticQuery(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True)
+    # The SPARQL 1.1 Protocol operation the request used, or null when the
+    # request was refused before it named one (an unsupported content type).
+    operation = models.CharField(max_length=8, null=True, blank=True)
+    # The SPARQL text as sent; empty when the request carried none.
+    text = models.TextField()
+    # The response exactly as returned: its HTTP status, media type and body.
+    status = models.PositiveSmallIntegerField()
+    media_type = models.CharField(max_length=64)
+    response = models.TextField()
+    # REQ-08: whether the response reported possible incompleteness, and why.
+    incomplete = models.BooleanField()
+    incomplete_reasons = models.JSONField(default=list)
+    # REQ-06: the bound reached, if one was; the response then holds no result.
+    bound = models.CharField(max_length=16, null=True, blank=True)
+    # Why the request was refused, if it was.
+    refusal = models.TextField(null=True, blank=True)
+    # Rows (SELECT) or triples (CONSTRUCT, DESCRIBE) returned; 1 for ASK.
+    result_count = models.PositiveIntegerField(null=True, blank=True)
+    elapsed_ms = models.PositiveIntegerField()
+
+    class Meta:
+        db_table = 'semantics_query_record'
+        constraints = [
+            models.CheckConstraint(
+                check=models.Q(operation__isnull=True) | models.Q(operation__in=OPERATIONS),
+                name='semantics_query_record_operation_valid'),
+            models.CheckConstraint(
+                check=models.Q(bound__isnull=True) | models.Q(bound__in=BOUNDS),
+                name='semantics_query_record_bound_valid'),
+        ]

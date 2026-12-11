@@ -1,0 +1,46 @@
+# get — an entity, with its declarations, its type and its supersession
+# links from it and to it as Memory read them from Core, and the category
+# and source reference of each statement (Semantic Query Interface REQ-05,
+# REQ-07).
+#
+# Parameter: $entity, written in place of every "$entity" below, as the
+# entity's IRI (<urn:aigang:artifact:…>) or as its identifier, a string
+# literal: a document identifier ("FEATURE-X") or an entity's identity
+# ("FEATURE-X#REQ-03"). An identifier two artifacts declare resolves to both,
+# each row marked ?ambiguous (Document Declarations REQ-06).
+#
+# One row per statement and source reference: ?direction "from" for a
+# statement about the entity, "to" for a supersession link naming it. An
+# inferred statement (?inferredBy) carries the source references of the
+# statements it was inferred from. ?objectLabel is a type concept's name.
+PREFIX aig: <urn:aigang:ontology:>
+PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+
+SELECT DISTINCT ?node ?ambiguous ?direction ?subject ?predicate ?object ?objectLabel ?category ?inferredBy
+       ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord
+WHERE {
+  { BIND($entity AS ?node) FILTER(isIRI(?node)) }
+  UNION { ?node aig:identity $entity }
+  UNION { ?node aig:documentIdentifier $entity }
+  BIND(EXISTS { ?node aig:inDocument?/aig:ambiguousIdentifier ?anyIdentifier } AS ?ambiguous)
+  {
+    GRAPH ?g { ?node ?predicate ?object }
+    BIND("from" AS ?direction) BIND(?node AS ?subject)
+  } UNION {
+    GRAPH ?g { ?subject aig:supersedes ?node }
+    BIND("to" AS ?direction) BIND(aig:supersedes AS ?predicate) BIND(?node AS ?object)
+  }
+  ?g aig:category ?category .
+  OPTIONAL { ?g aig:inferredBy ?inferredBy }
+  OPTIONAL { ?object skos:prefLabel ?objectLabel }
+  OPTIONAL {
+    ?g aig:sourceReference ?source .
+    OPTIONAL { ?source aig:artifactId ?artifact }
+    OPTIONAL { ?source aig:sourceUpdatedAt ?sourceUpdatedAt }
+    OPTIONAL { ?source aig:sourceSha256 ?sourceSha256 }
+    OPTIONAL { ?source aig:lineStart ?lineStart }
+    OPTIONAL { ?source aig:lineEnd ?lineEnd }
+    OPTIONAL { ?source aig:coreRecord ?coreRecord }
+  }
+}
+ORDER BY ?node ?direction ?predicate ?object ?source
