@@ -102,10 +102,10 @@ what the container builds the agent's own instructions from.
 | 3 | `scripts/startup/start-core.sh` | Build and start the core service and apply its database migrations |
 | 4 | `scripts/startup/create-admin.sh` | Create the Django admin account from .env |
 | 5 | `scripts/startup/start-scrummaster.sh` | Build and start ScrumMaster |
-| 6 | `scripts/startup/start-memory.sh` | Create the shared harness volume, then build and start Memory without its indexer |
+| 6 | `scripts/startup/start-memory.sh` | Create the shared harness volume, then build and start Memory without its indexer or semantic layer |
 | 7 | `scripts/startup/initialize-project.sh` | Initialize the configured project from the configuration |
 | 8 | `scripts/startup/install-project-dockerfile.sh` | Install the project container's Dockerfile from its stack's template |
-| 9 | `scripts/startup/start-project.sh` | Build and start the project container, reload the services that read the project list at startup, then start Memory's indexer |
+| 9 | `scripts/startup/start-project.sh` | Build and start the project container, reload the services that read the project list at startup, then start Memory's indexer and semantic layer |
 | 10 | `scripts/startup/confirm-health.sh` | Confirm every service is healthy and record the admin address |
 
 Before the first of them, the entrypoint has already run
@@ -537,11 +537,13 @@ extracted text under the ontology profile built into Memory, infers by OWL 2
 RL and checks them against the profile's SHACL shapes, and keeps them in an
 embedded RDF store on its own `memory-semantics` volume, of which it is the
 only process; it reads Memory's database and sends nothing outside the
-deployment). Memory is healthy when the five long-running containers
-`memory-copier`, `memory-api`, `memory-extraction`, `memory-extractor` and
-`memory-indexer` are running — the `memory` line of
-`scripts/startup/confirm-health.sh`. Platform startup does not start or check
-`memory-semantics` yet; `docker compose up -d` in `services/memory` starts it.
+deployment). Memory is healthy when the six long-running containers
+`memory-copier`, `memory-api`, `memory-extraction`, `memory-extractor`,
+`memory-indexer` and `memory-semantics` are running — the `memory` line of
+`scripts/startup/confirm-health.sh`. Startup step 6 holds `memory-indexer` and
+`memory-semantics` back, and step 9 starts them once the project container is
+up, because the indexer's embedding and the semantic layer's catch-up
+inference are CPU-heavy while the project image builds.
 Its store is rebuilt from its inputs when empty and whenever a release changes
 the profile; to rebuild it by hand, stop it and run
 `docker compose run --rm memory-semantics python manage.py rebuild_semantics`.

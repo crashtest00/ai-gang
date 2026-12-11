@@ -29,7 +29,7 @@ const { spawnSync } = require('node:child_process');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..', '..');
 const STARTUP_DIR = path.join(REPO_ROOT, 'scripts', 'startup');
 const PROJECT = 'acceptance-project';
-const MEMORY_CONTAINERS = ['memory-copier', 'memory-api', 'memory-extraction', 'memory-extractor', 'memory-indexer'];
+const MEMORY_CONTAINERS = ['memory-copier', 'memory-api', 'memory-extraction', 'memory-extractor', 'memory-indexer', 'memory-semantics'];
 const COMMAND_STREAM = `aigang:workitems:${PROJECT}`;
 
 const CONFIG = {
@@ -71,13 +71,13 @@ function stubDocker(dir, { restartCreatesGroup = true, groupsReplyPauseSeconds =
     '  fi',
     '  exit 0',
     'fi',
-    // Memory's five containers (confirm-health.sh's `memory` check, through
+    // Memory's six containers (confirm-health.sh's `memory` check, through
     // lib.sh's memory_running) report running unless named as stopped;
     // any other inspect answers true, as before.
     'if [[ "$1" == "inspect" ]]; then',
     ...stoppedContainers.map((name) => `  if [[ "$*" == *" ${name}"* ]]; then printf "false\\n"; exit 0; fi`),
     '  case "$*" in',
-    '    *" memory-copier"*|*" memory-api"*|*" memory-extraction"*|*" memory-extractor"*|*" memory-indexer"*) printf "true\\n"; exit 0 ;;',
+    '    *" memory-copier"*|*" memory-api"*|*" memory-extraction"*|*" memory-extractor"*|*" memory-indexer"*|*" memory-semantics"*) printf "true\\n"; exit 0 ;;',
     '  esac',
     '  printf "true\\n"; exit 0',
     'fi',
@@ -111,7 +111,7 @@ function makeRoot() {
   fs.writeFileSync(path.join(root, 'projects', PROJECT, 'Dockerfile'), 'FROM node:22-alpine\n');
   fs.mkdirSync(path.join(root, 'services', 'scrummaster'), { recursive: true });
   fs.mkdirSync(path.join(root, 'services', 'core'), { recursive: true });
-  // Step 9 also starts Memory's indexer from here (held back by step 6).
+  // Step 9 also starts Memory's indexer and semantic layer from here (held back by step 6).
   fs.mkdirSync(path.join(root, 'services', 'memory'), { recursive: true });
   // The validator the steps read their decisions back through lives in
   // the real checkout, so it is linked rather than copied.
@@ -291,7 +291,7 @@ test('health fails, naming the project, when the consumers are not serving it', 
 
 // ---- Memory's check (Durable Agent Session Record REQ-01) ----
 
-test('health checks Memory, and passes when all five long-running containers are running', () => {
+test('health checks Memory, and passes when all six long-running containers are running', () => {
   const root = makeRoot();
   const env = environment(root);
   fs.writeFileSync(env.AIGANG_TEST_GROUP_FLAG, 'restarted\n');
