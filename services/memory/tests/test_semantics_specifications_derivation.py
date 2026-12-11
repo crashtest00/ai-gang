@@ -180,7 +180,7 @@ def test_every_identifier_resolves_to_the_same_identity_after_a_retitle_a_move_a
 
     before_identities, before_lines = identities(), lines()
     assert all(v == [f'FEATURE-FIXTURE#{i}'] for i, v in before_identities.items())
-    spec.reupload(artifact, 'fixture-retitled.md')
+    spec.reupload(artifact, 'fixture-retitled.md', filename='fixture.md')
     spec.settle()
     assert identities() == before_identities
     assert lines()['REQ-03'] != before_lines['REQ-03']           # it moved
@@ -194,7 +194,7 @@ def test_a_citation_of_an_identity_still_resolves_after_the_target_is_retitled_a
     citing = spec.upload('citing.md')
     spec.settle()
     first = relations(spec, 'cited-by', 'FEATURE-FIXTURE#REQ-03')
-    spec.reupload(fixture, 'fixture-retitled.md')
+    spec.reupload(fixture, 'fixture-retitled.md', filename='fixture.md')
     spec.settle()
     after = relations(spec, 'cited-by', 'FEATURE-FIXTURE#REQ-03')
     # The anchor names the old title, so it no longer matches a heading; the identity-based forms hold.
