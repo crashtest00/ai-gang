@@ -119,6 +119,20 @@ aig:documentTypes a skos:ConceptScheme ;
     rdfs:label "document types" ;
     rdfs:comment "The concept scheme of Core's valid document types: one skos:Concept per row, linked from a typed document by dcterms:type." .
 
+aig:ambiguousIdentifier a owl:DatatypeProperty ;
+    rdfs:label "ambiguous identifier" ;
+    rdfs:comment "A document identifier this document declares in common with another artifact (Document Declarations REQ-06). Every result that resolves the identifier is ambiguous." .
+
+# --- The library (Document Declarations REQ-03) -------------------------------
+
+aig:Library a owl:Class ;
+    rdfs:label "library" ;
+    rdfs:comment "This instance's artifact library, the project's documents." .
+
+aig:untypedDocumentCount a owl:DatatypeProperty ;
+    rdfs:label "untyped document count" ;
+    rdfs:comment "The library files Core has no type for, as Memory last read Core." .
+
 # --- Statement metadata (Semantic Query Interface REQ-05; REQ-09) -------------
 
 aig:Category a owl:Class ;

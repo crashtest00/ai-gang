@@ -25,6 +25,7 @@ from tests.semantics_support import (AIG_CITES, AIG_IDENTIFIER, AIG_TITLE, BASE,
                                      HeaderDeriver, close, dataset, doc_iri, document, has, later, make_registry,
                                      new_id, open_semantics, record, select, statements, write_profile)
 from semantics.derivation import Derivation, Registry
+from tests.test_semantics_declarations_support import _production_cache_is_fresh, meta_core  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.django_db
 
@@ -344,7 +345,8 @@ def test_a_full_rebuild_opens_no_network_connection(tmp_path, monkeypatch):
 # --- The commands memory-semantics runs -------------------------------------------
 
 @pytest.mark.django_db(transaction=True)
-def test_run_semantics_derives_under_the_built_in_profile_and_rebuild_semantics_rebuilds(tmp_path, settings):
+def test_run_semantics_derives_under_the_built_in_profile_and_rebuild_semantics_rebuilds(
+        tmp_path, settings, meta_core, _production_cache_is_fresh):
     artifact = new_id()
     record(artifact, document('A-ID', 'Doc A'))
     settings.MEMORY_SEMANTICS_STORE = str(tmp_path / 'store')
@@ -355,16 +357,18 @@ def test_run_semantics_derives_under_the_built_in_profile_and_rebuild_semantics_
                 for q in store.quads_for_pattern(None, None, None, INTERNAL_GRAPH)}
     assert ('urn:aigang:semantics:state', 'urn:aigang:semantics:profileDigest',
             profile.load(profile.BUILT_IN).digest) in internal
-    # Under the production registry the extraction record is followed: its
-    # stamp is recorded (no deriver of this track's states anything yet).
-    keys = [json.loads(o) for s, p, o in internal if p.endswith(':key')]
-    assert keys == [['extraction', artifact]]
+    # Under the production registry the extraction record is followed, and
+    # so is Core's metadata (Document Declarations): its table of types and
+    # the library's untyped count. Core is a stub served over HTTP.
+    keys = sorted(json.loads(o) for s, p, o in internal if p.endswith(':key'))
+    assert keys == sorted([['extraction', artifact], ['core-metadata', 'document-types'],
+                           ['core-metadata', 'library']])
     del store
     gc.collect()
 
     out = []
     call_command('rebuild_semantics', stdout=type('W', (), {'write': lambda self, s: out.append(s)})())
-    assert json.loads(out[0])['derived'] == 1
+    assert json.loads(out[0])['derived'] == 3
 
 
 def test_rebuild_semantics_refuses_while_memory_semantics_holds_the_store(tmp_path, settings):
