@@ -198,9 +198,15 @@ services:
       # One process owns it; rebuild_semantics runs with this one stopped.
       - memory-semantics:/var/lib/aigang/memory/semantics
     # Reads the extraction record in memory-postgres. It sends nothing
-    # outside the deployment (REQ-08).
+    # outside the deployment (REQ-08). It serves the Semantic Query Interface
+    # (strategy/v7.0/features/semantic-query-interface.md) on port 9300 inside
+    # the `ai-gang` network, as `semantics`, beside memory-api's `memory`:9200:
+    # POST/GET /sparql, read-only, and GET /sparql/queries/<id>, a recorded
+    # query. Not published on the host.
     networks:
-      - ai-gang
+      ai-gang:
+        aliases:
+          - semantics
     restart: unless-stopped
     depends_on:
       migrate:
