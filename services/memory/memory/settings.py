@@ -27,7 +27,7 @@ SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'django-insecure-memory-dev-key
 DEBUG = os.environ.get('DJANGO_DEBUG', 'false').lower() in ('1', 'true', 'yes')
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get('DJANGO_ALLOWED_HOSTS', '*').split(',') if h.strip()]
 
-INSTALLED_APPS = ['archive', 'extraction', 'index', 'retrieval']
+INSTALLED_APPS = ['archive', 'extraction', 'index', 'retrieval', 'semantics']
 MIDDLEWARE = ['django.middleware.common.CommonMiddleware']
 ROOT_URLCONF = 'memory.urls'
 WSGI_APPLICATION = 'memory.wsgi.application'
@@ -161,6 +161,16 @@ MEMORY_EMBED_THREADS = int(os.environ.get('MEMORY_EMBED_THREADS') or 0)
 # How long one status read of Core may take before the result says the status
 # is unavailable (REQ-05).
 MEMORY_RETRIEVAL_STATUS_TIMEOUT_SECONDS = _seconds('MEMORY_RETRIEVAL_STATUS_TIMEOUT_SECONDS', 10)
+
+# --- The semantic layer (strategy/v7.0/features/ontology-profile.md) ----------
+# memory-semantics owns the derived store, an embedded RDF store on Memory's
+# memory-semantics volume, and is its only process (REQ-07). It follows the
+# extraction record in this database, comparing it with what it derived
+# every MEMORY_SEMANTICS_FOLLOW_SECONDS, and derives only what changed.
+# Nothing here selects the ontology profile: AI Gang's is built in
+# (semantics/profile/; REQ-01).
+MEMORY_SEMANTICS_STORE = os.environ.get('MEMORY_SEMANTICS_STORE', '/var/lib/aigang/memory/semantics')
+MEMORY_SEMANTICS_FOLLOW_SECONDS = _seconds('MEMORY_SEMANTICS_FOLLOW_SECONDS', 5)
 
 # --- Logging -------------------------------------------------------------
 # REQ-08: every read is logged, to stderr, which the container log collects.
