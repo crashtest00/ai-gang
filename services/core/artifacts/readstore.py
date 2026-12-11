@@ -13,7 +13,7 @@ from typing import Optional
 
 from django.utils import timezone
 
-from .models import Artifact, ArtifactAccessLog
+from .models import Artifact, ArtifactAccessLog, ArtifactSupersession, DocumentType
 
 
 def _log_access(operation: str, *, artifact_id=None, actor: Optional[str] = None) -> None:
@@ -48,3 +48,33 @@ def list_artifacts(after=None, *, limit: int = 1000) -> tuple[list[Artifact], bo
         query = query.filter(id__gt=after)
     rows = list(query.only('id', 'updated_at')[:limit + 1])
     return rows[:limit], len(rows) > limit
+
+
+def list_document_types() -> list[dict]:
+    """The whole valid-types table (REQ-08), every row, used or not: Memory
+    records a concept for each. Writes no access-log row."""
+    return [{'name': t.name, 'template': t.template, 'specificationType': t.is_specification}
+            for t in DocumentType.objects.order_by('name')]
+
+
+def _link(link: ArtifactSupersession, other_id) -> dict:
+    return {'id': link.id, 'artifactId': str(other_id), 'actor': link.actor, 'addedAt': link.added_at.isoformat()}
+
+
+def artifact_metadata(artifact: Artifact) -> dict:
+    """The metadata half of the artifact record (REQ-01, REQ-04, REQ-05,
+    REQ-08): type, status with its history, the latest-commit field, and the
+    supersession links in both directions. A link carries the id of the link
+    record it was read from, so a consumer can cite it (REQ-07)."""
+    return {
+        'documentType': artifact.document_type_id,
+        'status': artifact.status,
+        'statusHistory': [
+            {'previousStatus': c.previous_status, 'newStatus': c.new_status, 'actor': c.actor,
+             'changedAt': c.changed_at.isoformat()}
+            for c in artifact.status_changes.order_by('id')
+        ],
+        'latestCommit': artifact.latest_commit,
+        'supersedes': [_link(l, l.superseded_id) for l in artifact.supersedes_links.order_by('id')],
+        'supersededBy': [_link(l, l.superseding_id) for l in artifact.superseded_by_links.order_by('id')],
+    }

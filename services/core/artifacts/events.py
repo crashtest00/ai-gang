@@ -95,3 +95,64 @@ def record_upload(artifact, *, created: bool) -> str:
     """
     return write_outbox_event(stream=ARTIFACT_EVENT_STREAM,
                               envelope=_build_upload_envelope(artifact, created=created))
+
+
+# ---------------------------------------------------------------------------
+# v7.0 Document Declarations (REQ-01, REQ-08): metadata and type-row events.
+# Same stream, envelope and outbox as the upload event. A consumer that
+# handles only ``artifact.uploaded`` skips these (V6's two do).
+# ---------------------------------------------------------------------------
+
+ARTIFACT_METADATA_CHANGED = 'artifact.metadata_changed'
+DOCUMENT_TYPE_CHANGED = 'document_type.changed'
+
+TYPE_CREATED = 'created'
+TYPE_UPDATED = 'updated'
+TYPE_DELETED = 'deleted'
+
+
+def _envelope(payload: dict[str, Any], at: datetime) -> dict[str, Any]:
+    return {
+        'schemaVersion': SCHEMA_VERSION,
+        'messageId': new_message_id(),
+        'kind': ARTIFACT_EVENT_KIND,
+        'project': INSTANCE_SCOPE,
+        'taskId': None,
+        'contextId': None,
+        'correlationId': None,
+        'createdAt': at.isoformat(),
+        'payload': payload,
+    }
+
+
+def record_metadata_change(artifact, *, changed: list[str], actor: str, changed_at: datetime,
+                           added: list[str]) -> str:
+    """Announce a change to an artifact's type, status or supersession links.
+    ``changed`` names what changed (``type``, ``status``, ``supersedes``);
+    the payload carries the artifact's type and status as they now stand and
+    the ids of the links added. A consumer reads the record for the rest.
+    Written to the outbox in the caller's transaction."""
+    return write_outbox_event(stream=ARTIFACT_EVENT_STREAM, envelope=_envelope({
+        'eventType': ARTIFACT_METADATA_CHANGED,
+        'artifactId': str(artifact.id),
+        'changed': changed,
+        'documentType': artifact.document_type_id,
+        'status': artifact.status,
+        'supersedesAdded': added,
+        'actor': actor,
+        'changedAt': changed_at.isoformat(),
+    }, changed_at))
+
+
+def record_document_type_change(document_type, *, action: str, actor: str, changed_at: datetime) -> str:
+    """Announce a change to a row of Core's valid-types table: a row added,
+    edited or removed. Written to the outbox in the caller's transaction."""
+    return write_outbox_event(stream=ARTIFACT_EVENT_STREAM, envelope=_envelope({
+        'eventType': DOCUMENT_TYPE_CHANGED,
+        'name': document_type.name,
+        'template': document_type.template,
+        'specificationType': document_type.is_specification,
+        'action': action,
+        'actor': actor,
+        'changedAt': changed_at.isoformat(),
+    }, changed_at))
