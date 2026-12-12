@@ -536,7 +536,9 @@ rebuild or platform retry, not on every new commit) and `memory-semantics`
 extracted text under the ontology profile built into Memory, infers by OWL 2
 RL and checks them against the profile's SHACL shapes, and keeps them in an
 embedded RDF store on its own `memory-semantics` volume, of which it is the
-only process; it reads Memory's database, and the core service's artifact
+only process; it reads the extraction records in Memory's database and
+writes its semantic query record there (a row per recorded query to
+`/sparql`, below), reads the core service's artifact
 records and Redis event stream, and sends nothing outside the deployment; it
 also answers the semantic query interface, below). Memory is
 healthy when the six long-running containers
@@ -564,14 +566,17 @@ published on the host), beside `memory-api`'s `memory`:9200:
   scope) with 400.
 - A query is stopped at 10 seconds or 10,000 rows (or triples), and then
   gets 422 naming the bound, with no partial result.
-- Every response carries `AIGang-Incomplete: true` while the semantic layer
-  is still deriving (the reasons in `AIGang-Incomplete-Reasons`). Every `GET`
-  or `POST` to `/sparql`, refusals included, is recorded with its full
-  response and carries `AIGang-Query-Record: <id>`, which
-  `GET /sparql/queries/<id>` returns. Three responses are not recorded and
-  carry no record id: 405 to `PUT`, `DELETE` or `PATCH`, 501 to any other
-  method (`HEAD`, `OPTIONS` …), and 503 when the record could not be written,
-  whose result is then withheld.
+- Every response to a `GET` or `POST` to `/sparql` carries
+  `AIGang-Incomplete`: `true` while the semantic layer is still deriving (the
+  reasons in `AIGang-Incomplete-Reasons`), `false` otherwise. Every such
+  request, refusals included, is recorded with its full response and carries
+  `AIGang-Query-Record: <id>`, which `GET /sparql/queries/<id>` returns.
+  These are not recorded and carry no record id: 405 to `PUT`, `DELETE` or
+  `PATCH`, and 501 to any other method (`HEAD`, `OPTIONS` …), neither of which
+  carries `AIGang-Incomplete` either; 503 when the record could not be
+  written, whose result is then withheld; and a request whose
+  `Content-Length` is not an integer, which gets no response at all (the
+  connection is closed).
 
 The named questions ship as SPARQL files in
 `services/memory/semantics/queries/`: `get`, `children`, `cites`, `cited-by`,

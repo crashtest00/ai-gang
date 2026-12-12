@@ -94,8 +94,10 @@ In practice that means:
 
 ## Retrieval
 
-Retrieval is a direct synchronous GET, unauthenticated like the service's
-other reads. A read of one artifact (`GET /artifacts/<id>`) is recorded in
+Retrieval is a direct synchronous GET. The table below lists this app's
+HTTP routes: its `GET` routes are unauthenticated like the service's other
+reads, and its one `POST`, `POST /artifacts/<id>/metadata`, requires an
+authenticated admin session (see "The call", below). A read of one artifact (`GET /artifacts/<id>`) is recorded in
 the `artifact_access_log` table rather than on Streams
 (`internal-work-item-service.md` REQ-04); the listing, `GET /artifacts`,
 writes no `artifact_access_log` row.
@@ -176,7 +178,10 @@ rows are the event history, queryable after the stream is trimmed.
 
 All are in the same Postgres instance as canonical work items, so the
 work-item side's "does this artifact id resolve" check is a local read
-(spec §4), and both are visible in the Django Admin Panel.
+(spec §4). Four of them are registered in the Django Admin Panel
+(`admin.py`): `artifact`, `artifact_access_log`, `document_type` and
+`artifact_supersession`. `artifact_status_change` is not; the admin shows
+only an artifact's current status, on its change view.
 
 `artifact_access_log` is this app's own rather than a row in `workitems`'
 `access_log`, whose subject column is `work_item_id` — an artifact id is

@@ -1,4 +1,7 @@
-"""Ontology Profile REQ-02's acceptance, REQ-06 (the rebuild), REQ-07
+"""Ontology Profile REQ-02 through the HeaderDeriver test double (a unit check
+of the driver's recognition plumbing, not REQ-02's acceptance, which is
+tests/test_semantics_recognition_parsers.py through the production parsers),
+REQ-06 (the rebuild), REQ-07
 (derivation on a current extraction, replacement, re-resolution in one step,
 catch-up from the extraction records, re-derivation when the shipped profile
 changes, lag) and REQ-08 (nothing leaves the deployment).
@@ -262,7 +265,9 @@ def test_a_changed_profile_re_derives_everything_when_memory_semantics_starts(tm
     assert dataset(semantics.store) == rebuilt and semantics.last_step == {}
 
 
-# --- REQ-02's acceptance: recognition declared as data --------------------------
+# --- REQ-02, recognition declared as data, through the HeaderDeriver double ----
+# A unit check of the driver's plumbing, not REQ-02's acceptance: that runs the
+# production parsers, in tests/test_semantics_recognition_parsers.py.
 
 def test_two_profiles_differing_only_in_recognition_derive_different_statements(tmp_path):
     a = new_id()

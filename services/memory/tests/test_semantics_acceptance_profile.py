@@ -20,7 +20,7 @@ import urllib.request
 import pytest
 from extraction.models import ExtractionRecord
 from index import follow
-from index.models import IndexUnit
+from index.models import IndexSource, IndexUnit
 from semantics import profile
 from tests.test_semantics_acceptance_support import (  # noqa: F401 - fixtures
     FRESHNESS_BOUND_SECONDS, PRD, SPECIFICATION, _production_cache_is_fresh, acc, acc_with, acore, doc, ent,
@@ -100,12 +100,15 @@ aig:TitlePatternShape a sh:NodeShape ;
 
 
 def _index_rows(artifact_id):
-    """V6's index units of one library file, every stored column but the
-    time the row was written."""
-    return [{k: v for k, v in row.items() if k not in ('id', 'indexed_at')}
-            for row in IndexUnit.objects.filter(source_key=f'artifact:{artifact_id}')
-            .order_by('position').values('source_class', 'scope', 'source_key', 'reference', 'text', 'position',
-                                         'current', 'written_at', 'embedding')]
+    """V6's indexing of one library file as it stands, read without indexing
+    it again: its index units, every stored column (the row ids and the time
+    each was written included, so a rewrite of identical units shows), and
+    its index source row."""
+    key = f'artifact:{artifact_id}'
+    units = list(IndexUnit.objects.filter(source_key=key).order_by('position').values(
+        'id', 'source_class', 'scope', 'source_key', 'work_item_id', 'reference', 'text', 'position', 'current',
+        'written_at', 'indexed_at', 'embedding'))
+    return units, list(IndexSource.objects.filter(source_key=key).values())
 
 
 def test_req_05_a_title_that_breaks_the_shape_is_a_diagnostic_and_nothing_else_is_withheld(acc_with, acore):
@@ -119,7 +122,7 @@ def test_req_05_a_title_that_breaks_the_shape_is_a_diagnostic_and_nothing_else_i
     # V6 indexes the file before anything is derived from it.
     follow.index_library_file(plain)
     index_before = _index_rows(plain)
-    assert index_before
+    assert index_before[0] and index_before[1]
     layer.settle()
 
     diagnostics = layer.run('check')
@@ -139,7 +142,8 @@ def test_req_05_a_title_that_breaks_the_shape_is_a_diagnostic_and_nothing_else_i
     with urllib.request.urlopen(f'{acore.url}/artifacts/{plain}', timeout=30) as served:
         assert served.read() == stored_before == text.encode()
     assert ExtractionRecord.objects.filter(artifact_id=plain).values().get() == extraction_before
-    follow.index_library_file(plain)
+    # Read as derivation left it: indexing again here would rewrite the rows
+    # (index/store.py replace_units) and hide any change derivation made.
     assert _index_rows(plain) == index_before
 
 
