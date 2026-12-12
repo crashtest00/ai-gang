@@ -237,3 +237,123 @@ test('a dev-agent work item dispatched with no Jira integration reads in-progres
     'exactly one dispatch — the echo is not a rework request'
   );
 });
+
+// BF-053: an agent creates a subtask and moves it proposed -> ready a moment
+// later. Core publishes a work_item.created and a work_item.status_changed,
+// each with its own messageId, and both can read the item as 'ready'. That
+// one arrival at 'ready' — one status-history row — must be one Task message
+// on the agent stream, not two.
+//
+// No command applier runs here, so the item is never moved on to
+// in-progress: it reads 'ready' at both events' reads, which is the race
+// this guards, rather than having the second read rejected by the status
+// guard after the first dispatch's transition landed.
+test('BF-053: created and status_changed for one arrival at ready make one Task message on the agent stream', async () => {
+  seedWorkItem({
+    id: 'wi-subtask', project: PROJECT, type: 'task', status: 'ready',
+    assignee_agent_id: 'backend-agent', external_key: null, parent_id: 'wi-parent',
+    display_name: 'Agent-created subtask', description: 'desc', comments: [],
+    history: [
+      { id: 'h-1', field: 'status', old_value: null, new_value: 'proposed' },
+      { id: 'h-2', field: 'status', old_value: 'proposed', new_value: 'ready' },
+    ],
+  });
+
+  await publishWorkItemEvent('work_item.created', 'wi-subtask', { id: 'wi-subtask', status: 'proposed' });
+  await publishWorkItemEvent('work_item.status_changed', 'wi-subtask', {
+    id: 'wi-subtask', status: 'ready', previous: 'proposed',
+  });
+
+  const eventStream = registry.workItemEventStreamName(PROJECT);
+  await dispatchConsumer.startDispatchConsumers();
+  try {
+    await waitFor(
+      async () => {
+        const [lastEntry] = await client.xRevRange(eventStream, '+', '-', { COUNT: 1 });
+        const group = (await client.xInfoGroups(eventStream)).find(g => g.name === registry.DISPATCH_GROUP);
+        return group && group.lastDeliveredId === lastEntry.id
+          && (await client.xPending(eventStream, registry.DISPATCH_GROUP)).pending === 0;
+      },
+      'both events to be consumed and acknowledged'
+    );
+    await new Promise(r => setTimeout(r, 200));
+  } finally {
+    await dispatchConsumer.stopDispatchConsumers();
+  }
+
+  const dispatches = await client.xRange(registry.agentStreamName(PROJECT, 'backend'), '-', '+');
+  assert.equal(dispatches.length, 1, 'one arrival at ready, one Task message, whichever events report it');
+  assert.equal(fromStreamFields(dispatches[0].message).taskId, 'wi-subtask');
+
+  const commands = (await client.xRange(canonicalWorkItems.commandStreamName(PROJECT), '-', '+'))
+    .map(e => fromStreamFields(e.message).payload)
+    .filter(p => p.command === 'transitionStatus' && p.workItemId === 'wi-subtask');
+  assert.equal(commands.length, 1, 'the event that lost the claim does not publish the in-progress transition either');
+
+  assert.equal(await client.xLen(streams.deadLetterStreamName(eventStream)), 0, 'nothing dead-lettered');
+});
+
+// BF-053, the retry: the claiming event's handler dispatches, then fails
+// before it finishes (here, publishing the in-progress transition), so the
+// stream redelivers that same event. The retry still holds the claim — it is
+// the same event — and finishes the work, but adds no second Task message.
+// The redelivery is the real one: the dispatch group's pending entry is
+// reclaimed by a consumer running the production handler.
+test('BF-053: a retry of the event that dispatched does not dispatch again, and finishes the transition', async () => {
+  seedWorkItem({
+    id: 'wi-retry', project: PROJECT, type: 'task', status: 'ready',
+    assignee_agent_id: 'backend-agent', external_key: null, parent_id: null,
+    display_name: 'Retried dispatch', description: 'desc', comments: [],
+    history: [{ id: 'h-r1', field: 'status', old_value: null, new_value: 'ready' }],
+  });
+  await publishWorkItemEvent('work_item.created', 'wi-retry', { id: 'wi-retry', status: 'ready' });
+
+  const realPublishCommand = canonicalWorkItems.publishCommand;
+  let failuresLeft = 1;
+  canonicalWorkItems.publishCommand = async (...args) => {
+    if (failuresLeft > 0) { failuresLeft -= 1; throw new Error('core command stream unavailable'); }
+    return realPublishCommand(...args);
+  };
+
+  const eventStream = registry.workItemEventStreamName(PROJECT);
+  const agentStream = registry.agentStreamName(PROJECT, 'backend');
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    await dispatchConsumer.startDispatchConsumers();
+    try {
+      await waitFor(async () => failuresLeft === 0 && (await client.xLen(agentStream)) === 1,
+        'the first attempt to dispatch and then fail');
+    } finally {
+      await dispatchConsumer.stopDispatchConsumers();
+    }
+    assert.equal((await client.xPending(eventStream, registry.DISPATCH_GROUP)).pending, 1,
+      'the failed attempt left the event pending for a retry');
+
+    const retrier = streams.createConsumer(client, {
+      stream: eventStream,
+      group: registry.DISPATCH_GROUP,
+      consumerName: 'retrier',
+      handler: envelope => dispatchConsumer.handleWorkItemEventEnvelope(envelope, PROJECT),
+      retryDelayMs: 0,
+      reclaimIntervalMs: 50,
+      blockMs: 50,
+    });
+    await retrier.start();
+    try {
+      await waitFor(async () => (await client.xPending(eventStream, registry.DISPATCH_GROUP)).pending === 0,
+        'the retry to finish and acknowledge the event');
+    } finally {
+      await retrier.stop();
+    }
+  } finally {
+    console.error = originalError;
+    canonicalWorkItems.publishCommand = realPublishCommand;
+  }
+
+  assert.equal(await client.xLen(agentStream), 1, 'the retry adds no second Task message');
+  const commands = (await client.xRange(canonicalWorkItems.commandStreamName(PROJECT), '-', '+'))
+    .map(e => fromStreamFields(e.message).payload)
+    .filter(p => p.command === 'transitionStatus' && p.workItemId === 'wi-retry');
+  assert.equal(commands.length, 1, 'the retry published the transition the first attempt could not');
+});
