@@ -360,7 +360,7 @@ which the next request would simply correct.
 | --- | --- |
 | Service | `librarian` (container `core-librarian`) |
 | Command | `python manage.py run_librarian` |
-| User | `1000:1000` — the uid project images run as (`Docker Templates/Dockerfile-node.template`) and the owner of the host's `projects/*`. A delivered file has to be one the agent can edit, delete and `git clean`; as root it would not be. |
+| User | `${AIGANG_PROJECTS_UID}:${AIGANG_PROJECTS_GID}` — the owner of the host's `projects/`, which `scripts/startup/derive-env.sh` reads from that directory into this stack's `.env` on every startup. Project images' agent user runs as the owner of its checkout too (`scripts/init-project.sh` passes it to `Docker Templates/Dockerfile-node.template` as build args). A delivered file has to be one the agent can edit, delete and `git clean`; as root, or as another uid, it would not be. |
 | `artifact-data:/var/lib/aigang/artifacts` | **read-only** — the librarian only ever copies out of it. Upload is the admin's, on `api` (PRD §7.1, "upload is the only way in"). |
 | `../../projects:/var/lib/aigang/projects` | read-write — delivery writes into `<project>/src`, the repository's working tree. |
 | `PROJECTS_REPO_SUBDIR=src` | The working-tree subdirectory of each project directory — see "Repositories". |

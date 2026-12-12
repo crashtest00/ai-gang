@@ -853,27 +853,47 @@ if [[ -n "$DESKTOP_FRAMEWORK" ]]; then
 fi
 bash "$SCRIPT_DIR/init-repo.sh" "${INIT_REPO_ARGS[@]}"
 
+# --- The project container's agent user ---
+# The UID and GID that own this project's checkout (./src, the container's
+# /workspace). The project image creates its `aigang` user with exactly
+# these (the build args below; `Docker Templates/Dockerfile-*.template`), so
+# an agent can write, commit and clean in /workspace on any host, whatever
+# user owns the checkout there. Read from the checkout itself, the same way
+# scripts/startup/entrypoint.sh picks the user AI Gang's own container runs
+# as. GNU stat first; BSD stat (macOS) takes -f. The checkout exists by now
+# unless the project folder predates this run; made here so it is never
+# left for Docker to create, as root, at the first `up`.
+mkdir -p "$SRC_DIR"
+AGENT_UID="$(stat -c %u "$SRC_DIR" 2>/dev/null || stat -f %u "$SRC_DIR")"
+AGENT_GID="$(stat -c %g "$SRC_DIR" 2>/dev/null || stat -f %g "$SRC_DIR")"
+
 # --- This project's subdirectory of the shared harness volume ---
 # Created whether or not docker-compose.yml already exists, so a volume
 # deleted and re-created empty gets it back on a re-run. Docker refuses to
 # start a container whose volume subpath is missing, and with a subpath
 # mount it is this directory, not the image, that carries the ownership of
-# what the harness writes: uid 1000, the `aigang` user the project images
-# create (REQ-01). Made with Memory's own image, which is present wherever
-# Memory's stack has been brought up.
+# what the harness writes: the agent user's UID and GID above, which the
+# project image creates its `aigang` user with (REQ-01). Made with Memory's
+# own image, which is present wherever Memory's stack has been brought up.
 if ! docker run --rm --user 0:0 --entrypoint sh -v "$HARNESS_VOLUME:/harness" aigang-memory \
-    -c 'mkdir -p "/harness/$1" && chown 1000:1000 "/harness/$1"' sh "$PROJECT_NAME" > /dev/null; then
+    -c "mkdir -p \"/harness/\$1\" && chown $AGENT_UID:$AGENT_GID \"/harness/\$1\"" sh "$PROJECT_NAME" > /dev/null; then
   echo "Error: could not create $PROJECT_NAME's subdirectory of the shared harness volume '$HARNESS_VOLUME' (with Memory's image, aigang-memory — start Memory first)." >&2
   exit 1
 fi
-echo "Harness volume: $HARNESS_VOLUME/$PROJECT_NAME (owned by uid 1000)"
+echo "Harness volume: $HARNESS_VOLUME/$PROJECT_NAME (owned by $AGENT_UID:$AGENT_GID)"
 
 # --- Generate project files ---
 if [[ ! -f "$PROJECT_DIR/docker-compose.yml" ]]; then
   cat > "$PROJECT_DIR/docker-compose.yml" <<COMPOSE
 services:
   dev:
-    build: .
+    build:
+      context: .
+      # The UID and GID that own ./src on this host, read by
+      # scripts/init-project.sh: the image's agent user runs as them.
+      args:
+        AIGANG_UID: "${AGENT_UID}"
+        AIGANG_GID: "${AGENT_GID}"
     container_name: ${PROJECT_NAME}-dev
     stdin_open: true
     tty: true
