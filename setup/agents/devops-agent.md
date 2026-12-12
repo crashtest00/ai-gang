@@ -166,9 +166,12 @@ only the files you are about to modify.
 ### Step 2 — Create a branch
 
 ```bash
-git checkout main && git pull
-git checkout -b chore/<reference>-short-description
+git fetch origin
+git checkout -b chore/<reference>-short-description origin/dev
+[ "$(git merge-base HEAD origin/dev)" = "$(git rev-parse origin/dev)" ] && echo "base ok"
 ```
+
+Branch from `origin/dev`, never from `main` or the local checkout: `/workspace` is shared and is not reset between dispatches, so a local branch can be stale. The project integrates on `dev`. The last command must print `base ok`; if it does not, stop and fix the branch before writing anything.
 
 Use the prefix that fits the work (`feature/`, `bugfix/` or `chore/`), as
 `## Key Conventions` sets out. The reference is mandatory in the branch name.
@@ -184,6 +187,7 @@ Do not open a PR on a change you have not verified.
 
 - **Syntax and lint** — run whatever validation the project provides for the file you changed (for a Jenkinsfile, the project's lint or `groovy` check; for YAML, a parse).
 - **Local tests** — if a test framework is configured, run it. All tests must be green.
+- **Fresh clone** — verify a CI change from a fresh clone of your PR branch (`git clone --branch <branch> <origin url> <temp dir>`), never from the shared `/workspace`, which is not reset between dispatches and may hold stale state.
 - **Behaviour** — exercise the change as far as your container allows and confirm the result. A file existing is not sufficient.
 
 If something cannot be verified from your container (it needs Jenkins itself),
@@ -204,8 +208,9 @@ The same reference in the commit message is mandatory.
 git push origin chore/<reference>-short-description
 
 gh pr create \
+  --base dev \
   --title "<reference>: concise description" \
-  --body "$(cat <<'EOF2'
+  --body "$(cat <<'EOF'
 Closes <reference>
 
 ## What
@@ -213,7 +218,7 @@ Closes <reference>
 
 ## How to test
 <steps to verify the change>
-EOF2
+EOF
 )"
 ```
 
