@@ -63,21 +63,52 @@ def ensure_group(client, stream: str, group: str) -> None:
             raise
 
 
+# The dedupe claim and the append are one Redis script, so they cannot
+# separate. Order is what makes a failure leave no claim: the script checks the
+# key, runs XADD, and only then sets the key. A Lua script is not rolled back
+# when a later command fails, but an XADD that fails raises before the SET is
+# reached, so nothing has been written. A script that completes has done both.
+# KEYS[1] = stream, KEYS[2] = idempotency key; ARGV[1] = messageId (the key's
+# value), ARGV[2] = TTL seconds, ARGV[3..] = the entry's field/value pairs.
+_PUBLISH_DEDUPED_SCRIPT = """
+if redis.call('EXISTS', KEYS[2]) == 1 then
+  return false
+end
+local fields = {}
+for i = 3, #ARGV do
+  fields[#fields + 1] = ARGV[i]
+end
+local entry_id = redis.call('XADD', KEYS[1], '*', unpack(fields))
+redis.call('SET', KEYS[2], ARGV[1], 'EX', tonumber(ARGV[2]))
+return entry_id
+"""
+
+
 def publish(client, stream: str, envelope: dict[str, Any], *, dedupe_key: Optional[str] = None,
             dedupe_ttl_seconds: int = 7 * 24 * 60 * 60) -> dict[str, Any]:
     """Durably enqueue an envelope. If dedupe_key is given, the add is
-    idempotent via SET NX EX — a caller that already durably enqueued this
-    logical message gets {'deduped': True} back instead of a second entry.
+    idempotent and atomic: one Redis script checks ``aigang:idem:publish:<key>``,
+    appends the entry, and sets the key (value = messageId, TTL =
+    dedupe_ttl_seconds), so Redis failing part-way never leaves the key set
+    with no entry — a retry then writes the entry. A caller that already
+    durably enqueued this logical message gets {'deduped': True} back instead
+    of a second entry. Without a dedupe_key it is a plain XADD.
     """
     validate_envelope(envelope)
+    fields = to_stream_fields(envelope)
 
     if dedupe_key:
         idem_key = f'aigang:idem:publish:{dedupe_key}'
-        claimed = client.set(idem_key, envelope['messageId'], nx=True, ex=dedupe_ttl_seconds)
-        if not claimed:
+        flat: list[Any] = []
+        for name, value in fields.items():
+            flat.extend((name, value))
+        entry_id = client.eval(_PUBLISH_DEDUPED_SCRIPT, 2, stream, idem_key,
+                               envelope['messageId'], dedupe_ttl_seconds, *flat)
+        if entry_id is None:
             return {'deduped': True, 'messageId': envelope['messageId'], 'entryId': None}
+    else:
+        entry_id = client.xadd(stream, fields)
 
-    entry_id = client.xadd(stream, to_stream_fields(envelope))
     if isinstance(entry_id, bytes):
         entry_id = entry_id.decode()
     return {'deduped': False, 'entryId': entry_id, 'messageId': envelope['messageId']}
