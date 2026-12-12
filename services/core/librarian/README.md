@@ -409,7 +409,7 @@ librarian starts (`durable-artifact-event-history.md` §4, "Deployment"):
 
 Requests published while no librarian runs are unread rather than pending,
 and the new librarian reads them normally. From the switch on, every request
-gets one answer, outside the two exceptions named under "Every request that
+gets one answer, outside the one exception named under "Every request that
 can be decoded" above.
 
 ## Tests

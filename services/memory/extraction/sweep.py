@@ -1,7 +1,7 @@
 """The reconciliation sweep (artifact-text-extraction.md REQ-04, Decision 2).
 
-The upload event does not reach every file: a stream entry can be trimmed
-before it is read, files uploaded before V6 never announced themselves to
+The upload event does not reach every file: Redis can lose a stream entry
+before it is read (a hard crash drops up to the last second of writes), files uploaded before V6 never announced themselves to
 this feature, and an in-place edit on the volume announces nothing and does
 not move ``updatedAt``. So every MEMORY_EXTRACTION_SWEEP_SECONDS the sweep
 walks Core's artifact listing and compares each artifact with its extraction

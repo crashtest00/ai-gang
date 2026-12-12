@@ -19,8 +19,8 @@ is stopped. The index is incomplete when any of these holds:
   extraction feature's failure;
 - a record failed to index (REQ-09).
 
-A record whose announcement was never read (for example one trimmed from
-the stream first) is not counted: nothing announces it (REQ-05; §4).
+A record whose announcement was never read (for example one Redis lost in
+a hard crash first) is not counted: nothing announces it (REQ-05; §4).
 """
 
 from __future__ import annotations
