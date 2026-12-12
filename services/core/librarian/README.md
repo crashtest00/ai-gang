@@ -139,13 +139,13 @@ that sequence, and the librarian tests use nothing else to talk to it.
 acknowledged** — including when the answer is a failure (REQ-06: "no
 request completes without a response"). A failed delivery is reported to
 the requester rather than retried into a dead-letter the requester would
-never see; the requester decides whether to ask again. There are two exceptions.
-One is a database that cannot take even the failure answer: the handler then
+never see; the requester decides whether to ask again. There is one exception:
+a database that cannot take even the failure answer. The handler then
 raises and the request is retried and finally dead-lettered unanswered (see
-"The unanswered cases" below). The other is the relay's inherited
-claim-before-publish window (V6 `durable-artifact-event-history.md` REQ-05),
-where a committed answer can be marked published with no stream entry; the
-requester then times out and asks again under a new `messageId`. An entry that is
+"The unanswered case" below). (The relay's former claim-before-publish window,
+V6 `durable-artifact-event-history.md` REQ-05, is closed: `publish` claims the
+dedupe key and appends in one atomic script, so a committed answer is never
+marked published without a stream entry.) An entry that is
 not a librarian request envelope at all carries no correlation id and no
 requester, so there is nobody to answer: it goes to
 `aigang:librarian:requests:dead` through the same machinery
@@ -175,13 +175,10 @@ and the acknowledgement (V6 `durable-artifact-event-history.md` REQ-04):
   is treated as already answered. If it refuses `deliver`'s insert after a
   copy, the record rolls back and the copied file stays, which the next
   request finds by content.
-- **The unanswered cases.** First, when the database cannot take even the
+- **The unanswered case.** When the database cannot take even the
   failure answer, the handler raises, the request stays unacknowledged, and
   `workitems/streams.py` retries it and finally dead-letters it with no
   answer: an answer the database never recorded cannot be the durable one.
-  Second, the relay's claim-before-publish window (above): an answer the
-  database did record can be marked published with no stream entry, so the
-  requester sees none and asks again under a new `messageId`.
 - **Latency.** An answer reaches the stream on the relay's next pass. An
   idle relay sleeps `RELAY_POLL_INTERVAL_MS` (default 1000 ms) between empty
   passes, so it adds at most that, plus the time to publish any rows written
@@ -412,7 +409,7 @@ librarian starts (`durable-artifact-event-history.md` §4, "Deployment"):
 
 Requests published while no librarian runs are unread rather than pending,
 and the new librarian reads them normally. From the switch on, every request
-gets one answer, outside the two exceptions named under "Every request that
+gets one answer, outside the one exception named under "Every request that
 can be decoded" above.
 
 ## Tests

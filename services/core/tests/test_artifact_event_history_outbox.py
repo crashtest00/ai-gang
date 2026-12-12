@@ -246,7 +246,7 @@ def test_req02_an_announcement_row_takes_project_event_type_and_payload_from_its
     )
 
 
-# --- REQ-05: the per-row dedupe key, and the inherited window --------------
+# --- REQ-05: the per-row dedupe key, and a present key --------------
 
 def _artifact_row():
     with transaction.atomic():
@@ -274,11 +274,13 @@ def test_req05_every_row_claims_its_own_outbox_dedupe_key(clean_db, redis_client
     (_artifact_row, lambda row: ARTIFACT_EVENT_STREAM),
     (_work_item_row, lambda row: event_stream_name(PROJECT)),
 ], ids=['artifact-row', 'work-item-row'])
-def test_req05_the_inherited_claim_before_xadd_window_is_unchanged(clean_db, redis_client, make_row, stream_of):
-    """A dedupe key claimed with no entry written — what a Redis failure
-    between ``SET NX`` and ``XADD`` leaves — marks the row published with
-    no entry and ``stream_entry_id`` NULL, for an announcement row exactly
-    as for a work-item row: inherited, not widened."""
+def test_req05_a_present_dedupe_key_is_read_as_deduplicated(clean_db, redis_client, make_row, stream_of):
+    """A dedupe key present with no entry written marks the row published
+    with no entry and ``stream_entry_id`` NULL, for an announcement row
+    exactly as for a work-item row. ``publish`` can no longer produce this
+    state (the claim and the append are one script, see
+    ``test_streams_atomic_publish.py``); the key is set by hand to pin how
+    an already-present key is read."""
     row_id = make_row()
     redis_client.set(f'aigang:idem:publish:outbox:{row_id}', 'claimed-before-the-xadd')
 

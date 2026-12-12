@@ -1,0 +1,32 @@
+# What AI Gang's derived statements should look like, as SHACL shapes
+# (Ontology Profile REQ-05). A violation is a diagnostic on the statement,
+# never a rejection: the file stays stored, indexed and fully derived.
+# A shape's severity is its diagnostics' level.
+
+@prefix aig: <urn:aigang:ontology:> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+<urn:aigang:ontology:shapes> a owl:Ontology ;
+    rdfs:label "The shapes of AI Gang's derived statements" .
+
+# A document declares each of its identifier, title and target version at
+# most once; a second declaration leaves which one holds unclear.
+aig:DocumentDeclarationShape a sh:NodeShape ;
+    sh:targetClass aig:Document ;
+    sh:property [
+        sh:path aig:documentIdentifier ;
+        sh:maxCount 1 ;
+        sh:severity sh:Warning ;
+        sh:message "The document declares more than one document identifier." ] ;
+    sh:property [
+        sh:path aig:title ;
+        sh:maxCount 1 ;
+        sh:severity sh:Warning ;
+        sh:message "The document declares more than one title." ] ;
+    sh:property [
+        sh:path aig:targetVersion ;
+        sh:maxCount 1 ;
+        sh:severity sh:Warning ;
+        sh:message "The document declares more than one target version." ] .

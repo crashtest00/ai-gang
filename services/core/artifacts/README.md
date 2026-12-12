@@ -6,9 +6,9 @@ core service.
 
 An artifact is a file a human hands to a running AI Gang. This app stores
 it, fixes its path, gives it a canonical id, and hands the bytes back when
-something names that id. It records identity and nothing about meaning: no
-type, no status, no parsing, and no requirement that a file be shaped a
-particular way to be accepted.
+something names that id. It never parses a file or requires one to be shaped a
+particular way to be accepted. Since v7.0 a person may set metadata on the
+record (below); nothing is derived from the file's content.
 
 ## Storage layout
 
@@ -94,8 +94,10 @@ In practice that means:
 
 ## Retrieval
 
-Retrieval is a direct synchronous GET, unauthenticated like the service's
-other reads. A read of one artifact (`GET /artifacts/<id>`) is recorded in
+Retrieval is a direct synchronous GET. The table below lists this app's
+HTTP routes: its `GET` routes are unauthenticated like the service's other
+reads, and its one `POST`, `POST /artifacts/<id>/metadata`, requires an
+authenticated admin session (see "The call", below). A read of one artifact (`GET /artifacts/<id>`) is recorded in
 the `artifact_access_log` table rather than on Streams
 (`internal-work-item-service.md` REQ-04); the listing, `GET /artifacts`,
 writes no `artifact_access_log` row.
@@ -105,8 +107,10 @@ writes no `artifact_access_log` row.
 | `GET /artifacts/<id>` | The artifact's bytes, as `application/octet-stream` |
 | `GET /artifacts/<id>?record=true` | The record: `id`, `path`, `originalFilename`, `uploadedBy`, `createdAt`, `updatedAt` |
 | `GET /artifacts[?cursor=&limit=]` | The listing: `artifacts` (each `id` and `updatedAt`), `nextCursor`, `hasMore`; id order, at most 1000 a page |
+| `GET /artifacts/document-types` | Core's whole valid-types table (`views.list_document_types`) |
+| `POST /artifacts/<id>/metadata` | Sets type, status and supersession; an authenticated admin session (`views.set_metadata`) |
 
-All three are defined in `artifacts/urls.py`; this app registers no other route.
+All five are defined in `artifacts/urls.py`; this app registers no other route.
 
 The listing exists for the extraction sweep (`artifact-text-extraction.md`
 REQ-04), which compares every file against its extraction record to find one
@@ -168,10 +172,16 @@ rows are the event history, queryable after the stream is trimmed.
 | --- | --- |
 | `artifact` | The artifact record: id, path, original filename, uploader, timestamps |
 | `artifact_access_log` | One row per retrieval of a single artifact (the `GET /artifacts` listing writes none), per `internal-work-item-service.md` REQ-04 |
+| `document_type` | Core's table of valid document types (`DocumentType`) |
+| `artifact_status_change` | One row per change of an artifact's status (`ArtifactStatusChange`) |
+| `artifact_supersession` | One row per supersession link between artifacts (`ArtifactSupersession`) |
 
-Both are in the same Postgres instance as canonical work items, so the
+All are in the same Postgres instance as canonical work items, so the
 work-item side's "does this artifact id resolve" check is a local read
-(spec §4), and both are visible in the Django Admin Panel.
+(spec §4). Four of them are registered in the Django Admin Panel
+(`admin.py`): `artifact`, `artifact_access_log`, `document_type` and
+`artifact_supersession`. `artifact_status_change` is not; the admin shows
+only an artifact's current status, on its change view.
 
 `artifact_access_log` is this app's own rather than a row in `workitems`'
 `access_log`, whose subject column is `work_item_id` — an artifact id is
@@ -196,3 +206,43 @@ with `ARTIFACT_ROOT` pointed at a per-test temporary directory.
 add/change views through a logged-in Django test client, the retrieval URL
 through a plain GET, the event stream through XRANGE against the test
 Redis — rather than calling this app's own functions in place of them.
+
+
+## Document metadata (v7.0, Document Declarations REQ-04, REQ-05, REQ-08)
+
+A person sets a document's type, status and supersession links on its
+record. Setting them never moves `updated_at` (V6 reads that as moving only
+on a re-upload) and never changes the file.
+
+| Item | Where | Notes |
+| --- | --- | --- |
+| Valid types | table `document_type` (admin: Document types) | Seeded by migration `0003` with six rows. A new type is a row. Primary key is the name; an artifact's `document_type` column references it, so the database refuses any other value and refuses removal of a row a document names. `is_specification` is fixed per row by `ck_document_type_specification_fixed` (true only for Major-version PRD and Feature Specification); the admin does not offer it. |
+| Type | `artifact.document_type` | Set in the admin change view (a single choice) or by the call. |
+| Status | `artifact.status` | One of Draft, WIP, Ready for Audit, Audited, In Progress, Delivered (`ck_artifact_status`). Empty until set. Held only on a specification type: the call refuses it otherwise, and a retype to a non-specification type or no type clears it. Each change is a row in `artifact_status_change` (actor, time, previous value). |
+| Latest commit | `artifact.latest_commit` | Empty in v7.0: no component commits documents. Not settable by the call. |
+| Supersession | table `artifact_supersession` | One row per link (superseding, superseded, actor, time). Added through the call only; the admin lists links read-only. Removal, self-links and cycles are unspecified and not built. |
+
+### The call
+
+`POST /artifacts/<id>/metadata`, JSON body, every key optional:
+`{"type": "<name>" | null, "status": "<one of the six>", "supersedes": ["<artifact id>", ...]}`.
+It authenticates as the admin does: a Django session login with the
+`artifacts.change_artifact` permission (401 if not logged in, 403 without the
+permission), and the CSRF token like any admin POST. The actor recorded is the
+logged-in username; no `X-Actor` header is honoured. The whole call is one
+transaction. Responds with the artifact record.
+
+### Reads
+
+- `GET /artifacts/<id>?record=true` adds `documentType`, `status`, `statusHistory`,
+  `latestCommit`, `supersedes` and `supersededBy` (each link carries its link id,
+  the other artifact's id, actor and time).
+- `GET /artifacts/document-types` returns the whole valid-types table.
+
+### Events
+
+On `aigang:artifacts:events`, written to the outbox in the same transaction:
+`artifact.metadata_changed` (artifact id, what changed, type and status as they
+now stand, links added, actor, time) and `document_type.changed` (a row added,
+edited or removed, with its action). A consumer that handles only
+`artifact.uploaded` skips both.

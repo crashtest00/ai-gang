@@ -102,10 +102,10 @@ what the container builds the agent's own instructions from.
 | 3 | `scripts/startup/start-core.sh` | Build and start the core service and apply its database migrations |
 | 4 | `scripts/startup/create-admin.sh` | Create the Django admin account from .env |
 | 5 | `scripts/startup/start-scrummaster.sh` | Build and start ScrumMaster |
-| 6 | `scripts/startup/start-memory.sh` | Create the shared harness volume, then build and start Memory without its indexer |
+| 6 | `scripts/startup/start-memory.sh` | Create the shared harness volume, then build and start Memory without its indexer or semantic layer |
 | 7 | `scripts/startup/initialize-project.sh` | Initialize the configured project from the configuration |
 | 8 | `scripts/startup/install-project-dockerfile.sh` | Install the project container's Dockerfile from its stack's template |
-| 9 | `scripts/startup/start-project.sh` | Build and start the project container, reload the services that read the project list at startup, then start Memory's indexer |
+| 9 | `scripts/startup/start-project.sh` | Build and start the project container, reload the services that read the project list at startup, then start Memory's indexer and semantic layer |
 | 10 | `scripts/startup/confirm-health.sh` | Confirm every service is healthy and record the admin address |
 
 Before the first of them, the entrypoint has already run
@@ -516,7 +516,7 @@ The volume must exist before any project is initialised: `init-project.sh`
 (3.1) refuses without it. Memory's compose file and every project's name it
 `external`, so no `docker compose down -v` deletes it.
 
-Memory runs seven containers: `memory-postgres` (its own database),
+Memory runs 8 containers: `memory-postgres` (its own database),
 `migrate` (one-shot), `memory-copier` (copies sessions, as root, because the
 harness writes transcripts readable only by its own user), `memory-api`
 (reads sessions, notes and counts, and answers questions against the corpus
@@ -531,10 +531,64 @@ database: it follows the core service's events and reads, the archive
 through `memory-api`, the extracted text, and the Markdown under `docs/` and
 `setup/` at this checkout's HEAD, from the checkout's `.git` directory
 mounted read-only; it reads HEAD when `memory-indexer` starts and on a
-rebuild or platform retry, not on every new commit). Memory is healthy when
-all five long-running containers (`memory-copier`, `memory-api`,
-`memory-extraction`, `memory-extractor` and `memory-indexer`) are running —
-the `memory` line of `scripts/startup/confirm-health.sh`.
+rebuild or platform retry, not on every new commit) and `memory-semantics`
+(the semantic layer: it derives each document's statements from its
+extracted text under the ontology profile built into Memory, infers by OWL 2
+RL and checks them against the profile's SHACL shapes, and keeps them in an
+embedded RDF store on its own `memory-semantics` volume, of which it is the
+only process; it reads the extraction records in Memory's database and
+writes its semantic query record there (a row per recorded query to
+`/sparql`, below), reads the core service's artifact
+records and Redis event stream, and sends nothing outside the deployment; it
+also answers the semantic query interface, below). Memory is
+healthy when the six long-running containers
+`memory-copier`, `memory-api`, `memory-extraction`, `memory-extractor`,
+`memory-indexer` and `memory-semantics` are running — the `memory` line of
+`scripts/startup/confirm-health.sh`. Startup step 6 holds `memory-indexer` and
+`memory-semantics` back, and step 9 starts them once the project container is
+up, because the indexer's embedding and the semantic layer's catch-up
+inference are CPU-heavy while the project image builds.
+Its store is rebuilt from its inputs when empty and whenever a release changes
+the profile; to rebuild it by hand, stop it and run
+`docker compose run --rm memory-semantics python manage.py rebuild_semantics`.
+
+**The semantic query interface.** `memory-semantics` also answers read-only
+SPARQL 1.1 queries about the project's typed documents, on port 9300 inside
+the `ai-gang` network, as `semantics` (`http://semantics:9300/sparql`; not
+published on the host), beside `memory-api`'s `memory`:9200:
+
+- `GET /sparql?query=…`, or `POST /sparql` with an
+  `application/sparql-query` body or a form `query` field. `SELECT` and `ASK`
+  answer in SPARQL JSON results, `CONSTRUCT` and `DESCRIBE` in Turtle.
+- Any update (`INSERT`, `DELETE`, `LOAD`, `CLEAR` …, by either protocol
+  operation) and any `SERVICE` clause are refused with 403 and the reason;
+  a `FROM` clause, a graph parameter or any other parameter (there is no
+  scope) with 400.
+- A query is stopped at 10 seconds or 10,000 rows (or triples), and then
+  gets 422 naming the bound, with no partial result.
+- Every response to a `GET` or `POST` to `/sparql` carries
+  `AIGang-Incomplete`: `true` while the semantic layer is still deriving (the
+  reasons in `AIGang-Incomplete-Reasons`), `false` otherwise. Every such
+  request, refusals included, is recorded with its full response and carries
+  `AIGang-Query-Record: <id>`, which `GET /sparql/queries/<id>` returns.
+  These are not recorded and carry no record id: 405 to `PUT`, `DELETE` or
+  `PATCH`, and 501 to any other method (`HEAD`, `OPTIONS` …), neither of which
+  carries `AIGang-Incomplete` either; 503 when the record could not be
+  written, whose result is then withheld; and a request whose
+  `Content-Length` is not an integer, which gets no response at all (the
+  connection is closed).
+
+The named questions ship as SPARQL files in
+`services/memory/semantics/queries/`: `get`, `children`, `cites`, `cited-by`,
+`shares-sources`, `check` and `untyped`. Each file's header says what it
+returns; replace its `$entity` with an entity's IRI or identifier. For
+example, on the host, from the Source checkout:
+
+```bash
+sed 's/\$entity/"FEATURE-X#REQ-03"/g' services/memory/semantics/queries/cited-by.rq \
+  | docker exec -i memory-semantics curl -s -H 'Content-Type: application/sparql-query' \
+      --data-binary @- http://localhost:9300/sparql
+```
 
 **Two costs of the embedding index.** Upgrading to the release that adds it runs
 Memory index migration `0004_unit_embedding`, which empties the index; the

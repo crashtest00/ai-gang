@@ -13,8 +13,9 @@ state of its own. If it dies between XADD succeeding and the UPDATE
 marking published_at, the row is still published_at IS NULL on restart, so
 it is picked up again — and the redo is itself a no-op at the Streams
 layer because `dedupe_key` below reuses the exact same idempotency key on
-every attempt for a given outbox row (streams.py's own SET NX pattern,
-the Streams layer's existing idempotency mechanism).
+every attempt for a given outbox row (streams.py's atomic dedupe-and-append
+script, the Streams layer's idempotency mechanism: the key is set only together
+with the entry, so a row is never marked published without one).
 
 One relay, one pass, every row in ``created_at`` order: work-item events
 and the announcements that name their own stream (V4's upload event and
