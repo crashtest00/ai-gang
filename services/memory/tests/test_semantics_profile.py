@@ -137,6 +137,34 @@ def test_each_construct_outside_owl_2_rl_or_using_equality_is_refused(tmp_path, 
     assert reason in problems[0].reason
 
 
+# owl:sameAs in a position other than the predicate: each of these would
+# have inference store `s owl:sameAs o` (prp-spo1, prp-eqp1/2, prp-inv,
+# prp-spo2, cls-hv1), so the profile is refused (REQ-01, REQ-09).
+SAME_AS_ELSEWHERE = [
+    'aig:alias rdfs:subPropertyOf owl:sameAs .',
+    'aig:alias owl:equivalentProperty owl:sameAs .',
+    'aig:p owl:inverseOf owl:sameAs .',
+    'owl:sameAs owl:propertyChainAxiom ( aig:p aig:q ) .',
+    'aig:C rdfs:subClassOf [ owl:onProperty owl:sameAs ; owl:hasValue aig:x ] .',
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('body', SAME_AS_ELSEWHERE)
+def test_owl_same_as_in_any_position_is_refused_and_nothing_is_derived(tmp_path, body):
+    record(new_id(), document('A-ID', 'Doc A', '7.0'))
+    directory = write_profile(tmp_path / 'p', ontology=PREFIXES + '\n' + body + '\n',
+                              recognition=PREFIXES + RECOGNITION)
+    store_path = tmp_path / 'store'
+    with pytest.raises(profile.ProfileRefused) as caught:
+        driver.open_store(store_path, directory, make_registry())
+    problems = caught.value.problems
+    assert [(p.file, p.line, p.construct) for p in problems] == [('ontology.ttl', 10, 'owl:sameAs')]
+    assert 'equality construct' in problems[0].reason and 'REQ-09' in problems[0].reason
+    assert str(problems[0]).startswith('ontology.ttl:10: owl:sameAs — ')
+    assert not store_path.exists()
+
+
 def test_constructs_owl_2_rl_admits_on_their_side_load(tmp_path):
     loaded = profile.load(write_profile(tmp_path / 'p', ontology=PREFIXES + '''
 aig:Citing owl:equivalentClass [ owl:intersectionOf ( aig:Entity [ owl:onProperty aig:kind ; owl:hasValue aig:x ] ) ] .
