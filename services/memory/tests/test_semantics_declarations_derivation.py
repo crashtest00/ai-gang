@@ -190,6 +190,11 @@ def test_a_document_is_a_specification_document_only_if_its_row_is_a_specificati
     assert members == {f'urn:aigang:artifact:{spec}'}
     typed = {r['d'] for r in layer.query('SELECT ?d WHERE { ?d a aig:Document }')}
     assert typed == {f'urn:aigang:artifact:{spec}', f'urn:aigang:artifact:{brief}'}
+    # The class statement names the type row's flag it derives from, not the artifact's own field.
+    refs = layer.query(f'''SELECT ?a ?core WHERE {{
+        GRAPH ?g {{ <urn:aigang:artifact:{spec}> a aig:SpecificationDocument }}
+        ?g aig:sourceReference ?r . ?r aig:artifactId ?a ; aig:coreRecord ?core }}''')
+    assert refs == [{'a': spec, 'core': 'document_type:Feature Specification.specificationType'}]
 
 
 def test_a_new_type_row_becomes_a_concept_and_a_document_of_it_is_no_specification(meta_core, layer):
