@@ -111,7 +111,7 @@ def read(text: str) -> Header:
             if len(cells) < 2 or all(_SEPARATOR.match(c) for c in cells if c):
                 continue
             name, value = cells[0].replace('\\|', '|').strip(), _unwrap(cells[1])
-            if name and value and name not in fields:
+            if name and value.strip() and name not in fields:
                 fields[name] = Declared(value, number)
         elif table_state == 'in':
             table_state = 'after'

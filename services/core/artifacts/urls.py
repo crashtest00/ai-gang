@@ -9,8 +9,9 @@ URL routing for artifact ingress.
   GET /artifacts[?cursor=&limit=]   — every artifact's id and updatedAt, paged
                                       (artifact-text-extraction.md REQ-04)
 
-Retrieval only. Upload is the Django Admin Panel
-(/django-admin/artifacts/artifact/add/), not an endpoint here.
+Upload is not an endpoint here; it is the Django Admin Panel
+(/django-admin/artifacts/artifact/add/). The routes above read artifacts and
+set their metadata.
 """
 
 from django.urls import path
