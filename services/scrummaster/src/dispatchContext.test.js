@@ -95,11 +95,27 @@ function answer(passages, over = {}) {
 // The edges outside ScrumMaster, and a driver for each production call site.
 // ---------------------------------------------------------------------------
 
+// maybeDispatch claims each arrival at 'ready' in Redis (SET NX, then GET)
+// before it touches the Task (BF-053); this suite has no Redis, so those two
+// commands are answered from a Map.
+function fakeRedisClient() {
+  const keys = new Map();
+  return {
+    async set(key, value, opts = {}) {
+      if (opts.NX && keys.has(key)) return null;
+      keys.set(key, value);
+      return 'OK';
+    },
+    async get(key) { return keys.has(key) ? keys.get(key) : null; },
+  };
+}
+
 function standIn(t, c) {
   const published = [];
   const seenKeys = new Set();
   const order = [];
-  t.mock.method(redis, 'getClient', () => ({}));
+  const fakeRedis = fakeRedisClient();
+  t.mock.method(redis, 'getClient', () => fakeRedis);
   t.mock.method(redis, 'acquireOnce', async () => true);
   t.mock.method(streams, 'publish', async (_client, stream, envelope, opts) => {
     // The publish's own dedupeKey behaviour: a second publish under one key is discarded.
@@ -281,7 +297,8 @@ test('REQ-05/I-20: retrievals queued behind a single worker past the timeout tim
     return answer([passage(1)]);
   });
   const published = [];
-  t.mock.method(redis, 'getClient', () => ({}));
+  const fakeRedis = fakeRedisClient();
+  t.mock.method(redis, 'getClient', () => fakeRedis);
   t.mock.method(streams, 'publish', async (_c, _s, envelope) => { published.push(envelope.payload); return { deduped: false }; });
   t.mock.method(canonicalWorkItems, 'getMode', async () => ({ mode: 'local', jiraProjectKey: null }));
   t.mock.method(canonicalWorkItems, 'publishCommand', async () => ({}));
