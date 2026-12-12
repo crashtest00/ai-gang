@@ -228,18 +228,35 @@ jobs:
                     steps {
                       script { env.CURRENT_STAGE = env.STAGE_NAME }
                       dir("^${PROJECT_DIR}") {
-                        // Fast-forward or squash only — never a merge commit that pulls in
-                        // unrelated history. prod branch protection restricts Jenkins to
-                        // merging only this frozen release/<sha> PR (see infra ToDo).
-                        sh "gh pr merge release/^${CANDIDATE_SHA} --squash --delete-branch=false"
+                        // The PR's state is read first, so a re-run after a later stage
+                        // failed skips a merge that already happened (BF-014).
+                        // A merge commit, not a squash (BF-055): prod keeps dev's history,
+                        // so its tree equals the candidate and the next release/<sha> →
+                        // prod PR, cut from dev, merges without conflict. prod branch
+                        // protection restricts Jenkins to merging only this frozen
+                        // release/<sha> PR (see infra ToDo).
+                        sh """
+                          state=\\$(gh pr view release/^${CANDIDATE_SHA} --json state --jq .state)
+                          case "\\$state" in
+                            MERGED) echo "release/^${CANDIDATE_SHA} is already merged into prod; not merging again" ;;
+                            OPEN) gh pr merge release/^${CANDIDATE_SHA} --merge --delete-branch=false ;;
+                            *) echo "The release/^${CANDIDATE_SHA} → prod PR is \\$state, so there is nothing to merge" >&2; exit 1 ;;
+                          esac
+                        """
                       }
                     }
                   }
                   stage('Redeploy the already-built artifact to production') {
                     steps {
-                      script { env.CURRENT_STAGE = env.STAGE_NAME }
-                      // Same already-built, SHA-pinned image the preview served — no rebuild.
-                      sh "ssh prod-deploy@\$PROD_VM_HOST deploy ^${PROJECT_NAME} ^${CANDIDATE_SHA}"
+                      script {
+                        env.CURRENT_STAGE = env.STAGE_NAME
+                        // Same already-built, SHA-pinned image the preview served — no rebuild.
+                        // A failed deploy is recorded rather than thrown, so a desktop
+                        // project's tag (the next stage, its release) is still made;
+                        // 'Fail on a failed production deploy' then fails the job (BF-014).
+                        def status = sh(script: "ssh prod-deploy@\$PROD_VM_HOST deploy ^${PROJECT_NAME} ^${CANDIDATE_SHA}", returnStatus: true)
+                        if (status != 0) { env.DEPLOY_FAILED = env.STAGE_NAME }
+                      }
                     }
                   }
                   stage('Tag and publish desktop release') {
@@ -262,6 +279,15 @@ jobs:
                           }
                           env.RELEASE_TAG = values.TAG ?: ''
                         }
+                      }
+                    }
+                  }
+                  stage('Fail on a failed production deploy') {
+                    when { expression { return env.DEPLOY_FAILED != null } }
+                    steps {
+                      script {
+                        env.CURRENT_STAGE = env.DEPLOY_FAILED
+                        error('The production deploy failed. The preview is kept and the release is not confirmed. Re-run production-promote once the deploy is fixed; the merge and the tag are not repeated.')
                       }
                     }
                   }
@@ -308,7 +334,7 @@ jobs:
                       }
                       def prText = [
                         OPEN: 'open: a human can inspect or merge it manually',
-                        MERGED: 'merged into prod',
+                        MERGED: 'merged into prod; re-running production-promote completes the remaining stages without merging again',
                         CLOSED: 'closed without being merged',
                       ][prState] ?: "in a state that could not be read (^${prState})"
                       env.FAILURE_BODY = "Production promotion failed at stage '" + (env.CURRENT_STAGE ?: 'before the first stage') + "'. Build log: ^${env.BUILD_URL}\\n\\nThe release/^${CANDIDATE_SHA} → prod PR is " + prText + "."

@@ -188,3 +188,71 @@ test("production-promote's confirm stage passes $body to jq literally", async ()
   assert.match(shText(jq[0]), /'\{body: \$body\}'/);
 });
 
+
+// Runs one rendered `sh` step the way Jenkins does (`sh -xe`), with each
+// Groovy-interpolated value taken from `vars` and a stub `gh` first on PATH
+// that answers `gh pr view` with `prState` and logs every call.
+function runStep(step, vars, prState) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenkins-step-'));
+  try {
+    const log = path.join(dir, 'gh.log');
+    fs.writeFileSync(path.join(dir, 'gh'), [
+      '#!/bin/sh',
+      `echo "$*" >> '${log}'`,
+      'case "$1 $2" in "pr view") echo "$GH_STUB_STATE" ;; esac',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    const text = step.strings.map((s, k) => {
+      if (k >= step.values.length) return s;
+      assert.ok(step.values[k] in vars, `no value given for ${step.values[k]}`);
+      return s + vars[step.values[k]];
+    }).join('');
+    const run = spawnSync('sh', ['-xe', '-c', text], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GH_STUB_STATE: prState },
+    });
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
+    return { status: run.status, calls, stderr: run.stderr };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function mergeStep(p) {
+  const steps = p.sh.filter((s) => s.path.includes('Merge the frozen release PR'));
+  assert.equal(steps.length, 1, 'expected one sh step in the merge stage');
+  return steps[0];
+}
+
+test('production-promote merges an open release PR with a merge commit, never a squash (BF-055)', async () => {
+  const step = mergeStep(pipelineOf(await renderedJobs(), 'production-promote'));
+  const r = runStep(step, { CANDIDATE_SHA: 'abc1234' }, 'OPEN');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.calls, [
+    'pr view release/abc1234 --json state --jq .state',
+    'pr merge release/abc1234 --merge --delete-branch=false',
+  ]);
+});
+
+test('a re-run of production-promote skips a merge that already happened (BF-014)', async () => {
+  const step = mergeStep(pipelineOf(await renderedJobs(), 'production-promote'));
+  const merged = runStep(step, { CANDIDATE_SHA: 'abc1234' }, 'MERGED');
+  assert.equal(merged.status, 0, merged.stderr);
+  assert.deepEqual(merged.calls, ['pr view release/abc1234 --json state --jq .state']);
+  const closed = runStep(step, { CANDIDATE_SHA: 'abc1234' }, 'CLOSED');
+  assert.notEqual(closed.status, 0);
+  assert.ok(!closed.calls.some((c) => c.startsWith('pr merge')));
+});
+
+test("a failed production deploy doesn't stop the desktop tag, and still fails the job (BF-014)", async () => {
+  const p = pipelineOf(await renderedJobs(), 'production-promote');
+  const deploy = p.sh.filter((s) => s.path.includes('Redeploy the already-built artifact to production'));
+  assert.equal(deploy.length, 1);
+  assert.equal(deploy[0].options.returnStatus, true, 'the deploy must record its status, not throw');
+  const order = ['Merge the frozen release PR', 'Redeploy the already-built artifact to production',
+    'Tag and publish desktop release', 'Fail on a failed production deploy',
+    'Tear down the preview container', 'Confirm on the release'];
+  assert.deepEqual(p.stages, order);
+  assert.match(p.script, /stage\('Fail on a failed production deploy'\) \{\s*when \{ expression \{ return env\.DEPLOY_FAILED != null \} \}[\s\S]*?error\(/);
+  assert.match(p.script, /if \(status != 0\) \{ env\.DEPLOY_FAILED = env\.STAGE_NAME \}/);
+});

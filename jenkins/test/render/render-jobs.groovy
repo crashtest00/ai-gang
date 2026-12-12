@@ -8,10 +8,12 @@
 //
 // <scripts.json> is a JSON array of Job DSL script texts, each already
 // through JCasC's own substitution (`^${` -> `${`). Prints one JSON object:
-//   { jobs: [ { name, xml, pipeline: null | { script, compileError, sh: [...] } } ],
+//   { jobs: [ { name, xml, pipeline: null | { script, compileError, stages, sh: [...] } } ],
 //     errors: [ { index, message } ] }
-// where each `sh` entry is one `sh` step of the compiled pipeline:
-//   { path: [stage or post-condition names], strings: [GString constant parts],
+// where `stages` lists the pipeline's stage names in source order and each
+// `sh` entry is one `sh` step of the compiled pipeline:
+//   { path: [stage or post-condition names], options: {returnStatus: true, …},
+//     strings: [GString constant parts],
 //     values: [GString interpolated expressions, as source text] }
 // A plain-string `sh` has one constant part and no values.
 //
@@ -81,6 +83,7 @@ class ShVisitor extends CodeVisitorSupport {
         'failure', 'success', 'unstable', 'unsuccessful', 'cleanup'] as Set
     final List<String> path = []
     final List<Map> sh = []
+    final List<String> stages = []
 
     private static List<Expression> argList(MethodCallExpression call) {
         call.arguments instanceof TupleExpression ? ((TupleExpression) call.arguments).expressions : [call.arguments]
@@ -92,24 +95,34 @@ class ShVisitor extends CodeVisitorSupport {
         String label = null
         if (name == 'stage' && args && args[0] instanceof ConstantExpression) {
             label = String.valueOf(((ConstantExpression) args[0]).value)
+            stages << label
         } else if (name == 'post' || (path && path[-1] == 'post' && name in POST_CONDITIONS)) {
             label = name
         }
         if (name == 'sh' && args) {
             Expression text = args[0]
+            Map<String, Object> options = [:]
             if (text instanceof MapExpression) {
+                ((MapExpression) text).mapEntryExpressions.each {
+                    if (it.keyExpression instanceof ConstantExpression && it.valueExpression instanceof ConstantExpression) {
+                        options[String.valueOf(it.keyExpression.value)] = ((ConstantExpression) it.valueExpression).value
+                    }
+                }
                 text = ((MapExpression) text).mapEntryExpressions.find {
                     it.keyExpression instanceof ConstantExpression && it.keyExpression.value == 'script'
                 }?.valueExpression
+                options.remove('script')
             }
+            Map step = [path: new ArrayList(path), options: options]
             if (text instanceof GStringExpression) {
                 GStringExpression g = (GStringExpression) text
-                sh << [path: new ArrayList(path), strings: g.strings*.value, values: g.values*.text]
+                step += [strings: g.strings*.value, values: g.values*.text]
             } else if (text instanceof ConstantExpression) {
-                sh << [path: new ArrayList(path), strings: [String.valueOf(((ConstantExpression) text).value)], values: []]
+                step += [strings: [String.valueOf(((ConstantExpression) text).value)], values: []]
             } else {
-                sh << [path: new ArrayList(path), strings: [], values: [text?.text]]
+                step += [strings: [], values: [text?.text]]
             }
+            sh << step
         }
         if (label != null) path.add(label)
         super.visitMethodCallExpression(call)
@@ -123,12 +136,12 @@ Map compilePipeline(String name, String script) {
     try {
         unit.compile(Phases.CLASS_GENERATION)
     } catch (CompilationFailedException e) {
-        return [script: script, compileError: e.message, sh: []]
+        return [script: script, compileError: e.message, sh: [], stages: []]
     }
     ShVisitor visitor = new ShVisitor()
     // After class generation the script's statements live in its run() method.
     unit.AST.modules[0].scriptClassDummy.getMethods('run')*.code*.visit(visitor)
-    [script: script, compileError: null, sh: visitor.sh]
+    [script: script, compileError: null, sh: visitor.sh, stages: visitor.stages]
 }
 
 List<String> scripts = (List<String>) new JsonSlurper().parse(new File(args[0]), 'UTF-8')
