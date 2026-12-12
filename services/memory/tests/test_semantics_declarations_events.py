@@ -151,11 +151,11 @@ def test_the_extraction_consumers_skip_metadata_events_and_still_queue_uploads(m
 
 # --- what notifications do not cover --------------------------------------------------
 
-def test_a_notification_the_relay_never_published_is_read_at_the_next_catch_up_and_not_before(
+def test_a_notification_memory_never_read_is_read_at_the_next_catch_up_and_not_before(
         meta_core, layer, stream):
-    """A change Memory never read from the stream (made while
-    memory-semantics was down beyond the stream's retention, or trimmed
-    before it was read) is announced nowhere it can see. Nothing re-reads on a
+    """A change whose announcement Memory never read (for example one
+    Redis lost in a hard crash before it was read) is announced nowhere it
+    can see. Nothing re-reads on a
     schedule (Ontology Profile REQ-07), so such a change is read by the next
     catch-up, which the next start of memory-semantics runs."""
     artifact = meta_core.upload('Build Brief')
