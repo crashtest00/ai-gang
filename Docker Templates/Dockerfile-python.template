@@ -3,8 +3,19 @@
 
 FROM python:3.11-slim
 
-# Create non-root user for security
-RUN useradd -m -u 1001 aigang
+# Create non-root user for security. It runs with the UID and GID that own
+# the project checkout (mounted at /workspace), so what an agent writes
+# there belongs to the host user who owns it, on any host.
+# scripts/init-project.sh reads both from the checkout and passes them as
+# build args in the project's docker-compose.yml. There is no default: a
+# build without them stops here rather than guess. An existing group with
+# the GID is reused.
+ARG AIGANG_UID
+ARG AIGANG_GID
+RUN : "${AIGANG_UID:?build arg AIGANG_UID (the uid that owns the project checkout) is required}" \
+ && : "${AIGANG_GID:?build arg AIGANG_GID (the gid that owns the project checkout) is required}" \
+ && (getent group "$AIGANG_GID" >/dev/null || groupadd -g "$AIGANG_GID" aigang) \
+ && useradd -m -u "$AIGANG_UID" -g "$AIGANG_GID" aigang
 
 # Install Node.js (required for Claude Code)
 RUN apt-get update && apt-get install -y \

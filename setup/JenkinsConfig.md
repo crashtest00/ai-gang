@@ -64,10 +64,16 @@ Injected automatically via JCasC (`jenkins/jenkins.yaml`) from environment varia
 
 Deploy credentials will be added here once deployment targets are decided.
 
-To rotate a credential: update the value in `~/ai-gang/.env` and restart:
+To rotate a credential: update the value in `~/ai-gang/.env`, then recreate the container from the sourced `.env`:
 ```bash
-docker compose -f ~/ai-gang/jenkins/docker-compose.yml restart
+(set -o allexport; source ~/ai-gang/.env; set +o allexport
+ docker compose -f ~/ai-gang/jenkins/docker-compose.yml up -d --force-recreate)
 ```
+`restart` is not enough: it keeps the container's existing environment, so a
+changed value never reaches Jenkins. The compose file takes its variables from
+the calling shell, as `init-jenkins.sh` does when it sources `.env` before
+`up`; the subshell keeps them out of yours. Any other change to `.env` that
+Jenkins reads is applied the same way.
 
 ### `GITHUB_TOKEN` combined permission requirements
 
@@ -81,6 +87,8 @@ generic permissions error, not an obvious one:
 | Merge PRs | `repo` | Pull requests: Read and write | Auto-merge to `dev`; merging the frozen `release/<sha> → prod` PR |
 | Trigger workflows | `workflow` | Actions: Read and write | `gh workflow run build-desktop.yml` |
 | Push tags | `repo` | Contents: Read and write | Pushing the `vX.Y.Z` release tag on production approval |
+| Repository settings | `repo` | Administration: Read and write | `scripts/init-project.sh` applying §7's branch protection and allowing auto-merge (the same token, as the project's `GH_TOKEN`) |
+| Read repository metadata | `repo` | Metadata: Read | Required by GitHub for every fine-grained PAT |
 
 `prod` branch protection (§7 below) still requires its status checks and
 review rules regardless of token scope — this table only covers what
@@ -104,16 +112,22 @@ neither is a Jenkins step.
 
 ## 5. GitHub Webhook (per project repo)
 
-Registered automatically by `scripts/init-project.sh` when a project is created.
+Registered by Jenkins, not by `scripts/init-project.sh`, which registers only
+the Jira webhook. `jenkins/jenkins.yaml`'s `gitHubPluginConfig` sets
+`manageHooks: true` with the `github-api-token` credential, so Jenkins' GitHub
+plugin creates the repo's webhook when the project's `multibranchPipelineJob`
+(added to `jenkins.yaml` by hand, `docs/ClaudeInstructions.md` §3.6) first
+scans the repo. The hook points at Jenkins' public URL (`JENKINS_URL` in
+`~/ai-gang/.env`), so that URL must be reachable from GitHub by then.
 
 For manual registration or verification:
 1. Go to repo → **Settings → Webhooks**
-2. Confirm a webhook exists pointing at `http://<droplet-ip>:8080/github-webhook/`
+2. Confirm a webhook exists pointing at `<JENKINS_URL>/github-webhook/`
 3. Events: **Pull requests** and **Pushes**
 
 Repos configured:
 
-- [ ] _(populated by init-project.sh as projects are created)_
+- [ ] _(one line per project, added when its CI job is added to `jenkins.yaml`)_
 
 ---
 

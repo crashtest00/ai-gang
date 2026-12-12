@@ -3,8 +3,22 @@
 
 FROM node:22-alpine
 
-# Create non-root user for security
-RUN deluser node && adduser -D -u 1000 aigang
+# Create non-root user for security. It runs with the UID and GID that own
+# the project checkout (mounted at /workspace), so what an agent writes
+# there belongs to the host user who owns it, on any host.
+# scripts/init-project.sh reads both from the checkout and passes them as
+# build args in the project's docker-compose.yml. There is no default: a
+# build without them stops here rather than guess. The base image's `node`
+# user is removed so its uid is free; an existing group with the GID is
+# reused.
+ARG AIGANG_UID
+ARG AIGANG_GID
+RUN : "${AIGANG_UID:?build arg AIGANG_UID (the uid that owns the project checkout) is required}" \
+ && : "${AIGANG_GID:?build arg AIGANG_GID (the gid that owns the project checkout) is required}" \
+ && deluser node && (delgroup node 2>/dev/null || true) \
+ && group="$(awk -F: -v gid="$AIGANG_GID" '$3 == gid { print $1; exit }' /etc/group)" \
+ && if [ -z "$group" ]; then addgroup -g "$AIGANG_GID" aigang && group=aigang; fi \
+ && adduser -D -u "$AIGANG_UID" -G "$group" aigang
 
 # Install Claude Code CLI globally
 # pm2 runs the Redis subscriber (and, if this project has one, its dev

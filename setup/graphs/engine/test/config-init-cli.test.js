@@ -699,7 +699,10 @@ test("the generated compose file mounts the project's own subdirectory of the sh
   const run = dockerCalls(env).find((call) => call.startsWith('run '));
   assert.ok(run, 'the subdirectory is created through docker run');
   assert.match(run, /-v aigang-harness:\/harness/);
-  assert.match(run, /chown 1000:1000/);
+  // The subdirectory is owned by the checkout's owner, whatever uid runs this
+  // suite (BF-002), never a hard-coded 1000:1000.
+  const src = fs.statSync(path.join(projectsDir, 'acceptance-project', 'src'));
+  assert.ok(run.includes(`chown ${src.uid}:${src.gid} `), run);
   assert.match(run, / acceptance-project$/);
 });
 

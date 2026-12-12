@@ -94,3 +94,54 @@ test('an axios rejection propagates to the caller rather than being swallowed', 
     /ECONNREFUSED/
   );
 });
+
+// BF-007 (v7.0.1): "Triggered …" is logged only after the request was sent
+// and answered — never for a trigger skipped because JENKINS_URL is unset,
+// and never for one Jenkins refused.
+function captureLogs(t) {
+  const lines = [];
+  t.mock.method(console, 'log', (...args) => { lines.push(args.join(' ')); });
+  t.mock.method(console, 'warn', () => {});
+  return lines;
+}
+
+test('no "Triggered" log is written when JENKINS_URL is unset', async (t) => {
+  t.mock.method(axios, 'post', async () => {});
+  const logs = captureLogs(t);
+
+  await withJenkinsUrl(undefined, async () => {
+    await jenkins.triggerReleaseCandidate({ workItemId: 'wi-release-1' }, 'hello-world');
+    await jenkins.triggerProductionPromote({ workItemId: 'wi-release-1' }, 'hello-world', 'abc1234');
+    await jenkins.triggerPreviewTeardown({ workItemId: 'wi-release-1' }, 'hello-world');
+  });
+
+  assert.deepEqual(logs.filter((l) => l.includes('Triggered')), []);
+});
+
+test('no "Triggered" log is written when the request is rejected', async (t) => {
+  t.mock.method(axios, 'post', async () => { throw new Error('ECONNREFUSED'); });
+  const logs = captureLogs(t);
+
+  await withJenkinsUrl('https://jenkins.example.com', async () => {
+    await assert.rejects(() => jenkins.triggerProductionPromote({ workItemId: 'wi-release-1' }, 'hello-world', 'abc1234'));
+  });
+
+  assert.deepEqual(logs.filter((l) => l.includes('Triggered')), []);
+});
+
+test('each trigger logs "Triggered" once Jenkins has answered', async (t) => {
+  t.mock.method(axios, 'post', async () => ({ status: 200 }));
+  const logs = captureLogs(t);
+
+  await withJenkinsUrl('https://jenkins.example.com', async () => {
+    await jenkins.triggerReleaseCandidate({ workItemId: 'wi-release-1' }, 'hello-world');
+    await jenkins.triggerProductionPromote({ workItemId: 'wi-release-1' }, 'hello-world', 'abc1234');
+    await jenkins.triggerPreviewTeardown({ workItemId: 'wi-release-1' }, 'hello-world');
+  });
+
+  assert.deepEqual(logs.filter((l) => l.includes('Triggered')), [
+    '[jenkins] Triggered release-candidate for wi-release-1 (hello-world)',
+    '[jenkins] Triggered production-promote for wi-release-1 (hello-world @ abc1234)',
+    '[jenkins] Triggered release-preview-teardown for wi-release-1 (hello-world)',
+  ]);
+});
