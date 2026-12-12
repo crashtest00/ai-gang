@@ -16,15 +16,17 @@
 const { fromStreamFields, toStreamFields, validateEnvelope } = require('./envelope');
 
 const DEFAULTS = Object.freeze({
+  // How long an entry whose handler may still be running is left with its
+  // consumer before another consumer may claim it, measured from the entry's
+  // last delivery (its XPENDING idle time). It must exceed the longest
+  // handler: the 35-minute default exceeds the agent's 30-minute session
+  // timeout (setup/subscriber.js). An entry whose consumer died mid-handler
+  // is reclaimed once this has passed.
   leaseMs: 35 * 60 * 1000,      // default: 35 minutes
-  // XAUTOCLAIM takes a single minIdleTime for the whole scan, so this is the
-  // only threshold actually enforced before an entry is reclaimed — it must
-  // exceed realistic handler duration, not just genuine-retry latency,
-  // because `attempts` is bumped before the handler runs (see processEntry),
-  // so a still-running first attempt already reads as attempts>0 by the time
-  // reclaimStale looks at it. 10 minutes comfortably covers a Claude Code
-  // task; a handler that's still working past that is reclaimed and re-run
-  // concurrently (see the mitigated bug in reclaimStale below).
+  // How long an entry whose last attempt failed transiently waits before it
+  // is retried, measured the same way. Applies only to entries whose handler
+  // has returned (see markRetryable in createConsumer); an entry whose
+  // handler is still running, or never returned, waits for leaseMs instead.
   retryDelayMs: 10 * 60 * 1000,
   maxAttempts: 3,                // default: 3 attempts
   blockMs: 5000,
@@ -38,6 +40,14 @@ function deadLetterStreamName(stream) {
 
 function attemptsKey(stream, group) {
   return `aigang:attempts:${stream}:${group}`;
+}
+
+// Entries whose last attempt ended in a transient failure, so they may be
+// retried after retryDelayMs rather than leaseMs. A field is written when a
+// handler throws and the entry is left pending, and removed when the entry is
+// next attempted, acked, or dead-lettered.
+function retryableKey(stream, group) {
+  return `aigang:retryable:${stream}:${group}`;
 }
 
 function healthKey(stream, group) {
@@ -98,6 +108,7 @@ async function deadLetter(client, stream, group, entryId, envelope, reason, atte
   });
   await client.xAck(stream, group, entryId);
   await client.hDel(attemptsKey(stream, group), entryId);
+  await client.hDel(retryableKey(stream, group), entryId);
 }
 
 function compareStreamIds(a, b) {
@@ -279,6 +290,9 @@ function createConsumer(client, {
     }
 
     const attemptNumber = await bumpAttempts(entryId);
+    // From here until the handler returns, the entry is in flight: it is
+    // reclaimable only after leaseMs, whatever an earlier attempt left.
+    await client.hDel(retryableKey(stream, group), entryId);
 
     try {
       await handler(envelope, { entryId, attemptNumber });
@@ -294,32 +308,52 @@ function createConsumer(client, {
         await deadLetter(client, stream, group, entryId, envelope, `retry exhausted: ${err?.message}`, attemptNumber);
         return;
       }
-      // Leave pending. It becomes reclaimable once its idle time exceeds
-      // retryDelayMs (bounded by leaseMs below for long-running work).
+      // Leave pending, marked retryable: the handler has returned, so the
+      // entry becomes reclaimable once its idle time exceeds retryDelayMs.
+      await client.hSet(retryableKey(stream, group), entryId, String(attemptNumber));
     }
   }
 
+  // Claim one pending entry if it has been idle past its own threshold:
+  // retryDelayMs for an entry whose last attempt failed transiently, leaseMs
+  // for any other (a handler still running, or one whose consumer died before
+  // it returned). XCLAIM's min-idle-time re-checks that threshold atomically,
+  // so an entry another consumer claimed, or that its own consumer is still
+  // holding, since the XPENDING read is left alone.
+  async function reclaimIfDue({ id, millisecondsSinceLastDelivery: idleMs }) {
+    const retryable = await client.hExists(retryableKey(stream, group), id);
+    const thresholdMs = retryable ? retryDelayMs : leaseMs;
+    if (idleMs < thresholdMs) return;
+    const claimed = await client.xClaim(stream, group, consumerName, thresholdMs, id);
+    for (const entry of claimed || []) {
+      if (!entry) continue;
+      if (!entry.message) {
+        // The entry was deleted or trimmed while pending; nothing to run.
+        await client.xAck(stream, group, entry.id);
+        await client.hDel(attemptsKey(stream, group), entry.id);
+        await client.hDel(retryableKey(stream, group), entry.id);
+        continue;
+      }
+      await processEntry(entry.id, entry.message);
+    }
+  }
+
+  // Per-entry reclaim (BF-052). XAUTOCLAIM takes one min-idle-time for the
+  // whole scan, so it cannot hold a running entry for leaseMs while retrying
+  // a failed one after retryDelayMs. Instead, list pending entries idle past
+  // the shorter of the two with XPENDING, and decide each one in
+  // reclaimIfDue.
   async function reclaimStale() {
     try {
-      let cursor = '0-0';
-      // See the retryDelayMs comment in DEFAULTS: this is the only reclaim
-      // threshold actually enforced. A previous version of this code tried
-      // to compute a longer, attempts-aware threshold here and pass it to
-      // XAUTOCLAIM, but XAUTOCLAIM only accepts one minIdleTime per call, and
-      // that computed value was never actually wired in — silently
-      // discarded — so every entry was reclaimable after retryDelayMs
-      // regardless of whether it was a live first attempt or a genuine
-      // retry. Bumping the default (see DEFAULTS) is the mitigation; a full
-      // fix would need per-entry idle checks (XPENDING) before XCLAIM
-      // instead of blind XAUTOCLAIM.
+      const minIdleMs = Math.min(retryDelayMs, leaseMs);
+      let start = '-';
       for (;;) {
-        const result = await client.xAutoClaim(stream, group, consumerName, retryDelayMs, cursor, { COUNT: batchSize });
-        cursor = result.nextId;
-        for (const { id, message } of result.messages || []) {
-          if (!message) continue; // entry was deleted/trimmed between claim and read
-          await processEntry(id, message);
+        const pending = await client.xPendingRange(stream, group, start, '+', batchSize, { IDLE: minIdleMs });
+        for (const entry of pending) {
+          await reclaimIfDue(entry);
         }
-        if (cursor === '0-0' || !(result.messages || []).length) break;
+        if (pending.length < batchSize) break;
+        start = `(${pending[pending.length - 1].id}`;
       }
     } catch (err) {
       console.error(`[streams] reclaim error on ${stream}/${group}:`, err.message);
