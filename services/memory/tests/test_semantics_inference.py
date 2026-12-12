@@ -9,6 +9,8 @@ one identifier stay two, with no ``owl:sameAs``. The rule set itself is
 checked on constructed statements.
 """
 
+from itertools import combinations
+
 import pytest
 from pyoxigraph import BlankNode, Literal, NamedNode, Triple
 
@@ -114,6 +116,46 @@ def test_an_inference_through_a_class_expression_lists_the_stored_premises_only(
     # The intermediate statement about the profile's blank class expression
     # is never stored.
     assert not any(isinstance(term, BlankNode) for q in semantics.store for term in (q.subject, q.object))
+
+
+@pytest.mark.django_db
+def test_every_premise_set_through_blank_class_expressions_is_kept_past_256(tmp_path):
+    # B cites twelve documents. Each of three blank restrictions holds for B
+    # through any one citation, so B is in the blank intersection, and thus
+    # aig:CitesThree, through every non-empty set of at most three cited
+    # documents: 12 + 66 + 220 = 298 premise sets, more than 256. Each is
+    # stored with its own source references (I-35).
+    extra = ('aig:CitesThree a owl:Class .\n'
+             '[ owl:intersectionOf ( [ owl:onProperty aig:cites ; owl:someValuesFrom aig:Document ]\n'
+             '                       [ owl:onProperty aig:cites ; owl:someValuesFrom aig:Document ]\n'
+             '                       [ owl:onProperty aig:cites ; owl:someValuesFrom aig:Document ] ) ]\n'
+             '    rdfs:subClassOf aig:CitesThree .\n')
+    cited = [new_id() for _ in range(12)]
+    for n, artifact in enumerate(cited):
+        record(artifact, document(f'A{n}-ID', f'Doc A{n}'))
+    b = new_id()
+    record(b, document('B-ID', 'Doc B', cites=[f'A{n}-ID' for n in range(12)]))
+    semantics = open_semantics(tmp_path / 'store', write_profile(tmp_path / 'p', base=BASE + extra),
+                               make_registry())
+    store = semantics.store
+    cites_three = NamedNode(AIG + 'CitesThree')
+    references = [frozenset(sources_of(store, doc_iri(b), AIG_CITES, doc_iri(a))
+                            | sources_of(store, doc_iri(a), RDF_TYPE, NamedNode(AIG + 'Document'))) for a in cited]
+    assert all(len(r) == 2 for r in references)
+    expected = {frozenset().union(*chosen) for size in (1, 2, 3) for chosen in combinations(references, size)}
+    assert len(expected) == 298
+    rows = select(store, f'''
+        PREFIX aig: <urn:aigang:ontology:>
+        SELECT ?g ?artifact ?line WHERE {{
+          GRAPH ?g {{ {doc_iri(b)} a {cites_three} }}
+          ?g aig:inferredBy ?rule ; aig:sourceReference ?r .
+          ?r aig:artifactId ?artifact .
+          OPTIONAL {{ ?r aig:lineStart ?line }}
+        }}''')
+    by_graph = {}
+    for row in rows:
+        by_graph.setdefault(row['g'], set()).add((row['artifact'], int(row['line']) if row['line'] else None))
+    assert {frozenset(refs) for refs in by_graph.values()} == expected
 
 
 @pytest.mark.django_db
