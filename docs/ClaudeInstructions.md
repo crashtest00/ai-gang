@@ -434,7 +434,7 @@ This builds and starts the Jenkins container, installs plugins, and applies JCas
 After Jenkins is up:
 
 - `[HUMAN]` Verify UI: `curl http://localhost:8080`
-- Wire `JENKINS_URL` into ScrumMaster config so ScrumMaster can trigger builds: set `JENKINS_URL=http://ai-gang-jenkins:8080` in `services/scrummaster/.env`, then recreate ScrumMaster so it reads the file (`cd ~/ai-gang/services/scrummaster && docker compose up -d --force-recreate scrummaster`). The address is Jenkins' container name on the shared `ai-gang` network: inside ScrumMaster's container, `localhost` is ScrumMaster itself, and the root `.env`'s `JENKINS_URL=http://localhost:8080` (written by `init-jenkins.sh`) is the host's address, not ScrumMaster's. Unset, ScrumMaster sends no release trigger at all and logs a warning for each one it skips.
+- Wire `JENKINS_URL` into ScrumMaster config so ScrumMaster can trigger builds: set `JENKINS_URL=http://ai-gang-jenkins:8080` in `services/scrummaster/.env`, then recreate ScrumMaster so it reads the file (`cd ~/ai-gang/services/scrummaster && docker compose up -d --force-recreate scrummaster`). The address is Jenkins' container name on the shared `ai-gang` network: inside ScrumMaster's container, `localhost` is ScrumMaster itself, and the root `.env`'s `JENKINS_URL` (written by `init-jenkins.sh`) is Jenkins' public address, the one GitHub's webhook calls, not the one ScrumMaster uses. Unset, ScrumMaster sends no release trigger at all and logs a warning for each one it skips.
 
 **Release flow jobs**: `release-candidate`, `production-promote`, and `release-preview-teardown` exist in Jenkins and are ready to receive triggers — ScrumMaster calls them directly (see `setup/JenkinsConfig.md` §6). There is no Jira webhook to configure for any of this: dev → beta deploys automatically on merge (no Jira involvement at all), and the two Release-ticket jobs are called by ScrumMaster's `handleReleaseRequested`/`handleDone`/`handleReleaseAbandoned`, not by a Jira automation rule.
 
@@ -754,7 +754,7 @@ docker compose exec dev pm2 list  # verify running
 
 ### 3.6 Jenkins Pipeline
 
-Configure a multibranch pipeline job for this repo in Jenkins:
+Add this repo's CI job to `jenkins/jenkins.yaml` before `./scripts/init-jenkins.sh` runs: a `multibranchPipelineJob` entry under `jobs:`, naming this project's repo, modelled on the `hello-world-pipeline` job there (`setup/DEVOPS_HANDBOOK_v1.md`, Jenkins Setup: "a project's CI job is added to it by hand before `init-jenkins.sh` runs"). The job is configuration as code: one created only in Jenkins' UI lives only in Jenkins' data, and is lost with it.
 
 - Job scans for branches + PRs containing a Jenkinsfile
 - GitHub PAT credential (`github-token`) must be set as `usernamePassword`
