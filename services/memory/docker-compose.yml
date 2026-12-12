@@ -39,7 +39,14 @@
 #                       record, infers by OWL 2 RL without equality, validates
 #                       against the built-in profile's SHACL shapes, and keeps
 #                       the result in an embedded RDF store on its own named
-#                       volume, of which it is the only process
+#                       volume, of which it is the only process; it reads the
+#                       extraction record in memory-postgres, Core's artifact
+#                       records over HTTP and Core's Redis stream
+#                       aigang:artifacts:events on ai-gang. It serves SPARQL
+#                       on port 9300 as alias `semantics` on ai-gang, not
+#                       published on the host: POST/GET /sparql and
+#                       GET /sparql/queries/<id>
+#                       (strategy/v7.0/features/semantic-query-interface.md)
 #
 # scripts/startup/start-memory.sh creates the shared harness volume
 # (`docker volume create aigang-harness`) and then brings this stack up.
@@ -197,8 +204,10 @@ services:
       # Core's document metadata and the built-in profile, so disposable.
       # One process owns it; rebuild_semantics runs with this one stopped.
       - memory-semantics:/var/lib/aigang/memory/semantics
-    # Reads the extraction record in memory-postgres. It sends nothing
-    # outside the deployment (REQ-08). It serves the Semantic Query Interface
+    # Reads the extraction record in memory-postgres, Core's artifact records
+    # over HTTP (semantics/declarations/core.py) and Core's Redis stream
+    # aigang:artifacts:events (semantics/declarations/events.py), both on
+    # `ai-gang`. It sends nothing outside the deployment (REQ-08). It serves the Semantic Query Interface
     # (strategy/v7.0/features/semantic-query-interface.md) on port 9300 inside
     # the `ai-gang` network, as `semantics`, beside memory-api's `memory`:9200:
     # POST/GET /sparql, read-only, and GET /sparql/queries/<id>, a recorded
