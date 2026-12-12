@@ -226,6 +226,7 @@ jobs:
                 stages {
                   stage('Merge the frozen release PR') {
                     steps {
+                      script { env.CURRENT_STAGE = env.STAGE_NAME }
                       dir("^${PROJECT_DIR}") {
                         // Fast-forward or squash only — never a merge commit that pulls in
                         // unrelated history. prod branch protection restricts Jenkins to
@@ -236,12 +237,14 @@ jobs:
                   }
                   stage('Redeploy the already-built artifact to production') {
                     steps {
+                      script { env.CURRENT_STAGE = env.STAGE_NAME }
                       // Same already-built, SHA-pinned image the preview served — no rebuild.
                       sh "ssh prod-deploy@\$PROD_VM_HOST deploy ^${PROJECT_NAME} ^${CANDIDATE_SHA}"
                     }
                   }
                   stage('Tag and publish desktop release') {
                     steps {
+                      script { env.CURRENT_STAGE = env.STAGE_NAME }
                       // Required (not supplementary) for a desktop-lane project. No-ops
                       // (TAG=) for a non-desktop project. A real git/gh failure here fails this job and is reported
                       // through the post/failure block below, since the tag IS the production
@@ -264,11 +267,13 @@ jobs:
                   }
                   stage('Tear down the preview container') {
                     steps {
+                      script { env.CURRENT_STAGE = env.STAGE_NAME }
                       sh "ssh beta-deploy@\$BETA_VM_HOST preview-teardown ^${PROJECT_NAME} ^${CANDIDATE_SHA} || true"
                     }
                   }
                   stage('Confirm on the release') {
                     steps {
+                      script { env.CURRENT_STAGE = env.STAGE_NAME }
                       script {
                         // Plain Groovy string building only (sandbox-safe) — the JSON
                         // encoding happens in the shell step below via jq, not here,
@@ -276,8 +281,12 @@ jobs:
                         // one-time manual Script Approval before this pipeline's sandbox
                         // (sandbox(true) above) would allow it to run at all.
                         env.CONFIRM_BODY = "Promoted to production: ^${PROJECT_NAME} @ ^${CANDIDATE_SHA}." + (env.RELEASE_TAG ? " Tagged ^${env.RELEASE_TAG} — GitHub Release publishing via release-desktop.yml." : "")
+                        // Two backslashes before each `$`: Job DSL's script literal
+                        // consumes one, and the pipeline's GString turns the other into
+                        // a literal `$` for the shell. The shell expands CONFIRM_BODY, and
+                        // jq reads `$body` as its own --arg (BF-015).
                         sh """
-                          jq -n --arg body "\$CONFIRM_BODY" '{body: \$body}' | curl -sf -X POST \\
+                          jq -n --arg body "\\$CONFIRM_BODY" '{body: \\$body}' | curl -sf -X POST \\
                             -H 'Content-Type: application/json' \\
                             "\$WORKITEM_SERVICE_URL/admin/work-items/^${WORK_ITEM_ID}/comments" \\
                             -d @-
@@ -289,11 +298,25 @@ jobs:
                 post {
                   failure {
                     script {
+                      // The comment names the stage that failed and reads the PR's
+                      // state from GitHub, rather than assuming it is still open.
+                      def prState = 'UNKNOWN'
+                      if (fileExists("^${PROJECT_DIR}/.git")) {
+                        dir("^${PROJECT_DIR}") {
+                          prState = sh(script: "gh pr view release/^${CANDIDATE_SHA} --json state --jq .state 2>/dev/null || echo UNKNOWN", returnStdout: true).trim()
+                        }
+                      }
+                      def prText = [
+                        OPEN: 'open: a human can inspect or merge it manually',
+                        MERGED: 'merged into prod',
+                        CLOSED: 'closed without being merged',
+                      ][prState] ?: "in a state that could not be read (^${prState})"
+                      env.FAILURE_BODY = "Production promotion failed at stage '" + (env.CURRENT_STAGE ?: 'before the first stage') + "'. Build log: ^${env.BUILD_URL}\\n\\nThe release/^${CANDIDATE_SHA} → prod PR is " + prText + "."
                       sh """
-                        curl -sf -X POST \\
+                        jq -n --arg body "\\$FAILURE_BODY" '{body: \\$body}' | curl -sf -X POST \\
                           -H 'Content-Type: application/json' \\
                           "\$WORKITEM_SERVICE_URL/admin/work-items/^${WORK_ITEM_ID}/comments" \\
-                          -d '{"body": "Production promotion failed. Build log: ^${env.BUILD_URL}\\n\\nThe release/^${CANDIDATE_SHA} → prod PR is still open — a human can inspect or merge it manually."}' || true
+                          -d @- || true
                       """
                     }
                   }
