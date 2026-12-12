@@ -38,11 +38,11 @@ UNDER_DOCUMENT_ID = '''# Probe under Document ID
 | Document ID | PROBE-ONE |
 | Target version | 7.0 |
 
-## REQ-01 A requirement-style item
+## REQ-01 — A requirement-style item
 
 Text.
 
-## RULE-01 A rule-style item
+## RULE-01 — A rule-style item
 
 Text.
 '''
@@ -54,7 +54,7 @@ UNDER_DOC_REF = '''# Probe under Doc Ref
 | Doc Ref | PROBE-TWO |
 | Target version | 7.0 |
 
-## REQ-02 Another requirement-style item
+## REQ-02 — Another requirement-style item
 
 Text.
 '''
