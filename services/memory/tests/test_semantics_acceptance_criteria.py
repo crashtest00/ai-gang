@@ -85,7 +85,7 @@ def test_ac_02_a_status_is_core_s_with_its_history_and_survives_editing_the_file
     # Retyping to a type with no status clears it, as a history entry.
     acore.type_as(artifact, 'Build Brief')
     record = acore.record(artifact)
-    assert record['status'] == '' and record['statusHistory'][-1]['previousStatus'] == 'WIP'
+    assert record['status'] is None and record['statusHistory'][-1]['previousStatus'] == 'WIP'
 
 
 def test_ac_02_an_image_and_a_markdown_file_left_untyped_are_stored_handled_by_v6_and_counted(acc, acore):
@@ -245,6 +245,7 @@ def test_ac_07_every_statement_is_this_instance_s_and_the_query_and_result_are_r
     assert recovered.status == 200
     body = recovered.json
     assert body['text'] == text and body['resultCount'] == len(reply.rows()) and body['refusal'] is None
+    assert body['response'] == reply.body.decode('utf-8') and body['incomplete'] is False
 
     # An update is refused with a reason and changes nothing; there is no scope or instance parameter to send.
     before = acc.quads()
