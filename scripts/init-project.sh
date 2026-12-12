@@ -774,7 +774,7 @@ if [[ -n "$GITHUB_URL" && -z "$GH_TOKEN" ]]; then
     echo "  A fine-grained GitHub PAT is required for agents to push branches and open PRs."
     echo "  Generate one at: https://github.com/settings/tokens?type=beta"
     echo "  Repository access: this repo only"
-    echo "  Required permissions: Contents (read/write), Pull requests (read/write), Metadata (read)"
+    echo "  Required permissions: Contents (read/write), Pull requests (read/write), Commit statuses (read/write), Actions (read/write), Administration (read/write), Metadata (read)"
     read -rsp "GitHub fine-grained PAT (GH_TOKEN): " GH_TOKEN
     echo ""
   else
@@ -929,7 +929,7 @@ ENVFILE
     echo "  ** GH_TOKEN is blank — fill it in before the first agent run."
     echo "     Generate a fine-grained PAT at: https://github.com/settings/tokens?type=beta"
     echo "     Repository access: this repo only"
-    echo "     Required permissions: Contents (read/write), Pull requests (read/write), Metadata (read)"
+    echo "     Required permissions: Contents (read/write), Pull requests (read/write), Commit statuses (read/write), Actions (read/write), Administration (read/write), Metadata (read)"
   fi
 fi
 

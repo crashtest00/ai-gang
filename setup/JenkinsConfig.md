@@ -87,6 +87,8 @@ generic permissions error, not an obvious one:
 | Merge PRs | `repo` | Pull requests: Read and write | Auto-merge to `dev`; merging the frozen `release/<sha> → prod` PR |
 | Trigger workflows | `workflow` | Actions: Read and write | `gh workflow run build-desktop.yml` |
 | Push tags | `repo` | Contents: Read and write | Pushing the `vX.Y.Z` release tag on production approval |
+| Repository settings | `repo` | Administration: Read and write | `scripts/init-project.sh` applying §7's branch protection and allowing auto-merge (the same token, as the project's `GH_TOKEN`) |
+| Read repository metadata | `repo` | Metadata: Read | Required by GitHub for every fine-grained PAT |
 
 `prod` branch protection (§7 below) still requires its status checks and
 review rules regardless of token scope — this table only covers what
