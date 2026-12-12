@@ -1,0 +1,36 @@
+# check — every diagnostic, by level: errors (sh:Violation) first, then
+# warnings (sh:Warning), then information (sh:Info), each with its code,
+# message, what it is about, and its category and source references
+# (Ontology Profile REQ-05; Specification Semantics REQ-07; Document
+# Declarations REQ-06; Semantic Query Interface REQ-05, REQ-07). A SHACL
+# diagnostic also names its shape, path and value.
+#
+# No parameter. One row per diagnostic and source reference.
+PREFIX aig: <urn:aigang:ontology:>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX sh: <http://www.w3.org/ns/shacl#>
+
+SELECT DISTINCT ?level ?code ?message ?about ?localIdentifier ?shape ?path ?value ?diagnostic ?category
+       ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord
+WHERE {
+  GRAPH ?g {
+    ?diagnostic a aig:Diagnostic ; aig:level ?level ; aig:code ?code ; aig:message ?message .
+    OPTIONAL { ?diagnostic aig:about ?about }
+    OPTIONAL { ?diagnostic aig:localIdentifier ?localIdentifier }
+    OPTIONAL { ?diagnostic aig:shape ?shape }
+    OPTIONAL { ?diagnostic aig:path ?path }
+    OPTIONAL { ?diagnostic aig:value ?value }
+  }
+  ?g aig:category ?category .
+  OPTIONAL {
+    ?g aig:sourceReference ?source .
+    OPTIONAL { ?source aig:artifactId ?artifact }
+    OPTIONAL { ?source aig:sourceUpdatedAt ?sourceUpdatedAt }
+    OPTIONAL { ?source aig:sourceSha256 ?sourceSha256 }
+    OPTIONAL { ?source aig:lineStart ?lineStart }
+    OPTIONAL { ?source aig:lineEnd ?lineEnd }
+    OPTIONAL { ?source aig:coreRecord ?coreRecord }
+  }
+  BIND(IF(?level = sh:Violation, 0, IF(?level = sh:Warning, 1, 2)) AS ?rank)
+}
+ORDER BY ?rank ?code ?artifact xsd:integer(?lineStart) ?diagnostic ?source

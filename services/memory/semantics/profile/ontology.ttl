@@ -1,0 +1,216 @@
+# AI Gang's ontology profile: the classes and relations the semantic layer
+# derives (Ontology Profile REQ-03). It describes the conventions of AI
+# Gang's document templates and holds none of any document's content.
+#
+# RDF/RDFS and OWL 2 RL without OWL's equality constructs (REQ-09). Its
+# own terms map to Dublin Core and SKOS through rdfs:subPropertyOf (REQ-10);
+# standard-terms.ttl declares the standard terms it uses, so loading it
+# fetches nothing. How each term is found in a document is recognition.ttl;
+# what derived statements should look like is shapes.ttl.
+
+@prefix aig: <urn:aigang:ontology:> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<urn:aigang:ontology> a owl:Ontology ;
+    rdfs:label "AI Gang's ontology profile" ;
+    owl:imports <urn:aigang:ontology:standard-terms> ,
+                <urn:aigang:ontology:recognition> ,
+                <urn:aigang:ontology:shapes> .
+
+# --- Entities (Specification Semantics REQ-01) ---------------------------------
+
+aig:Entity a owl:Class ;
+    rdfs:label "entity" ;
+    rdfs:comment "Something the semantic layer records in a document: the document itself, a section or an item." .
+
+aig:Document a owl:Class ;
+    rdfs:subClassOf aig:Entity ;
+    rdfs:label "document" ;
+    rdfs:comment "A stored document: one artifact of the project's library, named by its canonical id." .
+
+aig:Section a owl:Class ;
+    rdfs:subClassOf aig:Entity ;
+    rdfs:label "section" ;
+    rdfs:comment "An ATX heading outside a fenced code block." .
+
+aig:Item a owl:Class ;
+    rdfs:subClassOf aig:Entity ;
+    rdfs:label "item" ;
+    rdfs:comment "A list item led by a bold identifier the profile recognizes." .
+
+aig:SpecificationDocument a owl:Class ;
+    rdfs:subClassOf aig:Document ;
+    rdfs:label "specification document" ;
+    rdfs:comment "A document Core types with a specification type (Document Declarations REQ-08)." .
+
+# --- Declarations (Document Declarations REQ-02) ------------------------------
+
+aig:documentIdentifier a owl:DatatypeProperty ;
+    rdfs:subPropertyOf dcterms:identifier ;
+    rdfs:label "document identifier" ;
+    rdfs:comment "The identifier a document declares in the header field the profile names." .
+
+aig:title a owl:DatatypeProperty ;
+    rdfs:subPropertyOf dcterms:title ;
+    rdfs:label "title" ;
+    rdfs:comment "An entity's title: a document's as the profile says it is declared, a section's or item's own." .
+
+aig:targetVersion a owl:DatatypeProperty ;
+    rdfs:label "target version" ;
+    rdfs:comment "The target version a document declares." .
+
+aig:declaredPath a owl:DatatypeProperty ;
+    rdfs:label "declared path" ;
+    rdfs:comment "The repository path a document declares as its own, used to resolve its relative links." .
+
+# --- Identity and structure (Specification Semantics REQ-01, REQ-02) ----------
+
+aig:localIdentifier a owl:DatatypeProperty ;
+    rdfs:label "local identifier" ;
+    rdfs:comment "The identifier a section or item defines (REQ-04, §7.1); on a diagnostic, the identifier it is about." .
+
+aig:identity a owl:DatatypeProperty ;
+    rdfs:label "identity" ;
+    rdfs:comment "An entity's identity, <document identifier>#<local identifier>." .
+
+aig:inDocument a owl:ObjectProperty ;
+    rdfs:label "in document" ;
+    rdfs:comment "The document an entity is in." .
+
+aig:parent a owl:ObjectProperty ;
+    rdfs:label "parent" ;
+    rdfs:comment "The nearest enclosing section that defines an identifier, or the document." .
+
+aig:line a owl:DatatypeProperty ;
+    rdfs:label "line" ;
+    rdfs:comment "The line of the extracted text an entity starts on." .
+
+aig:namesPath a owl:DatatypeProperty ;
+    rdfs:label "names path" ;
+    rdfs:comment "A repository path the entity's own text names (Specification Semantics REQ-05)." .
+
+# --- Relations (Specification Semantics REQ-04; Document Declarations REQ-04) -
+
+aig:cites a owl:ObjectProperty ;
+    rdfs:subPropertyOf dcterms:references ;
+    rdfs:label "cites" ;
+    rdfs:comment "A citation derived from one of the profile's citation forms. Narrower than dcterms:references." .
+
+aig:citationForm a owl:ObjectProperty ;
+    rdfs:label "citation form" ;
+    rdfs:comment "The recognition form (rec:Qualified, rec:LinkIds, rec:Anchor, rec:Bare) a citation was derived from." .
+
+aig:supersedes a owl:ObjectProperty ;
+    rdfs:subPropertyOf dcterms:replaces ;
+    rdfs:label "supersedes" ;
+    rdfs:comment "A supersession link Core holds between two artifacts." .
+
+aig:supersededBy a owl:ObjectProperty ;
+    owl:inverseOf aig:supersedes ;
+    rdfs:label "superseded by" .
+
+# --- Document types (Document Declarations REQ-08) -----------------------------
+
+aig:documentTypes a skos:ConceptScheme ;
+    rdfs:label "document types" ;
+    rdfs:comment "The concept scheme of Core's valid document types: one skos:Concept per row, linked from a typed document by dcterms:type." .
+
+aig:ambiguousIdentifier a owl:DatatypeProperty ;
+    rdfs:label "ambiguous identifier" ;
+    rdfs:comment "A document identifier this document declares in common with another artifact (Document Declarations REQ-06). Every result that resolves the identifier is ambiguous." .
+
+# --- The library (Document Declarations REQ-03) -------------------------------
+
+aig:Library a owl:Class ;
+    rdfs:label "library" ;
+    rdfs:comment "This instance's artifact library, the project's documents." .
+
+aig:untypedDocumentCount a owl:DatatypeProperty ;
+    rdfs:label "untyped document count" ;
+    rdfs:comment "The library files Core has no type for, as Memory last read Core." .
+
+# --- Statement metadata (Semantic Query Interface REQ-05; REQ-09) -------------
+
+aig:Category a owl:Class ;
+    rdfs:label "category" .
+
+aig:DerivedFact a aig:Category ;
+    rdfs:label "derived fact" ;
+    rdfs:comment "A statement derived from a source and the profile, parsed or inferred." .
+
+aig:category a owl:ObjectProperty ;
+    rdfs:label "category" ;
+    rdfs:comment "A statement graph's category." .
+
+aig:SourceReference a owl:Class ;
+    rdfs:label "source reference" ;
+    rdfs:comment "Where a statement came from: the artifact, the extraction's source stamp and the line range, or the Core record." .
+
+aig:sourceReference a owl:ObjectProperty ;
+    rdfs:label "source reference" .
+
+aig:artifactId a owl:DatatypeProperty ;
+    rdfs:label "artifact id" ;
+    rdfs:comment "The artifact's canonical id." .
+
+aig:sourceUpdatedAt a owl:DatatypeProperty ;
+    rdfs:label "source updated at" ;
+    rdfs:comment "The extraction's source stamp: the artifact record's updatedAt it was read at." .
+
+aig:sourceSha256 a owl:DatatypeProperty ;
+    rdfs:label "source SHA-256" ;
+    rdfs:comment "The extraction's source stamp: the SHA-256 of the bytes read." .
+
+aig:lineStart a owl:DatatypeProperty ;
+    rdfs:label "first line" .
+
+aig:lineEnd a owl:DatatypeProperty ;
+    rdfs:label "last line" .
+
+aig:coreRecord a owl:DatatypeProperty ;
+    rdfs:label "Core record" ;
+    rdfs:comment "The Core field or link record a statement was read from (Document Declarations REQ-07)." .
+
+aig:inferredBy a owl:DatatypeProperty ;
+    rdfs:label "inferred by" ;
+    rdfs:comment "The OWL 2 RL rule an inferred statement was concluded by." .
+
+aig:premise a owl:ObjectProperty ;
+    rdfs:label "premise" ;
+    rdfs:comment "A statement an inferred statement was concluded from, as an rdf:subject/rdf:predicate/rdf:object node." .
+
+# --- Diagnostics (REQ-05; Specification Semantics REQ-07) ----------------------
+
+aig:Diagnostic a owl:Class ;
+    rdfs:label "diagnostic" ;
+    rdfs:comment "A problem found in derived statements. Reported, never acted on." .
+
+aig:code a owl:DatatypeProperty ;
+    rdfs:label "code" .
+
+aig:level a owl:ObjectProperty ;
+    rdfs:label "level" ;
+    rdfs:comment "sh:Violation (an error), sh:Warning or sh:Info; a SHACL diagnostic's is its result's severity." .
+
+aig:about a owl:ObjectProperty ;
+    rdfs:label "about" ;
+    rdfs:comment "The subject a diagnostic is about." .
+
+aig:shape a owl:ObjectProperty ;
+    rdfs:label "shape" .
+
+aig:constraint a owl:ObjectProperty ;
+    rdfs:label "constraint" .
+
+aig:path a owl:ObjectProperty ;
+    rdfs:label "path" .
+
+aig:value a rdf:Property ;
+    rdfs:label "value" .
+
+aig:message a owl:DatatypeProperty ;
+    rdfs:label "message" .

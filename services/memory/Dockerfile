@@ -1,7 +1,13 @@
 # AI Gang Memory — one image (aigang-memory) for memory-api, memory-copier,
-# memory-extraction, memory-indexer and the one-shot migrate (Durable Agent
-# Session Record §4), selected by the command each
+# memory-extraction, memory-indexer, memory-semantics and the one-shot
+# migrate (Durable Agent Session Record §4), selected by the command each
 # docker-compose.yml service passes. Packaged the way services/core/ is.
+#
+# memory-semantics's ontology profile is data in the source tree
+# (semantics/profile/*.ttl), copied in with it below; it fetches nothing at
+# runtime, and declares the standard terms it uses in its own files
+# (ontology-profile.md REQ-08, REQ-10). Its libraries (Oxigraph, rdflib,
+# pySHACL) are requirements.txt's.
 #
 # git: memory-indexer reads the platform corpus from the Source checkout's
 # git history (corpus-indexing.md REQ-08).

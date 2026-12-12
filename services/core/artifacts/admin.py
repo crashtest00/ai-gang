@@ -24,7 +24,7 @@ from django.db import models, transaction
 from django.utils import timezone
 
 from . import events
-from .models import Artifact, ArtifactAccessLog
+from .models import Artifact, ArtifactAccessLog, ArtifactSupersession, DocumentType, apply_metadata
 
 
 def _actor(request) -> str:
@@ -36,7 +36,8 @@ def _actor(request) -> str:
 class ArtifactAdmin(admin.ModelAdmin):
     list_display = ('id', 'original_filename', 'path', 'uploaded_by', 'created_at', 'updated_at')
     ordering = ('-created_at',)
-    readonly_fields = ('id', 'path', 'uploaded_by', 'created_at', 'updated_at')
+    readonly_fields = ('id', 'path', 'uploaded_by', 'created_at', 'updated_at', 'status', 'latest_commit',
+                       'supersedes_list', 'superseded_by_list')
 
     # Django's form-level FileField refuses a zero-byte upload outright
     # ("The submitted file is empty."). That is a judgement about the
@@ -53,7 +54,19 @@ class ArtifactAdmin(admin.ModelAdmin):
             # An upload requires the file and nothing else (REQ-01); the
             # rest is assigned by the service and has no value to show yet.
             return ('file', 'original_filename')
-        return ('file', 'original_filename', 'id', 'path', 'uploaded_by', 'created_at', 'updated_at')
+        # The type is a single choice from Core's valid-types table (REQ-08).
+        # The status and the links are shown, not edited here: they are set
+        # through the authenticated call (REQ-04, REQ-05).
+        return ('file', 'original_filename', 'document_type', 'status', 'latest_commit', 'supersedes_list',
+                'superseded_by_list', 'id', 'path', 'uploaded_by', 'created_at', 'updated_at')
+
+    @admin.display(description='Supersedes')
+    def supersedes_list(self, obj):
+        return ', '.join(str(l.superseded_id) for l in obj.supersedes_links.order_by('id')) or '-'
+
+    @admin.display(description='Superseded by')
+    def superseded_by_list(self, obj):
+        return ', '.join(str(l.superseding_id) for l in obj.superseded_by_links.order_by('id')) or '-'
 
     def has_delete_permission(self, request, obj=None):
         """V4 specifies no artifact deletion, and Django's default delete
@@ -64,6 +77,14 @@ class ArtifactAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         file_uploaded = 'file' in form.changed_data
+        # A retype goes through apply_metadata, so it clears a status the new
+        # type cannot hold and is announced; the plain save below must not
+        # carry the new type on its own. A form that does not post the type field (a script re-uploading the
+        # file) leaves the type as it is, not removes it.
+        retype = change and 'document_type' in form.changed_data and 'document_type' in form.data
+        if change:
+            new_type = obj.document_type_id
+            obj.document_type_id = Artifact.objects.values_list('document_type_id', flat=True).get(pk=obj.pk)
 
         if file_uploaded:
             obj.uploaded_by = _actor(request)
@@ -88,6 +109,9 @@ class ArtifactAdmin(admin.ModelAdmin):
             super().save_model(request, obj, form, change)
             if file_uploaded:
                 events.record_upload(obj, created=not change)
+            if retype:
+                apply_metadata(obj.pk, actor=_actor(request), document_type=new_type)
+                obj.refresh_from_db(fields=['document_type', 'status'])
 
 
 @admin.register(ArtifactAccessLog)
@@ -98,6 +122,62 @@ class ArtifactAccessLogAdmin(admin.ModelAdmin):
     list_display = ('occurred_at', 'operation', 'artifact_id', 'actor')
     ordering = ('-occurred_at',)
     readonly_fields = ('occurred_at', 'operation', 'artifact_id', 'actor')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(DocumentType)
+class DocumentTypeAdmin(admin.ModelAdmin):
+    """Core's table of valid document types (REQ-08). A new type is a row.
+    The specification flag is not offered: it is fixed per row by the
+    database (``ck_document_type_specification_fixed``), so a row added here
+    is never a specification type. Every add, edit and removal is announced
+    on the artifact event stream (Memory records a concept per row). A row a
+    document's type names cannot be removed: the foreign key is PROTECT."""
+
+    list_display = ('name', 'template', 'is_specification')
+    fields = ('name', 'template', 'is_specification')
+    readonly_fields = ('is_specification',)
+
+    def get_readonly_fields(self, request, obj=None):
+        # The name is the key: renaming would be a different row.
+        return ('is_specification', 'name') if obj is not None else ('is_specification',)
+
+    def save_model(self, request, obj, form, change):
+        with transaction.atomic():
+            super().save_model(request, obj, form, change)
+            events.record_document_type_change(
+                obj, action=events.TYPE_UPDATED if change else events.TYPE_CREATED, actor=_actor(request),
+                changed_at=timezone.now(),
+            )
+
+    def delete_model(self, request, obj):
+        with transaction.atomic():
+            events.record_document_type_change(
+                obj, action=events.TYPE_DELETED, actor=_actor(request), changed_at=timezone.now(),
+            )
+            super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        with transaction.atomic():
+            for obj in queryset:
+                self.delete_model(request, obj)
+
+
+@admin.register(ArtifactSupersession)
+class ArtifactSupersessionAdmin(admin.ModelAdmin):
+    """The links, visible and never hand-edited: they are added through the
+    authenticated call, and removal is unspecified (REQ-04)."""
+
+    list_display = ('superseding', 'superseded', 'actor', 'added_at')
+    readonly_fields = ('superseding', 'superseded', 'actor', 'added_at')
 
     def has_add_permission(self, request):
         return False

@@ -1,0 +1,35 @@
+# children — the entities directly under an entity: those whose aig:parent
+# it is (Specification Semantics REQ-01), each with the category and source
+# reference of the statement that places it there (REQ-05, REQ-07).
+#
+# Parameter: $entity, as in get.rq: the entity's IRI, or its identifier or
+# identity as a string literal. ?ambiguous marks an identifier two artifacts
+# declare (Document Declarations REQ-06).
+PREFIX aig: <urn:aigang:ontology:>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+
+SELECT DISTINCT ?node ?ambiguous ?child ?identity ?localIdentifier ?title ?line ?category ?inferredBy
+       ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord
+WHERE {
+  { BIND($entity AS ?node) FILTER(isIRI(?node)) }
+  UNION { ?node aig:identity $entity }
+  UNION { ?node aig:documentIdentifier $entity }
+  BIND(EXISTS { ?node aig:inDocument?/aig:ambiguousIdentifier ?anyIdentifier } AS ?ambiguous)
+  GRAPH ?g { ?child aig:parent ?node }
+  ?g aig:category ?category .
+  OPTIONAL { ?g aig:inferredBy ?inferredBy }
+  OPTIONAL { ?child aig:identity ?identity }
+  OPTIONAL { ?child aig:localIdentifier ?localIdentifier }
+  OPTIONAL { ?child aig:title ?title }
+  OPTIONAL { ?child aig:line ?line }
+  OPTIONAL {
+    ?g aig:sourceReference ?source .
+    OPTIONAL { ?source aig:artifactId ?artifact }
+    OPTIONAL { ?source aig:sourceUpdatedAt ?sourceUpdatedAt }
+    OPTIONAL { ?source aig:sourceSha256 ?sourceSha256 }
+    OPTIONAL { ?source aig:lineStart ?lineStart }
+    OPTIONAL { ?source aig:lineEnd ?lineEnd }
+    OPTIONAL { ?source aig:coreRecord ?coreRecord }
+  }
+}
+ORDER BY ?node xsd:integer(?line) ?child ?source
