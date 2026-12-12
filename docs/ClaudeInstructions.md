@@ -536,7 +536,9 @@ rebuild or platform retry, not on every new commit) and `memory-semantics`
 extracted text under the ontology profile built into Memory, infers by OWL 2
 RL and checks them against the profile's SHACL shapes, and keeps them in an
 embedded RDF store on its own `memory-semantics` volume, of which it is the
-only process; it reads Memory's database, and the core service's artifact
+only process; it reads the extraction records in Memory's database and
+writes its semantic query record there (a row per recorded query to
+`/sparql`, below), reads the core service's artifact
 records and Redis event stream, and sends nothing outside the deployment; it
 also answers the semantic query interface, below). Memory is
 healthy when the six long-running containers

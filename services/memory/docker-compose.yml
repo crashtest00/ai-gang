@@ -5,7 +5,8 @@
 # database, and nothing on the dispatch path waits for it (REQ-02).
 #
 #   - memory-postgres — Memory's database: the manifest, extraction records and jobs,
-#                       the corpus index and the retrieval query log
+#                       the corpus index, the retrieval query log and the
+#                       semantic query record (semantics_query_record)
 #   - migrate         — one-shot `manage.py migrate`; the others wait on it
 #   - memory-copier   — copies every session from the shared harness volume
 #                       into the archive: file-change events plus the
@@ -40,7 +41,8 @@
 #                       against the built-in profile's SHACL shapes, and keeps
 #                       the result in an embedded RDF store on its own named
 #                       volume, of which it is the only process; it reads the
-#                       extraction record in memory-postgres, Core's artifact
+#                       extraction record in memory-postgres and writes its
+#                       semantic query record there, and reads Core's artifact
 #                       records over HTTP and Core's Redis stream
 #                       aigang:artifacts:events on ai-gang. It serves SPARQL
 #                       on port 9300 as alias `semantics` on ai-gang, not
@@ -204,7 +206,9 @@ services:
       # Core's document metadata and the built-in profile, so disposable.
       # One process owns it; rebuild_semantics runs with this one stopped.
       - memory-semantics:/var/lib/aigang/memory/semantics
-    # Reads the extraction record in memory-postgres, Core's artifact records
+    # Reads the extraction record in memory-postgres and writes the semantic
+    # query record there (semantics_query_record, a row per recorded query to
+    # /sparql: semantics/query/endpoint.py); reads Core's artifact records
     # over HTTP (semantics/declarations/core.py) and Core's Redis stream
     # aigang:artifacts:events (semantics/declarations/events.py), both on
     # `ai-gang`. It sends nothing outside the deployment (REQ-08). It serves the Semantic Query Interface
