@@ -90,13 +90,17 @@ jobs:
               pipeline {
                 agent any
                 environment {
-                  PROJECT_DIR = "/home/aigang/ai-gang/projects/^${PROJECT_NAME}/src"
+                  // The job's own clone of the project, in its own workspace
+                  // (BF-012); scripts/checkout-project.sh makes it. Git
+                  // authenticates from the github-token credential.
+                  PROJECT_DIR = 'project'
+                  GIT_CREDS = credentials('github-token')
                 }
                 stages {
                   stage('Pin candidate SHA') {
                     steps {
+                      sh '/opt/ai-gang/jenkins/scripts/checkout-project.sh "$PROJECT_NAME" origin/beta "$PROJECT_DIR"'
                       dir("^${PROJECT_DIR}") {
-                        sh 'git fetch origin beta'
                         script {
                           env.CANDIDATE_SHA = sh(script: 'git rev-parse origin/beta', returnStdout: true).trim()
                           env.BUILD_IDENTIFIER = "^${PROJECT_NAME}-^${env.CANDIDATE_SHA.take(7)}-^${env.BUILD_NUMBER}"
@@ -137,7 +141,7 @@ jobs:
                       dir("^${PROJECT_DIR}") {
                         script {
                           def output = sh(
-                            script: '/home/aigang/ai-gang/jenkins/scripts/trigger-native-build.sh',
+                            script: '/opt/ai-gang/jenkins/scripts/trigger-native-build.sh',
                             returnStdout: true
                           ).trim()
                           def values = [:]
@@ -221,9 +225,19 @@ jobs:
               pipeline {
                 agent any
                 environment {
-                  PROJECT_DIR = "/home/aigang/ai-gang/projects/^${PROJECT_NAME}/src"
+                  // The job's own clone of the project, in its own workspace
+                  // (BF-012); scripts/checkout-project.sh makes it. Git
+                  // authenticates from the github-token credential.
+                  PROJECT_DIR = 'project'
+                  GIT_CREDS = credentials('github-token')
                 }
                 stages {
+                  stage('Check out the candidate') {
+                    steps {
+                      script { env.CURRENT_STAGE = env.STAGE_NAME }
+                      sh '/opt/ai-gang/jenkins/scripts/checkout-project.sh "$PROJECT_NAME" "$CANDIDATE_SHA" "$PROJECT_DIR"'
+                    }
+                  }
                   stage('Merge the frozen release PR') {
                     steps {
                       script { env.CURRENT_STAGE = env.STAGE_NAME }
@@ -269,7 +283,7 @@ jobs:
                       dir("^${PROJECT_DIR}") {
                         script {
                           def output = sh(
-                            script: '/home/aigang/ai-gang/jenkins/scripts/tag-desktop-release.sh',
+                            script: '/opt/ai-gang/jenkins/scripts/tag-desktop-release.sh',
                             returnStdout: true
                           ).trim()
                           def values = [:]
@@ -444,12 +458,12 @@ jobs:
                 stages {
                   stage(\'Prune stale workspaces\') {
                     steps {
-                      sh \'node /home/aigang/ai-gang/jenkins/scripts/prune-workspaces.js --trigger=scheduled-workspace\'
+                      sh \'node /opt/ai-gang/jenkins/scripts/prune-workspaces.js --trigger=scheduled-workspace\'
                     }
                   }
                   stage(\'Prune Docker image/layer cache\') {
                     steps {
-                      sh \'node /home/aigang/ai-gang/jenkins/scripts/prune-docker-cache.js --trigger=scheduled-docker\'
+                      sh \'node /opt/ai-gang/jenkins/scripts/prune-docker-cache.js --trigger=scheduled-docker\'
                     }
                   }
                 }
@@ -478,7 +492,7 @@ jobs:
                 stages {
                   stage(\'Check disk usage, sweep if over threshold\') {
                     steps {
-                      sh \'node /home/aigang/ai-gang/jenkins/scripts/disk-usage-sweep.js\'
+                      sh \'node /opt/ai-gang/jenkins/scripts/disk-usage-sweep.js\'
                     }
                   }
                 }

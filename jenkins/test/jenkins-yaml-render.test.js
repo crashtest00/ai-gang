@@ -249,10 +249,39 @@ test("a failed production deploy doesn't stop the desktop tag, and still fails t
   const deploy = p.sh.filter((s) => s.path.includes('Redeploy the already-built artifact to production'));
   assert.equal(deploy.length, 1);
   assert.equal(deploy[0].options.returnStatus, true, 'the deploy must record its status, not throw');
-  const order = ['Merge the frozen release PR', 'Redeploy the already-built artifact to production',
+  const order = ['Check out the candidate', 'Merge the frozen release PR', 'Redeploy the already-built artifact to production',
     'Tag and publish desktop release', 'Fail on a failed production deploy',
     'Tear down the preview container', 'Confirm on the release'];
   assert.deepEqual(p.stages, order);
   assert.match(p.script, /stage\('Fail on a failed production deploy'\) \{\s*when \{ expression \{ return env\.DEPLOY_FAILED != null \} \}[\s\S]*?error\(/);
   assert.match(p.script, /if \(status != 0\) \{ env\.DEPLOY_FAILED = env\.STAGE_NAME \}/);
+});
+
+test('no job names a host path; every script a job runs is mounted where the job looks (BF-012)', async () => {
+  assert.equal((YAML.match(/\/home\/aigang/g) || []).length, 0);
+  const compose = fs.readFileSync(path.join(JENKINS_DIR, 'docker-compose.yml'), 'utf8');
+  assert.match(compose, /^\s*- \.\/scripts:\/opt\/ai-gang\/jenkins\/scripts:ro$/m);
+  assert.match(compose, /^\s*- \.\.\/projects:\/aigang\/projects:ro$/m);
+  const out = await renderedJobs();
+  const used = new Set();
+  for (const job of out.jobs.filter((j) => j.pipeline)) {
+    for (const step of job.pipeline.sh) {
+      for (const m of step.strings.join('').matchAll(/\/opt\/ai-gang\/jenkins\/scripts\/([\w./-]+)/g)) used.add(m[1]);
+    }
+  }
+  assert.deepEqual([...used].sort(), ['checkout-project.sh', 'disk-usage-sweep.js', 'prune-docker-cache.js',
+    'prune-workspaces.js', 'tag-desktop-release.sh', 'trigger-native-build.sh']);
+  for (const file of used) assert.ok(fs.existsSync(path.join(JENKINS_DIR, 'scripts', file)), file);
+});
+
+test('both release jobs clone into their own workspace with the github-token credential (BF-012)', async () => {
+  const out = await renderedJobs();
+  for (const name of ['release-candidate', 'production-promote']) {
+    const p = pipelineOf(out, name);
+    assert.match(p.script, /PROJECT_DIR = 'project'/, name);
+    assert.match(p.script, /GIT_CREDS = credentials\('github-token'\)/, name);
+    const checkout = p.sh.filter((s) => s.strings.join('').includes('checkout-project.sh'));
+    assert.equal(checkout.length, 1, name);
+    assert.equal(checkout[0].path[0], p.stages[0], `${name} clones in its first stage`);
+  }
 });
