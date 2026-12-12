@@ -616,6 +616,90 @@ setup_project_workflow() {
   ensure_ai_gang_workflow && assign_workflow_to_project
 }
 
+# Applies setup/JenkinsConfig.md §7 to the new repository: dev, beta and
+# prod protection, and the repository setting dev's auto-merge needs.
+# Reads OWNER_REPO, GH_TOKEN, JENKINS_GITHUB_USER and HQ_ENV.
+apply_branch_protection() {
+  echo "  Applying branch protection (setup/JenkinsConfig.md §7)..."
+
+  # Every call below builds a full JSON body via jq and sends it with
+  # `gh api --input -`, rather than gh's -f/-F bracket-flag shorthand (which is
+  # what setup/JenkinsConfig.md §7's own gh api example uses). Two reasons:
+  #   1. `-f` (raw-field) always sends its value as a JSON string — "-f
+  #      enforce_admins=true" puts the STRING "true" on the wire, not the
+  #      boolean the API requires, and the same goes for every null/boolean/
+  #      number field below. `-F` (typed field) would fix that, but:
+  #   2. neither -f nor -F can express an explicit empty array. GitHub requires
+  #      restrictions.teams to be present (an empty array when there's no team
+  #      restriction) — the doc's own `restrictions[teams][]='[]'` doesn't do
+  #      that, it appends the literal string "[]" as a team, which GitHub can't
+  #      resolve and the whole protection call fails.
+  # A jq-built body sidesteps both problems with real JSON types throughout.
+
+  # dev: the PR build's context must pass, no bypassing. The context is the one
+  # a PR build posts (continuous-integration/jenkins/pr-merge); strict: false,
+  # because auto-merge never updates a PR's branch, so "up to date" would stall
+  # the second of two queued PRs forever (§7 says why, in full).
+  # required_pull_request_reviews/restrictions are explicitly null — not extra
+  # rules, just satisfying the GitHub API's required top-level protection keys
+  # for settings the doc doesn't require on this branch.
+  DEV_PROTECTION=$(jq -n '{
+    required_status_checks: {strict: false, contexts: ["continuous-integration/jenkins/pr-merge"]},
+    required_pull_request_reviews: null,
+    enforce_admins: true,
+    restrictions: null
+  }')
+  GH_TOKEN="$GH_TOKEN" gh api "repos/$OWNER_REPO/branches/dev/protection" -X PUT \
+    --input - <<< "$DEV_PROTECTION" > /dev/null 2>&1 \
+    && echo "    dev: protected." \
+    || echo "    Warning: could not protect 'dev' — configure manually per setup/JenkinsConfig.md §7."
+
+  # The repository's "Allow auto-merge", without which `gh pr merge --auto`
+  # is rejected outright. Only this one setting is sent: the merge methods
+  # (merge commit, squash, rebase) keep the repository's values.
+  AUTO_MERGE_SETTING=$(jq -n '{allow_auto_merge: true}')
+  GH_TOKEN="$GH_TOKEN" gh api "repos/$OWNER_REPO" -X PATCH \
+    --input - <<< "$AUTO_MERGE_SETTING" > /dev/null 2>&1 \
+    && echo "    repository: auto-merge allowed." \
+    || echo "    Warning: could not allow auto-merge — enable it manually per setup/JenkinsConfig.md §7."
+
+  if [[ -z "${JENKINS_GITHUB_USER:-}" ]]; then
+    echo "    Warning: JENKINS_GITHUB_USER not set in $HQ_ENV — skipping 'beta'/'prod'"
+    echo "      merge-restriction protection (would otherwise lock out all pushers)."
+    echo "      Set it to the GitHub username behind Jenkins' github-token credential,"
+    echo "      then apply the beta/prod rules in setup/JenkinsConfig.md §7 manually."
+  else
+    # beta: no direct pushes — only Jenkins' github-token identity, fast-forward only.
+    BETA_PROTECTION=$(jq -n --arg user "$JENKINS_GITHUB_USER" '{
+      required_status_checks: null,
+      required_pull_request_reviews: null,
+      enforce_admins: false,
+      required_linear_history: true,
+      restrictions: {users: [$user], teams: [], apps: []}
+    }')
+    GH_TOKEN="$GH_TOKEN" gh api "repos/$OWNER_REPO/branches/beta/protection" -X PUT \
+      --input - <<< "$BETA_PROTECTION" > /dev/null 2>&1 \
+      && echo "    beta: protected." \
+      || echo "    Warning: could not protect 'beta' — configure manually per setup/JenkinsConfig.md §7."
+
+    # prod: PR-only, Jenkins' github-token identity is the sole merger, no bypassing.
+    # required_status_checks stays null — §7 notes prod's check requirement is
+    # "inherited" (the dev pipeline already validated this SHA before it reached
+    # the frozen release PR) — but the key must still be present, since the
+    # GitHub API requires all four top-level protection keys even when null.
+    PROD_PROTECTION=$(jq -n --arg user "$JENKINS_GITHUB_USER" '{
+      required_status_checks: null,
+      required_pull_request_reviews: {required_approving_review_count: 0},
+      enforce_admins: true,
+      restrictions: {users: [$user], teams: [], apps: []}
+    }')
+    GH_TOKEN="$GH_TOKEN" gh api "repos/$OWNER_REPO/branches/prod/protection" -X PUT \
+      --input - <<< "$PROD_PROTECTION" > /dev/null 2>&1 \
+      && echo "    prod: protected." \
+      || echo "    Warning: could not protect 'prod' — configure manually per setup/JenkinsConfig.md §7."
+  fi
+}
+
 # --- Prompt for project name ---
 echo ""
 echo "AI Gang — New Project Initialisation"
@@ -961,72 +1045,7 @@ if [[ -n "$GITHUB_URL" ]]; then
         fi
       done
 
-      echo "  Applying branch protection (setup/JenkinsConfig.md §7)..."
-
-      # All three calls below build a full JSON body via jq and send it with
-      # `gh api --input -`, rather than gh's -f/-F bracket-flag shorthand (which is
-      # what setup/JenkinsConfig.md §7's own gh api example uses). Two reasons:
-      #   1. `-f` (raw-field) always sends its value as a JSON string — "-f
-      #      enforce_admins=true" puts the STRING "true" on the wire, not the
-      #      boolean the API requires, and the same goes for every null/boolean/
-      #      number field below. `-F` (typed field) would fix that, but:
-      #   2. neither -f nor -F can express an explicit empty array. GitHub requires
-      #      restrictions.teams to be present (an empty array when there's no team
-      #      restriction) — the doc's own `restrictions[teams][]='[]'` doesn't do
-      #      that, it appends the literal string "[]" as a team, which GitHub can't
-      #      resolve and the whole protection call fails.
-      # A jq-built body sidesteps both problems with real JSON types throughout.
-
-      # dev: Jenkins pipeline check must pass, branch must be up to date, no bypassing.
-      # required_pull_request_reviews/restrictions are explicitly null — not extra
-      # rules, just satisfying the GitHub API's required top-level protection keys
-      # for settings the doc doesn't require on this branch.
-      DEV_PROTECTION=$(jq -n '{
-        required_status_checks: {strict: true, contexts: ["Jenkins pipeline check"]},
-        required_pull_request_reviews: null,
-        enforce_admins: true,
-        restrictions: null
-      }')
-      GH_TOKEN="$GH_TOKEN" gh api "repos/$OWNER_REPO/branches/dev/protection" -X PUT \
-        --input - <<< "$DEV_PROTECTION" > /dev/null 2>&1 \
-        && echo "    dev: protected." \
-        || echo "    Warning: could not protect 'dev' — configure manually per setup/JenkinsConfig.md §7."
-
-      if [[ -z "${JENKINS_GITHUB_USER:-}" ]]; then
-        echo "    Warning: JENKINS_GITHUB_USER not set in $HQ_ENV — skipping 'beta'/'prod'"
-        echo "      merge-restriction protection (would otherwise lock out all pushers)."
-        echo "      Set it to the GitHub username behind Jenkins' github-token credential,"
-        echo "      then apply the beta/prod rules in setup/JenkinsConfig.md §7 manually."
-      else
-        # beta: no direct pushes — only Jenkins' github-token identity, fast-forward only.
-        BETA_PROTECTION=$(jq -n --arg user "$JENKINS_GITHUB_USER" '{
-          required_status_checks: null,
-          required_pull_request_reviews: null,
-          enforce_admins: false,
-          required_linear_history: true,
-          restrictions: {users: [$user], teams: [], apps: []}
-        }')
-        GH_TOKEN="$GH_TOKEN" gh api "repos/$OWNER_REPO/branches/beta/protection" -X PUT \
-          --input - <<< "$BETA_PROTECTION" > /dev/null 2>&1 \
-          && echo "    beta: protected." \
-          || echo "    Warning: could not protect 'beta' — configure manually per setup/JenkinsConfig.md §7."
-
-        # prod: PR-only, Jenkins' github-token identity is the sole merger, no bypassing.
-        # required_status_checks stays null — §7 notes prod's check requirement is
-        # "inherited" (the dev pipeline already validated this SHA before it reached
-        # the frozen release PR) — but the key must still be present, since the
-        # GitHub API requires all four top-level protection keys even when null.
-        PROD_PROTECTION=$(jq -n --arg user "$JENKINS_GITHUB_USER" '{
-          required_status_checks: null,
-          required_pull_request_reviews: {required_approving_review_count: 0},
-          enforce_admins: true,
-          restrictions: {users: [$user], teams: [], apps: []}
-        }')
-        GH_TOKEN="$GH_TOKEN" gh api "repos/$OWNER_REPO/branches/prod/protection" -X PUT \
-          --input - <<< "$PROD_PROTECTION" > /dev/null 2>&1 \
-          && echo "    prod: protected." \
-          || echo "    Warning: could not protect 'prod' — configure manually per setup/JenkinsConfig.md §7."
-      fi
+      apply_branch_protection
     fi
   else
     echo ""
