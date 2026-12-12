@@ -60,9 +60,13 @@ Values recorded at build (the specification leaves each to the build):
     signal       every response carries ``AIGang-Incomplete: true`` or
                  ``false``, and with ``true`` the reasons in
                  ``AIGang-Incomplete-Reasons`` (REQ-08)
-    record       every request to /sparql leaves one ``SemanticQuery`` row,
-                 refusals included; its id is ``AIGang-Query-Record`` on the
-                 response and ``GET /sparql/queries/<id>`` reads it back
+    record       every GET or POST to /sparql leaves one ``SemanticQuery``
+                 row, refusals included; its id is ``AIGang-Query-Record`` on
+                 the response and ``GET /sparql/queries/<id>`` reads it back.
+                 Three responses leave no row and carry no record id: 405 to
+                 PUT, DELETE or PATCH, 501 to any other method (HEAD,
+                 OPTIONS …), and 503 when the row could not be written, whose
+                 result is withheld
 """
 
 # The address (build brief I-18). The alias is docker-compose.yml's.

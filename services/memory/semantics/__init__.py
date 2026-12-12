@@ -18,6 +18,15 @@ strategy/v7.0/features/ontology-profile.md.
                     derivers and resolvers later features add (REQ-06, REQ-07)
     driver.py       the store's one writer: derivation steps, the rebuild,
                     the profile digest and the lag (REQ-05 – REQ-09)
+    declarations/   Document Declarations: Core's metadata and the header
+    specifications/ Specification Semantics: entities, citations, paths
+    query/          the Semantic Query Interface: the read-only SPARQL endpoint
+    queries/        the named questions, as SPARQL files
+    models.py       the query record, the layer's one database table
+    migrations/     that table's migrations
+    vocabulary.py   the IRIs the layer's code writes and reads
+    apps.py         the Django app; fills the production registry at start
+    management/     the run_semantics and rebuild_semantics commands
 
 ``manage.py run_semantics`` (the ``memory-semantics`` container) runs it;
 ``rebuild_semantics`` drops and rebuilds the store with that container

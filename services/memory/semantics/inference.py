@@ -52,9 +52,6 @@ SUBCLASS_OF, SUBPROPERTY_OF = NamedNode(RDFS + 'subClassOf'), NamedNode(RDFS + '
 DOMAIN, RANGE = NamedNode(RDFS + 'domain'), NamedNode(RDFS + 'range')
 FIRST, REST, NIL = NamedNode(RDF + 'first'), NamedNode(RDF + 'rest'), NamedNode(RDF + 'nil')
 THING, NOTHING = _o('Thing'), _o('Nothing')
-# A bound on the premise sets one stored statement can rest on through the
-# profile's blank class expressions.
-_MAX_ALTERNATIVES = 256
 
 
 @dataclass(frozen=True)
@@ -460,7 +457,6 @@ class _Engine:
                                 for stored, rules in self._alternatives(j.premises, stack + (p,))]
             combined = {(a | b, r | q) for a, r in alternatives for b, q in options}
             alternatives = sorted(combined, key=lambda alt: (sorted(_key(x) for x in alt[0]), sorted(alt[1])))
-            alternatives = alternatives[:_MAX_ALTERNATIVES]
             if not alternatives:
                 return []
         return alternatives

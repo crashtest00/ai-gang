@@ -34,7 +34,6 @@ import selectors
 import subprocess
 import sys
 import threading
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -70,7 +69,6 @@ class Outcome:
     bound: Optional[str] = None
     error: Optional[str] = None
     syntax: bool = False
-    seconds: float = 0.0
     extra: dict = field(default_factory=dict)
 
 
@@ -175,22 +173,20 @@ class Served:
     def run(self, text: str, *, time_limit: float, result_limit: int) -> Outcome:
         with self._lock:
             self._ensure()
-            started = time.monotonic()
             reply = self._exchange({'op': 'query', 'text': text, 'limit': result_limit}, timeout=time_limit)
-            seconds = time.monotonic() - started
             if reply is None:
                 log.warning('a query reached the %ss time bound; the query process is ended', time_limit)
                 self._end()
-                return Outcome(ok=False, bound='time', seconds=seconds)
+                return Outcome(ok=False, bound='time')
             header, body = reply
             if not header.get('ok'):
                 return Outcome(ok=False, error=header.get('message', 'the query failed'),
-                               syntax=header.get('kind') == 'syntax', seconds=seconds)
+                               syntax=header.get('kind') == 'syntax')
             if header.get('overflow'):
-                return Outcome(ok=False, bound='result-size', count=header.get('count', 0), seconds=seconds,
+                return Outcome(ok=False, bound='result-size', count=header.get('count', 0),
                                extra={'form': header.get('form')})
             return Outcome(ok=True, media_type=header['mediaType'], body=body, count=header.get('count', 0),
-                           seconds=seconds, extra={'form': header.get('form')})
+                           extra={'form': header.get('form')})
 
     def close(self) -> None:
         with self._lock:

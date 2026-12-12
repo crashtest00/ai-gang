@@ -1,11 +1,14 @@
 """The semantic layer's one database table: the Semantic Query Interface's
 query record (strategy/v7.0/features/semantic-query-interface.md REQ-03).
 
-Every request to the endpoint leaves one row: its SPARQL text, the response
+Every GET or POST to /sparql leaves one row: its SPARQL text, the response
 in full exactly as it was returned, whether that response reported possible
 incompleteness (REQ-08), and the bound it reached (REQ-06) or the reason it
 was refused (REQ-02, REQ-04, REQ-10). ``GET /sparql/queries/<id>`` reads it
 back, as memory-api's ``/retrieve/queries/<id>`` reads V6's retrieval log.
+PUT, DELETE and PATCH (405) and other methods (501) leave no row, and when
+the row cannot be written the response is a 503 with no record id and the
+result withheld (semantics/query/endpoint.py).
 
 The record is not corpus content. It is a table in Memory's database, which
 derivation never reads: the derived store's inputs are the extraction

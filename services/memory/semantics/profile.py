@@ -14,7 +14,8 @@ The profile is loaded whole or not at all. ``load`` raises
 - uses an OWL construct outside OWL 2 RL, including one OWL 2 RL allows
   only on the other side of ``rdfs:subClassOf``; a "must have" or "at most"
   rule is pointed to SHACL;
-- uses an equality construct REQ-09 excludes (``owl:sameAs``,
+- uses an equality construct REQ-09 excludes (``owl:sameAs`` in any
+  position of a statement,
   ``owl:FunctionalProperty``, ``owl:InverseFunctionalProperty``,
   ``owl:hasKey``, a maximum cardinality of one);
 - imports anything but one of its own files (REQ-10). An import is never
@@ -263,7 +264,13 @@ class _Checker:
     def _check_equality(self, t):
         if t.predicate == SAME_AS:
             self.refuse(t, 'p', 'owl:sameAs', f'an equality construct. {_EQUALITY}')
-        elif t.predicate == HAS_KEY:
+        for focus, term in (('s', t.subject), ('o', t.object)):
+            if term == SAME_AS:
+                self.refuse(t, focus, 'owl:sameAs', f'an equality construct: a profile statement that names '
+                            f'owl:sameAs (as a subproperty or equivalent property, an inverse, a chain\'s '
+                            f'target or a restriction\'s property) would have inference store owl:sameAs '
+                            f'statements. {_EQUALITY}')
+        if t.predicate == HAS_KEY:
             self.refuse(t, 'p', 'owl:hasKey', f'an equality construct: two individuals sharing a key would be '
                         f'concluded the same. {_EQUALITY} To report such a case instead, write a SHACL shape.')
         elif t.predicate == RDF_TYPE and t.object == FUNCTIONAL:
