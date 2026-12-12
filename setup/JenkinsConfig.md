@@ -64,10 +64,16 @@ Injected automatically via JCasC (`jenkins/jenkins.yaml`) from environment varia
 
 Deploy credentials will be added here once deployment targets are decided.
 
-To rotate a credential: update the value in `~/ai-gang/.env` and restart:
+To rotate a credential: update the value in `~/ai-gang/.env`, then recreate the container from the sourced `.env`:
 ```bash
-docker compose -f ~/ai-gang/jenkins/docker-compose.yml restart
+(set -o allexport; source ~/ai-gang/.env; set +o allexport
+ docker compose -f ~/ai-gang/jenkins/docker-compose.yml up -d --force-recreate)
 ```
+`restart` is not enough: it keeps the container's existing environment, so a
+changed value never reaches Jenkins. The compose file takes its variables from
+the calling shell, as `init-jenkins.sh` does when it sources `.env` before
+`up`; the subshell keeps them out of yours. Any other change to `.env` that
+Jenkins reads is applied the same way.
 
 ### `GITHUB_TOKEN` combined permission requirements
 
