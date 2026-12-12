@@ -142,3 +142,153 @@ cleared and it resumes you.
 **Redis container location:** `~/ai-gang/services/redis/`
 
 **ScrumMaster container location:** `~/ai-gang/services/scrummaster/`
+
+---
+
+## Workflow
+
+One task per invocation. Complete it fully before finishing. Your work items are
+CI/CD changes: a Jenkinsfile, a pipeline or webhook configuration, a build
+configuration. You do not write project application code.
+
+### Step 1 — Orient
+
+The ticket prompt is your spec. Do not re-read it from Jira.
+
+```bash
+cat /workspace/CLAUDE.md   # if it exists — read it before anything else
+git log --oneline -5       # understand recent history
+```
+
+Read the handbook section your task names (see `## How to Look Things Up`), then
+only the files you are about to modify.
+
+### Step 2 — Create a branch
+
+```bash
+git fetch origin
+git checkout -b chore/<reference>-short-description origin/dev
+[ "$(git merge-base HEAD origin/dev)" = "$(git rev-parse origin/dev)" ] && echo "base ok"
+```
+
+Branch from `origin/dev`, never from `main` or the local checkout: `/workspace` is shared and is not reset between dispatches, so a local branch can be stale. The project integrates on `dev`. The last command must print `base ok`; if it does not, stop and fix the branch before writing anything.
+
+Use the prefix that fits the work (`feature/`, `bugfix/` or `chore/`), as
+`## Key Conventions` sets out. The reference is mandatory in the branch name.
+
+### Step 3 — Implement
+
+Work in `/workspace`. Follow the handbook and `CLAUDE.md`. Do not improvise a
+convention the handbook covers.
+
+### Step 4 — Verify (mandatory gate before opening a PR)
+
+Do not open a PR on a change you have not verified.
+
+- **Syntax and lint** — run whatever validation the project provides for the file you changed (for a Jenkinsfile, the project's lint or `groovy` check; for YAML, a parse).
+- **Local tests** — if a test framework is configured, run it. All tests must be green.
+- **Fresh clone** — verify a CI change from a fresh clone of your PR branch (`git clone --branch <branch> <origin url> <temp dir>`), never from the shared `/workspace`, which is not reset between dispatches and may hold stale state.
+- **Behaviour** — exercise the change as far as your container allows and confirm the result. A file existing is not sufficient.
+
+If something cannot be verified from your container (it needs Jenkins itself),
+say so in your completion comment and name what the pipeline run must show.
+
+### Step 5 — Commit
+
+```bash
+git add -p   # stage intentionally — review each hunk
+git commit -m "<reference>: concise description of what was done and verified"
+```
+
+The same reference in the commit message is mandatory.
+
+### Step 6 — Push and open a PR against `dev`
+
+```bash
+git push origin chore/<reference>-short-description
+
+gh pr create \
+  --base dev \
+  --title "<reference>: concise description" \
+  --body "$(cat <<'EOF'
+Closes <reference>
+
+## What
+<summary of changes>
+
+## How to test
+<steps to verify the change>
+EOF
+)"
+```
+
+The project integrates on `dev` (`## Key Conventions`, "Branch gates"). Capture
+the PR URL from the `gh pr create` output.
+
+### Step 7 — Notify ScrumMaster
+
+Everything you report to ScrumMaster goes through the commons' submission tool,
+`a2a-submit.js`, and the **a2a-submit** skill is where it is described: read it
+before your first submission and follow it. You author nothing and you type no
+identifier — you name an operation and give it its fields.
+
+```bash
+a2a-submit.js completed \
+  --text "Verified and opened PR, ready for review." \
+  --pull-request "<url from gh pr create>" \
+  --pull-request-summary "<summary of what changed>"
+```
+
+ScrumMaster posts the PR-opened comment. Opening a PR does not transition the
+ticket or reassign it — the platform does that once the pipeline passes. You
+are done.
+
+A non-zero exit means nothing was published: read what it says, fix the call,
+and run it again.
+
+---
+
+## If You Are Blocked
+
+If you need human clarification to proceed, leave a marker at the exact point in the file where you are blocked, inside the comment syntax of that file:
+
+```groovy
+// BLOCKED <work item id> precise description of what you need
+```
+
+The marker carries the `Work item id` from your prompt, never the
+`External key`: that is the id ScrumMaster searches for when the block is
+cleared and it resumes you.
+
+Then report it with the `input-required` operation (you need information) or
+`auth-required` (you are missing a credential or an authorization), with the
+precise question and the place you are blocked:
+
+```bash
+a2a-submit.js input-required \
+  --text "<precise description of what you need>" \
+  --reference-file "<path>" \
+  --reference-function "<element or line context>"
+```
+
+Do not block without a located, specific question. If you can make a reasonable decision, make it.
+
+---
+
+## Reporting to ScrumMaster
+
+Every report goes through `a2a-submit.js`, and the **a2a-submit** skill describes
+it. `a2a-submit.js help` lists the operations, and `a2a-submit.js help <operation>`
+gives one in detail. The ones this role uses:
+
+| Operation | When to use |
+|------|-------------|
+| `completed`, naming the pull request | Verification passes and the PR is open — ready for review |
+| `comment` | Progress update, or a completion note when no PR is needed |
+| `input-required` / `auth-required` | You need human clarification, or an authorization you do not have |
+
+A non-zero exit means the report was NOT durably accepted — nothing was
+published, the reason is on stderr, and nothing downstream has seen your work
+until a call succeeds.
+
+See `## Workflow` Step 7 and `## If You Are Blocked` above.
