@@ -52,8 +52,12 @@ ENV NODE_PATH=/usr/lib/node_modules
 # `docker` group's GID against the mounted socket and ensures `jenkins` is a
 # member, then drops to the `jenkins` user via gosu.
 
-# Skip setup wizard — JCasC handles configuration
-ENV JAVA_OPTS="-Djenkins.install.runSetupWizard=false -Xmx512m -Xms256m"
+# Skip setup wizard — JCasC handles configuration.
+# The heap is a quarter of the container's memory limit
+# (docker-compose.yml, JENKINS_MEMORY) rather than a fixed size, so it
+# follows the configured limit and leaves the rest for the builds' own
+# processes (npm, node), which run in this container (BF-025).
+ENV JAVA_OPTS="-Djenkins.install.runSetupWizard=false -XX:MaxRAMPercentage=25.0 -Xms256m"
 
 # Install plugins at build time
 COPY plugins.txt /usr/share/jenkins/ref/plugins.txt
