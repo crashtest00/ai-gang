@@ -5,8 +5,12 @@
     GET /sparql/queries/<id>    a recorded request and exactly what it
                                 returned (REQ-03)
 
-Every response to ``/sparql`` carries ``AIGang-Incomplete`` (REQ-08) and,
-once recorded, ``AIGang-Query-Record``, the record's id. The endpoint adds no
+Every response to a GET or POST to ``/sparql`` carries ``AIGang-Incomplete``
+(REQ-08) and, once recorded, ``AIGang-Query-Record``, the record's id. PUT,
+DELETE and PATCH get 405 and any other method the base handler's 501, with
+neither header; a request whose Content-Length is not an integer gets no
+response (``int()`` raises in ``_handle``/``_read_only`` and the server closes
+the connection). The endpoint adds no
 caller authentication, as memory-api adds none (PRD §7.4).
 
 **Recording comes before returning (REQ-03).** Each request's row is

@@ -57,16 +57,18 @@ Values recorded at build (the specification leaves each to the build):
                  its own dataset (FROM, FROM NAMED, default-graph-uri,
                  named-graph-uri), or any parameter outside the protocol's:
                  400. Each with the reason in a JSON body
-    signal       every response carries ``AIGang-Incomplete: true`` or
-                 ``false``, and with ``true`` the reasons in
-                 ``AIGang-Incomplete-Reasons`` (REQ-08)
+    signal       every response to a GET or POST to /sparql carries
+                 ``AIGang-Incomplete: true`` or ``false``, and with ``true``
+                 the reasons in ``AIGang-Incomplete-Reasons`` (REQ-08); the
+                 405 and 501 below carry neither
     record       every GET or POST to /sparql leaves one ``SemanticQuery``
                  row, refusals included; its id is ``AIGang-Query-Record`` on
                  the response and ``GET /sparql/queries/<id>`` reads it back.
-                 Three responses leave no row and carry no record id: 405 to
-                 PUT, DELETE or PATCH, 501 to any other method (HEAD,
-                 OPTIONS …), and 503 when the row could not be written, whose
-                 result is withheld
+                 These leave no row and carry no record id: 405 to PUT,
+                 DELETE or PATCH, 501 to any other method (HEAD, OPTIONS …),
+                 503 when the row could not be written, whose result is
+                 withheld, and a request whose Content-Length is not an
+                 integer, which gets no response (the connection is closed)
 """
 
 # The address (build brief I-18). The alias is docker-compose.yml's.
