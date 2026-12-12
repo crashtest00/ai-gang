@@ -410,9 +410,13 @@ The release promotion flow:
    item (a local Release it also moves to `in-review`)
 3. Human opens the preview, reviews the exact candidate, and moves the
    Release work item to **done**
-4. Jenkins' `production-promote` job merges the frozen PR (squash — no merge
-   commit pulling in unrelated history) and redeploys that same
-   already-built artifact to production, never rebuilding
+4. Jenkins' `production-promote` job merges the frozen PR with a merge
+   commit, never a squash, so `prod` keeps `dev`'s history, its tree equals
+   the candidate, and the next `release/<sha> → prod` PR merges without
+   conflict. It reads the PR's state first and skips a merge that already
+   happened, so a re-run after a later stage failed completes the rest. It
+   then redeploys that same already-built artifact to production, never
+   rebuilding
 
 No test gate is applied at promotion time — the dev pipeline already
 validated this exact artifact. Production promotion is a deliberate human

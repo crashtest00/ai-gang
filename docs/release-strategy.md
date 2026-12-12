@@ -125,7 +125,7 @@ Done authorizes Jenkins to merge the frozen PR and perform
 - Other targets (desktop, mobile, browser extension, low/no-frontend) operate against that same pinned commit using their own project-specific build/publish commands.
 - Git branch movement (e.g., merging `release/<sha>` into `prod`) and artifact deployment are separate but coordinated actions — Jenkins performs both within the same job so what's git history and what's actually running never diverge.
 - Once `release/<sha>` is cut, later changes on `beta` must not enter that frozen release; only the pinned commit ships.
-- Merge method affects SHA continuity: a fast-forward merge preserves the exact candidate SHA as `prod`'s tip. A merge method that creates a new commit (e.g., squash) preserves identical approved content but produces a new SHA — `prod`'s tip is then not literally equal to the candidate SHA, and the deployed artifact remains identified by the original candidate SHA it was built and previewed from.
+- Merge method: `production-promote` merges `release/<sha>` into `prod` with a merge commit, never a squash. `prod`'s tip is then a new commit, not literally the candidate SHA, but its tree equals the candidate's and `prod` keeps `dev`'s history, so the next `release/<sha> → prod` PR merges without conflict. A squash would leave `prod` with no history in common with `dev`, and every later release PR would conflict. The deployed artifact remains identified by the candidate SHA it was built and previewed from.
 
 ---
 

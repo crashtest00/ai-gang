@@ -23,6 +23,14 @@ fi
 
 git fetch --tags origin
 
+# A re-run of production-promote after a later stage failed (BF-014) finds
+# the candidate already tagged: report that tag rather than adding another.
+EXISTING_TAG=$(git tag --points-at "${CANDIDATE_SHA}" --list 'v*' | sort -V | tail -n1)
+if [[ -n "$EXISTING_TAG" ]]; then
+  echo "TAG=${EXISTING_TAG}"
+  exit 0
+fi
+
 LAST_TAG=$(git tag --list 'v*' | sort -V | tail -n1)
 if [[ -z "$LAST_TAG" ]]; then
   NEXT_TAG="v0.1.0"
