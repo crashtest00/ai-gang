@@ -126,10 +126,6 @@ class CoreMetadata:
         self._types: dict[str, DocumentType] = {}
         self.loaded = False
 
-    def reset(self) -> None:
-        with self._io, self._lock:
-            self._artifacts, self._types, self.loaded = {}, {}, False
-
     # --- reading Core -----------------------------------------------------------
 
     def catch_up(self) -> dict:

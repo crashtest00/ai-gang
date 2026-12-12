@@ -3,7 +3,7 @@
 
 The text is V6's extraction of the file (never the stored bytes). A
 document declares its identifier and target version in the first
-table of the document (its header table, one ``| Field | Value |`` row per
+table before the first level-two heading (its header table, one ``| Field | Value |`` row per
 field), and its title in the profile's chosen place: a header field, or the
 first level-one heading outside a fenced code block. The profile names the
 fields (``recognition.py``); this module interprets those declarations and
@@ -22,6 +22,7 @@ from dataclasses import dataclass
 
 _FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 _HEADING = re.compile(r'^ {0,3}#(?!#)[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$')
+_LEVEL_TWO = re.compile(r'^ {0,3}##(?!#)[ \t]')
 _SEPARATOR = re.compile(r'^:?-+:?$')
 _CELL_SPLIT = re.compile(r'(?<!\\)\|')
 
@@ -41,12 +42,11 @@ class Header:
 
 
 def _unwrap(cell: str) -> str:
-    """A cell's text, with a pair of emphasis or code marks that wrap all of
-    it removed."""
+    """A value cell's text, trimmed, with one enclosing code span removed
+    (emphasis marks are not removed)."""
     cell = cell.replace('\\|', '|').strip()
-    for mark in ('**', '__', '`', '*', '_'):
-        if len(cell) > 2 * len(mark) and cell.startswith(mark) and cell.endswith(mark):
-            return cell[len(mark):-len(mark)].strip()
+    if len(cell) > 2 and cell.startswith('`') and cell.endswith('`'):
+        return cell[1:-1].strip()
     return cell
 
 
@@ -79,6 +79,8 @@ def read(text: str) -> Header:
             match = _HEADING.match(line)
             if match and match.group(1):
                 heading = Declared(match.group(1).strip(), number)
+        if _LEVEL_TWO.match(line):
+            table_state = 'after'      # the header is the table before the first ##
         if line.lstrip().startswith('|'):
             if table_state == 'after':
                 continue
@@ -86,7 +88,7 @@ def read(text: str) -> Header:
             cells = _cells(line)
             if len(cells) < 2 or all(_SEPARATOR.match(c) for c in cells if c):
                 continue
-            name, value = _unwrap(cells[0]), _unwrap(cells[1])
+            name, value = cells[0].replace('\\|', '|').strip(), _unwrap(cells[1])
             if name and value and name not in fields:
                 fields[name] = Declared(value, number)
         elif table_state == 'in':

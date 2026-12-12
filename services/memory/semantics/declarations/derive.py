@@ -172,7 +172,8 @@ class CoreMetadataSource:
             row = types.get(meta.document_type)
             specification = profile.recognition.specification_class
             if row is not None and row.is_specification and specification is not None:
-                out.statements.append(Statement(node, RDF_TYPE, specification, ref))
+                out.statements.append(Statement(node, RDF_TYPE, specification, SourceReference(
+                    key, core_record=f'document_type:{row.name}.specificationType')))
             out.statements.append(Statement(node, DCTERMS_TYPE, concept_node(meta.document_type), ref))
         for link in meta.supersedes:
             out.statements.append(Statement(node, SUPERSEDES, artifact_node(link.other), SourceReference(

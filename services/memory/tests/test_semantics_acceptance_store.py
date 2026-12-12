@@ -22,6 +22,7 @@ from semantics import declarations
 from tests.test_semantics_acceptance_support import (  # noqa: F401 - fixtures
     FRESHNESS_BOUND_SECONDS, PRD, SPECIFICATION, _production_cache_is_fresh, acc, acore, doc, ent, extractor,
     line_of, spec, spool_dir, stream_clean)
+from tests.test_semantics_declarations_support import reset_core_cache
 from tests.test_semantics_query_support import DOCUMENTED
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -122,7 +123,7 @@ def test_req_06_dropping_the_store_and_rebuilding_restores_every_statement_and_d
 
     # Drop the store (its volume's contents), and rebuild it as ``rebuild_semantics`` does in a new process.
     acc.drop_store()
-    declarations.CORE.reset()
+    reset_core_cache()
     settings.MEMORY_SEMANTICS_STORE = str(acc.store_path)
     out = []
     call_command('rebuild_semantics', stdout=type('W', (), {'write': lambda self, s: out.append(s)})())
@@ -207,7 +208,7 @@ def test_req_07_after_downtime_the_backlog_is_derived_without_loss_even_for_a_mi
     acc.settle()
 
     acc.stop()          # memory-semantics is down
-    declarations.CORE.reset()
+    reset_core_cache()
     second = acc.upload(CORPUS['b'][1], SPECIFICATION)
     assert acore.call(second, supersedes=[old])[0] == 200
     acore.type_as(first, 'Test Plan')
@@ -299,7 +300,7 @@ def test_req_08_a_full_rebuild_and_the_documented_queries_open_no_connection_out
 
     monkeypatch.setattr(socket, 'create_connection', watch_create)
 
-    declarations.CORE.reset()
+    reset_core_cache()
     acc.semantics.rebuild()                       # a full rebuild: reads Core, derives, infers, validates
     acc.endpoint.sync()
     for name in DOCUMENTED:

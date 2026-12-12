@@ -15,9 +15,12 @@ Core's call.
 """
 
 import socket
+import urllib.request
 
 import pytest
 from extraction.models import ExtractionRecord
+from index import follow
+from index.models import IndexUnit
 from semantics import profile
 from tests.test_semantics_acceptance_support import (  # noqa: F401 - fixtures
     FRESHNESS_BOUND_SECONDS, PRD, SPECIFICATION, _production_cache_is_fresh, acc, acc_with, acore, doc, ent,
@@ -47,13 +50,11 @@ PRD_FIXTURE = '''# Fixture Product Requirements
 
 The fixture states two goals.
 
-## 2. Goals
+## 5. Goals
 
-### GOAL-01 — Keep the store in one place
-Scope: `services/alpha/store.py` and `services/alpha/api.py:213-241`.
-
-### GOAL-02 — Queue work once
-Scope: `services/beta/queue.py`.
+- **GOAL-01 — Keep the store in one place:** Reads and writes go through
+  `services/alpha/store.py` and `services/alpha/api.py:213-241`.
+- **GOAL-02 — Queue work once:** Jobs are queued only by `services/beta/queue.py`.
 '''
 
 
@@ -98,6 +99,15 @@ aig:TitlePatternShape a sh:NodeShape ;
 '''
 
 
+def _index_rows(artifact_id):
+    """V6's index units of one library file, every stored column but the
+    time the row was written."""
+    return [{k: v for k, v in row.items() if k not in ('id', 'indexed_at')}
+            for row in IndexUnit.objects.filter(source_key=f'artifact:{artifact_id}')
+            .order_by('position').values('source_class', 'scope', 'source_key', 'reference', 'text', 'position',
+                                         'current', 'written_at', 'embedding')]
+
+
 def test_req_05_a_title_that_breaks_the_shape_is_a_diagnostic_and_nothing_else_is_withheld(acc_with, acore):
     layer = acc_with(TITLE_SHAPE)
     text = spec('FEATURE-PLAIN', 'A plain title', '## REQ-01 — Kept\nScope: `services/alpha/kept.py`.\n')
@@ -106,6 +116,10 @@ def test_req_05_a_title_that_breaks_the_shape_is_a_diagnostic_and_nothing_else_i
     layer.upload(good)
     stored_before = acore.artifacts[plain]['content']
     extraction_before = ExtractionRecord.objects.filter(artifact_id=plain).values().get()
+    # V6 indexes the file before anything is derived from it.
+    follow.index_library_file(plain)
+    index_before = _index_rows(plain)
+    assert index_before
     layer.settle()
 
     diagnostics = layer.run('check')
@@ -121,9 +135,12 @@ def test_req_05_a_title_that_breaks_the_shape_is_a_diagnostic_and_nothing_else_i
     assert values(layer, doc(plain), AIG + 'title') == ['A plain title']
     assert values(layer, ent(plain, 'REQ-01'), AIG + 'namesPath') == ['services/alpha/kept.py']
 
-    # The file is stored and retrievable, and V6's record of it is unchanged.
-    assert acore.artifacts[plain]['content'] == stored_before == text.encode()
+    # The file is stored and retrievable through Core's route, and V6's record and index of it are unchanged.
+    with urllib.request.urlopen(f'{acore.url}/artifacts/{plain}', timeout=30) as served:
+        assert served.read() == stored_before == text.encode()
     assert ExtractionRecord.objects.filter(artifact_id=plain).values().get() == extraction_before
+    follow.index_library_file(plain)
+    assert _index_rows(plain) == index_before
 
 
 # --- REQ-09: OWL 2 RL without equality -----------------------------------------------------------
@@ -215,14 +232,29 @@ def test_req_10_a_dublin_core_only_query_returns_what_the_derived_terms_do_with_
     cites = sources(acc, ent(b, 'REQ-01'), AIG + 'cites', ent(a, 'REQ-01'))
     standard = sources(acc, ent(b, 'REQ-01'), DC + 'references', ent(a, 'REQ-01'))
     assert {s[:2] for s in standard} == {s[:2] for s in cites} == {(b, line_of(b_text, 'See FEATURE-A'))}
+    # The whole reference is the same: artifact, Core record, source stamp and lines.
+    full_cites = _full_references(acc, ent(b, 'REQ-01'), AIG + 'cites', ent(a, 'REQ-01'))
+    assert full_cites and _full_references(acc, ent(b, 'REQ-01'), DC + 'references', ent(a, 'REQ-01')) == full_cites
     assert {s[2] for s in standard} == {'prp-spo1'}
     asserted = sources(acc, doc(b), AIG + 'supersedes', doc(old))
     assert {s[:2] for s in sources(acc, doc(b), DC + 'replaces', doc(old))} == {s[:2] for s in asserted}
+    full_supersedes = _full_references(acc, doc(b), AIG + 'supersedes', doc(old))
+    assert full_supersedes and _full_references(acc, doc(b), DC + 'replaces', doc(old)) == full_supersedes
     assert asserted and all(s[0] == b for s in asserted)
 
     # Over the same corpus, dcterms:references and aig:cites name the same citing pairs.
     assert acc.rows('SELECT DISTINCT ?s ?o WHERE { ?s dcterms:references ?o } ORDER BY ?s ?o') == acc.rows(
         'SELECT DISTINCT ?s ?o WHERE { ?s aig:cites ?o } ORDER BY ?s ?o')
+
+
+def _full_references(layer, s, p, o) -> set:
+    """Every source reference of the statement ``<s> <p> <o>`` with all its
+    properties, ignoring only the inference rule a graph may carry."""
+    names = ('artifactId', 'coreRecord', 'sourceSha256', 'sourceUpdatedAt', 'lineStart', 'lineEnd')
+    rows = layer.rows(f'''SELECT {' '.join('?' + n for n in names)} WHERE {{
+      GRAPH ?g {{ <{s}> <{p}> <{o}> }} ?g aig:sourceReference ?r . ?r aig:artifactId ?artifactId .
+      {' '.join(f'OPTIONAL {{ ?r aig:{n} ?{n} }}' for n in names[1:])} }}''')
+    return {tuple(r.get(n) for n in names) for r in rows}
 
 
 def test_req_10_the_loader_refuses_a_remote_import_and_no_request_leaves_the_deployment(tmp_path, monkeypatch):

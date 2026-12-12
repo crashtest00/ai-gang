@@ -23,7 +23,7 @@ import json
 import posixpath
 from collections import defaultdict
 
-from pyoxigraph import Literal, NamedNode
+from pyoxigraph import NamedNode
 
 from ..derivation import Derivation, Diagnostic, SourceReference, Statement, View
 from ..recognition import FORMS

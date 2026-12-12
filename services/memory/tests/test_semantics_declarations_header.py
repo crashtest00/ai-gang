@@ -40,10 +40,27 @@ def test_a_fenced_example_declares_nothing():
     assert declared.fields['Document ID'] == header.Declared('REAL', 8)
 
 
-def test_emphasis_wrapping_a_whole_cell_is_not_part_of_the_declaration():
-    declared = header.read('| **Document ID** | `ID-1` |\n| Target version | **7.0** |\n')
+def test_one_enclosing_code_span_is_removed_from_a_value_and_emphasis_is_not():
+    declared = header.read('| Document ID | `ID-1` |\n| Target version | **7.0** |\n| Other | ``X`` |\n')
     assert declared.fields['Document ID'].value == 'ID-1'
-    assert declared.fields['Target version'].value == '7.0'
+    assert declared.fields['Target version'].value == '**7.0**'
+    assert declared.fields['Other'].value == '`X`'
+
+
+def test_a_name_cell_is_compared_trimmed_and_not_unwrapped():
+    declared = header.read('|  Document ID  | A |\n| `Target version` | 7.0 |\n')
+    assert declared.fields['Document ID'].value == 'A'
+    assert 'Target version' not in declared.fields
+    assert '`Target version`' in declared.fields
+
+
+def test_a_table_after_the_first_level_two_heading_yields_no_fields():
+    text = '# T\n\n## Scope\n\n| Field | Value |\n| --- | --- |\n| Document ID | A |\n'
+    declared = header.read(text)
+    assert declared.fields == {}
+    assert declared.heading == header.Declared('T', 1)
+    fenced = header.read('```\n## not a heading\n```\n| Document ID | A |\n')
+    assert fenced.fields['Document ID'].value == 'A'
 
 
 def test_only_a_level_one_heading_is_a_title_and_a_closing_run_of_hashes_is_not_part_of_it():

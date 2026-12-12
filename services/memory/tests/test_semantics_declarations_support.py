@@ -181,13 +181,21 @@ def meta_core(settings):
     fake.stop()
 
 
+def reset_core_cache(core=None) -> None:
+    """Leave a CoreMetadata cache unread, as a process that has just started
+    (the production registry's by default)."""
+    core = core or declarations.CORE
+    with core._io, core._lock:
+        core._artifacts, core._types, core.loaded = {}, {}, False
+
+
 @pytest.fixture(autouse=True)
 def _production_cache_is_fresh():
     """The production registry's cache of Core's metadata is process-wide;
     each test starts and leaves it unread."""
-    declarations.CORE.reset()
+    reset_core_cache()
     yield
-    declarations.CORE.reset()
+    reset_core_cache()
 
 
 @pytest.fixture

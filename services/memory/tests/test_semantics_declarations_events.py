@@ -20,7 +20,7 @@ from semantics.declarations.events import GROUP, STREAM, MetadataConsumer
 from tests.extraction_support import REDIS_TEST_URL, wait_for
 from tests.semantics_support import record, select
 from tests.test_semantics_declarations_support import (  # noqa: F401 - fixtures
-    HEADER, Layer, _production_cache_is_fresh, declared, layer, meta_core, stream)
+    HEADER, Layer, _production_cache_is_fresh, declared, layer, meta_core, reset_core_cache, stream)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -201,7 +201,7 @@ def test_run_semantics_catches_up_on_cores_metadata_after_downtime_without_a_sin
     a, b, c = meta_core.upload('Feature Specification'), meta_core.upload('Build Brief'), meta_core.upload()
     record(a, HEADER.format(title='A', identifier='A-ID', version='7.0'))
     call_command('run_semantics', '--once')
-    declarations.CORE.reset()                       # the process stopped
+    reset_core_cache()                       # the process stopped
     # While it was down: a retype, a link, a new type row and a typed file.
     meta_core.set_type(b, 'Test Plan')
     meta_core.supersede(a, b)
@@ -257,6 +257,6 @@ def test_a_rebuild_holds_what_the_running_store_holds(meta_core, tmp_path, setti
     meta_core.supersede(b, a)
     call_command('run_semantics', '--once')
     before = sorted(map(str, _read(tmp_path / 'store')))
-    declarations.CORE.reset()                          # rebuild_semantics is a process of its own
+    reset_core_cache()                          # rebuild_semantics is a process of its own
     call_command('rebuild_semantics', stdout=type('W', (), {'write': lambda self, s: None})())
     assert sorted(map(str, _read(tmp_path / 'store'))) == before

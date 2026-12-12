@@ -161,8 +161,8 @@ class AcceptanceCore:
             'id': artifact_id, 'path': f'{artifact_id[:2]}/{artifact_id}', 'originalFilename': artifact['filename'],
             'uploadedBy': 'admin', 'createdAt': artifact['createdAt'].isoformat(),
             'updatedAt': artifact['updatedAt'].isoformat(),
-            'documentType': artifact['type'], 'status': artifact['status'] or '',
-            'statusHistory': list(artifact['history']), 'latestCommit': '',
+            'documentType': artifact['type'], 'status': artifact['status'],
+            'statusHistory': list(artifact['history']), 'latestCommit': None,
             'supersedes': [link(e, e['other']) for e in artifact['supersedes']],
             'supersededBy': [link(e, other) for other, a in self.artifacts.items() for e in a['supersedes']
                              if e['other'] == artifact_id],
@@ -270,7 +270,7 @@ class AcceptanceCore:
             reply = self._record(artifact_id, artifact)
         if changed:
             self._announce({'eventType': 'artifact.metadata_changed', 'artifactId': artifact_id,
-                            'changed': changed, 'documentType': new_type, 'status': new_status or '',
+                            'changed': changed, 'documentType': new_type, 'status': new_status,
                             'supersedesAdded': added, 'actor': 'admin', 'changedAt': now.isoformat()})
         return 200, reply
 

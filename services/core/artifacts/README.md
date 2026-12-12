@@ -105,8 +105,10 @@ writes no `artifact_access_log` row.
 | `GET /artifacts/<id>` | The artifact's bytes, as `application/octet-stream` |
 | `GET /artifacts/<id>?record=true` | The record: `id`, `path`, `originalFilename`, `uploadedBy`, `createdAt`, `updatedAt` |
 | `GET /artifacts[?cursor=&limit=]` | The listing: `artifacts` (each `id` and `updatedAt`), `nextCursor`, `hasMore`; id order, at most 1000 a page |
+| `GET /artifacts/document-types` | Core's whole valid-types table (`views.list_document_types`) |
+| `POST /artifacts/<id>/metadata` | Sets type, status and supersession; an authenticated admin session (`views.set_metadata`) |
 
-All three are defined in `artifacts/urls.py`; this app registers no other route.
+All five are defined in `artifacts/urls.py`; this app registers no other route.
 
 The listing exists for the extraction sweep (`artifact-text-extraction.md`
 REQ-04), which compares every file against its extraction record to find one
@@ -168,8 +170,11 @@ rows are the event history, queryable after the stream is trimmed.
 | --- | --- |
 | `artifact` | The artifact record: id, path, original filename, uploader, timestamps |
 | `artifact_access_log` | One row per retrieval of a single artifact (the `GET /artifacts` listing writes none), per `internal-work-item-service.md` REQ-04 |
+| `document_type` | Core's table of valid document types (`DocumentType`) |
+| `artifact_status_change` | One row per change of an artifact's status (`ArtifactStatusChange`) |
+| `artifact_supersession` | One row per supersession link between artifacts (`ArtifactSupersession`) |
 
-Both are in the same Postgres instance as canonical work items, so the
+All are in the same Postgres instance as canonical work items, so the
 work-item side's "does this artifact id resolve" check is a local read
 (spec §4), and both are visible in the Django Admin Panel.
 
