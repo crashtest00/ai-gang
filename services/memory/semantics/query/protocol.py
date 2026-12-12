@@ -38,10 +38,9 @@ FORM = 'application/x-www-form-urlencoded'
 SPARQL_QUERY = 'application/sparql-query'
 SPARQL_UPDATE = 'application/sparql-update'
 
-# The protocol's parameters for each operation (SPARQL 1.1 Protocol §2.1,
-# §2.2). Nothing else is accepted.
+# The query operation's parameters (SPARQL 1.1 Protocol §2.1). Nothing else
+# is accepted.
 _QUERY_PARAMETERS = {'query', 'default-graph-uri', 'named-graph-uri'}
-_UPDATE_PARAMETERS = {'update', 'using-graph-uri', 'using-named-graph-uri'}
 _DATASET_PARAMETERS = {'default-graph-uri', 'named-graph-uri'}
 
 READ_ONLY = 'this endpoint is read-only: SPARQL Update is refused, and nothing is changed'
