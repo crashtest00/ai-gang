@@ -24,6 +24,9 @@ strategy/v7.0/features/ontology-profile.md.
     queries/        the named questions, as SPARQL files
     models.py       the query record, the layer's one database table
     migrations/     that table's migrations
+    vocabulary.py   the IRIs the layer's code writes and reads
+    apps.py         the Django app; fills the production registry at start
+    management/     the run_semantics and rebuild_semantics commands
 
 ``manage.py run_semantics`` (the ``memory-semantics`` container) runs it;
 ``rebuild_semantics`` drops and rebuilds the store with that container
