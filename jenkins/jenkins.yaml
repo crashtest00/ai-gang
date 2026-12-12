@@ -339,7 +339,7 @@ jobs:
                   failure {
                     script {
                       // The comment names the stage that failed and reads the PR's
-                      // state from GitHub, rather than assuming it is still open.
+                      // state from GitHub, rather than assuming the PR is open.
                       def prState = 'UNKNOWN'
                       if (fileExists("^${PROJECT_DIR}/.git")) {
                         dir("^${PROJECT_DIR}") {
