@@ -3,9 +3,12 @@ Redis Streams transport — a Python port of services/scrummaster/src/streams.js
 reimplemented against redis-py rather than required cross-language —
 Redis Streams is a wire protocol, not a language-specific library. Same
 stream/consumer-group
-topology, same ack/retry/dead-letter semantics, same idempotency
-(dedupe-on-publish) mechanism as the Node original — see each function's
-docstring for the line-by-line correspondence.
+topology, same ack/retry/dead-letter semantics, same
+dedupe-on-publish key namespace (``aigang:idem:publish:``) as the Node
+original. The two publishers differ: this one checks the key, appends and
+sets the key in one atomic Redis script, while the Node publisher still
+claims the key and appends in two steps. See each function's docstring for
+the correspondence of the rest.
 
 Architectural note (final report): this is a deliberate REIMPLEMENTATION,
 not a call into ScrumMaster's HTTP surface. Streams delivery has no

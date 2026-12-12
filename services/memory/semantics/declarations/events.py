@@ -19,10 +19,10 @@ existed is covered by ``CoreMetadata.catch_up``, which runs after the group
 exists. A group created later than a catch-up (Redis was down at start)
 therefore triggers one more catch-up before it reads.
 
-This reads what happened; it is not a schedule. A notification Core's relay
-never published (the announcement loss window V6 inherits, Durable Artifact
-Event History REQ-05) is not read here, and no re-read repairs it short of
-the next catch-up.
+This reads what happened; it is not a schedule. A change this consumer never
+read from the stream (made while memory-semantics was down for longer than
+the stream retains, or trimmed from the stream before it was read) is not
+read here, and no re-read repairs it short of the next catch-up.
 """
 
 from __future__ import annotations

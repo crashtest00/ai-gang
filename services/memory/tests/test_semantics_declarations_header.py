@@ -54,13 +54,15 @@ def test_a_code_span_of_any_backtick_length_yields_its_content_as_commonmark_rea
         '| Triple | ```x``y``` |\n'
         '| Padded | `` `tick` `` |\n'      # one space each side removed: content is `tick`
         '| Inner spaces | `  two  ` |\n'   # only one space each side is removed
-        '| Spaces | `   ` |\n')            # all spaces: nothing removed
+        '| Spaces | `   ` |\n'            # all spaces: a blank value, so the field is absent
+        '| One space | ` ` |\n')
     assert declared.fields['Path'].value == 'a.py'
     assert declared.fields['Double'].value == 'a`b'
     assert declared.fields['Triple'].value == 'x``y'
     assert declared.fields['Padded'].value == '`tick`'
     assert declared.fields['Inner spaces'].value == ' two '
-    assert declared.fields['Spaces'].value == '   '
+    assert 'Spaces' not in declared.fields
+    assert 'One space' not in declared.fields
 
 
 def test_a_cell_that_starts_and_ends_with_backticks_but_is_not_one_span_is_unchanged():
