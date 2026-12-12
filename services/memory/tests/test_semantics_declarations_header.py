@@ -44,7 +44,35 @@ def test_one_enclosing_code_span_is_removed_from_a_value_and_emphasis_is_not():
     declared = header.read('| Document ID | `ID-1` |\n| Target version | **7.0** |\n| Other | ``X`` |\n')
     assert declared.fields['Document ID'].value == 'ID-1'
     assert declared.fields['Target version'].value == '**7.0**'
-    assert declared.fields['Other'].value == '`X`'
+    assert declared.fields['Other'].value == 'X'
+
+
+def test_a_code_span_of_any_backtick_length_yields_its_content_as_commonmark_reads_it():
+    declared = header.read(
+        '| Path | `a.py` |\n'
+        '| Double | ``a`b`` |\n'          # a single backtick inside a double-backtick span
+        '| Triple | ```x``y``` |\n'
+        '| Padded | `` `tick` `` |\n'      # one space each side removed: content is `tick`
+        '| Inner spaces | `  two  ` |\n'   # only one space each side is removed
+        '| Spaces | `   ` |\n')            # all spaces: nothing removed
+    assert declared.fields['Path'].value == 'a.py'
+    assert declared.fields['Double'].value == 'a`b'
+    assert declared.fields['Triple'].value == 'x``y'
+    assert declared.fields['Padded'].value == '`tick`'
+    assert declared.fields['Inner spaces'].value == ' two '
+    assert declared.fields['Spaces'].value == '   '
+
+
+def test_a_cell_that_starts_and_ends_with_backticks_but_is_not_one_span_is_unchanged():
+    declared = header.read(
+        '| Two spans | `a.py` and `b.py` |\n'
+        '| Mismatched | ``a.py` |\n'
+        '| Span then text | `` `` `` |\n'  # a span of one space, then `` as text
+        '| Only ticks | ```` |\n')
+    assert declared.fields['Two spans'].value == '`a.py` and `b.py`'
+    assert declared.fields['Mismatched'].value == '``a.py`'
+    assert declared.fields['Span then text'].value == '`` `` ``'
+    assert declared.fields['Only ticks'].value == '````'
 
 
 def test_a_name_cell_is_compared_trimmed_and_not_unwrapped():
@@ -61,6 +89,16 @@ def test_a_table_after_the_first_level_two_heading_yields_no_fields():
     assert declared.heading == header.Declared('T', 1)
     fenced = header.read('```\n## not a heading\n```\n| Document ID | A |\n')
     assert fenced.fields['Document ID'].value == 'A'
+
+
+def test_an_empty_level_two_heading_ends_the_header_region():
+    for heading in ('##', '##   ', '## ##', '  ##\r'):
+        text = f'# T\n\n{heading}\n\n| Field | Value |\n| --- | --- |\n| Document ID | A |\n'
+        assert header.read(text).fields == {}, heading
+    # Not level two: a level-three heading, or ## run into text.
+    for line in ('###', '##text'):
+        text = f'{line}\n| Document ID | A |\n'
+        assert header.read(text).fields['Document ID'].value == 'A', line
 
 
 def test_only_a_level_one_heading_is_a_title_and_a_closing_run_of_hashes_is_not_part_of_it():

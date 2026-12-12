@@ -22,7 +22,10 @@ from dataclasses import dataclass
 
 _FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 _HEADING = re.compile(r'^ {0,3}#(?!#)[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$')
-_LEVEL_TWO = re.compile(r'^ {0,3}##(?!#)[ \t]')
+# A level-two ATX heading, an empty one (``##`` alone, or with a closing
+# run) included. Setext headings are not recognised.
+_LEVEL_TWO = re.compile(r'^ {0,3}##(?!#)(?:[ \t]|$)')
+_BACKTICKS = re.compile(r'`+')
 _SEPARATOR = re.compile(r'^:?-+:?$')
 _CELL_SPLIT = re.compile(r'(?<!\\)\|')
 
@@ -43,11 +46,30 @@ class Header:
 
 def _unwrap(cell: str) -> str:
     """A value cell's text, trimmed, with one enclosing code span removed
-    (emphasis marks are not removed)."""
+    (emphasis marks are not removed).
+
+    The cell is one enclosing code span when it is exactly one CommonMark
+    code span: it opens with a run of n backticks, closes with a run of
+    exactly n, and holds no run of exactly n between them (such a run would
+    close the span early). The span's content is then the value, with one
+    leading and one trailing space removed when it has both and is not all
+    spaces, as CommonMark does. Any other cell, one that starts and ends
+    with backticks but holds more than one span included, is returned as
+    it is."""
     cell = cell.replace('\\|', '|').strip()
-    if len(cell) > 2 and cell.startswith('`') and cell.endswith('`'):
-        return cell[1:-1].strip()
-    return cell
+    opening = _BACKTICKS.match(cell)
+    if opening is None:
+        return cell
+    n = len(opening.group())
+    closing = len(cell) - len(cell.rstrip('`'))
+    if closing != n or len(cell) <= 2 * n:
+        return cell
+    content = cell[n:-n]
+    if any(len(run) == n for run in _BACKTICKS.findall(content)):
+        return cell
+    if content.startswith(' ') and content.endswith(' ') and content.strip(' '):
+        content = content[1:-1]
+    return content
 
 
 def _cells(line: str) -> list[str]:
