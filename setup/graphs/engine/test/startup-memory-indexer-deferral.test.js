@@ -1,10 +1,12 @@
 'use strict';
 
-// Memory's indexer starts at step 9, not step 6. Its first pass embeds the
-// platform corpus, which is CPU-heavy, and on a small host it starved the
-// project container's build. Step 6 therefore starts every other Memory
-// service and waits for those; step 9 starts the indexer once the project
-// container is up; step 10 still requires all five containers.
+// Memory's indexer and semantic layer start at step 9, not step 6. The
+// indexer's first pass embeds the platform corpus and the semantic layer's
+// catch-up runs inference, both CPU-heavy, and on a small host they starved
+// the project container's build. Step 6 therefore starts every other Memory
+// service and waits for those; step 9 starts memory-indexer and then
+// memory-semantics once the project container is up; step 10 requires all
+// six long-running containers (lib.sh's memory_running).
 //
 // docker is a stand-in that records every call and answers the questions
 // these steps ask; nothing here touches a real daemon.
