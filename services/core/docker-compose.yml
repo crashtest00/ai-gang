@@ -120,12 +120,15 @@ services:
     container_name: core-librarian
     env_file: .env
     command: python manage.py run_librarian
-    # Project images run as uid 1000 (`Docker Templates/Dockerfile-node.template`)
-    # and the host's `projects/*` are owned by 1000:1000. A delivered file
-    # is one a building agent has to be able to edit, delete and
-    # `git clean`; written as root it would be none of those. Only this
-    # service needs it — the artifact volume it also mounts is `:ro`.
-    user: "1000:1000"
+    # The owner of the host's `projects/` directory, which project images'
+    # agent user also runs as (`Docker Templates/Dockerfile-node.template`,
+    # built with the checkout owner's UID and GID). A delivered file is one
+    # a building agent has to be able to edit, delete and `git clean`;
+    # written as root, or as another uid, it would be none of those.
+    # scripts/startup/derive-env.sh reads both from `projects/` into this
+    # stack's .env, which Compose interpolates them from. Only this service
+    # needs it — the artifact volume it also mounts is `:ro`.
+    user: "${AIGANG_PROJECTS_UID:?run scripts/startup/derive-env.sh}:${AIGANG_PROJECTS_GID:?run scripts/startup/derive-env.sh}"
     environment:
       # Both roots the librarian works between, plus the subdirectory of a
       # project directory that is the repository, stated here so the mounts

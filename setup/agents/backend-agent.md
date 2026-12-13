@@ -121,9 +121,12 @@ Read only files you are about to modify or that directly inform your change. Do 
 ### Step 2 — Create a feature branch
 
 ```bash
-git checkout main && git pull
-git checkout -b feature/<reference>-short-description
+git fetch origin
+git checkout -b feature/<reference>-short-description origin/dev
+[ "$(git merge-base HEAD origin/dev)" = "$(git rev-parse origin/dev)" ] && echo "base ok"
 ```
+
+Branch from `origin/dev`, never from `main` or the local checkout: `/workspace` is shared and is not reset between dispatches, so a local branch can be stale. The project integrates on `dev`. The last command must print `base ok`; if it does not, stop and fix the branch before writing anything.
 
 Branch naming: `feature/<reference>-short-slug`, where `<reference>` is the
 `External key` line from your prompt's `## WORK ITEM REFERENCES` block when it
@@ -189,6 +192,7 @@ The same reference in the commit message is mandatory.
 git push origin feature/<reference>-short-description
 
 gh pr create \
+  --base dev \
   --title "<reference>: concise description" \
   --body "$(cat <<'EOF'
 Closes <reference>

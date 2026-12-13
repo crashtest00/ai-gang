@@ -672,6 +672,7 @@ const REAL_COMMONS_TREE = {
     'tools/request-artifact.js',
     'tools/request-artifact.test.js',
     'tools/streams.js',
+    'tools/streams.test.js',
     'tools/test.sh',
   ],
   directories: ['skills', 'skills/a2a-submit', 'tools'],

@@ -24,7 +24,28 @@ const {
 
 const PROJECT = 'hello-world';
 
-test.beforeEach(() => taskStore._reset());
+// maybeDispatch claims each arrival at 'ready' in Redis (SET NX, then GET)
+// before it touches the Task (BF-053). This suite runs with no Redis, so the
+// claim is answered from a Map with the same two commands' semantics.
+function fakeRedisClient() {
+  const keys = new Map();
+  return {
+    keys,
+    async set(key, value, opts = {}) {
+      if (opts.NX && keys.has(key)) return null;
+      keys.set(key, value);
+      return 'OK';
+    },
+    async get(key) { return keys.has(key) ? keys.get(key) : null; },
+  };
+}
+let fakeRedis;
+test.beforeEach(() => {
+  taskStore._reset();
+  fakeRedis = fakeRedisClient();
+  test.mock.method(redis, 'getClient', () => fakeRedis);
+});
+test.afterEach(() => test.mock.restoreAll());
 
 function createdEnvelope(workItemId) {
   return {
@@ -202,7 +223,6 @@ test('a Jira-mode work item dispatches from its canonical row, under its canonic
   const published = [];
   t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload) => { published.push({ project, payload }); });
   const dispatchEnvelopes = [];
-  t.mock.method(redis, 'getClient', () => ({}));
   t.mock.method(streams, 'publish', async (_client, stream, envelope) => {
     dispatchEnvelopes.push({ stream, envelope });
     return { deduped: false, entryId: '0-1', messageId: envelope.messageId };
@@ -446,4 +466,72 @@ test('an event type this consumer has no use for is silently ignored', async (t)
   }, PROJECT);
 
   assert.equal(dispatchCalled, false);
+});
+
+// ---------------------------------------------------------------------------
+// BF-053: one arrival at 'ready' is one dispatch, keyed on the status-history
+// row that moved the item there. A later arrival — a new row — is a new
+// dispatch. Driven through handleWorkItemEventEnvelope with the real
+// handlers.dispatchTask; only the stream publish and Redis are stood in.
+// ---------------------------------------------------------------------------
+
+test('BF-053: two events for one arrival dispatch once; a later arrival at ready dispatches again', async (t) => {
+  const item = {
+    id: 'wi-arrive', project: PROJECT, type: 'task', status: 'ready',
+    assignee_agent_id: 'backend-agent', external_key: null, parent_id: null,
+    display_name: 'X', description: '', comments: [],
+    history: [
+      { id: 'h-1', field: 'status', old_value: null, new_value: 'proposed' },
+      { id: 'h-2', field: 'status', old_value: 'proposed', new_value: 'ready' },
+    ],
+  };
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => JSON.parse(JSON.stringify(item)));
+  t.mock.method(canonicalWorkItems, 'getMode', async () => ({ mode: 'local', jiraProjectKey: null }));
+  t.mock.method(canonicalWorkItems, 'publishCommand', async () => {});
+  t.mock.method(handlers, 'findBlockedMarker', async () => null);
+  const seenKeys = new Set();
+  const sent = [];
+  t.mock.method(streams, 'publish', async (_client, _stream, envelope, opts) => {
+    if (opts && opts.dedupeKey && seenKeys.has(opts.dedupeKey)) return { deduped: true, messageId: envelope.messageId };
+    if (opts && opts.dedupeKey) seenKeys.add(opts.dedupeKey);
+    sent.push(envelope);
+    return { deduped: false, entryId: '0-1', messageId: envelope.messageId };
+  });
+  const event = (messageId, eventType) => ({
+    messageId, payload: { eventType, workItemId: item.id, data: { id: item.id } },
+  });
+
+  await handleWorkItemEventEnvelope(event('ev-created', 'work_item.created'), PROJECT);
+  await handleWorkItemEventEnvelope(event('ev-changed', 'work_item.status_changed'), PROJECT);
+  assert.equal(sent.length, 1, 'created and status_changed report one arrival: one Task message');
+
+  // The item went on, was blocked, and came back to ready: a new history row.
+  item.history.push(
+    { id: 'h-3', field: 'status', old_value: 'ready', new_value: 'blocked' },
+    { id: 'h-4', field: 'status', old_value: 'blocked', new_value: 'ready' },
+  );
+  await handleWorkItemEventEnvelope(event('ev-again', 'work_item.status_changed'), PROJECT);
+  assert.equal(sent.length, 2, 'a new arrival at ready is dispatched');
+  assert.equal(sent[1].taskId, 'wi-arrive');
+});
+
+test('BF-053: an event that loses the arrival claim neither touches the Task nor publishes the transition', async (t) => {
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
+    id: 'wi-lost', project: PROJECT, type: 'task', status: 'ready', assignee_agent_id: 'backend-agent',
+    external_key: null, parent_id: null, display_name: 'X', description: '', comments: [],
+    history: [{ id: 'h-9', field: 'status', old_value: 'proposed', new_value: 'ready' }],
+  }));
+  t.mock.method(canonicalWorkItems, 'getMode', async () => ({ mode: 'local', jiraProjectKey: null }));
+  const published = [];
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (_p, payload) => { published.push(payload); });
+  const dispatched = [];
+  t.mock.method(handlers, 'dispatchTask', async (issue) => { dispatched.push(issue.key); });
+  // Another event already claimed this arrival.
+  await fakeRedis.set('aigang:dispatch:arrival:ready:wi-lost:h-9', 'ev-other', { NX: true });
+
+  await maybeDispatch('wi-lost', { messageId: 'ev-late' });
+
+  assert.deepEqual(dispatched, []);
+  assert.deepEqual(published, []);
+  assert.equal(taskStore.getTaskById('wi-lost'), null);
 });

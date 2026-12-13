@@ -578,3 +578,27 @@ def test_in_local_mode_the_admins_saves_are_otherwise_unchanged(clean_db):
     from workitems.models import WorkItemArtifact, WorkItemComment
     assert WorkItemArtifact.objects.filter(work_item_id=item_id).count() == 1
     assert WorkItemComment.objects.filter(work_item_id=item_id).count() == 1
+
+
+def test_one_admin_save_with_status_assignee_and_description_applies_all_three(clean_db):
+    """BF-006: a status change used to overwrite the other changed fields
+    with the stored values (`_copy_fields` over a fresh read), so the
+    assignee and description were lost while `work_item.updated` still
+    named them. Posts all three through the real change view."""
+    client = _admin_client(clean_db)
+    item_id = _make_item(project='test-project')
+
+    resp = client.post(f'/django-admin/workitems/workitem/{item_id}/change/', _work_item_form(item_id, {
+        'status': 'ready', 'assignee_agent_id': 'backend-agent', 'description': 'A new description',
+    }))
+
+    assert resp.status_code == 302
+    item = WorkItem.objects.get(id=item_id)
+    assert (item.status, item.assignee_agent_id, item.description) == ('ready', 'backend-agent', 'A new description')
+
+    updated_events = [e for e in OutboxEvent.objects.filter(work_item_id=item_id, event_type='work_item.updated')]
+    assert [e.payload['changed'] for e in updated_events] == [['description']]
+    assert OutboxEvent.objects.filter(work_item_id=item_id, event_type='work_item.assigned').count() == 1
+    assert WorkItemHistory.objects.filter(work_item_id=item_id, field='assignee_agent_id',
+                                          new_value='backend-agent').count() == 1
+    assert WorkItemHistory.objects.filter(work_item_id=item_id, field='status', new_value='ready').count() == 1
