@@ -171,6 +171,16 @@ MEMORY_RETRIEVAL_STATUS_TIMEOUT_SECONDS = _seconds('MEMORY_RETRIEVAL_STATUS_TIME
 # (semantics/profile/; REQ-01).
 MEMORY_SEMANTICS_STORE = os.environ.get('MEMORY_SEMANTICS_STORE', '/var/lib/aigang/memory/semantics')
 MEMORY_SEMANTICS_FOLLOW_SECONDS = _seconds('MEMORY_SEMANTICS_FOLLOW_SECONDS', 5)
+# The record graph (strategy/v7.1/features/record-graph.md) also reads Core's
+# enumerations (MEMORY_CORE_URL), Core's work-item event streams
+# (MEMORY_REDIS_URL) and the session archive through memory-api
+# (MEMORY_API_URL); the archive's listing is followed every
+# MEMORY_INDEX_ARCHIVE_FOLLOW_SECONDS. How long a check of what the owners
+# hold beyond what was read may be reused before asking them again (0: every
+# query asks), and the name of its Redis consumer (unset: the container's
+# hostname, which survives a restart).
+MEMORY_SEMANTICS_RECORD_LAG_CHECK_SECONDS = _seconds('MEMORY_SEMANTICS_RECORD_LAG_CHECK_SECONDS', 2)
+MEMORY_SEMANTICS_RECORD_CONSUMER = os.environ.get('MEMORY_SEMANTICS_RECORD_CONSUMER', '')
 
 # --- Logging -------------------------------------------------------------
 # REQ-08: every read is logged, to stderr, which the container log collects.

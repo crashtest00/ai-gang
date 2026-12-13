@@ -33,7 +33,9 @@ derived only when its stamp changes.
 
 **Lag.** ``status`` reports whether the store may be incomplete, and why,
 from the sources' current stamps: keys not yet derived, keys whose
-derivation failed. It is what the query interface reports (Semantic Query
+derivation failed, and, for a source that has a ``pending`` method, what its
+owners hold that the source has not read yet (the record source, Record Graph
+REQ-09). It is what the query interface reports (Semantic Query
 Interface REQ-08).
 """
 
@@ -55,9 +57,9 @@ from .inference import materialize
 from .vocabulary import (ABOUT, ARTIFACT_ID, CATEGORY, CODE, CONSTRAINT, CORE_RECORD, DERIVED_FACT, DIAGNOSTIC,
                          I_KEY, I_OWNER, I_PROFILE_DIGEST, I_STAMP, INFERRED_BY, INTERNAL_GRAPH,
                          LEVEL, LINE_END, LINE_START, LOCAL_IDENTIFIER, MESSAGE, PATH, PREMISE, RDF_OBJECT,
-                         RDF_PREDICATE, RDF_SUBJECT, RDF_TYPE, SEMANTICS, SHAPE, SH_VIOLATION, SOURCE_REFERENCE,
-                         SOURCE_REFERENCE_CLASS, SOURCE_SHA256, SOURCE_UPDATED_AT, STATE_NODE, VALUE, XSD_DATETIME,
-                         XSD_INTEGER, digest)
+                         RDF_PREDICATE, RDF_SUBJECT, RDF_TYPE, RECORD_CLASS, RECORD_FIELD, RECORD_ID, SEMANTICS,
+                         SHAPE, SH_VIOLATION, SOURCE_OWNER, SOURCE_REFERENCE, SOURCE_REFERENCE_CLASS,
+                         SOURCE_SHA256, SOURCE_UPDATED_AT, STATE_NODE, VALUE, XSD_DATETIME, XSD_INTEGER, digest)
 
 log = logging.getLogger('memory.semantics')
 
@@ -126,6 +128,10 @@ def _reference_triples(node: NamedNode, ref: SourceReference) -> list[Triple]:
         out.append(Triple(node, LINE_END, Literal(str(ref.line_end), datatype=XSD_INTEGER)))
     if ref.core_record is not None:
         out.append(Triple(node, CORE_RECORD, Literal(ref.core_record)))
+    for predicate, value in ((SOURCE_OWNER, ref.owner), (RECORD_CLASS, ref.record_class), (RECORD_ID, ref.record_id),
+                             (RECORD_FIELD, ref.record_field)):
+        if value is not None:
+            out.append(Triple(node, predicate, Literal(value)))
     return out
 
 
@@ -142,7 +148,9 @@ def _reference_from(store, node, meta) -> SourceReference:
     return SourceReference(artifact_id=text(ARTIFACT_ID),
                            updated_at=datetime.fromisoformat(updated) if updated else None,
                            sha256=text(SOURCE_SHA256), line_start=number(LINE_START), line_end=number(LINE_END),
-                           core_record=text(CORE_RECORD))
+                           core_record=text(CORE_RECORD), owner=text(SOURCE_OWNER),
+                           record_class=text(RECORD_CLASS), record_id=text(RECORD_ID),
+                           record_field=text(RECORD_FIELD))
 
 
 def _owned_graph(layer: str, owner: str, kind: str, triples, sources) -> Graph:
@@ -531,6 +539,13 @@ class Semantics:
         for name, _key in removals:
             behind[name] += 1
         reasons = [f'{name}: {count} input(s) not derived yet' for name, count in sorted(behind.items())]
+        # A source whose owner holds changes not yet read into its inputs
+        # (Record Graph REQ-09): the record source's owners are asked, so
+        # the signal holds while derivation, or the follow, is stopped.
+        for source in self.registry.sources:
+            pending = getattr(source, 'pending', None)
+            if pending is not None:
+                reasons += pending()
         if failures:
             reasons.append(f'{len(failures)} input(s) failed to derive')
         return {

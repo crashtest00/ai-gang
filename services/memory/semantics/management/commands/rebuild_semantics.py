@@ -1,6 +1,7 @@
 """Drop the derived store and rebuild it from its inputs alone (Ontology
 Profile REQ-06): V6's extraction records, Core's document metadata, the
-records V6 reads, and AI Gang's profile.
+records V6 reads, and AI Gang's profile. The record graph's mirror and cursors
+are emptied first, so every record class is read in full from its owner.
 
 The store has one owning process, so stop ``memory-semantics`` first and run
 this in its place:
@@ -18,7 +19,8 @@ import json
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from semantics import driver, profile
+from index.reads import SourceUnavailable
+from semantics import driver, profile, records
 from semantics.derivation import REGISTRY
 
 
@@ -26,6 +28,12 @@ class Command(BaseCommand):
     help = 'Drop and rebuild the semantic layer from its inputs (REQ-06).'
 
     def handle(self, *args, **options):
+        records.register(REGISTRY)
+        records.FOLLOWER.reset()
+        try:
+            records.FOLLOWER.catch_up()
+        except SourceUnavailable as err:
+            raise CommandError(f'The records could not be read: {err}') from None
         try:
             semantics = driver.open_store(settings.MEMORY_SEMANTICS_STORE, profile.BUILT_IN, REGISTRY,
                                           rebuild=True)

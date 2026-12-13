@@ -1,4 +1,4 @@
-"""The seven documented queries (Semantic Query Interface REQ-05, REQ-07),
+"""The documented queries (Semantic Query Interface REQ-05, REQ-07),
 each run from its shipped file through the endpoint, over constructed
 statements in the profile's vocabulary (build brief §1: their end-to-end
 runs over parsed documents are tracks 5's and 6's).
@@ -42,7 +42,7 @@ def _every_row_carries_category_and_source(rows):
         assert row.get('source', '').startswith('urn:aigang:semantics:source:'), row
 
 
-def test_the_seven_documented_queries_ship_as_sparql_files():
+def test_the_documented_queries_ship_as_sparql_files():
     assert sorted(p.stem for p in QUERIES.glob('*.rq')) == sorted(DOCUMENTED)
 
 
@@ -53,6 +53,9 @@ def test_each_documented_query_runs_over_the_endpoint_and_carries_category_and_s
     served.settle()
     entity = None if name in ('check', 'untyped') else entity_iri(ids['A'], 'REQ-01')
     rows = served.run(name, entity)
+    if name == 'trace':          # a work item's; over this corpus' entity it returns nothing (test_semantics_records_*)
+        assert rows == []
+        return
     _every_row_carries_category_and_source(rows)
 
 

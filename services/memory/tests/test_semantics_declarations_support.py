@@ -92,6 +92,14 @@ class MetaCore:
                             return self._json(404, {'error': 'not found'})
                         core.record_reads[parts[1]] = core.record_reads.get(parts[1], 0) + 1
                         return self._json(200, core._serialize(parts[1], artifact))
+                # The record graph's reads (semantics.records), with nothing in them: a
+                # process that runs the production registry reads these too.
+                empty = {('work-items', 'changes'): 'workItems', ('work-item-comments', 'changes'): 'comments',
+                         ('work-item-artifacts', 'changes'): 'deliveryArtifacts', ('a2a', 'tasks'): 'tasks'}
+                if tuple(parts) in empty:
+                    return self._json(200, {empty[tuple(parts)]: [], 'nextCursor': '', 'hasMore': False})
+                if parts == ['sessions']:
+                    return self._json(200, {'sessions': [], 'cursor': '', 'more': False})
                 return self._json(404, {'error': 'no route'})
 
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -177,6 +185,7 @@ class MetaCore:
 def meta_core(settings):
     fake = MetaCore().start()
     settings.MEMORY_CORE_URL = fake.url
+    settings.MEMORY_API_URL = fake.url     # its empty session listing
     yield fake
     fake.stop()
 

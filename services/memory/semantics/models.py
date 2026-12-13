@@ -54,3 +54,35 @@ class SemanticQuery(models.Model):
                 check=models.Q(bound__isnull=True) | models.Q(bound__in=BOUNDS),
                 name='semantics_query_record_bound_valid'),
         ]
+
+
+# --- The record graph's follow state (strategy/v7.1/features/record-graph.md) --
+#
+# ``semantics.records`` follows its owners' changed-since reads (REQ-09). It
+# keeps where each read had got to (``RecordCursor``) and what the owners
+# last returned, trimmed to the fields derivation reads (``RecordMirror``), so
+# that after any downtime it reads on from its cursor rather than from the
+# start, and the derivation driver can compare each record's stamp with what
+# it derived. Neither is a record's authority: the owner is, and a rebuild
+# (``rebuild_semantics``) empties both and reads every class in full.
+
+class RecordCursor(models.Model):
+    name = models.CharField(max_length=64, primary_key=True)
+    cursor = models.TextField(blank=True, default='')
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'semantics_record_cursor'
+
+
+class RecordMirror(models.Model):
+    kind = models.CharField(max_length=32)
+    key = models.CharField(max_length=255)
+    stamp = models.CharField(max_length=64)
+    payload = models.JSONField()
+
+    class Meta:
+        db_table = 'semantics_record_mirror'
+        constraints = [
+            models.UniqueConstraint(fields=['kind', 'key'], name='semantics_record_mirror_kind_key_unique'),
+        ]

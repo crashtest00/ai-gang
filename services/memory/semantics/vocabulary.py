@@ -64,6 +64,12 @@ SOURCE_SHA256 = aig('sourceSha256')
 LINE_START = aig('lineStart')
 LINE_END = aig('lineEnd')
 CORE_RECORD = aig('coreRecord')
+# A record's source reference (Record Graph REQ-08): the owner, the record's
+# class and identifier, and the field or link record the statement was read from.
+SOURCE_OWNER = aig('sourceOwner')
+RECORD_CLASS = aig('recordClass')
+RECORD_ID = aig('recordId')
+RECORD_FIELD = aig('recordField')
 INFERRED_BY = aig('inferredBy')
 PREMISE = aig('premise')
 
