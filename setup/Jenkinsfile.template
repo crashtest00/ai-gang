@@ -367,7 +367,6 @@ pipeline {
                 PR_JSON=$(printf '%s\\n' $FAILED_PRS | jq -Rsc 'split("\\n") | map(select(length > 0))')
                 jq -nc \
                     --argjson prs "$PR_JSON" \
-                    --argjson merged "$MERGED_JSON" \
                     --arg t "$FAILURE_TEXT" \
                     --arg u "$BUILD_URL" \
                     --arg n "$BUILD_NUMBER" \

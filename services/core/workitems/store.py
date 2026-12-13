@@ -1208,7 +1208,8 @@ def pair_merged_commits(merged_commits, *, message: Optional[str] = None) -> lis
     resolves to work items records a `commit` association, reference the full
     hash and `pull_request_ref` the pull request's normalized reference, on
     every work item that pull request resolves to (canonical-delivery-state.md
-    REQ-02's resolution, here the `pull_request` association only).
+    REQ-02's resolution, without its unresolved-reference log, which the
+    deployment's own resolution of the same pull request already wrote).
 
     Idempotent through `attach_artifact`. An absent or non-list value pairs
     nothing and reports nothing, as an event from a pipeline that predates
@@ -1234,7 +1235,7 @@ def pair_merged_commits(merged_commits, *, message: Optional[str] = None) -> lis
                          pull_request, message or '(no message named)', entry.get('sha'))
             continue
         work_item_ids = list(dict.fromkeys(str(row) for row in WorkItemArtifact.objects.filter(
-            artifact_type='pull_request', reference=pull_request,
+            artifact_type__in=ASSOCIATION_KINDS, reference=pull_request,
         ).values_list('work_item_id', flat=True)))
         for work_item_id in work_item_ids:
             paired.append(attach_artifact(work_item_id, 'commit', sha, pull_request_ref=pull_request))
