@@ -1,0 +1,300 @@
+{
+  "work_items": [
+    {
+      "key": "wi-01",
+      "type": "Story",
+      "status": "To Do",
+      "priority": 1,
+      "display_name": "Free up bays when lorries run behind",
+      "description": "Drivers who turn up well past their slot keep a bay blocked while punctual drivers sit outside with engines running. Give that bay to someone else and let the latecomer have whichever bay opens after.",
+      "acceptance_criteria": "A driver who shows up hours behind no longer holds a bay.",
+      "specification": {"document": "yard-appointments", "requirement": "REQ-04"}
+    },
+    {
+      "key": "wi-02",
+      "type": "Task",
+      "status": "To Do",
+      "priority": 2,
+      "display_name": "Refuse frozen loads at chilled doors",
+      "description": "The booking screen lets a carrier book a frozen load at a chilled door. Refuse that booking and say why.",
+      "acceptance_criteria": null,
+      "specification": {"document": "yard-appointments", "requirement": "REQ-02"}
+    },
+    {
+      "key": "wi-03",
+      "type": "Bug",
+      "status": "To Do",
+      "priority": 1,
+      "display_name": "Dead sensor left a freezer unmonitored overnight",
+      "description": "Sensor 7B lost power at 01:10 and nobody reacted until the morning walk-round. We need the system to notice when a sensor goes quiet.",
+      "acceptance_criteria": "A sensor that stops sending data raises the same alarm as a warm freezer.",
+      "specification": {"document": "temperature-watch", "requirement": "REQ-04"}
+    },
+    {
+      "key": "wi-04",
+      "type": "Story",
+      "status": "To Do",
+      "priority": 1,
+      "display_name": "Quarantine a freezer's stock when it warms up",
+      "description": "When a freezer has been too warm for a quarter of an hour, lock up all the stock stored in it so nobody ships it.",
+      "acceptance_criteria": "Stock in a freezer that stayed warm is locked until somebody clears it.",
+      "specification": {"document": "temperature-watch", "requirement": "REQ-02"}
+    },
+    {
+      "key": "wi-05",
+      "type": "Task",
+      "status": "To Do",
+      "priority": 2,
+      "display_name": "Page the duty supervisor on cold-room alarms",
+      "description": "When a cold room goes out of range, page the duty supervisor, and escalate to the site manager if the page is not acknowledged.",
+      "acceptance_criteria": null,
+      "specification": {"document": "temperature-watch", "requirement": "REQ-03"}
+    },
+    {
+      "key": "wi-06",
+      "type": "Story",
+      "status": "To Do",
+      "priority": 1,
+      "display_name": "Send the soonest-expiring stock out ahead of fresher stock",
+      "description": "Pickers grab whatever is nearest, so older goods sit at the back until they spoil. Direct them to the goods that expire soonest.",
+      "acceptance_criteria": "Of two otherwise equal choices, the goods that expire soonest go out.",
+      "specification": {"document": "pick-sequencing", "requirement": "REQ-01"}
+    },
+    {
+      "key": "wi-07",
+      "type": "Story",
+      "status": "To Do",
+      "priority": 2,
+      "display_name": "Let a supermarket insist on fresh stock",
+      "description": "Big grocers reject deliveries that are close to their sell-by. Each grocer should be able to say how fresh goods must be when they reach its stores.",
+      "acceptance_criteria": "A grocer that asks for a fortnight of freshness gets nothing staler.",
+      "specification": {"document": "pick-sequencing", "requirement": "REQ-02"}
+    },
+    {
+      "key": "wi-08",
+      "type": "Task",
+      "status": "To Do",
+      "priority": 1,
+      "display_name": "Skip held pallets when building pick lists",
+      "description": "A pallet on quality hold or recall hold must never appear on a pick list.",
+      "acceptance_criteria": null,
+      "specification": {"document": "pick-sequencing", "requirement": "REQ-03"}
+    },
+    {
+      "key": "wi-09",
+      "type": "Task",
+      "status": "To Do",
+      "priority": 2,
+      "display_name": "Capture supplier lot numbers at the gate",
+      "description": "Record the supplier lot number for each pallet when the trailer checks in, and keep it with the pallet when it moves.",
+      "acceptance_criteria": null,
+      "specification": {"document": "lot-recall", "requirement": "REQ-01"}
+    },
+    {
+      "key": "wi-10",
+      "type": "Story",
+      "status": "To Do",
+      "priority": 1,
+      "display_name": "Freeze a contaminated batch in all buildings, fast",
+      "description": "When a producer tells us a batch is unsafe, we have to stop it moving in all our buildings quickly. Today that takes most of a morning of phone calls.",
+      "acceptance_criteria": "A batch reported unsafe is stopped in all buildings without anybody phoning round.",
+      "specification": {"document": "lot-recall", "requirement": "REQ-02"}
+    },
+    {
+      "key": "wi-11",
+      "type": "Task",
+      "status": "To Do",
+      "priority": 2,
+      "display_name": "Report which customers received a recalled lot",
+      "description": "For a recalled lot, list every customer who received any of it in the last ninety days, with the delivery note for each shipment.",
+      "acceptance_criteria": null,
+      "specification": {"document": "lot-recall", "requirement": "REQ-03"}
+    },
+    {
+      "key": "wi-12",
+      "type": "Task",
+      "status": "To Do",
+      "priority": 2,
+      "display_name": "Count pallets every night for storage charges",
+      "description": "Take a nightly snapshot of every location and count pallets per customer, so storage can be charged per pallet per day.",
+      "acceptance_criteria": null,
+      "specification": {"document": "storage-billing", "requirement": "REQ-01"}
+    },
+    {
+      "key": "wi-13",
+      "type": "Task",
+      "status": "To Do",
+      "priority": 3,
+      "display_name": "Charge hauliers the late arrival fee",
+      "description": "Add the late arrival fee to the haulier's monthly invoice for every trailer that arrived late.",
+      "acceptance_criteria": null,
+      "specification": {"document": "storage-billing", "requirement": "REQ-03"}
+    },
+    {
+      "key": "wi-14",
+      "type": "Story",
+      "status": "To Do",
+      "priority": 2,
+      "display_name": "Stop invoicing customers for goods our machinery ruined",
+      "description": "If one of our compressors breaks and a customer's goods get locked up, that customer should not pay rent for that stretch.",
+      "acceptance_criteria": "Rent stops for goods locked up by our breakdown.",
+      "specification": {"document": "storage-billing", "requirement": "REQ-04"}
+    }
+  ],
+  "comments": [
+    {
+      "key": "c-01",
+      "work_item": "wi-01",
+      "author": "Shift lead, north site",
+      "body": "Saturday mornings are the worst: three bays stuck for an hour behind lorries that never showed."
+    },
+    {
+      "key": "c-03",
+      "work_item": "wi-03",
+      "author": "Night crew",
+      "body": "We only noticed at 06:30, when the display on 7B was showing dashes."
+    },
+    {
+      "key": "c-05",
+      "work_item": "wi-05",
+      "author": "Site manager, south site",
+      "body": "Supervisors asked that the escalation go to the site manager's mobile, not the office line."
+    },
+    {
+      "key": "c-06",
+      "work_item": "wi-06",
+      "author": "Receiving lead",
+      "body": "The received-first tie-break went in with the main change; I reviewed it on the floor with two dated pallets."
+    },
+    {
+      "key": "c-10",
+      "work_item": "wi-10",
+      "author": "Quality manager",
+      "body": "The last recall took six hours of calls across three sites, and one site was missed until the next day."
+    },
+    {
+      "key": "c-12",
+      "work_item": "wi-12",
+      "author": "Finance",
+      "body": "Take the snapshot at 23:59, not at midnight, so a pallet leaving at 00:05 is still counted for that day."
+    },
+    {
+      "key": "c-13",
+      "work_item": "wi-13",
+      "author": "Accounts receivable",
+      "body": "Northway Haulage disputes the February charge; their letter is in the library."
+    }
+  ],
+  "delivery_artifacts": [
+    {
+      "key": "da-01",
+      "work_item": "wi-01",
+      "artifact_type": "pull_request",
+      "reference": "https://git.example.com/coldline/warehouse/pull/198"
+    },
+    {
+      "key": "da-02",
+      "work_item": "wi-01",
+      "artifact_type": "commit",
+      "reference": "3f9c2a7e1b4d5c6f708192a3b4c5d6e7f8091a2b"
+    },
+    {
+      "key": "da-03",
+      "work_item": "wi-06",
+      "artifact_type": "pull_request",
+      "reference": "https://git.example.com/coldline/warehouse/pull/212"
+    },
+    {
+      "key": "da-04",
+      "work_item": "wi-06",
+      "artifact_type": "ci_build",
+      "reference": "https://ci.example.com/job/warehouse/1544"
+    },
+    {
+      "key": "da-05",
+      "work_item": "wi-12",
+      "artifact_type": "deployment",
+      "reference": "https://deploy.example.com/coldline/production/2026-02-28"
+    },
+    {
+      "key": "da-06",
+      "work_item": "wi-10",
+      "artifact_type": "pull_request",
+      "reference": "https://git.example.com/coldline/warehouse/pull/230"
+    }
+  ],
+  "assertions": [
+    {
+      "key": "as-01",
+      "state": "promoted",
+      "claim": "The receiving track of the 2.0 build brief restates the standby rule for late trailers.",
+      "about": [{"identity": "FEATURE-FIXTURE#REQ-04"}, {"identity": "BRIEF-COLDLINE-2#§1.1"}],
+      "evidence": [{"document": "yard-appointments", "lines": [32, 32]}, {"document": "release-2-brief", "lines": [12, 12]}],
+      "reason": null,
+      "distinctive_tokens": []
+    },
+    {
+      "key": "as-02",
+      "state": "promoted",
+      "claim": "The thirty-minute limit in the standby rule was set by the shift leads at the March operations meeting.",
+      "about": [{"identity": "FEATURE-FIXTURE#REQ-04"}],
+      "evidence": [{"document": "ops-meeting-notes", "lines": [7, 8]}],
+      "reason": null,
+      "distinctive_tokens": []
+    },
+    {
+      "key": "as-03",
+      "state": "promoted",
+      "claim": "The sensor outage reported in this bug followed the March probe swap in room 7.",
+      "about": [{"record": "wi-03"}],
+      "evidence": [{"document": "ops-meeting-notes", "lines": [16, 17]}],
+      "reason": null,
+      "distinctive_tokens": []
+    },
+    {
+      "key": "as-04",
+      "state": "promoted",
+      "claim": "A pallet under both an excursion hold and a recall hold is released by the recall coordinator before the inspector.",
+      "about": [{"identity": "FEATURE-COLDCHAIN#REQ-02"}, {"identity": "FEATURE-RECALL#REQ-02"}],
+      "evidence": [{"document": "quality-memo", "lines": [6, 8]}],
+      "reason": null,
+      "distinctive_tokens": []
+    },
+    {
+      "key": "as-05",
+      "state": "promoted",
+      "claim": "Pull request 212 delivered the received-first tie-break of the earliest-expiry rule.",
+      "about": [{"record": "da-03"}, {"identity": "FEATURE-FEFO#REQ-01"}],
+      "evidence": [{"record": "c-06", "field": "body"}],
+      "reason": null,
+      "distinctive_tokens": []
+    },
+    {
+      "key": "as-06",
+      "state": "rejected",
+      "claim": "The two-hour cancellation cutoff was copied from the Antwerp tender's marzipan clause.",
+      "about": [{"identity": "FEATURE-FIXTURE#REQ-06"}],
+      "evidence": [{"document": "yard-appointments", "lines": [44, 44]}],
+      "reason": "No such tender exists; the cutoff came from the carriers' framework agreement.",
+      "distinctive_tokens": ["Antwerp", "marzipan"]
+    },
+    {
+      "key": "as-07",
+      "state": "open",
+      "claim": "Probe silence should be tolerated for twelve minutes at Zeebrugge because of its gondola wiring.",
+      "about": [{"identity": "FEATURE-COLDCHAIN#REQ-04"}],
+      "evidence": [{"document": "night-shift-runbook", "lines": [5, 5]}],
+      "reason": null,
+      "distinctive_tokens": ["Zeebrugge", "gondola"]
+    },
+    {
+      "key": "as-08",
+      "state": "open",
+      "claim": "The batch-freeze story duplicates the quince-lot pilot the south site ran in January.",
+      "about": [{"record": "wi-10"}],
+      "evidence": [{"record": "c-10", "field": "body"}],
+      "reason": null,
+      "distinctive_tokens": ["quince", "pilot"]
+    }
+  ]
+}

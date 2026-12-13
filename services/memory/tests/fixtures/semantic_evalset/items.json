@@ -1,0 +1,1163 @@
+{
+  "items": [
+    {
+      "key": "q-01",
+      "kind": "question",
+      "text": "Who pays when FEATURE-FIXTURE#REQ-04 applies?",
+      "relevant": [
+        {
+          "document": "storage-billing",
+          "lines": [
+            25,
+            25
+          ],
+          "quote": "charged a fee of 85 euros",
+          "why": "The haulier pays 85 euros for a trailer handled under AC-07, an acceptance item of FEATURE-FIXTURE#REQ-04; the line cites the item, not the requirement's wording."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-02",
+      "kind": "question",
+      "text": "Why was the threshold in FEATURE-FIXTURE#REQ-04 chosen?",
+      "relevant": [
+        {
+          "document": "ops-meeting-notes",
+          "lines": [
+            7,
+            8
+          ],
+          "quote": "half an hour of slack",
+          "why": "The meeting where shift leads asked for the half hour and it was agreed; linked to the requirement only by promoted fact as-02."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-03",
+      "kind": "question",
+      "text": "Which part of the release plan implements FEATURE-FIXTURE#REQ-04?",
+      "relevant": [
+        {
+          "document": "release-2-brief",
+          "lines": [
+            10,
+            12
+          ],
+          "quote": "Builds the door hand-back",
+          "why": "The build brief's receiving track restates the standby rule without citing it; linked by promoted fact as-01."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-04",
+      "kind": "question",
+      "text": "What happens downstream once FEATURE-COLDCHAIN#REQ-02 takes effect?",
+      "relevant": [
+        {
+          "document": "pick-sequencing",
+          "lines": [
+            27,
+            27
+          ],
+          "quote": "is not eligible for any pick",
+          "why": "Pallets on quality hold are not picked; the line cites the requirement in qualified form."
+        },
+        {
+          "document": "storage-billing",
+          "lines": [
+            29,
+            29
+          ],
+          "quote": "are not charged for the days they are held",
+          "why": "Held days are not billed when the warehouse caused the hold; the line cites AC-03, an item under the requirement."
+        },
+        {
+          "document": "quality-memo",
+          "lines": [
+            6,
+            7
+          ],
+          "quote": "the recall coordinator first",
+          "why": "When a quality hold and a recall hold overlap, the release order; linked by promoted fact as-04."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-05",
+      "kind": "question",
+      "text": "Who lifts a hold placed under FEATURE-RECALL#REQ-02?",
+      "relevant": [
+        {
+          "document": "temperature-watch",
+          "lines": [
+            36,
+            36
+          ],
+          "quote": "lifted only by the recall coordinator",
+          "why": "The recall coordinator lifts it; the line cites the requirement by anchor."
+        },
+        {
+          "document": "quality-memo",
+          "lines": [
+            7,
+            7
+          ],
+          "quote": "the recall coordinator first, then the inspector",
+          "why": "The release order for a pallet with two holds; promoted fact as-04."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-06",
+      "kind": "question",
+      "text": "Which merge shipped the tie-break in FEATURE-FEFO#REQ-01?",
+      "relevant": [
+        {
+          "record": "da-03",
+          "field": "reference",
+          "quote": "pull/212",
+          "why": "Pull request 212; promoted fact as-05 is about it and the requirement."
+        },
+        {
+          "record": "c-06",
+          "field": "body",
+          "quote": "received-first tie-break went in",
+          "why": "The receiving lead confirms the tie-break went in with the main change; as-05's evidence."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-07",
+      "kind": "question",
+      "text": "What does FEATURE-BILLING charge for a pallet in a frozen room?",
+      "relevant": [
+        {
+          "document": "storage-billing",
+          "lines": [
+            20,
+            21
+          ],
+          "quote": "1.4 times the chilled rate",
+          "why": "The frozen surcharge and its rounding."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-08",
+      "kind": "question",
+      "text": "Which goals and success measures does PRD-COLDLINE set for recalls?",
+      "relevant": [
+        {
+          "document": "product-requirements",
+          "lines": [
+            16,
+            16
+          ],
+          "quote": "A recalled lot can be found and held",
+          "why": "GOAL-03."
+        },
+        {
+          "document": "product-requirements",
+          "lines": [
+            35,
+            35
+          ],
+          "quote": "A recall drill on every site",
+          "why": "SUCCESS-02."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-09",
+      "kind": "question",
+      "text": "What work does PRD-COLDLINE#§3.2 turn into?",
+      "relevant": [
+        {
+          "document": "release-2-brief",
+          "lines": [
+            14,
+            16
+          ],
+          "quote": "Builds what [the product requirements]",
+          "why": "The build brief's cold-chain track, which cites §3.2 by anchor."
+        },
+        {
+          "document": "pick-sequencing",
+          "lines": [
+            10,
+            10
+          ],
+          "quote": "as PRD-COLDLINE#§3.2 scopes it",
+          "why": "Pick sequencing's objective names §3.2 in qualified form."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-10",
+      "kind": "question",
+      "text": "How long can a cold room's readings stay out of range before its stock is held?",
+      "relevant": [
+        {
+          "document": "temperature-watch",
+          "lines": [
+            20,
+            21
+          ],
+          "quote": "fifteen consecutive minutes",
+          "why": "The excursion rule: fifteen minutes, then a quality hold."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-11",
+      "kind": "question",
+      "text": "What should the night crew do when a display shows dashes?",
+      "relevant": [
+        {
+          "document": "night-shift-runbook",
+          "lines": [
+            5,
+            5
+          ],
+          "quote": "Call the on-call engineer",
+          "why": "The runbook step for a silent probe."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-12",
+      "kind": "question",
+      "text": "How quickly must every pallet of a recalled lot be put on hold?",
+      "relevant": [
+        {
+          "document": "lot-recall",
+          "lines": [
+            20,
+            22
+          ],
+          "quote": "within one hour of the notice",
+          "why": "The recall hold rule and its acceptance item."
+        },
+        {
+          "document": "product-requirements",
+          "lines": [
+            16,
+            16
+          ],
+          "quote": "within one hour",
+          "why": "GOAL-03 sets the same hour."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-13",
+      "kind": "question",
+      "text": "What fee does a haulier pay for a trailer that arrives late?",
+      "relevant": [
+        {
+          "document": "storage-billing",
+          "lines": [
+            25,
+            25
+          ],
+          "quote": "charged a fee of 85 euros",
+          "why": "The late arrival fee."
+        },
+        {
+          "document": "haulier-letter",
+          "lines": [
+            5,
+            6
+          ],
+          "quote": "invoiced us 85 euros",
+          "why": "A haulier invoiced the fee for a late arrival."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-14",
+      "kind": "question",
+      "text": "Which pallet is picked first when two have the same best-before date?",
+      "relevant": [
+        {
+          "document": "pick-sequencing",
+          "lines": [
+            16,
+            17
+          ],
+          "quote": "the one received first is picked",
+          "why": "The tie-break: received first."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-15",
+      "kind": "question",
+      "text": "Who gets the page if the duty supervisor does not acknowledge it?",
+      "relevant": [
+        {
+          "document": "temperature-watch",
+          "lines": [
+            27,
+            27
+          ],
+          "quote": "escalates to the site manager",
+          "why": "The escalation rule."
+        },
+        {
+          "record": "c-05",
+          "field": "body",
+          "quote": "site manager's mobile",
+          "why": "Where the escalation should ring."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-16",
+      "kind": "question",
+      "text": "How often is the withdrawal exercise rehearsed?",
+      "relevant": [
+        {
+          "document": "lot-recall",
+          "lines": [
+            31,
+            31
+          ],
+          "quote": "recall drill every quarter",
+          "why": "Recall drills run quarterly at each site."
+        },
+        {
+          "document": "product-requirements",
+          "lines": [
+            35,
+            35
+          ],
+          "quote": "A recall drill on every site",
+          "why": "SUCCESS-02 measures the drill."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-17",
+      "kind": "question",
+      "text": "Why did the gate turn away a lorry of ice cream?",
+      "relevant": [
+        {
+          "document": "yard-appointments",
+          "lines": [
+            40,
+            40
+          ],
+          "quote": "warmer than minus fifteen degrees is refused",
+          "why": "A frozen load that is too warm is refused at the door."
+        },
+        {
+          "document": "yard-appointments",
+          "lines": [
+            22,
+            24
+          ],
+          "quote": "A frozen load may be booked only at a frozen door",
+          "why": "A frozen load booked at a chilled door is refused."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-18",
+      "kind": "question",
+      "text": "Can a booking be dropped on the morning of delivery without paying?",
+      "relevant": [
+        {
+          "document": "yard-appointments",
+          "lines": [
+            44,
+            44
+          ],
+          "quote": "up to two hours before its window opens",
+          "why": "Cancellation is free only up to two hours before the window."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-19",
+      "kind": "question",
+      "text": "What happens to goods that went bad through our own equipment failing?",
+      "relevant": [
+        {
+          "document": "storage-billing",
+          "lines": [
+            27,
+            29
+          ],
+          "quote": "are not charged for the days they are held",
+          "why": "Days held because of the warehouse's own fault are not billed."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-20",
+      "kind": "question",
+      "text": "Which probes were changed in March?",
+      "relevant": [
+        {
+          "document": "ops-meeting-notes",
+          "lines": [
+            16,
+            17
+          ],
+          "quote": "swapped for the wireless model",
+          "why": "Room 7's probes, swapped on 1 March."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-21",
+      "kind": "question",
+      "text": "Who must be told before a truck leaves with a missing line?",
+      "relevant": [
+        {
+          "document": "pick-sequencing",
+          "lines": [
+            31,
+            31
+          ],
+          "quote": "the customer's service desk is told",
+          "why": "Short picks: the customer's service desk."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-22",
+      "kind": "question",
+      "text": "Which waiting trailer gets the next door that frees up?",
+      "relevant": [
+        {
+          "document": "yard-appointments",
+          "lines": [
+            35,
+            35
+          ],
+          "quote": "in order of arrival",
+          "why": "AC-08: first door of its type, in order of arrival."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-23",
+      "kind": "question",
+      "text": "Which customers must hear about a recalled lot?",
+      "relevant": [
+        {
+          "document": "lot-recall",
+          "lines": [
+            26,
+            27
+          ],
+          "quote": "each customer who received any of it",
+          "why": "The outbound trace lists them."
+        },
+        {
+          "record": "wi-11",
+          "field": "description",
+          "quote": "list every customer who received any of it",
+          "why": "The work item that builds the trace report."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-24",
+      "kind": "question",
+      "text": "What complaint did a transport company make about a charge?",
+      "relevant": [
+        {
+          "document": "haulier-letter",
+          "lines": [
+            5,
+            7
+          ],
+          "quote": "says nothing about such a charge",
+          "why": "Northway Haulage disputes the late arrival fee."
+        },
+        {
+          "record": "c-13",
+          "field": "body",
+          "quote": "disputes the February charge",
+          "why": "Accounts receivable notes the dispute."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-25",
+      "kind": "question",
+      "text": "What did the operations meeting decide about room 4?",
+      "relevant": [
+        {
+          "document": "ops-meeting-notes",
+          "lines": [
+            12,
+            12
+          ],
+          "quote": "Facilities to quote",
+          "why": "A louder alarm, to be quoted by facilities."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-26",
+      "kind": "question",
+      "text": "How are pallets insured against theft while in storage?",
+      "relevant": [],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-27",
+      "kind": "question",
+      "text": "Which payroll system pays the night crew?",
+      "relevant": [],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-28",
+      "kind": "question",
+      "text": "What is the speed limit for vehicles inside the yard?",
+      "relevant": [],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-29",
+      "kind": "question",
+      "text": "Who audits the fire sprinklers?",
+      "relevant": [],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "q-30",
+      "kind": "question",
+      "text": "How are returned empty crates washed before reuse?",
+      "relevant": [],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-01",
+      "kind": "work_item",
+      "work_item": "wi-01",
+      "relevant": [
+        {
+          "document": "yard-appointments",
+          "lines": [
+            32,
+            35
+          ],
+          "quote": "moved to the standby queue",
+          "why": "The standby rule the work item implements, with its two acceptance items."
+        },
+        {
+          "document": "storage-billing",
+          "lines": [
+            25,
+            25
+          ],
+          "quote": "charged a fee of 85 euros",
+          "why": "The fee for a trailer handled under AC-07, which the agent must not break."
+        },
+        {
+          "document": "ops-meeting-notes",
+          "lines": [
+            7,
+            8
+          ],
+          "quote": "half an hour of slack",
+          "why": "Why the limit is half an hour; promoted fact as-02."
+        },
+        {
+          "document": "release-2-brief",
+          "lines": [
+            12,
+            12
+          ],
+          "quote": "Builds the door hand-back",
+          "why": "The brief's restatement of the same scope; promoted fact as-01."
+        },
+        {
+          "record": "c-01",
+          "field": "body",
+          "quote": "three bays stuck for an hour",
+          "why": "The shift lead's account of the problem."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-02",
+      "kind": "work_item",
+      "work_item": "wi-02",
+      "relevant": [
+        {
+          "document": "yard-appointments",
+          "lines": [
+            22,
+            24
+          ],
+          "quote": "A frozen load may be booked only at a frozen door",
+          "why": "The door-type rule and its acceptance item."
+        },
+        {
+          "document": "yard-appointments",
+          "lines": [
+            40,
+            40
+          ],
+          "quote": "which is why REQ-02 types every door",
+          "why": "Why doors are typed: the core-temperature refusal cites REQ-02."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-03",
+      "kind": "work_item",
+      "work_item": "wi-03",
+      "relevant": [
+        {
+          "document": "temperature-watch",
+          "lines": [
+            31,
+            31
+          ],
+          "quote": "reports nothing for five minutes",
+          "why": "The silent-probe rule the bug is filed against."
+        },
+        {
+          "document": "ops-meeting-notes",
+          "lines": [
+            16,
+            17
+          ],
+          "quote": "half-charged batteries",
+          "why": "The probe swap behind the outage; promoted fact as-03."
+        },
+        {
+          "document": "night-shift-runbook",
+          "lines": [
+            5,
+            5
+          ],
+          "quote": "its probe has stopped reporting",
+          "why": "What the night crew does today when a probe goes silent."
+        },
+        {
+          "record": "c-03",
+          "field": "body",
+          "quote": "showing dashes",
+          "why": "When the outage was noticed."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-04",
+      "kind": "work_item",
+      "work_item": "wi-04",
+      "relevant": [
+        {
+          "document": "temperature-watch",
+          "lines": [
+            20,
+            23
+          ],
+          "quote": "put on quality hold",
+          "why": "The excursion rule and its acceptance item."
+        },
+        {
+          "document": "storage-billing",
+          "lines": [
+            29,
+            29
+          ],
+          "quote": "are not charged for the days they are held",
+          "why": "Billing reads the hold through AC-03."
+        },
+        {
+          "document": "pick-sequencing",
+          "lines": [
+            27,
+            27
+          ],
+          "quote": "is not eligible for any pick",
+          "why": "Picking skips held pallets."
+        },
+        {
+          "document": "quality-memo",
+          "lines": [
+            6,
+            8
+          ],
+          "quote": "carry two holds at once",
+          "why": "Release order when a recall overlaps; promoted fact as-04."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-05",
+      "kind": "work_item",
+      "work_item": "wi-05",
+      "relevant": [
+        {
+          "document": "temperature-watch",
+          "lines": [
+            27,
+            27
+          ],
+          "quote": "escalates to the site manager",
+          "why": "The alert rule."
+        },
+        {
+          "record": "c-05",
+          "field": "body",
+          "quote": "site manager's mobile",
+          "why": "Where the escalation should ring."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-06",
+      "kind": "work_item",
+      "work_item": "wi-06",
+      "relevant": [
+        {
+          "document": "pick-sequencing",
+          "lines": [
+            16,
+            19
+          ],
+          "quote": "earliest best-before date",
+          "why": "The earliest-expiry rule, its tie-break and acceptance item."
+        },
+        {
+          "record": "da-03",
+          "field": "reference",
+          "quote": "pull/212",
+          "why": "The pull request that delivered the tie-break; promoted fact as-05."
+        },
+        {
+          "record": "c-06",
+          "field": "body",
+          "quote": "received-first tie-break went in",
+          "why": "Confirmation the tie-break is in; as-05's evidence."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-07",
+      "kind": "work_item",
+      "work_item": "wi-07",
+      "relevant": [
+        {
+          "document": "pick-sequencing",
+          "lines": [
+            23,
+            23
+          ],
+          "quote": "minimum number of days of remaining life",
+          "why": "The customer minimum-life rule."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-08",
+      "kind": "work_item",
+      "work_item": "wi-08",
+      "relevant": [
+        {
+          "document": "pick-sequencing",
+          "lines": [
+            27,
+            27
+          ],
+          "quote": "is not eligible for any pick",
+          "why": "The rule the task implements."
+        },
+        {
+          "document": "temperature-watch",
+          "lines": [
+            20,
+            21
+          ],
+          "quote": "put on quality hold",
+          "why": "Where a quality hold comes from."
+        },
+        {
+          "document": "lot-recall",
+          "lines": [
+            20,
+            20
+          ],
+          "quote": "put on recall hold",
+          "why": "Where a recall hold comes from."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-09",
+      "kind": "work_item",
+      "work_item": "wi-09",
+      "relevant": [
+        {
+          "document": "lot-recall",
+          "lines": [
+            16,
+            16
+          ],
+          "quote": "supplier lot number recorded when it arrived",
+          "why": "The lot capture rule."
+        },
+        {
+          "document": "yard-appointments",
+          "lines": [
+            28,
+            28
+          ],
+          "quote": "supplier lot numbers on the delivery note",
+          "why": "Check-in records the lot numbers."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-10",
+      "kind": "work_item",
+      "work_item": "wi-10",
+      "relevant": [
+        {
+          "document": "lot-recall",
+          "lines": [
+            20,
+            22
+          ],
+          "quote": "within one hour of the notice",
+          "why": "The recall hold rule and its acceptance item."
+        },
+        {
+          "record": "c-10",
+          "field": "body",
+          "quote": "six hours of calls",
+          "why": "How long the last recall took."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-11",
+      "kind": "work_item",
+      "work_item": "wi-11",
+      "relevant": [
+        {
+          "document": "lot-recall",
+          "lines": [
+            26,
+            27
+          ],
+          "quote": "each customer who received any of it",
+          "why": "The outbound trace rule."
+        },
+        {
+          "document": "pick-sequencing",
+          "lines": [
+            35,
+            35
+          ],
+          "quote": "the scan records which pallet went to which order",
+          "why": "The pick scans the trace is built from."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-12",
+      "kind": "work_item",
+      "work_item": "wi-12",
+      "relevant": [
+        {
+          "document": "storage-billing",
+          "lines": [
+            16,
+            16
+          ],
+          "quote": "snapshot of every location at 23:59",
+          "why": "The pallet-day rule."
+        },
+        {
+          "record": "c-12",
+          "field": "body",
+          "quote": "Take the snapshot at 23:59",
+          "why": "Finance's timing note."
+        },
+        {
+          "document": "release-2-brief",
+          "lines": [
+            20,
+            20
+          ],
+          "quote": "Builds the nightly snapshot",
+          "why": "The brief's billing track."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-13",
+      "kind": "work_item",
+      "work_item": "wi-13",
+      "relevant": [
+        {
+          "document": "storage-billing",
+          "lines": [
+            25,
+            25
+          ],
+          "quote": "charged a fee of 85 euros",
+          "why": "The fee rule."
+        },
+        {
+          "document": "haulier-letter",
+          "lines": [
+            5,
+            7
+          ],
+          "quote": "invoiced us 85 euros",
+          "why": "A haulier disputing the fee."
+        },
+        {
+          "record": "c-13",
+          "field": "body",
+          "quote": "disputes the February charge",
+          "why": "Accounts receivable notes the dispute."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    },
+    {
+      "key": "w-14",
+      "kind": "work_item",
+      "work_item": "wi-14",
+      "relevant": [
+        {
+          "document": "storage-billing",
+          "lines": [
+            27,
+            29
+          ],
+          "quote": "are not charged for the days they are held",
+          "why": "The rule the story implements."
+        }
+      ],
+      "owner": {
+        "status": "pending",
+        "date": null,
+        "note": null
+      }
+    }
+  ]
+}
