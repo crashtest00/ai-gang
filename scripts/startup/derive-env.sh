@@ -130,6 +130,21 @@ PROJECTS_OWNER_DIR="$AIGANG_ROOT/projects"
 PROJECTS_UID="$(stat -c %u "$PROJECTS_OWNER_DIR")"
 PROJECTS_GID="$(stat -c %g "$PROJECTS_OWNER_DIR")"
 
+# Each project's agent image runs as the owner of that project's src/
+# (init-project.sh builds it that way), while the librarian runs as the
+# owner of projects/. When the two differ, a delivery fails with EACCES or
+# writes files the agent cannot edit. Warn, name the fix, and carry on, so
+# an install with several projects keeps starting.
+for project_src in "$AIGANG_ROOT"/projects/*/src; do
+  [[ -d "$project_src" ]] || continue
+  src_uid="$(stat -c %u "$project_src")"
+  src_gid="$(stat -c %g "$project_src")"
+  if [[ "$src_uid" != "$PROJECTS_UID" || "$src_gid" != "$PROJECTS_GID" ]]; then
+    project_name="$(basename "$(dirname "$project_src")")"
+    echo "WARNING: projects/$project_name/src is owned by $src_uid:$src_gid but projects/ is owned by $PROJECTS_UID:$PROJECTS_GID; the librarian and that project's agent image must run as the same owner. Fix: chown -R $PROJECTS_UID:$PROJECTS_GID projects/$project_name, then re-run init-project so its image is rebuilt." >&2
+  fi
+done
+
 WIS_ENV="$WIS_DIR/.env"
 WIS_TMP="$(mktemp)"
 {
