@@ -1,5 +1,6 @@
-"""The semantic layer's one database table: the Semantic Query Interface's
-query record (strategy/v7.0/features/semantic-query-interface.md REQ-03).
+"""The semantic layer's database tables. First, the Semantic Query
+Interface's query record (strategy/v7.0/features/semantic-query-interface.md
+REQ-03); below it, the record graph's follow state and the assertion record.
 
 Every GET or POST to /sparql leaves one row: its SPARQL text, the response
 in full exactly as it was returned, whether that response reported possible

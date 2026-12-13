@@ -27,6 +27,7 @@ import urllib.request
 
 import pytest
 import redis
+from pyoxigraph import NamedNode
 
 from semantics import assertions
 from tests.extraction_support import REDIS_TEST_URL
@@ -125,7 +126,8 @@ class AssertionLayer(RecordLayer):
         record(artifact, text, updated_at=self.core.reupload(artifact), filename=filename)
 
     def assertions(self, entity) -> list[dict]:
-        return self.run('assertions', entity)
+        """The documented ``assertions`` query, for an entity's IRI or identifier."""
+        return self.run('assertions', NamedNode(entity) if entity.startswith('urn:') else entity)
 
     def ask(self, text) -> bool:
         return self.sparql(text).json['boolean']

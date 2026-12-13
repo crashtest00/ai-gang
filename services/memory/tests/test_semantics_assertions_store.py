@@ -232,7 +232,7 @@ def test_a_promoted_fact_that_disagrees_with_the_record_changes_nothing_and_both
     assert alayer.objects(WI + wi, 'implements') == {requirement}
     assert alayer.loopback.work_items[wi] == before_spec          # Core's work item and its specification link
     assert alayer.run('check') == before_check
-    got = alayer.run('get', WI + wi)
+    got = alayer.run('get', _term(WI + wi))
     implements = [r for r in got if r['predicate'] == 'urn:aigang:ontology:implements']
     assert {(r['object'], r['category']) for r in implements} == {(requirement, DERIVED_FACT)}
     claims = [r for r in got if r['direction'] == 'about']

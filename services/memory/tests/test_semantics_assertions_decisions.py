@@ -3,6 +3,7 @@ read-only query interface (REQ-12), and Memory's half of the relay (REQ-14),
 through memory-semantics' real routes."""
 
 import threading
+from datetime import datetime
 
 import pytest
 
@@ -13,6 +14,10 @@ from tests.test_semantics_assertions_support import (  # noqa: F401 - fixtures
 from tests.test_semantics_specifications_support import fixture_text
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _instant(text):
+    return datetime.fromisoformat(text.replace('Z', '+00:00'))
 
 
 def _snapshot():
@@ -44,7 +49,7 @@ def test_a_promotion_records_its_promoter_time_and_evidence_as_at_promotion(alay
     assert piece['atPromotion']['sourceUpdatedAt'] == piece['sourceUpdatedAt']
     [row] = [r for r in alayer.assertions(entity_iri(document, 'REQ-03')) if r['assertion'] == a['iri']]
     assert (row['category'], row['promotedBy'], row['evidenceChanged']) == (PROMOTED_FACT, 'carol', 'false')
-    assert row['promotedAt'] == change['at']
+    assert _instant(row['promotedAt']) == _instant(change['at'])
 
 
 def test_promotion_recomputes_the_digest_and_is_refused_when_a_location_is_gone(alayer):
