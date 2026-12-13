@@ -187,7 +187,7 @@ Do not open a PR on a change you have not verified.
 
 - **Syntax and lint** — run whatever validation the project provides for the file you changed (for a Jenkinsfile, the project's lint or `groovy` check; for YAML, a parse).
 - **Local tests** — if a test framework is configured, run it. All tests must be green.
-- **Fresh clone** — verify a CI change from a fresh clone of your PR branch (`git clone --branch <branch> <origin url> <temp dir>`), never from the shared `/workspace`, which is not reset between dispatches and may hold stale state.
+- **Fresh clone** — verify a CI change from a fresh clone of your PR branch, never from the shared `/workspace`, which is not reset between dispatches and may hold stale state. The clone needs the branch on origin, so commit (Step 5) and push it first (`git push origin <branch>`), then `git clone --branch <branch> <origin url> <temp dir>`. Step 6 then opens the PR.
 - **Behaviour** — exercise the change as far as your container allows and confirm the result. A file existing is not sufficient.
 
 If something cannot be verified from your container (it needs Jenkins itself),
@@ -202,11 +202,11 @@ git commit -m "<reference>: concise description of what was done and verified"
 
 The same reference in the commit message is mandatory.
 
-### Step 6 — Push and open a PR against `dev`
+### Step 6 — Open a PR against `dev`
+
+The branch is already pushed (Step 4, fresh clone). If you changed nothing needing a fresh clone, push it now: `git push origin chore/<reference>-short-description`.
 
 ```bash
-git push origin chore/<reference>-short-description
-
 gh pr create \
   --base dev \
   --title "<reference>: concise description" \
