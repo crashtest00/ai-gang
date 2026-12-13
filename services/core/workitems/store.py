@@ -49,6 +49,7 @@ for the full tradeoff.
 
 from __future__ import annotations
 
+import re
 import logging
 import uuid
 from typing import Any, Optional
@@ -1136,7 +1137,8 @@ def resolve_work_items_for_reference(reference: str, *, message: Optional[str] =
 
 
 @transaction.atomic
-def attach_artifact(work_item_id, artifact_type: str, reference: str, *, actor: Optional[str] = None) -> dict:
+def attach_artifact(work_item_id, artifact_type: str, reference: str, *, actor: Optional[str] = None,
+                    pull_request_ref: Optional[str] = None) -> dict:
     """Not routed by the write gate: an association is neither a status,
     an assignment, a dependency link nor a comment, and Jira carries no
     field for one (§4).
@@ -1149,10 +1151,22 @@ def attach_artifact(work_item_id, artifact_type: str, reference: str, *, actor: 
     same row. A completion marker (REQ-19), whose `artifact_type` is a step
     key rather than an association kind, is unaffected — `record_completion_marker`
     has its own marker check and refuses a step key that collides with these
-    kinds."""
+    kinds.
+
+    record-graph.md REQ-05: a `commit` association may carry the normalized
+    reference of the pull request whose merge produced it
+    (`pull_request_ref`). When a `commit` row with the same work item and
+    hash already exists without one — an agent's own record or an admin's —
+    the reference is set on that row rather than a second row added; one that
+    already carries a pull-request reference is left as it is (the first
+    pairing stands). The argument is refused for any other kind."""
     item = get_work_item(work_item_id)
     if not item:
         raise ValidationError(f'attachArtifact: no work item {work_item_id}')
+
+    if pull_request_ref is not None and artifact_type != 'commit':
+        raise ValidationError('attachArtifact: a pull-request reference pairs with a "commit" association only')
+    pull_request_ref = normalize_reference(pull_request_ref) or None
 
     if artifact_type in ASSOCIATION_KINDS:
         reference = normalize_reference(reference)
@@ -1160,17 +1174,71 @@ def attach_artifact(work_item_id, artifact_type: str, reference: str, *, actor: 
             work_item=item, artifact_type=artifact_type, reference=reference,
         ).first()
         if existing:
-            return {'id': str(existing.id), 'workItemId': str(work_item_id),
-                    'artifactType': artifact_type, 'reference': reference, 'deduped': True}
+            if pull_request_ref and not existing.pull_request_ref:
+                existing.pull_request_ref = pull_request_ref
+                existing.save(update_fields=['pull_request_ref'])
+            result = {'id': str(existing.id), 'workItemId': str(work_item_id),
+                      'artifactType': artifact_type, 'reference': reference, 'deduped': True}
+            if existing.pull_request_ref:
+                result['pullRequestRef'] = existing.pull_request_ref
+            return result
 
     artifact = WorkItemArtifact.objects.create(
         work_item=item, artifact_type=artifact_type, reference=reference, created_at=timezone.now(),
+        pull_request_ref=pull_request_ref,
     )
+    event_payload = {'id': str(artifact.id), 'workItemId': str(work_item_id), 'artifactType': artifact_type, 'reference': reference}
+    result = dict(event_payload)
+    if pull_request_ref:
+        event_payload['pullRequestRef'] = result['pullRequestRef'] = pull_request_ref
     _write_outbox_event(
         project=item.project, event_type='work_item.artifact_attached', work_item_id=work_item_id,
-        payload={'id': str(artifact.id), 'workItemId': str(work_item_id), 'artifactType': artifact_type, 'reference': reference},
+        payload=event_payload,
     )
-    return {'id': str(artifact.id), 'workItemId': str(work_item_id), 'artifactType': artifact_type, 'reference': reference}
+    return result
+
+
+COMMIT_HASH_PATTERN = re.compile(r'^(?:[0-9a-f]{40}|[0-9a-f]{64})$')
+
+
+def pair_merged_commits(merged_commits, *, message: Optional[str] = None) -> list[dict]:
+    """record-graph.md REQ-05 — Core's half of the pairing. Each entry of a
+    `beta_deployed` event's `merged_commits` list (`{"sha", "pull_request"}`,
+    the pull request null where the pipeline found none) whose pull request
+    resolves to work items records a `commit` association, reference the full
+    hash and `pull_request_ref` the pull request's normalized reference, on
+    every work item that pull request resolves to (canonical-delivery-state.md
+    REQ-02's resolution, here the `pull_request` association only).
+
+    Idempotent through `attach_artifact`. An absent or non-list value pairs
+    nothing and reports nothing, as an event from a pipeline that predates
+    the field. A malformed entry, or one whose pull request no work item
+    recorded, pairs nothing: the first is logged, the second is already
+    reported as unresolved by the deployment's own resolution of the same
+    pull request."""
+    if not isinstance(merged_commits, list):
+        return []
+    paired: list[dict] = []
+    for entry in merged_commits:
+        if not isinstance(entry, dict):
+            logger.error('[store] merged_commits entry %r carried by %s is not an object — nothing paired',
+                         entry, message or '(no message named)')
+            continue
+        pull_request = normalize_reference(entry.get('pull_request')) if isinstance(entry.get('pull_request'), str) else None
+        if not pull_request:
+            continue
+        sha = entry.get('sha')
+        sha = sha.strip().lower() if isinstance(sha, str) else ''
+        if not COMMIT_HASH_PATTERN.match(sha):
+            logger.error('[store] merged_commits entry for %s carried by %s has no full commit hash (%r) — nothing paired',
+                         pull_request, message or '(no message named)', entry.get('sha'))
+            continue
+        work_item_ids = list(dict.fromkeys(str(row) for row in WorkItemArtifact.objects.filter(
+            artifact_type='pull_request', reference=pull_request,
+        ).values_list('work_item_id', flat=True)))
+        for work_item_id in work_item_ids:
+            paired.append(attach_artifact(work_item_id, 'commit', sha, pull_request_ref=pull_request))
+    return paired
 
 
 # ---------------------------------------------------------------------------
