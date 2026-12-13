@@ -536,6 +536,11 @@ def _recompute_parent_rollup(parent_id, actor: Optional[str]) -> None:
             jira_writer.register_derived_status_push(parent, target)
             return
         changed = _apply_status_change(parent, target, 'system:rollup', write_gate.Origins.ROLLUP)
+        if changed and target == 'done':
+            # BF-054: the same rule a direct transition to `done` applies
+            # (`_transition_status_core`) - a parent the rollup finishes is
+            # a done blocker, so its `blocks` dependents move too.
+            _unblock_dependents(parent.id, actor)
         if changed and parent.parent_id:
             _recompute_parent_rollup(parent.parent_id, actor)
 
