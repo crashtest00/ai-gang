@@ -44,6 +44,20 @@
       "document_type": "Feature Specification"
     },
     {
+      "key": "crew-planning",
+      "file": "corpus/crew-planning.md",
+      "original_filename": "crew-planning.md",
+      "scope": "project",
+      "document_type": "Feature Specification"
+    },
+    {
+      "key": "customer-returns",
+      "file": "corpus/customer-returns.md",
+      "original_filename": "customer-returns.md",
+      "scope": "project",
+      "document_type": "Feature Specification"
+    },
+    {
       "key": "release-2-brief",
       "file": "corpus/release-2-brief.md",
       "original_filename": "release-2-brief.md",
@@ -79,6 +93,20 @@
       "document_type": null
     },
     {
+      "key": "receiving-desk-handbook",
+      "file": "corpus/receiving-desk-handbook.md",
+      "original_filename": "receiving-desk-handbook.md",
+      "scope": "project",
+      "document_type": null
+    },
+    {
+      "key": "recall-review",
+      "file": "corpus/recall-review.md",
+      "original_filename": "recall-review.md",
+      "scope": "project",
+      "document_type": null
+    },
+    {
       "key": "sampling-temperature",
       "file": "platform/sampling-temperature.md",
       "original_filename": "sampling-temperature.md",
@@ -89,6 +117,8 @@
   "records": "records.json",
   "items": "items.json",
   "files": [
+    "corpus/crew-planning.md",
+    "corpus/customer-returns.md",
     "corpus/haulier-letter.md",
     "corpus/lot-recall.md",
     "corpus/night-shift-runbook.md",
@@ -96,6 +126,8 @@
     "corpus/pick-sequencing.md",
     "corpus/product-requirements.md",
     "corpus/quality-memo.md",
+    "corpus/recall-review.md",
+    "corpus/receiving-desk-handbook.md",
     "corpus/release-2-brief.md",
     "corpus/storage-billing.md",
     "corpus/temperature-watch.md",

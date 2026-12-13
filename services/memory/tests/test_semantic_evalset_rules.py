@@ -12,11 +12,14 @@ content, never taken from a label the set declares:
                   with comments and delivery artifacts, assertions promoted,
                   rejected and left open, untyped documents and one
                   ``platform`` document
+    passages      at least ``MIN_PROJECT_UNITS`` project units, documents
+                  and records together, so that ten passages are a small
+                  share of the corpus
     items         at least 24 questions, 12 work items and 4 no-answer
-                  questions; a third with a location sharing no content word
-                  with the item; a quarter with a location wording alone
-                  finds; two items per relation kind with a location only that
-                  relation reaches
+                  questions; a third with a location whose passage shares no
+                  content word with the item; a quarter with a location
+                  wording alone finds; two items per relation kind with a
+                  location only that relation reaches
     locations     by the set's own keys: a document with a line range, or a
                   record with a field
     claim text    no unpromoted or rejected assertion's claim, nor any of its
@@ -31,6 +34,18 @@ it, so the entities, spans and citations counted here are the ones a
 deployment derives. Untyped and ``platform`` documents derive nothing, as in
 a deployment (Document Declarations REQ-01, REQ-03).
 
+**Passages are V6's units.** Retrieval returns units, not lines, so every
+rule about a judged location is computed over the units that hold it: every
+unit whose source reference overlaps the location (Semantic Retrieval
+REQ-13's "covers"). A document's units are cut by Source's own chunker
+(``index.chunking.cut``) from the text Source's own extractor gives the file
+(``extractor.formats.extract``). A record's units are cut from the text
+Source's own renderer gives it (``index.render``), given the record in the
+shape Core's read returns it; as ``index.follow._core_cuts`` does, a slice
+holding no field of the record is no unit (restated here, two lines, because
+``index.follow`` imports the index's database models). A record location
+(record, field) is held by the record's units that carry that field.
+
 **Content words.** A local identifier the profile recognizes (``REQ-04``,
 ``AC-07``), in any case, is one word. The rest of the text is split into runs
 of letters and digits, lowercased; runs of one character and the stop words
@@ -39,20 +54,20 @@ below are dropped, and a light suffix rule (``-ies``, ``-ing``, ``-ed``,
 equal or, both being words of five letters or more, begin with the same five
 letters, which over-counts sharing (``arrives``/``arrival``,
 ``every``/``everywhere``) so that "shares no content word" errs toward false;
-identifiers and numbers are compared whole. A location's text is the lines or
-the field the judgment names. A work item's text is what dispatch
+identifiers and numbers are compared whole. A location's passage text is the
+text of every unit that holds it, labels included, as retrieval returns it.
+A work item's text is what dispatch
 derives its question from (``services/scrummaster/src/dispatchContext.js``,
 ``buildQuery``): its title, description and acceptance criteria, the word
 ``specification`` and its requirement's identifier.
 
 **Wording alone (a declared proxy).** Whether V6's rankings place a location
-in the first results cannot be known without a deployment. The proxy splits
-every document into blocks of consecutive non-blank lines and every record
-into its fields, weights each stem by inverse block frequency, and scores a
-block by the summed weight of the stems it shares with the item. A location
-is found by wording when a block overlapping it ranks in the top
-``WORDING_TOP`` and shares at least two stems with the item. A work item's
-own fields are left out of its ranking: they are its prompt already.
+in the first results cannot be known without a deployment. The proxy ranks
+every unit (project and ``platform``) by the summed inverse-unit-frequency
+weight of the stems it shares with the item. A location is found by wording
+when a unit holding it ranks in the top ``WORDING_TOP`` and shares at least
+two stems with the item. A work item's own units are left out of its
+ranking: they are its prompt already.
 
 **Relations (REQ-02).** A seed is deterministic only from the item itself: a
 question's qualified identities and standalone document identifiers, and a
@@ -62,11 +77,15 @@ here. From the seeds, within two hops: a work item reaches the requirement
 it implements (its span); a specification entity reaches each statement that
 cites it or anything under it from outside it (the statement's line); any
 reached entity reaches each promoted fact about it, that is, the fact's
-evidence and its other entities (their spans or records). A seed itself is
-not a relation kind (brief I-06). A location is reached by a kind when a
-region that kind selects overlaps it; it is reached *only* by that kind when
-no other kind, and no seed itself, reaches it, and it shares no content word
-with the item.
+evidence and its other entities (their spans or records). Each region
+becomes the units REQ-03 maps it to: a span's or a statement's lines to the
+units overlapping them, a record to its units. A seed itself is not a
+relation kind (brief I-06); its own units (its span, or a work item's own
+units) are marked ``itself``. A unit is reached by a kind when a path whose
+last hop is that kind reaches it. A location is reached *only* by a kind
+when every unit holding it is reached by that kind, by no other kind, and is
+not one of the seed's own units. Sharing no content word is REQ-12's
+separate rule, not part of this one.
 """
 
 from __future__ import annotations
@@ -82,6 +101,9 @@ from pathlib import Path
 
 import pytest
 
+from extractor.formats import extract
+from index import render
+from index.chunking import UNIT_MAX_CHARS, cut
 from semantics import profile
 from semantics.declarations.core import ArtifactMeta
 from semantics.declarations.derive import DOCUMENT_IDENTIFIER, DeclarationDeriver
@@ -101,7 +123,7 @@ RELATION_KINDS = ('implements', 'cited-by', 'promoted-fact')
 ITSELF = 'itself'
 MAX_HOPS = 2
 WORDING_TOP = 5
-UNIT_MAX_CHARS = 2000       # index/chunking.py: a line a check cites alone fits one unit
+MIN_PROJECT_UNITS = 150     # top 10 is then under 7% of the project's passages
 OWNER_STATES = ('confirmed', 'edited')
 RECORD_FIELDS = {'work_items': ('display_name', 'description', 'acceptance_criteria'),
                  'comments': ('body',), 'delivery_artifacts': ('reference',)}
@@ -126,7 +148,8 @@ def _json(name):
 @lru_cache(maxsize=None)
 def _set():
     manifest = _json('manifest.json')
-    documents = {d['key']: dict(d, text=(SET / d['file']).read_text(encoding='utf-8')) for d in manifest['documents']}
+    documents = {d['key']: dict(d, text=extract((SET / d['file']).read_bytes(), d['original_filename']).text)
+                 for d in manifest['documents']}
     records = _json(manifest['records'])
     items = _json(manifest['items'])['items']
     by_key = {}
@@ -321,6 +344,78 @@ def location_text(location):
     return '\n'.join(_lines(documents[location['document']])[a - 1:b])
 
 
+# --- passages: V6's units ----------------------------------------------------------------------
+
+def _core_record(record):
+    """The record as Core's read returns it, for ``index.render``."""
+    if record['collection'] == 'work_items':
+        return {'id': record['key'], 'display_name': record['display_name'], 'type': record['type'],
+                'status': record['status'], 'priority': record['priority'], 'description': record['description'],
+                'storyDetail': {'acceptance_criteria': record['acceptance_criteria']}}
+    if record['collection'] == 'comments':
+        return {'id': record['key'], 'author': record['author'], 'body': record['body']}
+    return {'id': record['key'], 'artifact_type': record['artifact_type'], 'reference': record['reference']}
+
+
+def _renderings(record):
+    core = _core_record(record)
+    if record['collection'] == 'work_items':
+        return [rendering for _, rendering in render.work_item(core)]
+    return [render.comment(core) if record['collection'] == 'comments' else render.delivery_artifact(core)]
+
+
+@lru_cache(maxsize=None)
+def _units():
+    """Every unit of the set: ``{'id', 'scope', 'source', 'lines' or
+    'fields', 'text', 'words'}``. A document unit's ``lines`` is its line
+    range; a record unit's ``fields`` names the set's fields it holds."""
+    _, documents, _, records, _ = _set()
+    units = []
+    for key, d in documents.items():
+        for c in cut(d['text']):
+            units.append({'id': ('document', key, c.offset), 'scope': d['scope'], 'source': key,
+                          'lines': (c.line_start, c.line_end), 'text': d['text'][c.offset:c.end]})
+    for key, record in records.items():
+        for number, rendering in enumerate(_renderings(record)):
+            for c in cut(rendering.text):
+                fields = rendering.fields(c.offset, c.end)
+                if fields:          # index.follow._core_cuts: no field, no unit
+                    units.append({'id': ('record', key, number, c.offset), 'scope': 'project', 'source': key,
+                                  'fields': {f['path'][-1] for f in fields},
+                                  'text': rendering.text[c.offset:c.end]})
+    for unit in units:
+        unit['words'] = content_words(unit['text'])
+    return units
+
+
+def _project_units():
+    return [u for u in _units() if u['scope'] == 'project']
+
+
+def units_of(region):
+    """The units a region maps to (REQ-03): a record's units, or the units
+    of a document overlapping a line range."""
+    if region[0] == 'record':
+        return {u['id'] for u in _units() if 'fields' in u and u['source'] == region[1]}
+    _, doc, a, b = region
+    return {u['id'] for u in _units() if u['source'] == doc and 'lines' in u
+            and not (u['lines'][1] < a or u['lines'][0] > b)}
+
+
+def holding_units(location):
+    """The units that hold a judged location: those whose reference overlaps
+    it (REQ-13's "covers")."""
+    if 'record' in location:
+        return {u['id'] for u in _units() if u['source'] == location['record'] and 'fields' in u
+                and location['field'] in u['fields']}
+    return units_of(('lines', location['document'], *location['lines']))
+
+
+def passage_text(location):
+    held = holding_units(location)
+    return '\n'.join(u['text'] for u in _units() if u['id'] in held)
+
+
 # --- relations ---------------------------------------------------------------------------------
 
 def seeds(item):
@@ -399,79 +494,59 @@ def reached(item):
     return out
 
 
-def _overlaps(region, location):
-    if region[0] == 'record':
-        return 'record' in location and location['record'] == region[1]
-    _, doc, a, b = region
-    return 'document' in location and location['document'] == doc and \
-        not (location['lines'][1] < a or location['lines'][0] > b)
-
-
-def kinds_reaching(item, location):
-    return {kind for kind, region in reached(item) if _overlaps(region, location)}
+@lru_cache(maxsize=None)
+def _kinds_by_unit(key):
+    """Each unit the item's seeds reach, with the kinds of the paths reaching
+    it (``itself`` for a seed's own units)."""
+    item = next(i for i in _set()[4] if i['key'] == key)
+    kinds = defaultdict(set)
+    for kind, region in reached(item):
+        for unit in units_of(region):
+            kinds[unit].add(kind)
+    return kinds
 
 
 def no_shared_word(item, location):
-    return not shared_words(content_words(item_text(item)), content_words(location_text(location)))
+    return not shared_words(content_words(item_text(item)), content_words(passage_text(location)))
 
 
 def only_relation(item, location):
-    """The kind that alone reaches the location, when no other kind, no seed
-    itself and no shared content word does; else None."""
-    kinds = kinds_reaching(item, location)
-    if len(kinds) == 1 and ITSELF not in kinds and no_shared_word(item, location):
-        return next(iter(kinds))
+    """The kind that alone reaches every unit holding the location, none of
+    them a seed's own unit; else None."""
+    kinds = _kinds_by_unit(item['key'])
+    found = {frozenset(kinds.get(unit, ())) for unit in holding_units(location)}
+    if len(found) == 1:
+        (only,) = found
+        if len(only) == 1 and ITSELF not in only:
+            return next(iter(only))
     return None
 
 
 # --- wording alone (proxy) ---------------------------------------------------------------------
 
 @lru_cache(maxsize=None)
-def _blocks():
-    """Every document's runs of non-blank lines, and every record field."""
-    _, documents, _, records, _ = _set()
-    blocks = []
-    for key, d in documents.items():
-        start = None
-        lines = _lines(d)
-        for number, line in enumerate(lines + [''], start=1):
-            if line.strip() and start is None:
-                start = number
-            elif not line.strip() and start is not None:
-                text = '\n'.join(lines[start - 1:number - 1])
-                blocks.append({'region': ('lines', key, start, number - 1), 'words': content_words(text)})
-                start = None
-    for key, record in records.items():
-        for field in RECORD_FIELDS[record['collection']]:
-            if record.get(field):
-                blocks.append({'region': ('record', key), 'field': field, 'words': content_words(record[field])})
+def _weights():
+    units = _units()
     frequency = defaultdict(int)
-    for block in blocks:
-        for word in block['words']:
+    for unit in units:
+        for word in unit['words']:
             frequency[word] += 1
-    weight = {w: math.log(1 + len(blocks) / f) for w, f in frequency.items()}
-    return blocks, weight
-
-
-def _block_covers(block, location):
-    if block['region'][0] == 'record':
-        return 'record' in location and location['record'] == block['region'][1] and location['field'] == block['field']
-    return _overlaps(block['region'], location)
+    return {w: math.log(1 + len(units) / f) for w, f in frequency.items()}
 
 
 def found_by_wording(item, location):
-    blocks, weight = _blocks()
+    weight = _weights()
     words = content_words(item_text(item))
-    own = item.get('work_item')
+    own = units_of(('record', item['work_item'])) if item['kind'] == 'work_item' else set()
     ranked = []
-    for block in blocks:
-        if own is not None and block['region'] == ('record', own):
+    for unit in _units():
+        if unit['id'] in own:
             continue
-        common = words & block['words']
-        ranked.append((sum(weight[w] for w in common), len(common), block))
+        common = words & unit['words']
+        ranked.append((sum(weight[w] for w in common), len(common), unit['id']))
     ranked.sort(key=lambda r: -r[0])
-    return any(score > 0 and common >= 2 and _block_covers(block, location)
-               for score, common, block in ranked[:WORDING_TOP])
+    held = holding_units(location)
+    return any(score > 0 and common >= 2 and unit in held for score, common, unit in ranked[:WORDING_TOP])
 
 
 # --- the rules ---------------------------------------------------------------------------------
@@ -500,6 +575,18 @@ def test_every_line_fits_one_unit():
     for key, record in records.items():
         for field in RECORD_FIELDS[record['collection']]:
             assert len(record.get(field) or '') < UNIT_MAX_CHARS, (key, field)
+
+
+def test_the_project_has_enough_passages_and_every_judged_location_is_held():
+    """Ten passages must be a small share of the project, or recall with the
+    layer off sits near its ceiling whatever the build (Decision 2's "risk
+    of an easy set")."""
+    units = _project_units()
+    assert len(units) >= MIN_PROJECT_UNITS, len(units)
+    _, _, _, _, items = _set()
+    for item in items:
+        for location in item['relevant']:
+            assert holding_units(location), (item['key'], location)
 
 
 def test_the_corpus_derives_cleanly_and_uses_every_citation_form():

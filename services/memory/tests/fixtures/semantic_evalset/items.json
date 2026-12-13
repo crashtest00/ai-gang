@@ -8,11 +8,11 @@
         {
           "document": "storage-billing",
           "lines": [
-            25,
-            25
+            40,
+            40
           ],
           "quote": "charged a fee of 85 euros",
-          "why": "The haulier pays 85 euros for a trailer handled under AC-07, an acceptance item of FEATURE-FIXTURE#REQ-04; the line cites the item, not the requirement's wording."
+          "why": "The haulier is invoiced 85 euros for a trailer sent to standby under AC-07, an acceptance item of FEATURE-FIXTURE#REQ-04."
         }
       ],
       "owner": {
@@ -30,10 +30,10 @@
           "document": "ops-meeting-notes",
           "lines": [
             7,
-            8
+            11
           ],
           "quote": "half an hour of slack",
-          "why": "The meeting where shift leads asked for the half hour and it was agreed; linked to the requirement only by promoted fact as-02."
+          "why": "The meeting where shift leads asked for half an hour of slack, with the figures behind it, and thirty minutes was agreed."
         }
       ],
       "owner": {
@@ -50,11 +50,11 @@
         {
           "document": "release-2-brief",
           "lines": [
-            10,
-            12
+            14,
+            15
           ],
           "quote": "Builds the door hand-back",
-          "why": "The build brief's receiving track restates the standby rule without citing it; linked by promoted fact as-01."
+          "why": "The build brief's receiving track builds the late-trailer rule, restated in its own words."
         }
       ],
       "owner": {
@@ -71,29 +71,29 @@
         {
           "document": "pick-sequencing",
           "lines": [
-            27,
-            27
+            39,
+            39
           ],
           "quote": "is not eligible for any pick",
-          "why": "Pallets on quality hold are not picked; the line cites the requirement in qualified form."
+          "why": "A pallet on quality hold is skipped by every pick."
         },
         {
           "document": "storage-billing",
           "lines": [
-            29,
-            29
+            49,
+            49
           ],
           "quote": "are not charged for the days they are held",
-          "why": "Held days are not billed when the warehouse caused the hold; the line cites AC-03, an item under the requirement."
+          "why": "Held days are not billed when the warehouse caused the hold."
         },
         {
           "document": "quality-memo",
           "lines": [
-            6,
-            7
+            7,
+            8
           ],
-          "quote": "the recall coordinator first",
-          "why": "When a quality hold and a recall hold overlap, the release order; linked by promoted fact as-04."
+          "quote": "the recall coordinator first, then the inspector",
+          "why": "A pallet with an excursion hold and a recall hold is released by the recall coordinator first."
         }
       ],
       "owner": {
@@ -110,20 +110,20 @@
         {
           "document": "temperature-watch",
           "lines": [
-            36,
-            36
+            59,
+            59
           ],
           "quote": "lifted only by the recall coordinator",
-          "why": "The recall coordinator lifts it; the line cites the requirement by anchor."
+          "why": "The recall coordinator lifts a recall hold, not the inspector."
         },
         {
           "document": "quality-memo",
           "lines": [
             7,
-            7
+            8
           ],
           "quote": "the recall coordinator first, then the inspector",
-          "why": "The release order for a pallet with two holds; promoted fact as-04."
+          "why": "With two holds on a pallet, the recall coordinator releases first, then the inspector."
         }
       ],
       "owner": {
@@ -141,13 +141,13 @@
           "record": "da-03",
           "field": "reference",
           "quote": "pull/212",
-          "why": "Pull request 212; promoted fact as-05 is about it and the requirement."
+          "why": "Pull request 212 delivered the tie-break."
         },
         {
           "record": "c-06",
           "field": "body",
           "quote": "received-first tie-break went in",
-          "why": "The receiving lead confirms the tie-break went in with the main change; as-05's evidence."
+          "why": "The receiving lead confirms the tie-break went in with the main change."
         }
       ],
       "owner": {
@@ -164,11 +164,11 @@
         {
           "document": "storage-billing",
           "lines": [
-            20,
-            21
+            30,
+            30
           ],
           "quote": "1.4 times the chilled rate",
-          "why": "The frozen surcharge and its rounding."
+          "why": "A frozen-room pallet costs 1.4 times the chilled rate per night."
         }
       ],
       "owner": {
@@ -185,20 +185,20 @@
         {
           "document": "product-requirements",
           "lines": [
-            16,
-            16
+            23,
+            23
           ],
           "quote": "A recalled lot can be found and held",
-          "why": "GOAL-03."
+          "why": "GOAL-03 is the recall goal."
         },
         {
           "document": "product-requirements",
           "lines": [
-            35,
-            35
+            64,
+            64
           ],
           "quote": "A recall drill on every site",
-          "why": "SUCCESS-02."
+          "why": "SUCCESS-02 is the recall success measure."
         }
       ],
       "owner": {
@@ -215,20 +215,20 @@
         {
           "document": "release-2-brief",
           "lines": [
-            14,
-            16
+            23,
+            24
           ],
           "quote": "Builds what [the product requirements]",
-          "why": "The build brief's cold-chain track, which cites §3.2 by anchor."
+          "why": "The build brief's cold-chain track builds what section 3.2 scopes."
         },
         {
           "document": "pick-sequencing",
           "lines": [
-            10,
-            10
+            9,
+            9
           ],
           "quote": "as PRD-COLDLINE#§3.2 scopes it",
-          "why": "Pick sequencing's objective names §3.2 in qualified form."
+          "why": "Pick sequencing is specified as section 3.2 scopes it."
         }
       ],
       "owner": {
@@ -245,11 +245,11 @@
         {
           "document": "temperature-watch",
           "lines": [
-            20,
-            21
+            29,
+            29
           ],
           "quote": "fifteen consecutive minutes",
-          "why": "The excursion rule: fifteen minutes, then a quality hold."
+          "why": "Fifteen minutes out of range, then every pallet in the room is held."
         }
       ],
       "owner": {
@@ -266,11 +266,11 @@
         {
           "document": "night-shift-runbook",
           "lines": [
-            5,
-            5
+            27,
+            28
           ],
           "quote": "Call the on-call engineer",
-          "why": "The runbook step for a silent probe."
+          "why": "The runbook step: the probe has stopped, so call the on-call engineer."
         }
       ],
       "owner": {
@@ -287,17 +287,17 @@
         {
           "document": "lot-recall",
           "lines": [
-            20,
-            22
+            29,
+            29
           ],
           "quote": "within one hour of the notice",
-          "why": "The recall hold rule and its acceptance item."
+          "why": "The recall hold rule: within one hour of the notice."
         },
         {
           "document": "product-requirements",
           "lines": [
-            16,
-            16
+            23,
+            23
           ],
           "quote": "within one hour",
           "why": "GOAL-03 sets the same hour."
@@ -317,20 +317,20 @@
         {
           "document": "storage-billing",
           "lines": [
-            25,
-            25
+            40,
+            40
           ],
           "quote": "charged a fee of 85 euros",
-          "why": "The late arrival fee."
+          "why": "The late arrival fee is 85 euros."
         },
         {
           "document": "haulier-letter",
           "lines": [
             5,
-            6
+            7
           ],
-          "quote": "invoiced us 85 euros",
-          "why": "A haulier invoiced the fee for a late arrival."
+          "quote": "billed us 85 euros",
+          "why": "A haulier was billed 85 euros for a late arrival."
         }
       ],
       "owner": {
@@ -347,11 +347,11 @@
         {
           "document": "pick-sequencing",
           "lines": [
-            16,
-            17
+            21,
+            21
           ],
           "quote": "the one received first is picked",
-          "why": "The tie-break: received first."
+          "why": "The tie-break: the pallet received first."
         }
       ],
       "owner": {
@@ -368,17 +368,17 @@
         {
           "document": "temperature-watch",
           "lines": [
-            27,
-            27
+            38,
+            38
           ],
           "quote": "escalates to the site manager",
-          "why": "The escalation rule."
+          "why": "After ten minutes the page escalates to the site manager."
         },
         {
           "record": "c-05",
           "field": "body",
           "quote": "site manager's mobile",
-          "why": "Where the escalation should ring."
+          "why": "The escalation should ring the site manager's mobile."
         }
       ],
       "owner": {
@@ -395,20 +395,11 @@
         {
           "document": "lot-recall",
           "lines": [
-            31,
-            31
+            48,
+            48
           ],
           "quote": "recall drill every quarter",
-          "why": "Recall drills run quarterly at each site."
-        },
-        {
-          "document": "product-requirements",
-          "lines": [
-            35,
-            35
-          ],
-          "quote": "A recall drill on every site",
-          "why": "SUCCESS-02 measures the drill."
+          "why": "Each site runs a recall drill every quarter."
         }
       ],
       "owner": {
@@ -425,20 +416,11 @@
         {
           "document": "yard-appointments",
           "lines": [
-            40,
-            40
+            60,
+            60
           ],
           "quote": "warmer than minus fifteen degrees is refused",
-          "why": "A frozen load that is too warm is refused at the door."
-        },
-        {
-          "document": "yard-appointments",
-          "lines": [
-            22,
-            24
-          ],
-          "quote": "A frozen load may be booked only at a frozen door",
-          "why": "A frozen load booked at a chilled door is refused."
+          "why": "A frozen load warmer than minus fifteen is refused at the door."
         }
       ],
       "owner": {
@@ -455,11 +437,11 @@
         {
           "document": "yard-appointments",
           "lines": [
-            44,
-            44
+            69,
+            70
           ],
           "quote": "up to two hours before its window opens",
-          "why": "Cancellation is free only up to two hours before the window."
+          "why": "Free up to two hours before the window; later it still cancels but counts as a no-show."
         }
       ],
       "owner": {
@@ -471,16 +453,25 @@
     {
       "key": "q-19",
       "kind": "question",
-      "text": "What happens to goods that went bad through our own equipment failing?",
+      "text": "Who bears the cost when our own refrigeration breaks down?",
       "relevant": [
         {
           "document": "storage-billing",
           "lines": [
-            27,
-            29
+            49,
+            49
           ],
           "quote": "are not charged for the days they are held",
-          "why": "Days held because of the warehouse's own fault are not billed."
+          "why": "Customers are not billed for days their stock is held because of the warehouse's own plant fault."
+        },
+        {
+          "document": "storage-billing",
+          "lines": [
+            52,
+            52
+          ],
+          "quote": "credited to the customer at their declared value",
+          "why": "Stock lost to such a fault is credited to the customer."
         }
       ],
       "owner": {
@@ -497,11 +488,11 @@
         {
           "document": "ops-meeting-notes",
           "lines": [
-            16,
-            17
+            23,
+            23
           ],
           "quote": "swapped for the wireless model",
-          "why": "Room 7's probes, swapped on 1 March."
+          "why": "Room 7's probes were swapped for the wireless model on 1 March."
         }
       ],
       "owner": {
@@ -518,11 +509,11 @@
         {
           "document": "pick-sequencing",
           "lines": [
-            31,
-            31
+            48,
+            48
           ],
-          "quote": "the customer's service desk is told",
-          "why": "Short picks: the customer's service desk."
+          "quote": "the customer's service desk is informed before the vehicle departs",
+          "why": "A short pick goes to the customer's service desk before departure."
         }
       ],
       "owner": {
@@ -539,11 +530,11 @@
         {
           "document": "yard-appointments",
           "lines": [
-            35,
-            35
+            56,
+            56
           ],
           "quote": "in order of arrival",
-          "why": "AC-08: first door of its type, in order of arrival."
+          "why": "Standby trailers get the first free door of their type, in order of arrival."
         }
       ],
       "owner": {
@@ -560,17 +551,17 @@
         {
           "document": "lot-recall",
           "lines": [
-            26,
-            27
+            38,
+            38
           ],
           "quote": "each customer who received any of it",
-          "why": "The outbound trace lists them."
+          "why": "The outbound trace lists every customer who received the lot."
         },
         {
           "record": "wi-11",
           "field": "description",
           "quote": "list every customer who received any of it",
-          "why": "The work item that builds the trace report."
+          "why": "The work item that builds that list."
         }
       ],
       "owner": {
@@ -590,14 +581,14 @@
             5,
             7
           ],
-          "quote": "says nothing about such a charge",
-          "why": "Northway Haulage disputes the late arrival fee."
+          "quote": "billed us 85 euros",
+          "why": "Northway Haulage disputes the 85-euro late fee and asks for it to be cancelled."
         },
         {
           "record": "c-13",
           "field": "body",
           "quote": "disputes the February charge",
-          "why": "Accounts receivable notes the dispute."
+          "why": "Accounts receivable records the dispute."
         }
       ],
       "owner": {
@@ -614,11 +605,11 @@
         {
           "document": "ops-meeting-notes",
           "lines": [
-            12,
-            12
+            18,
+            18
           ],
-          "quote": "Facilities to quote",
-          "why": "A louder alarm, to be quoted by facilities."
+          "quote": "quote for a louder alarm with a beacon in room 4",
+          "why": "Facilities to quote for a louder alarm; room 4 walked hourly meanwhile."
         }
       ],
       "owner": {
@@ -690,53 +681,29 @@
         {
           "document": "yard-appointments",
           "lines": [
-            32,
-            32
+            49,
+            49
           ],
           "quote": "moved to the standby queue",
-          "why": "The standby rule the work item implements."
+          "why": "The rule the work item implements: a trailer over thirty minutes late goes to standby."
         },
         {
           "document": "yard-appointments",
           "lines": [
-            34,
-            35
+            55,
+            56
           ],
           "quote": "in order of arrival",
-          "why": "The rule's two acceptance items: the door shows free, and standby trailers take the next door of their type."
-        },
-        {
-          "document": "storage-billing",
-          "lines": [
-            25,
-            25
-          ],
-          "quote": "charged a fee of 85 euros",
-          "why": "The fee for a trailer handled under AC-07, which the agent must not break."
+          "why": "The rule's acceptance items: the door shows free, and standby trailers take the next door of their type."
         },
         {
           "document": "ops-meeting-notes",
           "lines": [
             7,
-            8
+            11
           ],
           "quote": "half an hour of slack",
-          "why": "Why the limit is half an hour; promoted fact as-02."
-        },
-        {
-          "document": "release-2-brief",
-          "lines": [
-            12,
-            12
-          ],
-          "quote": "Builds the door hand-back",
-          "why": "The brief's restatement of the same scope; promoted fact as-01."
-        },
-        {
-          "record": "c-01",
-          "field": "body",
-          "quote": "three bays stuck for an hour",
-          "why": "The shift lead's account of the problem."
+          "why": "Why the limit is thirty minutes, which the work item must keep."
         }
       ],
       "owner": {
@@ -753,20 +720,29 @@
         {
           "document": "yard-appointments",
           "lines": [
-            22,
-            24
+            31,
+            31
           ],
           "quote": "A frozen load may be booked only at a frozen door",
-          "why": "The door-type rule and its acceptance item."
+          "why": "The door-type rule the task implements."
         },
         {
           "document": "yard-appointments",
           "lines": [
-            40,
-            40
+            37,
+            37
+          ],
+          "quote": "Booking a frozen load at a chilled door is refused",
+          "why": "The rule's acceptance item."
+        },
+        {
+          "document": "yard-appointments",
+          "lines": [
+            60,
+            60
           ],
           "quote": "which is why REQ-02 types every door",
-          "why": "Why doors are typed: the core-temperature refusal cites REQ-02."
+          "why": "Why doors are typed: warm frozen loads are refused at the door."
         }
       ],
       "owner": {
@@ -783,8 +759,8 @@
         {
           "document": "temperature-watch",
           "lines": [
-            31,
-            31
+            47,
+            47
           ],
           "quote": "reports nothing for five minutes",
           "why": "The silent-probe rule the bug is filed against."
@@ -792,26 +768,26 @@
         {
           "document": "ops-meeting-notes",
           "lines": [
-            16,
-            17
+            23,
+            24
           ],
           "quote": "half-charged batteries",
-          "why": "The probe swap behind the outage; promoted fact as-03."
+          "why": "The probe swap and the half-charged batteries behind the outage."
         },
         {
           "document": "night-shift-runbook",
           "lines": [
-            5,
-            5
+            27,
+            28
           ],
           "quote": "its probe has stopped reporting",
           "why": "What the night crew does today when a probe goes silent."
         },
         {
-          "record": "c-03",
+          "record": "c-04",
           "field": "body",
-          "quote": "showing dashes",
-          "why": "When the outage was noticed."
+          "quote": "had a flat battery",
+          "why": "Facilities found a flat battery in the probe."
         }
       ],
       "owner": {
@@ -828,38 +804,47 @@
         {
           "document": "temperature-watch",
           "lines": [
-            20,
-            23
-          ],
-          "quote": "put on quality hold",
-          "why": "The excursion rule and its acceptance item."
-        },
-        {
-          "document": "storage-billing",
-          "lines": [
             29,
             29
           ],
-          "quote": "are not charged for the days they are held",
-          "why": "Billing reads the hold through AC-03."
+          "quote": "put on quality hold",
+          "why": "The excursion-hold rule the story implements."
+        },
+        {
+          "document": "temperature-watch",
+          "lines": [
+            34,
+            34
+          ],
+          "quote": "puts every pallet in it on quality hold",
+          "why": "The rule's acceptance item."
         },
         {
           "document": "pick-sequencing",
           "lines": [
-            27,
-            27
+            39,
+            39
           ],
           "quote": "is not eligible for any pick",
-          "why": "Picking skips held pallets."
+          "why": "Picking skips pallets on quality hold."
+        },
+        {
+          "document": "storage-billing",
+          "lines": [
+            49,
+            49
+          ],
+          "quote": "are not charged for the days they are held",
+          "why": "Billing leaves out days held for a warehouse fault."
         },
         {
           "document": "quality-memo",
           "lines": [
-            6,
+            7,
             8
           ],
-          "quote": "carry two holds at once",
-          "why": "Release order when a recall overlaps; promoted fact as-04."
+          "quote": "the recall coordinator first, then the inspector",
+          "why": "The release order when a recall hold is also on the pallet."
         }
       ],
       "owner": {
@@ -876,11 +861,11 @@
         {
           "document": "temperature-watch",
           "lines": [
-            27,
-            27
+            38,
+            38
           ],
           "quote": "escalates to the site manager",
-          "why": "The alert rule."
+          "why": "The alert and escalation rule the task implements."
         },
         {
           "record": "c-05",
@@ -903,23 +888,23 @@
         {
           "document": "pick-sequencing",
           "lines": [
-            16,
-            19
+            20,
+            21
           ],
           "quote": "earliest best-before date",
-          "why": "The earliest-expiry rule, its tie-break and acceptance item."
+          "why": "The earliest-expiry rule and its tie-break."
         },
         {
           "record": "da-03",
           "field": "reference",
           "quote": "pull/212",
-          "why": "The pull request that delivered the tie-break; promoted fact as-05."
+          "why": "The pull request that delivered the tie-break."
         },
         {
           "record": "c-06",
           "field": "body",
           "quote": "received-first tie-break went in",
-          "why": "Confirmation the tie-break is in; as-05's evidence."
+          "why": "Confirmation that the tie-break is in."
         }
       ],
       "owner": {
@@ -936,11 +921,17 @@
         {
           "document": "pick-sequencing",
           "lines": [
-            23,
-            23
+            29,
+            29
           ],
           "quote": "minimum number of days of remaining life",
-          "why": "The customer minimum-life rule."
+          "why": "The customer minimum-life rule the story implements."
+        },
+        {
+          "record": "c-15",
+          "field": "body",
+          "quote": "twenty days minimum on dairy",
+          "why": "The minimums the largest customers want."
         }
       ],
       "owner": {
@@ -957,17 +948,17 @@
         {
           "document": "pick-sequencing",
           "lines": [
-            27,
-            27
+            39,
+            41
           ],
           "quote": "is not eligible for any pick",
-          "why": "The rule the task implements."
+          "why": "The rule the task implements, including holds placed after printing."
         },
         {
           "document": "temperature-watch",
           "lines": [
-            20,
-            21
+            29,
+            29
           ],
           "quote": "put on quality hold",
           "why": "Where a quality hold comes from."
@@ -975,8 +966,8 @@
         {
           "document": "lot-recall",
           "lines": [
-            20,
-            20
+            29,
+            29
           ],
           "quote": "put on recall hold",
           "why": "Where a recall hold comes from."
@@ -996,17 +987,17 @@
         {
           "document": "lot-recall",
           "lines": [
-            16,
-            16
+            20,
+            20
           ],
           "quote": "supplier lot number recorded when it arrived",
-          "why": "The lot capture rule."
+          "why": "The lot capture rule the task implements."
         },
         {
           "document": "yard-appointments",
           "lines": [
-            28,
-            28
+            40,
+            40
           ],
           "quote": "supplier lot numbers on the delivery note",
           "why": "Check-in records the lot numbers."
@@ -1026,17 +1017,26 @@
         {
           "document": "lot-recall",
           "lines": [
-            20,
-            22
+            29,
+            29
           ],
           "quote": "within one hour of the notice",
-          "why": "The recall hold rule and its acceptance item."
+          "why": "The recall hold rule the story implements."
+        },
+        {
+          "document": "lot-recall",
+          "lines": [
+            35,
+            35
+          ],
+          "quote": "by 15:00",
+          "why": "The rule's acceptance item."
         },
         {
           "record": "c-10",
           "field": "body",
-          "quote": "six hours of calls",
-          "why": "How long the last recall took."
+          "quote": "six hours of phone calls",
+          "why": "How long the last recall took, which the rule is meant to fix."
         }
       ],
       "owner": {
@@ -1053,20 +1053,26 @@
         {
           "document": "lot-recall",
           "lines": [
-            26,
-            27
+            38,
+            39
           ],
           "quote": "each customer who received any of it",
-          "why": "The outbound trace rule."
+          "why": "The outbound trace rule the task implements."
         },
         {
           "document": "pick-sequencing",
           "lines": [
-            35,
-            35
+            60,
+            60
           ],
-          "quote": "the scan records which pallet went to which order",
+          "quote": "is built from these records",
           "why": "The pick scans the trace is built from."
+        },
+        {
+          "record": "c-11",
+          "field": "body",
+          "quote": "customer's own order number",
+          "why": "What the account managers need on the report."
         }
       ],
       "owner": {
@@ -1083,11 +1089,11 @@
         {
           "document": "storage-billing",
           "lines": [
-            16,
-            16
+            20,
+            20
           ],
-          "quote": "snapshot of every location at 23:59",
-          "why": "The pallet-day rule."
+          "quote": "nightly snapshot of every location at 23:59",
+          "why": "The pallet-day rule the task implements."
         },
         {
           "record": "c-12",
@@ -1098,11 +1104,11 @@
         {
           "document": "release-2-brief",
           "lines": [
-            20,
-            20
+            33,
+            33
           ],
           "quote": "Builds the nightly snapshot",
-          "why": "The brief's billing track."
+          "why": "The build brief's billing track."
         }
       ],
       "owner": {
@@ -1119,11 +1125,11 @@
         {
           "document": "storage-billing",
           "lines": [
-            25,
-            25
+            40,
+            40
           ],
           "quote": "charged a fee of 85 euros",
-          "why": "The fee rule."
+          "why": "The fee rule the task implements."
         },
         {
           "document": "haulier-letter",
@@ -1131,7 +1137,7 @@
             5,
             7
           ],
-          "quote": "invoiced us 85 euros",
+          "quote": "billed us 85 euros",
           "why": "A haulier disputing the fee."
         },
         {
@@ -1155,11 +1161,17 @@
         {
           "document": "storage-billing",
           "lines": [
-            29,
-            29
+            49,
+            49
           ],
           "quote": "are not charged for the days they are held",
-          "why": "The rule the story implements."
+          "why": "The exemption the story implements."
+        },
+        {
+          "record": "c-14",
+          "field": "body",
+          "quote": "its own line",
+          "why": "How customers want to see it on the invoice."
         }
       ],
       "owner": {
