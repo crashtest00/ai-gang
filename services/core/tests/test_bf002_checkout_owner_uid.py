@@ -44,17 +44,23 @@ FAKE_UID, FAKE_GID = '4321', '8765'
 REAL_STAT = shutil.which('stat')
 
 
-def fake_stat(bin_dir: Path, owned_path: Path) -> None:
-    """`stat` that reports FAKE_UID/FAKE_GID for `owned_path` only."""
+def fake_stat(bin_dir: Path, owned_path: Path, extra=None) -> None:
+    """`stat` that reports FAKE_UID/FAKE_GID for `owned_path` only, and the
+    given (uid, gid) for each path in `extra` ({path: (uid, gid)})."""
     stub = bin_dir / 'stat'
-    stub.write_text(
-        '#!/usr/bin/env bash\n'
-        f'if [[ "${{@: -1}}" == "{owned_path}" ]]; then\n'
+    owners = {owned_path: (FAKE_UID, FAKE_GID), **(extra or {})}
+    cases = ''.join(
+        f'if [[ "${{@: -1}}" == "{path}" ]]; then\n'
         '  case "$2" in\n'
-        f'    %u) echo {FAKE_UID}; exit 0;;\n'
-        f'    %g) echo {FAKE_GID}; exit 0;;\n'
+        f'    %u) echo {uid}; exit 0;;\n'
+        f'    %g) echo {gid}; exit 0;;\n'
         '  esac\n'
         'fi\n'
+        for path, (uid, gid) in owners.items()
+    )
+    stub.write_text(
+        '#!/usr/bin/env bash\n'
+        + cases +
         f'exec {REAL_STAT} "$@"\n'
     )
     stub.chmod(0o755)
@@ -223,7 +229,8 @@ PLATFORM_ENV = '\n'.join([
 ]) + '\n'
 
 
-def run_derive_env(tmp_path, with_projects_dir=True):
+def run_derive_env(tmp_path, with_projects_dir=True, project_owners=None):
+    """`project_owners`: {project name: (uid, gid)} reported for its src/."""
     root = tmp_path / 'root'
     for d in ('services/core', 'services/scrummaster', 'services/memory'):
         (root / d).mkdir(parents=True)
@@ -236,7 +243,12 @@ def run_derive_env(tmp_path, with_projects_dir=True):
         owned.mkdir()
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir()
-    fake_stat(bin_dir, owned)
+    extra = {}
+    for name, owner in (project_owners or {}).items():
+        src = root / 'projects' / name / 'src'
+        src.mkdir(parents=True)
+        extra[src] = owner
+    fake_stat(bin_dir, owned, extra)
     env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}',
            'AIGANG_ROOT': str(root), 'AIGANG_STATE_DIR': str(root / '.ai-gang')}
     result = subprocess.run(['bash', str(DERIVE_ENV)], env=env,
@@ -280,3 +292,21 @@ def test_derive_env_falls_back_to_the_checkouts_owner_before_projects_exists(tmp
     assert result.returncode == 0, result.stderr
     uid_var, gid_var = librarian_user_vars()
     assert (derived[uid_var], derived[gid_var]) == (FAKE_UID, FAKE_GID)
+
+
+def test_derive_env_warns_when_a_project_checkout_owner_differs(tmp_path):
+    result, derived = run_derive_env(tmp_path, project_owners={
+        'skewed': ('1000', '1000'), 'matching': (FAKE_UID, FAKE_GID)})
+    assert result.returncode == 0, result.stderr  # warns, keeps starting
+    assert 'projects/skewed/src is owned by 1000:1000' in result.stderr
+    assert f'projects/ is owned by {FAKE_UID}:{FAKE_GID}' in result.stderr
+    assert f'chown -R {FAKE_UID}:{FAKE_GID} projects/skewed' in result.stderr
+    assert 'matching' not in result.stderr
+    assert derived[librarian_user_vars()[0]] == FAKE_UID  # output unchanged
+
+
+def test_derive_env_is_silent_when_every_checkout_owner_matches(tmp_path):
+    result, _ = run_derive_env(tmp_path, project_owners={
+        'a': (FAKE_UID, FAKE_GID), 'b': (FAKE_UID, FAKE_GID)})
+    assert result.returncode == 0, result.stderr
+    assert 'WARNING' not in result.stderr
