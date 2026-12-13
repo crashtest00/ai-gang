@@ -22,6 +22,12 @@ process, on ``--port`` (9300): once the store is open, the endpoint's
 threads answer queries while the loop derives, and after each pass the loop
 brings the endpoint's copy of the served statements up to the store.
 
+The record graph (``semantics.records``) is read the same way: the owners'
+changed-since reads are caught up from their stored cursors before the store
+is opened, and from then on a thread follows Core's work-item event streams
+(catch-up requests and deletions) and the session archive's listing, writing
+only the mirror the derivation loop compares with what it derived.
+
 ``--once`` runs one pass and exits, serving nothing.
 """
 
@@ -35,10 +41,12 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 
 from extraction.core_client import CoreUnavailable
-from semantics import driver, profile, query
+from index.reads import SourceUnavailable
+from semantics import driver, profile, query, records
 from semantics.declarations import CORE
 from semantics.declarations.events import MetadataConsumer
 from semantics.derivation import REGISTRY
+from semantics.records.events import RecordConsumer
 from semantics.query.endpoint import serve
 from semantics.query.served import QueryFailed
 
@@ -67,7 +75,21 @@ class Command(BaseCommand):
                 log.warning('Core\'s document metadata could not be read, trying again: %s', err)
                 time.sleep(settings.MEMORY_SEMANTICS_FOLLOW_SECONDS)
 
+    def _catch_up_records(self, once, max_seconds):
+        """Read the record graph's owners on from their cursors, waiting for
+        an owner that cannot be read (not with ``--once``)."""
+        started = time.monotonic()
+        while True:
+            try:
+                return records.FOLLOWER.catch_up()
+            except SourceUnavailable as err:
+                if once or (max_seconds is not None and time.monotonic() - started >= max_seconds):
+                    raise CommandError(f'The records could not be read: {err}') from None
+                log.warning('The records could not be read, trying again: %s', err)
+                time.sleep(settings.MEMORY_SEMANTICS_FOLLOW_SECONDS)
+
     def handle(self, *args, once=False, max_seconds=None, port=query.PORT, **options):
+        records.register(REGISTRY)
         consumer, stop = None, threading.Event()
         if not once:
             consumer = MetadataConsumer(CORE, settings.MEMORY_REDIS_URL, socket.gethostname())
@@ -76,6 +98,7 @@ class Command(BaseCommand):
             except OSError as err:   # Redis down: the consumer joins, and catches up again, once it is up
                 log.warning('Core\'s event stream is not reachable yet: %s', err)
         self._catch_up(once, max_seconds)
+        self._catch_up_records(once, max_seconds)
         try:
             semantics = driver.open_store(settings.MEMORY_SEMANTICS_STORE, profile.BUILT_IN, REGISTRY)
         except profile.ProfileRefused as refused:
@@ -84,6 +107,10 @@ class Command(BaseCommand):
                  settings.MEMORY_SEMANTICS_STORE)
         if consumer is not None:
             threading.Thread(target=consumer.run, args=(stop,), name='core-metadata-events', daemon=True).start()
+        if not once:
+            record_consumer = RecordConsumer(records.FOLLOWER, settings.MEMORY_REDIS_URL,
+                                             settings.MEMORY_SEMANTICS_RECORD_CONSUMER or socket.gethostname())
+            threading.Thread(target=record_consumer.run, args=(stop,), name='record-follow', daemon=True).start()
         endpoint = None if once else serve(semantics, port=port)
         started, report_due = time.monotonic(), 0.0
         try:
