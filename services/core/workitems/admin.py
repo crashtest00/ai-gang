@@ -410,14 +410,23 @@ class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
             if non_gated_changed:
                 self._refuse_if_not_recorded(obj, 'editing a work item')
 
-            if 'status' in changed:
-                updated = store.transition_status(obj.pk, obj.status, actor=actor, origin=write_gate.Origins.ADMIN_UI)
+            # The form's values for the non-gated fields, taken before any
+            # step below: the gated steps return a fresh database read, and
+            # `_copy_fields` overwrites every field on `obj` with it.
+            submitted = {f: getattr(obj, 'parent_id' if f == 'parent' else f) for f in non_gated_changed}
+
+            # The assignee goes first, so a transition to `ready` sees it.
+            new_status, new_assignee = obj.status, obj.assignee_agent_id
+            if 'assignee_agent_id' in changed and new_assignee:
+                updated = store.assign_work_item(obj.pk, new_assignee, actor=actor, origin=write_gate.Origins.ADMIN_UI)
                 self._copy_fields(obj, updated)
-            if 'assignee_agent_id' in changed and obj.assignee_agent_id:
-                updated = store.assign_work_item(obj.pk, obj.assignee_agent_id, actor=actor, origin=write_gate.Origins.ADMIN_UI)
+            if 'status' in changed:
+                updated = store.transition_status(obj.pk, new_status, actor=actor, origin=write_gate.Origins.ADMIN_UI)
                 self._copy_fields(obj, updated)
 
             if non_gated_changed:
+                for f, value in submitted.items():
+                    setattr(obj, 'parent_id' if f == 'parent' else f, value)
                 self._apply_non_gated_edit(obj, non_gated_changed, actor)
         except DjangoValidationError:
             raise
