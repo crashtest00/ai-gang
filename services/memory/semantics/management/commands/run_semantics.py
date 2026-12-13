@@ -28,6 +28,13 @@ is opened, and from then on a thread follows Core's work-item event streams
 (catch-up requests and deletions) and the session archive's listing, writing
 only the mirror the derivation loop compares with what it derived.
 
+The assertion record (``semantics.assertions``) is a source like the others,
+so each pass writes what it holds and compares a promoted fact's evidence when
+its source is derived again. Its write routes are served by the same endpoint:
+an entry, promotion or rejection is written into the store by
+``Semantics.write_claims``, under the lock every pass takes, so this process
+stays the store's one writer and the call returns once the store holds it.
+
 ``--once`` runs one pass and exits, serving nothing.
 """
 
@@ -42,7 +49,7 @@ from django.db import close_old_connections
 
 from extraction.core_client import CoreUnavailable
 from index.reads import SourceUnavailable
-from semantics import driver, profile, query, records
+from semantics import assertions, driver, profile, query, records
 from semantics.declarations import CORE
 from semantics.declarations.events import MetadataConsumer
 from semantics.derivation import REGISTRY
@@ -90,6 +97,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, once=False, max_seconds=None, port=query.PORT, **options):
         records.register(REGISTRY)
+        assertions.register(REGISTRY)
         consumer, stop = None, threading.Event()
         if not once:
             consumer = MetadataConsumer(CORE, settings.MEMORY_REDIS_URL, socket.gethostname())

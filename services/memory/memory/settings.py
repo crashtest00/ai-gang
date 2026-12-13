@@ -181,6 +181,13 @@ MEMORY_SEMANTICS_FOLLOW_SECONDS = _seconds('MEMORY_SEMANTICS_FOLLOW_SECONDS', 5)
 # hostname, which survives a restart).
 MEMORY_SEMANTICS_RECORD_LAG_CHECK_SECONDS = _seconds('MEMORY_SEMANTICS_RECORD_LAG_CHECK_SECONDS', 2)
 MEMORY_SEMANTICS_RECORD_CONSUMER = os.environ.get('MEMORY_SEMANTICS_RECORD_CONSUMER', '')
+# Assertions (strategy/v7.1/features/assertions.md REQ-14): the relay secret
+# that only Core and Memory hold. memory-semantics' entry, proposal,
+# promotion and rejection routes answer only a call that carries it, as Core
+# relays a person's call; unset or empty, they refuse every call
+# (relay-required). derive-env.sh copies it from the platform .env's
+# ASSERTION_RELAY_SECRET.
+ASSERTION_RELAY_SECRET = os.environ.get('ASSERTION_RELAY_SECRET', '')
 
 # --- Logging -------------------------------------------------------------
 # REQ-08: every read is logged, to stderr, which the container log collects.

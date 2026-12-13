@@ -25,37 +25,51 @@
 # four as one string. An inferred statement (?inferredBy) carries the source
 # references of the statements it was inferred from; trace follows none.
 #
-# Assertions and promoted facts about each entity reached are returned beside
-# these rows by the Assertions feature (its REQ-08), below.
+# The assertions and promoted facts about the work item and each entity
+# reached are returned beside these rows (Assertions REQ-08), and followed no
+# further: such a row's ?relation is aig:about, its ?from the entity, its ?to
+# the claim (?toClass aig:Claim) with its ?claimText, and its ?category
+# aig:Assertion or aig:PromotedFact; its source reference is the assertion
+# record (?sourceOwner memory, ?recordClass assertion). The assertions query
+# gives a claim's evidence.
 PREFIX aig: <urn:aigang:ontology:>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 
 SELECT DISTINCT ?node ?from ?fromIdentity ?relation ?to ?toClass ?toIdentity ?linkType ?ambiguous ?category
-       ?inferredBy ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord
+       ?claimText ?inferredBy ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord
        ?sourceOwner ?recordClass ?recordId ?recordField
 WHERE {
   { BIND($entity AS ?node) FILTER(isIRI(?node)) }
   UNION { ?node aig:identity $entity }
   ?node rdf:type aig:WorkItem .
-  ?node ((aig:hasTask|aig:produced)/(aig:hasMessage|aig:mergedAs)?)? ?from .
-  GRAPH ?g { ?from ?relation ?to }
-  FILTER(?relation IN (aig:implements, aig:specificationArtifact, aig:hasComment, aig:hasTask, aig:produced,
-                       aig:hasMessage, aig:mergedAs, aig:sentBySession, aig:openedBySession,
-                       aig:committedBySession))
+  {
+    ?node ((aig:hasTask|aig:produced)/(aig:hasMessage|aig:mergedAs)?)? ?from .
+    GRAPH ?g { ?from ?relation ?to }
+    FILTER(?relation IN (aig:implements, aig:specificationArtifact, aig:hasComment, aig:hasTask, aig:produced,
+                         aig:hasMessage, aig:mergedAs, aig:sentBySession, aig:openedBySession,
+                         aig:committedBySession))
+    OPTIONAL { ?g aig:inferredBy ?inferredBy }
+    OPTIONAL { ?to aig:identity ?toIdentity }
+    OPTIONAL {
+      ?to rdf:type ?toClass
+      FILTER(?toClass IN (aig:Document, aig:Section, aig:Item, aig:Comment, aig:A2ATask, aig:A2AMessage,
+                          aig:PullRequest, aig:Commit, aig:CIBuild, aig:Deployment, aig:Session))
+    }
+    OPTIONAL {
+      ?rel rdf:subject ?from ; rdf:predicate ?relation ; rdf:object ?to .
+      OPTIONAL { ?rel aig:linkType ?linkType }
+      OPTIONAL { ?rel aig:ambiguous ?ambiguous }
+    }
+  } UNION {
+    # The work item and every entity the relations above reach.
+    ?node (((aig:hasTask|aig:produced)/(aig:hasMessage|aig:mergedAs)?)?/(aig:implements|aig:specificationArtifact
+           |aig:hasComment|aig:hasTask|aig:produced|aig:hasMessage|aig:mergedAs|aig:sentBySession
+           |aig:openedBySession|aig:committedBySession)?) ?from .
+    GRAPH ?g { ?to rdf:type aig:Claim ; aig:about ?from ; aig:claimText ?claimText }
+    BIND(aig:about AS ?relation) BIND(aig:Claim AS ?toClass)
+  }
   ?g aig:category ?category .
-  OPTIONAL { ?g aig:inferredBy ?inferredBy }
   OPTIONAL { ?from aig:identity ?fromIdentity }
-  OPTIONAL { ?to aig:identity ?toIdentity }
-  OPTIONAL {
-    ?to rdf:type ?toClass
-    FILTER(?toClass IN (aig:Document, aig:Section, aig:Item, aig:Comment, aig:A2ATask, aig:A2AMessage,
-                        aig:PullRequest, aig:Commit, aig:CIBuild, aig:Deployment, aig:Session))
-  }
-  OPTIONAL {
-    ?rel rdf:subject ?from ; rdf:predicate ?relation ; rdf:object ?to .
-    OPTIONAL { ?rel aig:linkType ?linkType }
-    OPTIONAL { ?rel aig:ambiguous ?ambiguous }
-  }
   OPTIONAL {
     ?g aig:sourceReference ?source .
     OPTIONAL { ?source aig:artifactId ?artifact }

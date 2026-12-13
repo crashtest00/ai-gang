@@ -31,6 +31,17 @@ differs, so a release that changes the profile re-derives everything, as a
 rebuild does. Derivation never runs on a schedule or at query time: a key is
 derived only when its stamp changes.
 
+**Claims.** A source whose ``layer`` is ``claim`` (the assertion record,
+``semantics.assertions``) writes statements that are not derived facts: each
+graph's metadata carries the category its assertion node states, not
+``aig:DerivedFact``, and its statements are never given to a resolver, to
+inference or to SHACL validation, so no claim changes a derived statement or
+a diagnostic (Assertions REQ-08, REQ-10; build brief I-20). A step whose
+changed keys are all claims therefore leaves the derived layers as they are,
+and ``write_claims`` runs such a step at once for an assertion call, under
+the same lock as every step, so the call returns once its node is in the
+store (build brief I-31).
+
 **Lag.** ``status`` reports whether the store may be incomplete, and why,
 from the sources' current stamps: keys not yet derived, keys whose
 derivation failed, and, for a source that has a ``pending`` method, what its
@@ -64,8 +75,9 @@ from .vocabulary import (ABOUT, ARTIFACT_ID, CATEGORY, CODE, CONSTRAINT, CORE_RE
 log = logging.getLogger('memory.semantics')
 
 PARSED, INTERNAL, RESOLVED, INFERRED, VALIDATION = 'parsed', 'internal', 'resolved', 'inferred', 'validation'
+CLAIM = 'claim'
 DATA, DIAGNOSTICS = 'data', 'diagnostic'
-_ASSERTED = (PARSED, INTERNAL, RESOLVED)
+_ASSERTED = (PARSED, INTERNAL, RESOLVED, CLAIM)
 # The most inputs one step derives, so a long catch-up is written in
 # transactions of bounded size; the loop runs the next step at once.
 STEP_KEYS = 100
@@ -162,7 +174,10 @@ def _owned_graph(layer: str, owner: str, kind: str, triples, sources) -> Graph:
     family = 'stash' if layer == INTERNAL else 'graph'
     iri = NamedNode(f'{SEMANTICS}{family}:' + digest(layer, owner, kind, *[r.key() for r in sources],
                                                      *[_triple_key(t) for t in triples]))
-    meta = [Triple(iri, CATEGORY, DERIVED_FACT)]
+    category = DERIVED_FACT
+    if layer == CLAIM:   # a claim's graph carries the category its node states (Assertions REQ-08)
+        category = next((t.object for t in triples if t.predicate == CATEGORY), DERIVED_FACT)
+    meta = [Triple(iri, CATEGORY, category)]
     for ref in sources:
         node = _reference_node(iri, ref)
         meta.append(Triple(iri, SOURCE_REFERENCE, node))
@@ -264,6 +279,8 @@ class Semantics:
             stamps, failures = dict(self.stamps), dict(self.failures)
         work, removals = [], []
         for source in self.registry.sources:
+            if source.name not in polls:
+                continue
             poll = polls[source.name]
             for key, stamp in sorted(poll.stamps.items()):
                 if stamps.get((source.name, key)) == stamp:
@@ -277,8 +294,12 @@ class Semantics:
                              if name == source.name and key not in poll.stamps]
         return work, sorted(removals)
 
-    def _poll(self):
-        return {source.name: source.poll() for source in self.registry.sources}
+    def _poll(self, only=None):
+        return {source.name: source.poll() for source in self.registry.sources
+                if only is None or source.name in only}
+
+    def _claim_sources(self) -> set:
+        return {source.name for source in self.registry.sources if getattr(source, 'layer', PARSED) == CLAIM}
 
     # --- one step -------------------------------------------------------------
 
@@ -288,10 +309,15 @@ class Semantics:
         what was done; the next step takes the rest."""
         return self._step(limit=STEP_KEYS, bulk=False)
 
-    def _step(self, *, limit, bulk) -> dict:
+    def write_claims(self) -> dict:
+        """Write what the claim sources hold now, at once: an assertion
+        call's step, serialized with derivation by the one lock."""
+        return self._step(limit=None, bulk=False, only=self._claim_sources())
+
+    def _step(self, *, limit, bulk, only=None) -> dict:
         with self._lock:
             started = time.monotonic()
-            work, removals = self._compare(self._poll())
+            work, removals = self._compare(self._poll(only))
             if limit is not None:
                 work = work[:limit]
             if not work and not removals:
@@ -317,7 +343,7 @@ class Semantics:
                 if derivation is None:
                     stamps_dropped.append((source.name, key))
                     continue
-                for graph in graphs_for(owner, PARSED, derivation):
+                for graph in graphs_for(owner, getattr(source, 'layer', PARSED), derivation):
                     new_graphs[graph.iri] = graph
                 stamps_set[(source.name, key)] = derivation.stamp or stamp
             for name, key in removals:
@@ -328,7 +354,12 @@ class Semantics:
 
             asserted = {iri: g for iri, g in self.graphs.items() if iri not in dropped and g.layer != RESOLVED}
             asserted.update(new_graphs)
-            derived_layers = self._derive_layers(asserted)
+            claims = self._claim_sources()
+            if all(source.name in claims for source, _key, _stamp in work) and all(
+                    name in claims for name, _key in removals):
+                derived_layers = self._current_layers()   # claims are no premise: nothing derived changes
+            else:
+                derived_layers = self._derive_layers(asserted)
             self._write(asserted, derived_layers, stamps_set, stamps_dropped, bulk=bulk)
             self.last_step = {
                 'derived': len(stamps_set), 'removed': len(stamps_dropped), 'failed': failed,
@@ -354,7 +385,15 @@ class Semantics:
 
     # --- resolution, inference and validation, over the whole store ---------
 
+    def _current_layers(self) -> dict:
+        return {RESOLVED: {iri: g for iri, g in self.graphs.items() if g.layer == RESOLVED},
+                INFERRED: {iri: self.derived_bookkeeping[iri] for iri in self.derived[INFERRED]},
+                VALIDATION: {iri: self.derived_bookkeeping[iri] for iri in self.derived[VALIDATION]}}
+
     def _derive_layers(self, parsed: dict) -> dict:
+        # A claim is never read by a resolver, inference or validation
+        # (Assertions REQ-10; build brief I-20).
+        parsed = {iri: g for iri, g in parsed.items() if g.layer != CLAIM}
         resolved: dict = {}
         if self.registry.resolvers:
             view = View(parsed)
