@@ -995,9 +995,12 @@ cd ~/ai-gang && git pull
 ### Restarting services
 
 ```bash
-# ScrumMaster or Jenkins — config change (no image rebuild)
-cd ~/ai-gang/services/scrummaster && docker compose restart
-cd ~/ai-gang/jenkins && docker compose restart
+# ScrumMaster — config change (no image rebuild)
+cd ~/ai-gang/services/scrummaster && docker compose up -d --force-recreate scrummaster
+
+# Jenkins — config change (no image rebuild) or credential rotation
+(set -o allexport; source ~/ai-gang/.env; set +o allexport
+ docker compose -f ~/ai-gang/jenkins/docker-compose.yml up -d --force-recreate)
 
 # Any service — code change requiring image rebuild
 docker compose up -d --build
