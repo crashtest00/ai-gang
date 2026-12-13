@@ -1,4 +1,8 @@
-FROM jenkins/jenkins:lts-jdk21
+# Exact Jenkins core, not the floating `lts-jdk21`: plugins.txt pins every
+# plugin against this core, and a newer core can need newer plugins (or newer
+# plugins a newer core). Move this tag and plugins.txt together (v7.0.1 audit
+# row 10).
+FROM jenkins/jenkins:2.580.3-lts-jdk21
 
 USER root
 
@@ -59,7 +63,8 @@ ENV NODE_PATH=/usr/lib/node_modules
 # processes (npm, node), which run in this container (BF-025).
 ENV JAVA_OPTS="-Djenkins.install.runSetupWizard=false -XX:MaxRAMPercentage=25.0 -Xms256m"
 
-# Install plugins at build time
+# Install plugins at build time. plugins.txt pins the full set, dependencies
+# included, so this resolves the same plugins on every build.
 COPY plugins.txt /usr/share/jenkins/ref/plugins.txt
 RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
 
