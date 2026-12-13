@@ -55,7 +55,11 @@ services:
     build: .
     container_name: core-api
     env_file: .env
-    command: gunicorn core.wsgi:application --bind 0.0.0.0:9100
+    # Threaded workers and a 3600 s timeout (v7.1 I-63): a relayed proposal
+    # run on CPU can take half an hour (gate G0's longest passing run took
+    # 1781.5 s), and Core must answer other requests meanwhile. Keep --timeout
+    # at or above core/settings.py's ASSERTION_RELAY_TIMEOUT_SECONDS.
+    command: gunicorn core.wsgi:application --bind 0.0.0.0:9100 --worker-class gthread --workers 2 --threads 8 --timeout 3600
     environment:
       # The artifact volume's mount point inside the container; matches
       # core/settings.py's ARTIFACT_ROOT default. Stated here

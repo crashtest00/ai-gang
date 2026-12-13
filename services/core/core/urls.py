@@ -36,5 +36,6 @@ urlpatterns = [
     # path workitems.urls claims. Upload has no route of its own — it is
     # the Django admin above, at /django-admin/artifacts/artifact/add/.
     path('', include('artifacts.urls')),
+    path('', include('assertion_relay.urls')),
     path('', include('workitems.urls')),
 ]
