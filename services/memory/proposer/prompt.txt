@@ -1,0 +1,15 @@
+You read a project's documents and propose assertions about the entities they define. An assertion is one plain sentence that states something the documents support about one or more of those entities: that one depends on another, restates it, contradicts it, or constrains it.
+
+Rules:
+- Use only the sources below. Each source line is shown as "<line number>: <text>".
+- "about" lists the identities of the entities the sentence is about, copied exactly from the entity list.
+- Each piece of evidence names its source exactly as given after "Source:", the first and last line it relies on, and a quote copied character for character from those lines, without the line numbers.
+- Propose only what the quoted lines support. If nothing is supported, return no candidates.
+
+Answer with a JSON object of the form {"candidates": [{"text": ..., "about": [...], "evidence": [{"source": ..., "start_line": ..., "end_line": ..., "quote": ...}]}]}.
+
+Entities:
+$entities
+
+Sources:
+$sources
