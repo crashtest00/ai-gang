@@ -28,8 +28,9 @@ const DEFAULTS = Object.freeze({
   leaseMs: 35 * 60 * 1000,      // default: 35 minutes
   // How long an entry whose last attempt failed transiently waits before it
   // is retried, measured the same way. Applies only to entries whose handler
-  // has returned (see markRetryable in createConsumer); an entry whose
-  // handler is still running, or never returned, waits for leaseMs instead.
+  // has returned (see the retryable hSet in runEntry); an entry whose handler
+  // is still running, or never returned, is reclaimable only once leaseMs has
+  // passed since its consumer's last heartbeat.
   retryDelayMs: 10 * 60 * 1000,
   maxAttempts: 3,                // default: 3 attempts
   blockMs: 5000,
@@ -272,10 +273,10 @@ function createConsumer(client, {
   blockMs = DEFAULTS.blockMs,
   reclaimIntervalMs = DEFAULTS.reclaimIntervalMs,
   batchSize = DEFAULTS.batchSize,
+}) {
   // How often a held entry's lease is refreshed: a fifth of leaseMs, so four
   // heartbeats in a row can fail before the lease runs out.
-  heartbeatIntervalMs = Math.max(1, Math.floor(leaseMs / 5)),
-}) {
+  const heartbeatIntervalMs = Math.max(1, Math.floor(leaseMs / 5));
   let running = false;
   // entryId -> heartbeat timer, for every entry this consumer holds: from
   // delivery (the whole XREADGROUP batch at once) or reclaim until its
@@ -328,7 +329,9 @@ function createConsumer(client, {
     if (!running || held.has(entryId)) return;
     const timer = setInterval(() => {
       refreshLease(entryId).then((owned) => {
-        if (!owned) release(entryId);
+        // Only this heartbeat's own hold: the entry may have been released
+        // and held again (by reclaim) while the refresh was in flight.
+        if (!owned && held.get(entryId) === timer) release(entryId);
       }).catch((err) => {
         console.error(`[streams] lease heartbeat error on ${stream}/${group} ${entryId}:`, err.message);
       });
@@ -461,7 +464,19 @@ function createConsumer(client, {
       for (const { id } of batch) hold(id);
       try {
         for (const { id, message } of batch) {
-          await processEntry(id, message);
+          // After stop(), entries not yet started stay pending to this
+          // consumer, unheld, and are reclaimed after leaseMs.
+          if (!running) break;
+          try {
+            await processEntry(id, message);
+          } catch (err) {
+            // A Redis error around the handler (the lease refresh, attempt
+            // bookkeeping, ack). Nothing awaits loop() until stop(), so a
+            // throw here would be an unhandled rejection; instead the entry
+            // stays pending, unheld, and is reclaimed after leaseMs.
+            release(id);
+            console.error(`[streams] error processing ${stream}/${group} ${id}:`, err.message);
+          }
         }
       } finally {
         for (const { id } of batch) release(id);

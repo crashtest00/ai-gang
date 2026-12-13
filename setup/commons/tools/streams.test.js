@@ -442,3 +442,73 @@ test("a killed consumer's held entries, running and queued, are reclaimed after 
     await cleanup(stream, group);
   }
 });
+
+test('a Redis error at handler start leaves that entry pending for reclaim and the consumer keeps going', async () => {
+  const { stream, group } = names();
+  const leaseMs = 800;
+  await ensureGroup(client, stream, group);
+  const first = taskEnvelope();
+  const second = taskEnvelope();
+  await publish(client, stream, first);
+  await publish(client, stream, second);
+
+  // The real client, except that its first EVAL (the lease refresh at the
+  // first entry's handler start) fails as a dropped connection would.
+  let failed = false;
+  const flaky = new Proxy(client, {
+    get(target, prop) {
+      if (prop === 'eval' && !failed) {
+        return async () => { failed = true; throw new Error('injected EVAL failure'); };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const calls = [];
+  const consumer = createConsumer(flaky, {
+    stream, group, consumerName: 'c',
+    leaseMs, retryDelayMs: 100, reclaimIntervalMs: 50, blockMs: 100,
+    handler: async (envelope) => { calls.push({ at: Date.now(), messageId: envelope.messageId }); },
+  });
+  try {
+    const startedAt = Date.now();
+    await consumer.start();
+    await waitFor(() => calls.length >= 2, leaseMs + 3000, 'both entries to be handled');
+    await waitFor(async () => (await pendingCount(stream, group)) === 0, 2000, 'both entries to be acked');
+    assert.ok(failed, 'the injected failure did not happen');
+    // The second entry ran in the same batch; the first only by reclaim.
+    assert.deepEqual(calls.map((c) => c.messageId), [second.messageId, first.messageId]);
+    assert.ok(calls[1].at - startedAt >= leaseMs, `first entry rerun ${calls[1].at - startedAt} ms after start, before leaseMs`);
+  } finally {
+    await consumer.stop();
+    await cleanup(stream, group);
+  }
+});
+
+test('stop() mid-batch leaves the batch entries not yet started pending', async () => {
+  const { stream, group } = names();
+  await ensureGroup(client, stream, group);
+  const first = taskEnvelope();
+  const second = taskEnvelope();
+  await publish(client, stream, first);
+  await publish(client, stream, second);
+  const calls = [];
+  const consumer = createConsumer(client, {
+    stream, group, consumerName: 'c',
+    leaseMs: 60000, retryDelayMs: 60000, reclaimIntervalMs: 60000, blockMs: 100,
+    handler: async (envelope) => { calls.push(envelope.messageId); await sleep(300); },
+  });
+  let stopped = false;
+  try {
+    await consumer.start();
+    await waitFor(() => calls.length >= 1, 5000, 'the first handler to start');
+    await consumer.stop();
+    stopped = true;
+    assert.deepEqual(calls, [first.messageId]);
+    const pending = await client.xPendingRange(stream, group, '-', '+', 10);
+    assert.deepEqual(pending.map((e) => e.consumer), ['c']);
+  } finally {
+    if (!stopped) await consumer.stop();
+    await cleanup(stream, group);
+  }
+});
