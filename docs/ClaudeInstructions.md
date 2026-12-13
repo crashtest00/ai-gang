@@ -677,7 +677,7 @@ target reaches that graph's remediation node (or this script's own
 equivalent guidance) rather than an empty, unexplained repository.
 
 Creates:
-- `projects/<name>/docker-compose.yml` — network, env file, agent-docs mount, and the harness mount: the project's subdirectory of `aigang-harness` at `/home/aigang/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
+- `projects/<name>/docker-compose.yml` — network, env file, build args (`AIGANG_UID`, `AIGANG_GID`), agent-docs mount, and the harness mount: the project's subdirectory of `aigang-harness` at `/home/aigang/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
 - `aigang-harness:/<name>/` — the project's subdirectory of the shared harness volume, owned by the harness user; created on every run, so a re-created volume gets it back
 - `projects/<name>/.env` — `PROJECT_NAME`, `REDIS_HOST`, the Claude credential (`ANTHROPIC_API_KEY` for `authMethod` `api-key`, `CLAUDE_CODE_OAUTH_TOKEN` for `oauth-token`), `GITHUB_URL`, `GH_TOKEN`
 - `projects/<name>/src/CLAUDE.md` — project map stub
@@ -995,9 +995,12 @@ cd ~/ai-gang && git pull
 ### Restarting services
 
 ```bash
-# ScrumMaster or Jenkins — config change (no image rebuild)
-cd ~/ai-gang/services/scrummaster && docker compose restart
-cd ~/ai-gang/jenkins && docker compose restart
+# ScrumMaster — config change (no image rebuild)
+cd ~/ai-gang/services/scrummaster && docker compose up -d --force-recreate scrummaster
+
+# Jenkins — config change (no image rebuild) or credential rotation
+(set -o allexport; source ~/ai-gang/.env; set +o allexport
+ docker compose -f ~/ai-gang/jenkins/docker-compose.yml up -d --force-recreate)
 
 # Any service — code change requiring image rebuild
 docker compose up -d --build
