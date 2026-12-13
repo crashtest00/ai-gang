@@ -48,7 +48,7 @@ from tests.test_semantics_declarations_support import (  # noqa: F401 - fixtures
     _production_cache_is_fresh, meta_core)
 
 QUERIES = Path(__file__).resolve().parents[1] / 'semantics' / 'queries'
-DOCUMENTED = ('get', 'children', 'cites', 'cited-by', 'shares-sources', 'check', 'untyped', 'trace')
+DOCUMENTED = ('get', 'children', 'cites', 'cited-by', 'shares-sources', 'check', 'untyped', 'trace', 'assertions')
 
 
 def aig(name):

@@ -53,8 +53,8 @@ def test_each_documented_query_runs_over_the_endpoint_and_carries_category_and_s
     served.settle()
     entity = None if name in ('check', 'untyped') else entity_iri(ids['A'], 'REQ-01')
     rows = served.run(name, entity)
-    if name == 'trace':          # a work item's; over this corpus' entity it returns nothing (test_semantics_records_*)
-        assert rows == []
+    if name in ('trace', 'assertions'):   # over this corpus, which holds no work item and no assertion, nothing
+        assert rows == []                  # (test_semantics_records_*, test_semantics_assertions_*)
         return
     _every_row_carries_category_and_source(rows)
 

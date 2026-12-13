@@ -144,7 +144,7 @@ aig:DerivedFact a aig:Category ;
 
 aig:category a owl:ObjectProperty ;
     rdfs:label "category" ;
-    rdfs:comment "A statement graph's category." .
+    rdfs:comment "A statement graph's category, in its metadata graph; an assertion node also states its own (Assertions REQ-08)." .
 
 aig:SourceReference a owl:Class ;
     rdfs:label "source reference" ;
@@ -214,7 +214,7 @@ aig:level a owl:ObjectProperty ;
 
 aig:about a owl:ObjectProperty ;
     rdfs:label "about" ;
-    rdfs:comment "The subject a diagnostic is about." .
+    rdfs:comment "The subject a diagnostic, or an assertion (aig:Claim), is about. Select claims by rdf:type aig:Claim, never by aig:about alone." .
 
 aig:shape a owl:ObjectProperty ;
     rdfs:label "shape" .
@@ -355,3 +355,45 @@ aig:ambiguous a owl:DatatypeProperty ;
     rdfs:label "ambiguous" ;
     rdfs:comment "True on the node of a relation that more than one record matches equally (an abbreviated commit hash several sessions list)." .
 
+# --- Assertions (Assertions REQ-08, REQ-09) -------------------------------------
+#
+# An assertion is a sentence about entities, never a bare relation between
+# them: one node that carries its own category, its text and its evidence, so
+# a query that reaches its content reaches its category. Its statements are
+# written from the assertion record, never derived from a document, and are
+# never a premise of inference.
+
+aig:Assertion a aig:Category ;
+    rdfs:label "assertion" ;
+    rdfs:comment "A claim a person entered, or the platform proposed when a person asked, not yet promoted. Not an organizational fact." .
+
+aig:PromotedFact a aig:Category ;
+    rdfs:label "promoted fact" ;
+    rdfs:comment "A claim a person promoted to an organizational fact. Never retracted by the platform; where it disagrees with a record, the record governs." .
+
+aig:Claim a owl:Class ;
+    rdfs:label "claim" ;
+    rdfs:comment "An assertion or promoted fact: its category, text, the entities it is about and its evidence, rebuilt from the assertion record." .
+
+aig:claimText a owl:DatatypeProperty ;
+    rdfs:label "claim text" ;
+    rdfs:comment "The sentence an assertion states." .
+
+aig:evidence a owl:ObjectProperty ;
+    rdfs:label "evidence" ;
+    rdfs:comment "A source-reference node naming where the claim's evidence is: a library file's lines at an extraction's stamp, or a record's field." .
+
+aig:evidenceDigest a owl:DatatypeProperty ;
+    rdfs:label "evidence digest" ;
+    rdfs:comment "The SHA-256 of the evidence's text, its lines each ending in a line feed, as entered or, for a promoted fact, as at promotion." .
+
+aig:evidenceChanged a owl:ObjectProperty ;
+    rdfs:label "evidence changed" ;
+    rdfs:comment "A piece of a promoted fact's evidence whose location no longer exists or whose text no longer has the digest recorded at promotion." .
+
+aig:promotedBy a owl:DatatypeProperty ;
+    rdfs:label "promoted by" ;
+    rdfs:comment "The person who promoted the claim, as Core named them." .
+
+aig:promotedAt a owl:DatatypeProperty ;
+    rdfs:label "promoted at" .

@@ -1,5 +1,6 @@
-"""The semantic layer's one database table: the Semantic Query Interface's
-query record (strategy/v7.0/features/semantic-query-interface.md REQ-03).
+"""The semantic layer's database tables. First, the Semantic Query
+Interface's query record (strategy/v7.0/features/semantic-query-interface.md
+REQ-03); below it, the record graph's follow state and the assertion record.
 
 Every GET or POST to /sparql leaves one row: its SPARQL text, the response
 in full exactly as it was returned, whether that response reported possible
@@ -85,4 +86,148 @@ class RecordMirror(models.Model):
         db_table = 'semantics_record_mirror'
         constraints = [
             models.UniqueConstraint(fields=['kind', 'key'], name='semantics_record_mirror_kind_key_unique'),
+        ]
+
+
+# --- The assertion record (strategy/v7.1/features/assertions.md) ---------------
+#
+# Memory's one authoritative record that a person writes (REQ-01). The store's
+# assertion statements are derived from it (``semantics.assertions``), and a
+# rebuild of the store reads it, never writes it (REQ-11). Nothing in Memory
+# deletes a row of these tables, and no route offers a delete: every foreign
+# key is PROTECT, so a delete of an assertion that has evidence, entities,
+# history or calls is refused by Django before it reaches the database.
+#
+# Only the routes ``semantics.assertions.routes`` serves write it, each behind
+# the relay secret Core holds (REQ-14), and each call is kept with its actor in
+# ``AssertionCall`` (REQ-12).
+
+ASSERTION_STATES = ('open', 'promoted', 'rejected')
+ASSERTION_ORIGINS = ('entered', 'proposed')
+EVIDENCE_KINDS = ('library', 'record')
+CALL_OPERATIONS = ('enter', 'propose', 'promote', 'reject')
+
+
+class Assertion(models.Model):
+    # The IRI is urn:aigang:assertion:<id>.
+    text = models.TextField()
+    # ``entered``, with the person Core named; ``proposed``, with the proposal
+    # run that produced it (Assertions REQ-04; the run record is the proposal
+    # feature's, so it is held here by its identifier).
+    origin = models.CharField(max_length=16)
+    entered_by = models.CharField(max_length=150, null=True, blank=True)
+    proposal_run = models.CharField(max_length=64, null=True, blank=True)
+    state = models.CharField(max_length=16, default='open')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'semantics_assertion'
+        constraints = [
+            models.CheckConstraint(check=~models.Q(text=''), name='semantics_assertion_text_not_empty'),
+            models.CheckConstraint(check=models.Q(state__in=ASSERTION_STATES), name='semantics_assertion_state_valid'),
+            models.CheckConstraint(
+                check=(models.Q(origin='entered', entered_by__isnull=False, proposal_run__isnull=True)
+                       & ~models.Q(entered_by=''))
+                | (models.Q(origin='proposed', proposal_run__isnull=False, entered_by__isnull=True)
+                   & ~models.Q(proposal_run='')),
+                name='semantics_assertion_origin_valid'),
+        ]
+
+
+class AssertionEntity(models.Model):
+    """An entity the assertion is about: an IRI the semantic layer held when
+    the assertion was recorded (REQ-03)."""
+    assertion = models.ForeignKey(Assertion, on_delete=models.PROTECT, related_name='entities')
+    position = models.PositiveSmallIntegerField()
+    iri = models.TextField()
+
+    class Meta:
+        db_table = 'semantics_assertion_entity'
+        constraints = [
+            models.UniqueConstraint(fields=['assertion', 'position'], name='semantics_assertion_entity_position'),
+            models.UniqueConstraint(fields=['assertion', 'iri'], name='semantics_assertion_entity_once'),
+        ]
+
+
+class AssertionEvidence(models.Model):
+    """One evidence reference (REQ-02): a library file's line range at the
+    extraction's stamp, or a record's field, with the digest of its text when
+    the assertion was recorded and, once promoted, as it stood at promotion
+    (REQ-07)."""
+    assertion = models.ForeignKey(Assertion, on_delete=models.PROTECT, related_name='evidence')
+    position = models.PositiveSmallIntegerField()
+    kind = models.CharField(max_length=8)
+    # A library file: the artifact's canonical id, the extraction's stamp and
+    # the line range.
+    artifact_id = models.CharField(max_length=64, null=True, blank=True)
+    source_updated_at = models.DateTimeField(null=True, blank=True)
+    source_sha256 = models.CharField(max_length=64, null=True, blank=True)
+    line_start = models.PositiveIntegerField(null=True, blank=True)
+    line_end = models.PositiveIntegerField(null=True, blank=True)
+    # A record: its owner, class, identifier and field.
+    owner = models.CharField(max_length=16, null=True, blank=True)
+    record_class = models.CharField(max_length=32, null=True, blank=True)
+    record_id = models.CharField(max_length=255, null=True, blank=True)
+    record_field = models.TextField(null=True, blank=True)
+    digest = models.CharField(max_length=64)
+    # As the location stood at promotion: the digest recomputed then, and,
+    # for a library file, the extraction it was taken from.
+    promoted_digest = models.CharField(max_length=64, null=True, blank=True)
+    promoted_source_updated_at = models.DateTimeField(null=True, blank=True)
+    promoted_source_sha256 = models.CharField(max_length=64, null=True, blank=True)
+
+    class Meta:
+        db_table = 'semantics_assertion_evidence'
+        constraints = [
+            models.UniqueConstraint(fields=['assertion', 'position'], name='semantics_assertion_evidence_position'),
+            models.CheckConstraint(
+                check=(models.Q(kind='library', artifact_id__isnull=False, source_updated_at__isnull=False,
+                                line_start__isnull=False, line_start__gte=1, line_end__isnull=False,
+                                owner__isnull=True)
+                       & models.Q(line_end__gte=models.F('line_start')))
+                | models.Q(kind='record', owner__in=('core', 'memory'), record_class__isnull=False,
+                           record_id__isnull=False, record_field__isnull=False, artifact_id__isnull=True),
+                name='semantics_assertion_evidence_form_valid'),
+        ]
+
+
+class AssertionHistory(models.Model):
+    """One change of state: its actor, its time, the state it left and the
+    state it entered, and a rejection's reason (REQ-01, REQ-07)."""
+    assertion = models.ForeignKey(Assertion, on_delete=models.PROTECT, related_name='history')
+    at = models.DateTimeField(auto_now_add=True)
+    actor = models.CharField(max_length=150)
+    from_state = models.CharField(max_length=16)
+    to_state = models.CharField(max_length=16)
+    reason = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'semantics_assertion_history'
+        constraints = [
+            models.CheckConstraint(check=~models.Q(actor=''), name='semantics_assertion_history_actor'),
+            models.CheckConstraint(
+                check=models.Q(from_state='open', to_state__in=('promoted', 'rejected')),
+                name='semantics_assertion_history_change_valid'),
+        ]
+
+
+class AssertionCall(models.Model):
+    """Every entry, proposal, promotion and rejection call Core relayed, and
+    its result, refusals included (REQ-12). A call refused ``relay-required``
+    is not one (REQ-14) and leaves no row."""
+    created_at = models.DateTimeField(auto_now_add=True)
+    operation = models.CharField(max_length=8)
+    actor = models.CharField(max_length=150)
+    assertion = models.ForeignKey(Assertion, on_delete=models.PROTECT, null=True, blank=True, related_name='calls')
+    request = models.JSONField(null=True, blank=True)
+    status = models.PositiveSmallIntegerField()
+    response = models.JSONField()
+    refusal = models.CharField(max_length=32, null=True, blank=True)
+
+    class Meta:
+        db_table = 'semantics_assertion_call'
+        constraints = [
+            models.CheckConstraint(check=models.Q(operation__in=CALL_OPERATIONS),
+                                   name='semantics_assertion_call_operation_valid'),
+            models.CheckConstraint(check=~models.Q(actor=''), name='semantics_assertion_call_actor'),
         ]

@@ -10,11 +10,15 @@
 # each row marked ?ambiguous (Document Declarations REQ-06).
 #
 # One row per statement and source reference: ?direction "from" for a
-# statement about the entity, "to" for a supersession link naming it. An
+# statement about the entity, "to" for a supersession link naming it, and
+# "about" for an assertion or promoted fact about it (Assertions REQ-08): the
+# claim is ?subject, its text ?object and its category aig:Assertion or
+# aig:PromotedFact; the assertions query gives its evidence. An
 # inferred statement (?inferredBy) carries the source references of the
 # statements it was inferred from. ?objectLabel is a type concept's name.
 PREFIX aig: <urn:aigang:ontology:>
 PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 
 SELECT DISTINCT ?node ?ambiguous ?direction ?subject ?predicate ?object ?objectLabel ?category ?inferredBy
        ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord
@@ -29,6 +33,9 @@ WHERE {
   } UNION {
     GRAPH ?g { ?subject aig:supersedes ?node }
     BIND("to" AS ?direction) BIND(aig:supersedes AS ?predicate) BIND(?node AS ?object)
+  } UNION {
+    GRAPH ?g { ?subject rdf:type aig:Claim ; aig:about ?node ; aig:claimText ?object }
+    BIND("about" AS ?direction) BIND(aig:claimText AS ?predicate)
   }
   ?g aig:category ?category .
   OPTIONAL { ?g aig:inferredBy ?inferredBy }
