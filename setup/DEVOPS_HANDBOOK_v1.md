@@ -385,7 +385,7 @@ canonical Release work item's release event, not by any branch event:
 | PR opened/updated against `dev` | Install, Test, Build, then queue auto-merge to `dev` | GitHub merges once the build's status lands; work item stays as it is | No tracker write; `pipeline_retry` names the promoted pull requests, `core` resolves them and comments, ScrumMaster redispatches |
 | Push to `dev` (the merge above) | Install, Test, Build, then promote to beta + deploy | Publishes a canonical event naming the promoted pull requests; `core` comments the Beta URL + SHA and moves each resolved work item to In Review | No tracker write; `pipeline_retry` names the promoted pull requests, `core` resolves them and comments, ScrumMaster redispatches |
 | Release requested (`release-candidate` job) | Pin SHA, cut `release/<sha>`, open frozen PR, deploy preview | Comment preview link + SHA on the Release work item in `core` | Comment failure on the Release work item |
-| Release → done (`production-promote` job) | Merge frozen PR, redeploy same artifact, teardown preview | Comment confirmation on the Release work item | Comment failure — frozen PR stays open for manual merge |
+| Release → done (`production-promote` job) | Merge frozen PR, redeploy same artifact, teardown preview | Comment confirmation on the Release work item | Comment failure naming the failed stage and the PR's actual state; a re-run completes the remaining stages |
 
 Nothing here re-tests: the dev pipeline is the only quality gate. What
 reaches the Beta VM, the preview, and production is exactly the artifact
