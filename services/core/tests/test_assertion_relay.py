@@ -207,9 +207,10 @@ def test_without_a_relay_secret_core_relays_nothing(db, memory, settings):
     assert memory.received == []
 
 
-def test_core_serves_another_request_while_a_slow_relayed_call_is_pending(transactional_db, memory, live_server):
+def test_core_serves_another_request_while_a_slow_relayed_call_is_pending(transactional_db, memory, live_server, settings):
     """A relayed call answered after more than 30 s (a proposal run) does not
     stop Core answering another request: the server is threaded."""
+    settings.ASSERTION_RELAY_TIMEOUT_SECONDS = 120
     memory.delay = 31
     get_user_model().objects.create_user('ada', 'ada@example.com', 'password123', is_staff=True)
     login = Client()
