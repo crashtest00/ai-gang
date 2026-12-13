@@ -92,8 +92,8 @@ generic permissions error, not an obvious one:
 | Repository settings | `repo` | Administration: Read and write | `scripts/init-project.sh` applying §7's branch protection and allowing auto-merge (the same token, as the project's `GH_TOKEN`) |
 | Read repository metadata | `repo` | Metadata: Read | Required by GitHub for every fine-grained PAT |
 
-`prod` branch protection (§7 below) still requires its status checks and
-review rules regardless of token scope — this table only covers what
+`prod` branch protection (§7 below) requires no status checks (they are
+inherited from dev's validation) and review rules regardless of token scope — this table only covers what
 Jenkins' own credential needs to act at all, not what GitHub then permits it
 to do once it tries.
 
@@ -388,9 +388,9 @@ an arbitrary PR.
 |---|---|
 | Branch name pattern | `prod` |
 | Require a pull request before merging | ✅ |
-| Require status checks to pass | ✅ (inherited — the dev pipeline already validated this SHA) |
+| Require status checks to pass | ❌ (no status checks required; `required_status_checks` is null per `init-project.sh`) |
 | Restrict who can merge | Jenkins' `github-token` identity only |
-| Require branches to be up to date | ❌ (`required_status_checks` is null, matching `init-project.sh`) |
+| Require branches to be up to date | ❌ (not enforced in GitHub; `required_status_checks` is null) |
 | Do not allow bypassing | ✅ |
 
 GitHub branch protection can't natively restrict merges to *one specific PR*
