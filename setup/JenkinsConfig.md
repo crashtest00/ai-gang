@@ -92,8 +92,9 @@ generic permissions error, not an obvious one:
 | Repository settings | `repo` | Administration: Read and write | `scripts/init-project.sh` applying §7's branch protection and allowing auto-merge (the same token, as the project's `GH_TOKEN`) |
 | Read repository metadata | `repo` | Metadata: Read | Required by GitHub for every fine-grained PAT |
 
-`prod` branch protection (§7 below) requires no status checks (they are
-inherited from dev's validation) and review rules regardless of token scope — this table only covers what
+`prod` branch protection (§7 below) applies its own rules regardless of token
+scope: PR-only, Jenkins' identity the sole merger, no status checks
+(`required_status_checks` is null; the dev pipeline already validated the SHA) — this table only covers what
 Jenkins' own credential needs to act at all, not what GitHub then permits it
 to do once it tries.
 
