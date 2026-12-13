@@ -16,12 +16,15 @@
 const { fromStreamFields, toStreamFields, validateEnvelope } = require('./envelope');
 
 const DEFAULTS = Object.freeze({
-  // How long an entry whose handler may still be running is left with its
-  // consumer before another consumer may claim it, measured from the entry's
-  // last delivery (its XPENDING idle time). It must exceed the longest
-  // handler: the 35-minute default exceeds the agent's 30-minute session
-  // timeout (setup/subscriber.js). An entry whose consumer died mid-handler
-  // is reclaimed once this has passed.
+  // How long an entry is left with its consumer after the consumer last
+  // showed it was alive before another consumer may claim it, measured as
+  // the entry's XPENDING idle time. A live consumer keeps that idle time
+  // near zero for every entry it holds — delivered and waiting its turn, or
+  // running — by re-claiming it to itself every heartbeatIntervalMs (see
+  // createConsumer), so the lease runs out only for an entry whose consumer
+  // died, or stalled for this long. Such an entry is reclaimed once this has
+  // passed since the last heartbeat, which is never sooner than since its
+  // delivery.
   leaseMs: 35 * 60 * 1000,      // default: 35 minutes
   // How long an entry whose last attempt failed transiently waits before it
   // is retried, measured the same way. Applies only to entries whose handler
@@ -33,6 +36,15 @@ const DEFAULTS = Object.freeze({
   reclaimIntervalMs: 60 * 1000,
   batchSize: 10,
 });
+
+// refreshLease's check-and-claim (see createConsumer). KEYS[1] stream;
+// ARGV group, consumer, entry id.
+const REFRESH_LEASE_SCRIPT = `
+local p = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[3], ARGV[3], 1, ARGV[2])
+if #p == 0 then return 0 end
+redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[2], 0, ARGV[3], 'JUSTID')
+return 1
+`;
 
 function deadLetterStreamName(stream) {
   return `${stream}:dead`;
@@ -260,8 +272,15 @@ function createConsumer(client, {
   blockMs = DEFAULTS.blockMs,
   reclaimIntervalMs = DEFAULTS.reclaimIntervalMs,
   batchSize = DEFAULTS.batchSize,
+  // How often a held entry's lease is refreshed: a fifth of leaseMs, so four
+  // heartbeats in a row can fail before the lease runs out.
+  heartbeatIntervalMs = Math.max(1, Math.floor(leaseMs / 5)),
 }) {
   let running = false;
+  // entryId -> heartbeat timer, for every entry this consumer holds: from
+  // delivery (the whole XREADGROUP batch at once) or reclaim until its
+  // handler returns.
+  const held = new Map();
   let loopPromise = null;
   let reclaimTimer = null;
   // A dedicated, duplicated connection for the blocking XREADGROUP call.
@@ -281,7 +300,61 @@ function createConsumer(client, {
     return client.hIncrBy(attemptsKey(stream, group), entryId, 1);
   }
 
+  // Re-claim an entry to this consumer, resetting its idle time, but only if
+  // it is still pending to this consumer — atomically, so an entry another
+  // consumer has reclaimed is never taken back. Returns whether it was.
+  // JUSTID leaves the delivery counter alone.
+  async function refreshLease(entryId) {
+    const owned = await client.eval(REFRESH_LEASE_SCRIPT, {
+      keys: [stream],
+      arguments: [group, consumerName, entryId],
+    });
+    return Number(owned) === 1;
+  }
+
+  function release(entryId) {
+    const timer = held.get(entryId);
+    if (timer) clearInterval(timer);
+    held.delete(entryId);
+  }
+
+  // Heartbeat an entry until release(): keeps it from reaching leaseMs while
+  // it waits for its turn here, waits behind other work inside the handler
+  // (setup/subscriber.js runs one handler at a time across a container's
+  // consumers), or runs. Stops on its own if the entry is no longer this
+  // consumer's. The timer is unref'd and stop() clears it, so it never keeps
+  // the process alive.
+  function hold(entryId) {
+    if (!running || held.has(entryId)) return;
+    const timer = setInterval(() => {
+      refreshLease(entryId).then((owned) => {
+        if (!owned) release(entryId);
+      }).catch((err) => {
+        console.error(`[streams] lease heartbeat error on ${stream}/${group} ${entryId}:`, err.message);
+      });
+    }, heartbeatIntervalMs);
+    timer.unref();
+    held.set(entryId, timer);
+  }
+
   async function processEntry(entryId, fields) {
+    // The lease starts again when the handler starts (BF-052, v7.0.1 audit
+    // row 9). If the entry stopped being this consumer's while it waited
+    // (reclaimed by another consumer, acked or deleted), it is not run here.
+    if (!(await refreshLease(entryId))) {
+      release(entryId);
+      console.warn(`[streams] ${stream}/${group} ${entryId} is no longer held by ${consumerName}; not running it`);
+      return;
+    }
+    hold(entryId);
+    try {
+      await runEntry(entryId, fields);
+    } finally {
+      release(entryId);
+    }
+  }
+
+  async function runEntry(entryId, fields) {
     const envelope = fromStreamFields(fields);
 
     if (!envelope) {
@@ -382,10 +455,16 @@ function createConsumer(client, {
 
       if (!response) continue;
 
-      for (const { messages } of response) {
-        for (const { id, message } of messages) {
+      // Hold the whole batch from delivery, so an entry waiting behind an
+      // earlier one's handler keeps its lease.
+      const batch = response.flatMap(({ messages }) => messages);
+      for (const { id } of batch) hold(id);
+      try {
+        for (const { id, message } of batch) {
           await processEntry(id, message);
         }
+      } finally {
+        for (const { id } of batch) release(id);
       }
     }
 
@@ -403,6 +482,7 @@ function createConsumer(client, {
     async stop() {
       running = false;
       if (reclaimTimer) clearInterval(reclaimTimer);
+      for (const entryId of [...held.keys()]) release(entryId);
       // Interrupt an in-flight blocking read immediately rather than waiting
       // up to blockMs for it to time out on its own — shutdown must be
       // prompt without abandoning work (the entry stays pending/reclaimable

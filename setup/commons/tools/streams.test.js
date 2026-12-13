@@ -127,12 +127,13 @@ const CHILD_SOURCE = `
 const { createClient } = require('redis');
 const { createConsumer } = require(${JSON.stringify(STREAMS_PATH)});
 (async () => {
-  const [url, stream, group] = process.argv.slice(1);
+  const [url, stream, group, leaseArg] = process.argv.slice(1);
+  const leaseMs = Number(leaseArg || 60000);
   const client = createClient({ url });
   await client.connect();
   const consumer = createConsumer(client, {
     stream, group, consumerName: 'doomed',
-    leaseMs: 60000, retryDelayMs: 60000, reclaimIntervalMs: 60000, blockMs: 100,
+    leaseMs, retryDelayMs: 60000, reclaimIntervalMs: 60000, blockMs: 100,
     handler: async (envelope) => {
       process.stdout.write('started ' + envelope.messageId + '\\n');
       await new Promise(() => {});
@@ -143,8 +144,10 @@ const { createConsumer } = require(${JSON.stringify(STREAMS_PATH)});
 })().catch((err) => { console.error(err); process.exit(1); });
 `;
 
-function spawnDoomedConsumer(stream, group) {
-  const child = spawn(process.execPath, ['-e', CHILD_SOURCE, REDIS_URL, stream, group], {
+function spawnDoomedConsumer(stream, group, leaseMs) {
+  const args = ['-e', CHILD_SOURCE, REDIS_URL, stream, group];
+  if (leaseMs !== undefined) args.push(String(leaseMs));
+  const child = spawn(process.execPath, args, {
     env: process.env,
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -231,6 +234,211 @@ test('a transient failure is still retried after retryDelayMs, not leaseMs', asy
     assert.equal(await client.hLen(`aigang:retryable:${stream}:${group}`), 0);
   } finally {
     await consumer.stop();
+    await cleanup(stream, group);
+  }
+});
+
+// --- The lease starts when the handler starts (BF-052, v7.0.1 audit row 9) --
+//
+// A live consumer heartbeats every entry it holds, from delivery until its
+// handler returns, so no other consumer's reclaim can take an entry that is
+// waiting its turn or running. These tests run a short leaseMs (heartbeat at a
+// fifth of it) and a second consumer reclaiming every 50 ms throughout.
+
+async function pendingOwners(stream, group) {
+  const range = await client.xPendingRange(stream, group, '-', '+', 100);
+  return range.map((e) => e.consumer);
+}
+
+test('an entry queued behind a slow handler in its batch is not reclaimed, and each entry is handled once', async () => {
+  const { stream, group } = names();
+  const leaseMs = 600;
+  const firstHandlerMs = 4 * leaseMs;
+  const calls = [];
+  const options = { stream, group, leaseMs, retryDelayMs: 100, reclaimIntervalMs: 50, blockMs: 100 };
+  await ensureGroup(client, stream, group);
+  // Both entries exist before either consumer reads, so 'a' takes them in one
+  // XREADGROUP batch and the second waits for the first's handler.
+  const first = taskEnvelope();
+  const second = taskEnvelope();
+  await publish(client, stream, first);
+  await publish(client, stream, second);
+
+  const handler = (consumer) => async (envelope) => {
+    calls.push({ consumer, messageId: envelope.messageId });
+    if (envelope.messageId === first.messageId) await sleep(firstHandlerMs);
+  };
+  const a = createConsumer(client, { ...options, consumerName: 'a', handler: handler('a') });
+  const b = createConsumer(client, { ...options, consumerName: 'b', handler: handler('b') });
+  try {
+    await a.start();
+    await waitFor(() => calls.length >= 1, 5000, "a's first handler to start");
+    assert.deepEqual(await pendingOwners(stream, group), ['a', 'a'], 'both entries delivered to a in one batch');
+    // Only now does b join; it can reach the queued entry only by reclaim.
+    await b.start();
+
+    await waitFor(async () => calls.length >= 2 && (await pendingCount(stream, group)) === 0,
+      firstHandlerMs + 3000, 'both entries to be handled and acked');
+    await sleep(3 * leaseMs);   // a duplicate claimed late would run here
+
+    assert.deepEqual(calls, [
+      { consumer: 'a', messageId: first.messageId },
+      { consumer: 'a', messageId: second.messageId },
+    ]);
+  } finally {
+    await a.stop();
+    await b.stop();
+    await cleanup(stream, group);
+  }
+});
+
+test("an entry waiting on another consumer's handler on one serial chain is not reclaimed", async () => {
+  // The field shape: setup/subscriber.js gives a container one consumer per
+  // stream, all with one name, and runs their handlers on one serial chain.
+  const x = names();
+  const y = names();
+  const leaseMs = 600;
+  const firstHandlerMs = 4 * leaseMs;
+  const calls = [];
+  let chain = Promise.resolve();
+  const runSerially = (fn) => {
+    const result = chain.then(fn, fn);
+    chain = result.catch(() => {});
+    return result;
+  };
+  const containerHandler = (label) => (envelope) => runSerially(async () => {
+    calls.push({ consumer: 'container', stream: label, messageId: envelope.messageId });
+    if (label === 'x') await sleep(firstHandlerMs);
+  });
+  const otherHandler = (label) => async (envelope) => {
+    calls.push({ consumer: 'other', stream: label, messageId: envelope.messageId });
+  };
+  const options = { leaseMs, retryDelayMs: 100, reclaimIntervalMs: 50, blockMs: 100 };
+  await ensureGroup(client, x.stream, x.group);
+  await ensureGroup(client, y.stream, y.group);
+  const consumers = [
+    createConsumer(client, { ...options, ...x, consumerName: 'container-1', handler: containerHandler('x') }),
+    createConsumer(client, { ...options, ...y, consumerName: 'container-1', handler: containerHandler('y') }),
+  ];
+  const others = [
+    createConsumer(client, { ...options, ...x, consumerName: 'container-2', handler: otherHandler('x') }),
+    createConsumer(client, { ...options, ...y, consumerName: 'container-2', handler: otherHandler('y') }),
+  ];
+  try {
+    for (const c of consumers) await c.start();
+    const ex = taskEnvelope();
+    await publish(client, x.stream, ex);
+    await waitFor(() => calls.length >= 1, 5000, 'the x handler to start');
+    const ey = taskEnvelope();
+    await publish(client, y.stream, ey);
+    await waitFor(async () => (await pendingOwners(y.stream, y.group)).includes('container-1'),
+      5000, 'the y entry to be delivered to container-1');
+    for (const c of others) await c.start();
+
+    await waitFor(async () => calls.length >= 2
+      && (await pendingCount(x.stream, x.group)) === 0 && (await pendingCount(y.stream, y.group)) === 0,
+    firstHandlerMs + 3000, 'both entries to be handled and acked');
+    await sleep(3 * leaseMs);
+
+    assert.deepEqual(calls, [
+      { consumer: 'container', stream: 'x', messageId: ex.messageId },
+      { consumer: 'container', stream: 'y', messageId: ey.messageId },
+    ]);
+  } finally {
+    for (const c of [...consumers, ...others]) await c.stop();
+    await cleanup(x.stream, x.group);
+    await cleanup(y.stream, y.group);
+  }
+});
+
+test('a handler running far past leaseMs keeps its lease by heartbeat and is handled once', async () => {
+  const { stream, group } = names();
+  const leaseMs = 500;
+  const handlerMs = 5 * leaseMs;
+  const calls = [];
+  const options = { stream, group, leaseMs, retryDelayMs: 100, reclaimIntervalMs: 50, blockMs: 100 };
+  const handler = (consumer) => async (envelope) => {
+    calls.push({ consumer, messageId: envelope.messageId });
+    await sleep(handlerMs);
+  };
+  await ensureGroup(client, stream, group);
+  const a = createConsumer(client, { ...options, consumerName: 'a', handler: handler('a') });
+  const b = createConsumer(client, { ...options, consumerName: 'b', handler: handler('b') });
+  try {
+    await a.start();
+    const envelope = taskEnvelope();
+    await publish(client, stream, envelope);
+    await waitFor(() => calls.length >= 1, 5000, 'the handler to start');
+    await b.start();
+
+    // Midway, the entry is still a's and its idle time is far below leaseMs.
+    await sleep(2 * leaseMs);
+    const [mid] = await client.xPendingRange(stream, group, '-', '+', 1);
+    assert.equal(mid.consumer, 'a');
+    assert.ok(mid.millisecondsSinceLastDelivery < leaseMs,
+      `idle ${mid.millisecondsSinceLastDelivery} ms mid-handler, not refreshed`);
+
+    await waitFor(async () => (await pendingCount(stream, group)) === 0, handlerMs + 3000, 'the entry to be acked');
+    await sleep(3 * leaseMs);
+    assert.deepEqual(calls, [{ consumer: 'a', messageId: envelope.messageId }]);
+  } finally {
+    await a.stop();
+    await b.stop();
+    await cleanup(stream, group);
+  }
+});
+
+test("a killed consumer's held entries, running and queued, are reclaimed after leaseMs since its last heartbeat", async () => {
+  const { stream, group } = names();
+  const leaseMs = 1000;
+  await ensureGroup(client, stream, group);
+  // Both entries exist before the child reads, so it takes them in one batch:
+  // the first runs (and never returns), the second waits its turn.
+  const first = taskEnvelope();
+  const second = taskEnvelope();
+  await publish(client, stream, first);
+  await publish(client, stream, second);
+
+  const { child, lines } = spawnDoomedConsumer(stream, group, leaseMs);
+  const exited = new Promise((r) => child.once('exit', r));
+  const survivorCalls = [];
+  const survivor = createConsumer(client, {
+    stream, group, consumerName: 'survivor',
+    leaseMs, retryDelayMs: 100, reclaimIntervalMs: 50, blockMs: 100,
+    handler: async (envelope) => { survivorCalls.push({ at: Date.now(), messageId: envelope.messageId }); },
+  });
+
+  try {
+    await waitFor(() => lines.includes(`started ${first.messageId}`), 10000, 'the child handler to start');
+    assert.deepEqual(await pendingOwners(stream, group), ['doomed', 'doomed']);
+    await survivor.start();
+
+    // While the child lives, its heartbeat keeps both entries from the survivor.
+    await sleep(2 * leaseMs);
+    assert.equal(survivorCalls.length, 0, 'reclaimed from a live consumer');
+    assert.deepEqual(await pendingOwners(stream, group), ['doomed', 'doomed']);
+
+    child.kill('SIGKILL');
+    await exited;
+    // The last heartbeat of each entry, as Redis measures the lease.
+    const lastBeat = new Map((await client.xPendingRange(stream, group, '-', '+', 10))
+      .map((e) => [e.id, Date.now() - e.millisecondsSinceLastDelivery]));
+    const lastBeatOf = (messageId) => {
+      // Entry ids are in publish order: first, then second.
+      const ids = [...lastBeat.keys()];
+      return lastBeat.get(messageId === first.messageId ? ids[0] : ids[1]);
+    };
+
+    await waitFor(() => survivorCalls.length >= 2, leaseMs + 3000, 'the survivor to reclaim both entries');
+    await waitFor(async () => (await pendingCount(stream, group)) === 0, 2000, 'the reclaimed entries to be acked');
+    assert.deepEqual(survivorCalls.map((c) => c.messageId).sort(), [first.messageId, second.messageId].sort());
+    for (const call of survivorCalls) {
+      const since = call.at - lastBeatOf(call.messageId);
+      assert.ok(since >= leaseMs, `reclaimed ${since} ms after the last heartbeat, before leaseMs (${leaseMs} ms)`);
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await survivor.stop();
     await cleanup(stream, group);
   }
 });
