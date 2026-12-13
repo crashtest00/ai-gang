@@ -16,6 +16,13 @@ services:
       # publishes onto the gateway Streams transport the same way agents do,
       # instead of a hand-rolled redis-cli call.
       - ../setup:/agent-docs:ro
+      # The scripts jenkins.yaml's jobs run, at the fixed in-container path
+      # those jobs name (BF-012).
+      - ./scripts:/opt/ai-gang/jenkins/scripts:ro
+      # The agents' project checkouts, read-only. The release jobs only read
+      # a project's origin URL here, then clone it into their own workspace
+      # (scripts/checkout-project.sh); nothing here is written.
+      - ../projects:/aigang/projects:ro
     environment:
       - CASC_JENKINS_CONFIG=/var/jenkins_home/casc_configs
       # Credentials injected from the host .env at startup
@@ -33,11 +40,16 @@ services:
       # REDIS_HOST above, not BETA_VM_HOST below.
       - WORKITEM_SERVICE_URL=http://core:9100
       # Deploy credentials added once deployment targets are decided
+    # CPU and memory caps, from the caller's environment (init-jenkins.sh
+    # sources the root .env). The defaults build two node-template projects
+    # at once — numExecutors is 2 in jenkins.yaml — where the old fixed
+    # 1 CPU / 768M was OOM-killed (BF-025). Jenkins' own heap is a share of
+    # this limit (Dockerfile, JAVA_OPTS), so raising the limit raises both.
     deploy:
       resources:
         limits:
-          cpus: '1.0'
-          memory: 768M
+          cpus: '${JENKINS_CPUS:-2.0}'
+          memory: ${JENKINS_MEMORY:-3g}
     networks:
       - ai-gang
 

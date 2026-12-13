@@ -114,6 +114,44 @@ async function issueLikeFor(full) {
   return issueLikeFromCanonical(full, mode);
 }
 
+// One arrival at 'ready' is one dispatch, whichever events report it (BF-053).
+// An agent that creates a subtask and moves it proposed -> ready a moment later
+// produces a work_item.created and a work_item.status_changed that can both
+// read the item as 'ready'; each carries its own messageId, so neither the
+// event id nor the publish's dedupeKey built from it tells them apart.
+//
+// What both reads share is the status-history row that moved the item to
+// 'ready': core appends one for every status write, the creating one included
+// (store.py's _append_history), and returns the rows in its full read. So
+// the arrival is identified by that row's id. Only when no such row is there
+// (a record with no status history) does it fall back to the triggering
+// event's own messageId, which is the per-event behaviour this replaced.
+function readyArrivalId(full, envelope) {
+  const statusRows = (full.history || []).filter(h => h.field === 'status');
+  const last = statusRows[statusRows.length - 1];
+  if (last && last.id && last.new_value === 'ready') return `ready:${full.id}:${last.id}`;
+  return `event:${envelope.messageId}`;
+}
+
+// Long enough for a dead-lettered event replayed within the dead-letter
+// retention (30 days, streams.trimDeadLetters) still to find its claim.
+const ARRIVAL_CLAIM_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+// Claim an arrival for one triggering event, atomically (SET NX), before the
+// Task is read or touched. Returns true when this event holds the claim: it
+// took it now, or it took it on an earlier attempt and this is a retry of the
+// same event (same messageId), which must be free to finish work a partial
+// failure left undone. A different event reporting the same arrival gets
+// false and does nothing.
+async function claimArrival(arrivalId, envelope) {
+  const client = redis.getClient();
+  const key = `aigang:dispatch:arrival:${arrivalId}`;
+  const claimant = String(envelope.messageId);
+  const taken = await client.set(key, claimant, { NX: true, EX: ARRIVAL_CLAIM_TTL_SECONDS });
+  if (taken === 'OK') return true;
+  return (await client.get(key)) === claimant;
+}
+
 async function maybeDispatch(workItemId, envelope) {
   if (!workItemId) return;
   const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
@@ -124,6 +162,12 @@ async function maybeDispatch(workItemId, envelope) {
   const agent = registry.getAgent(full.assignee_agent_id);
   if (!agent) {
     console.error(`[dispatch] Unknown agent "${full.assignee_agent_id}" for work item ${workItemId} — skipping dispatch`);
+    return;
+  }
+
+  const arrivalId = readyArrivalId(full, envelope);
+  if (!(await claimArrival(arrivalId, envelope))) {
+    console.log(`[dispatch] ${workItemId}'s arrival at ready (${arrivalId}) is already claimed by another event — not dispatching again`);
     return;
   }
 
@@ -156,7 +200,10 @@ async function maybeDispatch(workItemId, envelope) {
     promptFactory = (task, message) => buildUnblockPrompt(issueLike, agent, task, message, blockedMarker, retrieved);
   }
 
-  await handlers.dispatchTask(issueLike, agent, { dispatchId: envelope.messageId, promptFactory, memoryRecord });
+  // Keyed on the arrival, not the event: a retry of the claiming event then
+  // finds its first attempt's publish already made and adds no second Task
+  // message (streams.publish's dedupeKey).
+  await handlers.dispatchTask(issueLike, agent, { dispatchId: arrivalId, promptFactory, memoryRecord });
 
   // Post-dispatch, the work item must stop reading as merely waiting to be
   // picked up: an agent now has it, and the only place an operator can see

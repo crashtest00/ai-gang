@@ -434,7 +434,7 @@ This builds and starts the Jenkins container, installs plugins, and applies JCas
 After Jenkins is up:
 
 - `[HUMAN]` Verify UI: `curl http://localhost:8080`
-- Wire `JENKINS_URL` into ScrumMaster config so ScrumMaster can trigger builds
+- Wire `JENKINS_URL` into ScrumMaster config so ScrumMaster can trigger builds: set `JENKINS_URL=http://ai-gang-jenkins:8080` in `services/scrummaster/.env`, then recreate ScrumMaster so it reads the file (`cd ~/ai-gang/services/scrummaster && docker compose up -d --force-recreate scrummaster`). The address is Jenkins' container name on the shared `ai-gang` network: inside ScrumMaster's container, `localhost` is ScrumMaster itself, and the root `.env`'s `JENKINS_URL` (written by `init-jenkins.sh`) is Jenkins' public address, the one GitHub's webhook calls, not the one ScrumMaster uses. Unset, ScrumMaster sends no release trigger at all and logs a warning for each one it skips.
 
 **Release flow jobs**: `release-candidate`, `production-promote`, and `release-preview-teardown` exist in Jenkins and are ready to receive triggers — ScrumMaster calls them directly (see `setup/JenkinsConfig.md` §6). There is no Jira webhook to configure for any of this: dev → beta deploys automatically on merge (no Jira involvement at all), and the two Release-ticket jobs are called by ScrumMaster's `handleReleaseRequested`/`handleDone`/`handleReleaseAbandoned`, not by a Jira automation rule.
 
@@ -677,7 +677,7 @@ target reaches that graph's remediation node (or this script's own
 equivalent guidance) rather than an empty, unexplained repository.
 
 Creates:
-- `projects/<name>/docker-compose.yml` — network, env file, agent-docs mount, and the harness mount: the project's subdirectory of `aigang-harness` at `/home/aigang/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
+- `projects/<name>/docker-compose.yml` — network, env file, build args (`AIGANG_UID`, `AIGANG_GID`), agent-docs mount, and the harness mount: the project's subdirectory of `aigang-harness` at `/home/aigang/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
 - `aigang-harness:/<name>/` — the project's subdirectory of the shared harness volume, owned by the harness user; created on every run, so a re-created volume gets it back
 - `projects/<name>/.env` — `PROJECT_NAME`, `REDIS_HOST`, the Claude credential (`ANTHROPIC_API_KEY` for `authMethod` `api-key`, `CLAUDE_CODE_OAUTH_TOKEN` for `oauth-token`), `GITHUB_URL`, `GH_TOKEN`
 - `projects/<name>/src/CLAUDE.md` — project map stub
@@ -754,7 +754,7 @@ docker compose exec dev pm2 list  # verify running
 
 ### 3.6 Jenkins Pipeline
 
-Configure a multibranch pipeline job for this repo in Jenkins:
+Add this repo's CI job to `jenkins/jenkins.yaml` before `./scripts/init-jenkins.sh` runs: a `multibranchPipelineJob` entry under `jobs:`, naming this project's repo, modelled on the `hello-world-pipeline` job there (`setup/DEVOPS_HANDBOOK_v1.md`, Jenkins Setup: "a project's CI job is added to it by hand before `init-jenkins.sh` runs"). The job is configuration as code: one created only in Jenkins' UI lives only in Jenkins' data, and is lost with it.
 
 - Job scans for branches + PRs containing a Jenkinsfile
 - GitHub PAT credential (`github-token`) must be set as `usernamePassword`
@@ -995,9 +995,12 @@ cd ~/ai-gang && git pull
 ### Restarting services
 
 ```bash
-# ScrumMaster or Jenkins — config change (no image rebuild)
-cd ~/ai-gang/services/scrummaster && docker compose restart
-cd ~/ai-gang/jenkins && docker compose restart
+# ScrumMaster — config change (no image rebuild)
+cd ~/ai-gang/services/scrummaster && docker compose up -d --force-recreate scrummaster
+
+# Jenkins — config change (no image rebuild) or credential rotation
+(set -o allexport; source ~/ai-gang/.env; set +o allexport
+ docker compose -f ~/ai-gang/jenkins/docker-compose.yml up -d --force-recreate)
 
 # Any service — code change requiring image rebuild
 docker compose up -d --build

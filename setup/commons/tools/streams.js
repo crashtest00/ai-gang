@@ -16,15 +16,21 @@
 const { fromStreamFields, toStreamFields, validateEnvelope } = require('./envelope');
 
 const DEFAULTS = Object.freeze({
+  // How long an entry is left with its consumer after the consumer last
+  // showed it was alive before another consumer may claim it, measured as
+  // the entry's XPENDING idle time. A live consumer keeps that idle time
+  // near zero for every entry it holds — delivered and waiting its turn, or
+  // running — by re-claiming it to itself every heartbeatIntervalMs (see
+  // createConsumer), so the lease runs out only for an entry whose consumer
+  // died, or stalled for this long. Such an entry is reclaimed once this has
+  // passed since the last heartbeat, which is never sooner than since its
+  // delivery.
   leaseMs: 35 * 60 * 1000,      // default: 35 minutes
-  // XAUTOCLAIM takes a single minIdleTime for the whole scan, so this is the
-  // only threshold actually enforced before an entry is reclaimed — it must
-  // exceed realistic handler duration, not just genuine-retry latency,
-  // because `attempts` is bumped before the handler runs (see processEntry),
-  // so a still-running first attempt already reads as attempts>0 by the time
-  // reclaimStale looks at it. 10 minutes comfortably covers a Claude Code
-  // task; a handler that's still working past that is reclaimed and re-run
-  // concurrently (see the mitigated bug in reclaimStale below).
+  // How long an entry whose last attempt failed transiently waits before it
+  // is retried, measured the same way. Applies only to entries whose handler
+  // has returned (see the retryable hSet in runEntry); an entry whose handler
+  // is still running, or never returned, is reclaimable only once leaseMs has
+  // passed since its consumer's last heartbeat.
   retryDelayMs: 10 * 60 * 1000,
   maxAttempts: 3,                // default: 3 attempts
   blockMs: 5000,
@@ -32,12 +38,29 @@ const DEFAULTS = Object.freeze({
   batchSize: 10,
 });
 
+// refreshLease's check-and-claim (see createConsumer). KEYS[1] stream;
+// ARGV group, consumer, entry id.
+const REFRESH_LEASE_SCRIPT = `
+local p = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[3], ARGV[3], 1, ARGV[2])
+if #p == 0 then return 0 end
+redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[2], 0, ARGV[3], 'JUSTID')
+return 1
+`;
+
 function deadLetterStreamName(stream) {
   return `${stream}:dead`;
 }
 
 function attemptsKey(stream, group) {
   return `aigang:attempts:${stream}:${group}`;
+}
+
+// Entries whose last attempt ended in a transient failure, so they may be
+// retried after retryDelayMs rather than leaseMs. A field is written when a
+// handler throws and the entry is left pending, and removed when the entry is
+// next attempted, acked, or dead-lettered.
+function retryableKey(stream, group) {
+  return `aigang:retryable:${stream}:${group}`;
 }
 
 function healthKey(stream, group) {
@@ -98,6 +121,7 @@ async function deadLetter(client, stream, group, entryId, envelope, reason, atte
   });
   await client.xAck(stream, group, entryId);
   await client.hDel(attemptsKey(stream, group), entryId);
+  await client.hDel(retryableKey(stream, group), entryId);
 }
 
 function compareStreamIds(a, b) {
@@ -250,7 +274,14 @@ function createConsumer(client, {
   reclaimIntervalMs = DEFAULTS.reclaimIntervalMs,
   batchSize = DEFAULTS.batchSize,
 }) {
+  // How often a held entry's lease is refreshed: a fifth of leaseMs, so four
+  // heartbeats in a row can fail before the lease runs out.
+  const heartbeatIntervalMs = Math.max(1, Math.floor(leaseMs / 5));
   let running = false;
+  // entryId -> heartbeat timer, for every entry this consumer holds: from
+  // delivery (the whole XREADGROUP batch at once) or reclaim until its
+  // handler returns.
+  const held = new Map();
   let loopPromise = null;
   let reclaimTimer = null;
   // A dedicated, duplicated connection for the blocking XREADGROUP call.
@@ -270,7 +301,63 @@ function createConsumer(client, {
     return client.hIncrBy(attemptsKey(stream, group), entryId, 1);
   }
 
+  // Re-claim an entry to this consumer, resetting its idle time, but only if
+  // it is still pending to this consumer — atomically, so an entry another
+  // consumer has reclaimed is never taken back. Returns whether it was.
+  // JUSTID leaves the delivery counter alone.
+  async function refreshLease(entryId) {
+    const owned = await client.eval(REFRESH_LEASE_SCRIPT, {
+      keys: [stream],
+      arguments: [group, consumerName, entryId],
+    });
+    return Number(owned) === 1;
+  }
+
+  function release(entryId) {
+    const timer = held.get(entryId);
+    if (timer) clearInterval(timer);
+    held.delete(entryId);
+  }
+
+  // Heartbeat an entry until release(): keeps it from reaching leaseMs while
+  // it waits for its turn here, waits behind other work inside the handler
+  // (setup/subscriber.js runs one handler at a time across a container's
+  // consumers), or runs. Stops on its own if the entry is no longer this
+  // consumer's. The timer is unref'd and stop() clears it, so it never keeps
+  // the process alive.
+  function hold(entryId) {
+    if (!running || held.has(entryId)) return;
+    const timer = setInterval(() => {
+      refreshLease(entryId).then((owned) => {
+        // Only this heartbeat's own hold: the entry may have been released
+        // and held again (by reclaim) while the refresh was in flight.
+        if (!owned && held.get(entryId) === timer) release(entryId);
+      }).catch((err) => {
+        console.error(`[streams] lease heartbeat error on ${stream}/${group} ${entryId}:`, err.message);
+      });
+    }, heartbeatIntervalMs);
+    timer.unref();
+    held.set(entryId, timer);
+  }
+
   async function processEntry(entryId, fields) {
+    // The lease starts again when the handler starts (BF-052, v7.0.1 audit
+    // row 9). If the entry stopped being this consumer's while it waited
+    // (reclaimed by another consumer, acked or deleted), it is not run here.
+    if (!(await refreshLease(entryId))) {
+      release(entryId);
+      console.warn(`[streams] ${stream}/${group} ${entryId} is no longer held by ${consumerName}; not running it`);
+      return;
+    }
+    hold(entryId);
+    try {
+      await runEntry(entryId, fields);
+    } finally {
+      release(entryId);
+    }
+  }
+
+  async function runEntry(entryId, fields) {
     const envelope = fromStreamFields(fields);
 
     if (!envelope) {
@@ -279,6 +366,9 @@ function createConsumer(client, {
     }
 
     const attemptNumber = await bumpAttempts(entryId);
+    // From here until the handler returns, the entry is in flight: it is
+    // reclaimable only after leaseMs, whatever an earlier attempt left.
+    await client.hDel(retryableKey(stream, group), entryId);
 
     try {
       await handler(envelope, { entryId, attemptNumber });
@@ -294,32 +384,52 @@ function createConsumer(client, {
         await deadLetter(client, stream, group, entryId, envelope, `retry exhausted: ${err?.message}`, attemptNumber);
         return;
       }
-      // Leave pending. It becomes reclaimable once its idle time exceeds
-      // retryDelayMs (bounded by leaseMs below for long-running work).
+      // Leave pending, marked retryable: the handler has returned, so the
+      // entry becomes reclaimable once its idle time exceeds retryDelayMs.
+      await client.hSet(retryableKey(stream, group), entryId, String(attemptNumber));
     }
   }
 
+  // Claim one pending entry if it has been idle past its own threshold:
+  // retryDelayMs for an entry whose last attempt failed transiently, leaseMs
+  // for any other (a handler still running, or one whose consumer died before
+  // it returned). XCLAIM's min-idle-time re-checks that threshold atomically,
+  // so an entry another consumer claimed, or that its own consumer is still
+  // holding, since the XPENDING read is left alone.
+  async function reclaimIfDue({ id, millisecondsSinceLastDelivery: idleMs }) {
+    const retryable = await client.hExists(retryableKey(stream, group), id);
+    const thresholdMs = retryable ? retryDelayMs : leaseMs;
+    if (idleMs < thresholdMs) return;
+    const claimed = await client.xClaim(stream, group, consumerName, thresholdMs, id);
+    for (const entry of claimed || []) {
+      if (!entry) continue;
+      if (!entry.message) {
+        // The entry was deleted or trimmed while pending; nothing to run.
+        await client.xAck(stream, group, entry.id);
+        await client.hDel(attemptsKey(stream, group), entry.id);
+        await client.hDel(retryableKey(stream, group), entry.id);
+        continue;
+      }
+      await processEntry(entry.id, entry.message);
+    }
+  }
+
+  // Per-entry reclaim (BF-052). XAUTOCLAIM takes one min-idle-time for the
+  // whole scan, so it cannot hold a running entry for leaseMs while retrying
+  // a failed one after retryDelayMs. Instead, list pending entries idle past
+  // the shorter of the two with XPENDING, and decide each one in
+  // reclaimIfDue.
   async function reclaimStale() {
     try {
-      let cursor = '0-0';
-      // See the retryDelayMs comment in DEFAULTS: this is the only reclaim
-      // threshold actually enforced. A previous version of this code tried
-      // to compute a longer, attempts-aware threshold here and pass it to
-      // XAUTOCLAIM, but XAUTOCLAIM only accepts one minIdleTime per call, and
-      // that computed value was never actually wired in — silently
-      // discarded — so every entry was reclaimable after retryDelayMs
-      // regardless of whether it was a live first attempt or a genuine
-      // retry. Bumping the default (see DEFAULTS) is the mitigation; a full
-      // fix would need per-entry idle checks (XPENDING) before XCLAIM
-      // instead of blind XAUTOCLAIM.
+      const minIdleMs = Math.min(retryDelayMs, leaseMs);
+      let start = '-';
       for (;;) {
-        const result = await client.xAutoClaim(stream, group, consumerName, retryDelayMs, cursor, { COUNT: batchSize });
-        cursor = result.nextId;
-        for (const { id, message } of result.messages || []) {
-          if (!message) continue; // entry was deleted/trimmed between claim and read
-          await processEntry(id, message);
+        const pending = await client.xPendingRange(stream, group, start, '+', batchSize, { IDLE: minIdleMs });
+        for (const entry of pending) {
+          await reclaimIfDue(entry);
         }
-        if (cursor === '0-0' || !(result.messages || []).length) break;
+        if (pending.length < batchSize) break;
+        start = `(${pending[pending.length - 1].id}`;
       }
     } catch (err) {
       console.error(`[streams] reclaim error on ${stream}/${group}:`, err.message);
@@ -348,10 +458,28 @@ function createConsumer(client, {
 
       if (!response) continue;
 
-      for (const { messages } of response) {
-        for (const { id, message } of messages) {
-          await processEntry(id, message);
+      // Hold the whole batch from delivery, so an entry waiting behind an
+      // earlier one's handler keeps its lease.
+      const batch = response.flatMap(({ messages }) => messages);
+      for (const { id } of batch) hold(id);
+      try {
+        for (const { id, message } of batch) {
+          // After stop(), entries not yet started stay pending to this
+          // consumer, unheld, and are reclaimed after leaseMs.
+          if (!running) break;
+          try {
+            await processEntry(id, message);
+          } catch (err) {
+            // A Redis error around the handler (the lease refresh, attempt
+            // bookkeeping, ack). Nothing awaits loop() until stop(), so a
+            // throw here would be an unhandled rejection; instead the entry
+            // stays pending, unheld, and is reclaimed after leaseMs.
+            release(id);
+            console.error(`[streams] error processing ${stream}/${group} ${id}:`, err.message);
+          }
         }
+      } finally {
+        for (const { id } of batch) release(id);
       }
     }
 
@@ -369,6 +497,7 @@ function createConsumer(client, {
     async stop() {
       running = false;
       if (reclaimTimer) clearInterval(reclaimTimer);
+      for (const entryId of [...held.keys()]) release(entryId);
       // Interrupt an in-flight blocking read immediately rather than waiting
       // up to blockMs for it to time out on its own — shutdown must be
       // prompt without abandoning work (the entry stays pending/reclaimable

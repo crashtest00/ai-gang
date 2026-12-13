@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# The container-side suite. Four test files:
+# The container-side suite. Five test files:
 #
 #   request-artifact.test.js      the artifact helper, against real Redis
+#   streams.test.js               the Streams consumer's reclaim lease, against
+#                                 real Redis (one stream name per test, deleted)
 #   a2a-validate.test.js          construction-time validation on the raw
 #                                 file/stdin entry point (gateway-publish.js)
 #   a2a-submit.test.js            the constructor an agent invokes (a2a-submit.js)
@@ -85,14 +87,14 @@ fi
 
 # --- the npm packages this suite's requires resolve to ----------------------
 #
-# Three of the four test files, and the tools they run as child processes,
+# Four of the five test files, and the tools they run as child processes,
 # `require('redis')` — not a builtin and not relative, so it resolves through
 # NODE_PATH above, to a global npm install. When it is not there, `node --test`
-# reports MODULE_NOT_FOUND as `failureType: testCodeFailure`: three failures
-# that look exactly like test failures and are not, with the real cause buried
+# reports MODULE_NOT_FOUND as `failureType: testCodeFailure`: one failure per file,
+# each looking exactly like a test failure and not one, with the real cause buried
 # in a require stack above them (V5.1 audit rows 31 and 49). Reproduced rather
-# than inferred — `NODE_PATH=/an/empty/dir setup/commons/tools/test.sh` returns
-# `# fail 3`.
+# than inferred — `NODE_PATH=/an/empty/dir setup/commons/tools/test.sh` returned
+# `# fail 3` when three files required it.
 #
 # The set is read out of the files rather than restated here, so a module added
 # to any of them is covered without this check having to be remembered into.
@@ -101,8 +103,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { isBuiltin } = require('node:module');
 
-// Exactly the files this suite loads: every .js in this directory (the three
-// test files and the tools they run as child processes), plus the fourth test
+// Exactly the files this suite loads: every .js in this directory (the four
+// test files and the tools they run as child processes), plus the fifth test
 // file and its module, which live in setup/. Not all of setup/ — subscriber.js
 // is the container runtime's and nothing here loads it, so a dependency of its
 // own must not be able to refuse this suite.
@@ -149,6 +151,7 @@ fi
 
 flock "$LOCK_FILE" node --test \
   request-artifact.test.js \
+  streams.test.js \
   a2a-validate.test.js \
   a2a-submit.test.js \
   ../../dispatch-snapshot.test.js

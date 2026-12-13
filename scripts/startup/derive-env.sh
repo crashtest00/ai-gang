@@ -11,6 +11,11 @@
 #     as the interpolation source for the ${PGUSER}/${PGPASSWORD}/
 #     ${PGDATABASE} references in that stack's docker-compose.yml.
 #
+#     It also carries AIGANG_PROJECTS_UID and AIGANG_PROJECTS_GID, the
+#     owner of the host's projects/ directory, read from it every run. The
+#     librarian's `user:` interpolates both, so it writes into a project's
+#     checkout as the user who owns it, on any host.
+#
 #     It also carries every configured JIRA_*_FIELD_ID (workitems/
 #     jira_interpret.py and workitems/webhook_consumer.py both read these
 #     via os.environ — Story schema fields, the five-field Release schema
@@ -116,6 +121,30 @@ set_env_var() {
 # --- core service -----------------------------------------------------
 [[ -d "$WIS_DIR" ]] || die "core service directory missing at $WIS_DIR"
 
+# The owner of the project checkouts the librarian delivers into: the
+# projects/ directory that holds them, or, before it exists, the checkout
+# that will. Read the way scripts/startup/entrypoint.sh reads the user
+# every startup step, and so every project it creates, runs as.
+PROJECTS_OWNER_DIR="$AIGANG_ROOT/projects"
+[[ -d "$PROJECTS_OWNER_DIR" ]] || PROJECTS_OWNER_DIR="$AIGANG_ROOT"
+PROJECTS_UID="$(stat -c %u "$PROJECTS_OWNER_DIR")"
+PROJECTS_GID="$(stat -c %g "$PROJECTS_OWNER_DIR")"
+
+# Each project's agent image runs as the owner of that project's src/
+# (init-project.sh builds it that way), while the librarian runs as the
+# owner of projects/. When the two differ, a delivery fails with EACCES or
+# writes files the agent cannot edit. Warn, name the fix, and carry on, so
+# an install with several projects keeps starting.
+for project_src in "$AIGANG_ROOT"/projects/*/src; do
+  [[ -d "$project_src" ]] || continue
+  src_uid="$(stat -c %u "$project_src")"
+  src_gid="$(stat -c %g "$project_src")"
+  if [[ "$src_uid" != "$PROJECTS_UID" || "$src_gid" != "$PROJECTS_GID" ]]; then
+    project_name="$(basename "$(dirname "$project_src")")"
+    echo "WARNING: projects/$project_name/src is owned by $src_uid:$src_gid but projects/ is owned by $PROJECTS_UID:$PROJECTS_GID; the librarian and that project's agent image must run as the same owner. Fix: chown -R $PROJECTS_UID:$PROJECTS_GID projects/$project_name, then re-run init-project so its image is rebuilt." >&2
+  fi
+done
+
 WIS_ENV="$WIS_DIR/.env"
 WIS_TMP="$(mktemp)"
 {
@@ -130,6 +159,8 @@ WIS_TMP="$(mktemp)"
   echo "REDIS_HOST=ai-gang-redis"
   echo "REDIS_PORT=6379"
   echo "PORT=9100"
+  echo "AIGANG_PROJECTS_UID=$PROJECTS_UID"
+  echo "AIGANG_PROJECTS_GID=$PROJECTS_GID"
   if webhook_secret="$(env_file_get "$AIGANG_ENV_FILE" WEBHOOK_SECRET)" && [[ -n "$webhook_secret" ]]; then
     printf '%s=%s\n' WEBHOOK_SECRET "$webhook_secret"
   fi

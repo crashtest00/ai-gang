@@ -49,10 +49,12 @@ Do not use classic GitHub PATs — they are poorly scoped and can grant broad ac
 2. **Resource owner**: your org or personal account
 3. **Repository access**: this repo only
 4. **Permissions required**:
-   - Contents: Read and Write (agents push branches)
-   - Pull requests: Read and Write (agents create and merge PRs)
-   - Metadata: Read (required by GitHub)
+   - Contents: Read and Write (agents push branches; Jenkins pushes release tags)
+   - Pull requests: Read and Write (agents create PRs; Jenkins merges them)
    - Commit statuses: Read and Write (Jenkins posts build results to PRs)
+   - Actions: Read and Write (Jenkins triggers a desktop project's build workflow)
+   - Administration: Read and Write (`init-project.sh` applies branch protection and allows auto-merge)
+   - Metadata: Read (required by GitHub)
 
 **Troubleshooting: `git push` returns 403 despite `permissions.push: true`.**
 An account's collaborator/push grant and a fine-grained token's repository

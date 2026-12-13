@@ -19,7 +19,9 @@ const { buildEnvelope, KIND } = require('./envelope');
 // the agent to reference in its replies.
 //
 // `dispatchId` should be stable across retries of the *caller's* work (e.g.
-// the triggering canonical event's own messageId) so that a partial-failure
+// the triggering canonical event's own messageId, or — for a dispatch on
+// arrival at 'ready' — the arrival dispatchConsumer.maybeDispatch claimed
+// before calling in, BF-053) so that a partial-failure
 // retry of the calling handler does not launch a second concurrent copy of
 // the same task when the handler re-runs from scratch. Known limitation: such
 // a retry does re-run this function and appends a second, never-actually-

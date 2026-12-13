@@ -16,6 +16,8 @@ Handled by `scripts/init-jenkins.sh`. Prerequisites before running:
 - `GITHUB_TOKEN` set in `~/ai-gang/.env`
 - Docker and `docker compose` installed on the droplet
 
+Jenkins' CPU and memory caps are `JENKINS_CPUS` (default `2.0`) and `JENKINS_MEMORY` (default `3g`), read from `~/ai-gang/.env`; the JVM heap is 25% of the memory cap. `jenkins/docker-compose.yml` mounts `jenkins/scripts` read-only at `/opt/ai-gang/jenkins/scripts`, where every job runs its scripts, and `projects/` read-only at `/aigang/projects`, from which the release jobs read a project's origin URL before cloning it into their own workspace with the `github-token` credential.
+
 Jenkins itself holds no Jira credential (`canonical-delivery-state.md`
 REQ-06): connecting a project to Jira is `core`'s `connect_jira` command,
 which reads `JIRA_URL`, `JIRA_EMAIL` and `JIRA_TOKEN` from
@@ -59,15 +61,21 @@ Injected automatically via JCasC (`jenkins/jenkins.yaml`) from environment varia
 
 | Credential ID | Env var | Purpose |
 |---|---|---|
-| `github-token` | `GITHUB_TOKEN` | PR auto-merge (`gh pr merge`), release/prod PRs |
+| `github-token` | `GITHUB_TOKEN` | PR auto-merge (`gh pr merge`), release/prod PRs; git clone, push and tag in the release jobs' own workspace |
 | `github-api-token` | `GITHUB_TOKEN` | Same PAT, bound as Secret Text: the classic GitHub plugin's webhook/status-check management only accepts that credential kind, not Username/Password (`jenkins.yaml`'s `gitHubPluginConfig`) |
 
 Deploy credentials will be added here once deployment targets are decided.
 
-To rotate a credential: update the value in `~/ai-gang/.env` and restart:
+To rotate a credential: update the value in `~/ai-gang/.env`, then recreate the container from the sourced `.env`:
 ```bash
-docker compose -f ~/ai-gang/jenkins/docker-compose.yml restart
+(set -o allexport; source ~/ai-gang/.env; set +o allexport
+ docker compose -f ~/ai-gang/jenkins/docker-compose.yml up -d --force-recreate)
 ```
+`restart` is not enough: it keeps the container's existing environment, so a
+changed value never reaches Jenkins. The compose file takes its variables from
+the calling shell, as `init-jenkins.sh` does when it sources `.env` before
+`up`; the subshell keeps them out of yours. Any other change to `.env` that
+Jenkins reads is applied the same way.
 
 ### `GITHUB_TOKEN` combined permission requirements
 
@@ -81,9 +89,12 @@ generic permissions error, not an obvious one:
 | Merge PRs | `repo` | Pull requests: Read and write | Auto-merge to `dev`; merging the frozen `release/<sha> → prod` PR |
 | Trigger workflows | `workflow` | Actions: Read and write | `gh workflow run build-desktop.yml` |
 | Push tags | `repo` | Contents: Read and write | Pushing the `vX.Y.Z` release tag on production approval |
+| Repository settings | `repo` | Administration: Read and write | `scripts/init-project.sh` applying §7's branch protection and allowing auto-merge (the same token, as the project's `GH_TOKEN`) |
+| Read repository metadata | `repo` | Metadata: Read | Required by GitHub for every fine-grained PAT |
 
-`prod` branch protection (§7 below) still requires its status checks and
-review rules regardless of token scope — this table only covers what
+`prod` branch protection (§7 below) applies its own rules regardless of token
+scope: PR-only, Jenkins' identity the sole merger, no status checks
+(`required_status_checks` is null; the dev pipeline already validated the SHA) — this table only covers what
 Jenkins' own credential needs to act at all, not what GitHub then permits it
 to do once it tries.
 
@@ -104,16 +115,22 @@ neither is a Jenkins step.
 
 ## 5. GitHub Webhook (per project repo)
 
-Registered automatically by `scripts/init-project.sh` when a project is created.
+Registered by Jenkins, not by `scripts/init-project.sh`, which registers only
+the Jira webhook. `jenkins/jenkins.yaml`'s `gitHubPluginConfig` sets
+`manageHooks: true` with the `github-api-token` credential, so Jenkins' GitHub
+plugin creates the repo's webhook when the project's `multibranchPipelineJob`
+(added to `jenkins.yaml` by hand, `docs/ClaudeInstructions.md` §3.6) first
+scans the repo. The hook points at Jenkins' public URL (`JENKINS_URL` in
+`~/ai-gang/.env`), so that URL must be reachable from GitHub by then.
 
 For manual registration or verification:
 1. Go to repo → **Settings → Webhooks**
-2. Confirm a webhook exists pointing at `http://<droplet-ip>:8080/github-webhook/`
+2. Confirm a webhook exists pointing at `<JENKINS_URL>/github-webhook/`
 3. Events: **Pull requests** and **Pushes**
 
 Repos configured:
 
-- [ ] _(populated by init-project.sh as projects are created)_
+- [ ] _(one line per project, added when its CI job is added to `jenkins.yaml`)_
 
 ---
 
@@ -207,7 +224,7 @@ known limitation of REQ-09 (release-mode-parity.md §5). To report a new candida
 back to `in-progress` first; that move triggers no new candidate.
 
 For a desktop-lane project (detected by the presence of
-`.github/workflows/build-desktop.yml` in the checked-out repo — no separate
+`.github/workflows/build-desktop.yml` in the job's own clone of the repo — no separate
 config needed), the job also dispatches `build-desktop.yml` for the pinned SHA
 via `jenkins/scripts/trigger-native-build.sh` and reports the resulting build
 link and status to `core`, which posts them as the separate native-build
@@ -243,9 +260,9 @@ POST http://<JENKINS_URL>/generic-webhook-trigger/invoke?token=production-promot
 Body: { "workItemId": "8c1d4a7e-3b52-4f09-9a6d-2e7f1b508c43", "projectName": "hello-world", "candidateSha": "abc1234..." }
 ```
 
-The job merges the frozen `release/<sha> → prod` PR (squash, no merge
-commit), redeploys the *same already-built* artifact to the Production VM —
-never rebuilding — and tears down the preview.
+The job checks out the candidate in its own workspace, reads the frozen `release/<sha> → prod` PR's state, and merges it with a merge commit — never a squash, so `prod` keeps `dev`'s history, its tree equals the candidate, and the next release PR merges without conflict — skipping the merge if the PR is already merged. It then redeploys the *same already-built* artifact to the Production VM — never rebuilding — and tears down the preview. A re-run after a partial failure completes the remaining stages.
+
+A failed prod deploy doesn't prevent the tag: the tag stage still runs, then the job fails before the preview teardown and the confirmation. A re-run reuses the candidate's existing tag rather than adding another. The failure comment names the failed stage and the PR's actual state.
 
 For a desktop-lane project, the job also tags and pushes the next `vX.Y.Z`
 at the approved SHA via `jenkins/scripts/tag-desktop-release.sh` — this push
@@ -372,9 +389,9 @@ an arbitrary PR.
 |---|---|
 | Branch name pattern | `prod` |
 | Require a pull request before merging | ✅ |
-| Require status checks to pass | ✅ (inherited — the dev pipeline already validated this SHA) |
+| Require status checks to pass | ❌ (no status checks required; `required_status_checks` is null per `init-project.sh`) |
 | Restrict who can merge | Jenkins' `github-token` identity only |
-| Require branches to be up to date | ✅ |
+| Require branches to be up to date | ❌ (not enforced in GitHub; `required_status_checks` is null) |
 | Do not allow bypassing | ✅ |
 
 GitHub branch protection can't natively restrict merges to *one specific PR*
@@ -454,12 +471,10 @@ caused one hard build failure from disk exhaustion. Full detail:
 Runs nightly (`cron('H 2 * * *')`, i.e. once between 2:00 and 2:59am, exact
 minute hashed per job). Two stages:
 
-1. **Prune stale workspaces** — `node jenkins/scripts/prune-workspaces.js
-   --trigger=scheduled-workspace`. Removes a job's on-disk workspace once
+1. **Prune stale workspaces** — `node /opt/ai-gang/jenkins/scripts/prune-workspaces.js --trigger=scheduled-workspace`. Removes a job's on-disk workspace once
    it's older than 14 days or beyond the 5 most-recently-used workspaces
    kept per job, whichever comes first.
-2. **Prune Docker image/layer cache** — `node
-   jenkins/scripts/prune-docker-cache.js --trigger=scheduled-docker`. Runs
+2. **Prune Docker image/layer cache** — `node /opt/ai-gang/jenkins/scripts/prune-docker-cache.js --trigger=scheduled-docker`. Runs
    `docker system prune -f --filter until=72h` against the host Docker
    daemon (reached through the bind-mounted socket, `jenkins/docker-compose.yml`).
 
@@ -469,8 +484,7 @@ minute hashed per job). Two stages:
 
 ### `jenkins-disk-usage-sweep` job
 
-Runs at least every 30 minutes (`cron('H/30 * * * *')`) — `node
-jenkins/scripts/disk-usage-sweep.js`. Checks disk usage on the
+Runs at least every 30 minutes (`cron('H/30 * * * *')`) — `node /opt/ai-gang/jenkins/scripts/disk-usage-sweep.js`. Checks disk usage on the
 `jenkins-data` mount; if usage is at or above the 85% high watermark, it
 re-invokes the same two prunes above, in a loop, until usage drops back
 below the 70% low watermark or a small iteration cap is hit. This is the
