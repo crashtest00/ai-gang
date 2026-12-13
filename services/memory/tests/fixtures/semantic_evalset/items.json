@@ -691,10 +691,19 @@
           "document": "yard-appointments",
           "lines": [
             32,
-            35
+            32
           ],
           "quote": "moved to the standby queue",
-          "why": "The standby rule the work item implements, with its two acceptance items."
+          "why": "The standby rule the work item implements."
+        },
+        {
+          "document": "yard-appointments",
+          "lines": [
+            34,
+            35
+          ],
+          "quote": "in order of arrival",
+          "why": "The rule's two acceptance items: the door shows free, and standby trailers take the next door of their type."
         },
         {
           "document": "storage-billing",
@@ -1146,7 +1155,7 @@
         {
           "document": "storage-billing",
           "lines": [
-            27,
+            29,
             29
           ],
           "quote": "are not charged for the days they are held",

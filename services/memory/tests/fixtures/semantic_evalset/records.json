@@ -6,8 +6,8 @@
       "status": "To Do",
       "priority": 1,
       "display_name": "Free up bays when lorries run behind",
-      "description": "Drivers who turn up well past their slot keep a bay blocked while punctual drivers sit outside with engines running. Give that bay to someone else and let the latecomer have whichever bay opens after.",
-      "acceptance_criteria": "A driver who shows up hours behind no longer holds a bay.",
+      "description": "Drivers who turn up well past their slot keep a bay blocked while punctual drivers sit outside with engines running. Give that bay to someone else and let the latecomer have whichever bay comes up after.",
+      "acceptance_criteria": "A driver who shows up long after the slot no longer holds a bay.",
       "specification": {"document": "yard-appointments", "requirement": "REQ-04"}
     },
     {
@@ -229,7 +229,7 @@
       "state": "promoted",
       "claim": "The receiving track of the 2.0 build brief restates the standby rule for late trailers.",
       "about": [{"identity": "FEATURE-FIXTURE#REQ-04"}, {"identity": "BRIEF-COLDLINE-2#§1.1"}],
-      "evidence": [{"document": "yard-appointments", "lines": [32, 32]}, {"document": "release-2-brief", "lines": [12, 12]}],
+      "evidence": [{"document": "release-2-brief", "lines": [12, 12]}],
       "reason": null,
       "distinctive_tokens": []
     },

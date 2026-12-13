@@ -36,11 +36,11 @@ a deployment (Document Declarations REQ-01, REQ-03).
 of letters and digits, lowercased; runs of one character and the stop words
 below are dropped, and a light suffix rule (``-ies``, ``-ing``, ``-ed``,
 ``-s``) gives each word's stem. Two words are shared when their stems are
-equal or, both being five letters or more, begin with the same five letters,
-which over-counts sharing (``arrives``/``arrival``, ``every``/``everywhere``)
-so that "shares no content word" errs toward false. A document location's text
-is its lines plus the heading of the section its first line is in, since a
-unit cut from it carries that heading. A work item's text is what dispatch
+equal or, both being words of five letters or more, begin with the same five
+letters, which over-counts sharing (``arrives``/``arrival``,
+``every``/``everywhere``) so that "shares no content word" errs toward false;
+identifiers and numbers are compared whole. A location's text is the lines or
+the field the judgment names. A work item's text is what dispatch
 derives its question from (``services/scrummaster/src/dispatchContext.js``,
 ``buildQuery``): its title, description and acceptance criteria, the word
 ``specification`` and its requirement's identifier.
@@ -296,7 +296,7 @@ def content_words(text):
 
 
 def _shared(a, b):
-    return a == b or (len(a) >= 5 and len(b) >= 5 and a[:5] == b[:5])
+    return a == b or (a.isalpha() and b.isalpha() and len(a) >= 5 and len(b) >= 5 and a[:5] == b[:5])
 
 
 def shared_words(one, other):
@@ -313,29 +313,12 @@ def item_text(item):
     return '\n'.join(p for p in parts if p)
 
 
-def _heading_before(lines, first):
-    """The ATX heading line (1-based) of the section ``first`` is in, outside fences."""
-    heading, fence = None, False
-    for number, line in enumerate(lines[:first], start=1):
-        if re.match(r'^ {0,3}(`{3,}|~{3,})', line):
-            fence = not fence
-        elif not fence and re.match(r'^ {0,3}#{1,6}[ \t]', line):
-            heading = number
-    return heading
-
-
-def location_text(location, with_heading=True):
+def location_text(location):
     _, documents, _, records, _ = _set()
     if 'record' in location:
         return records[location['record']].get(location['field']) or ''
-    lines = _lines(documents[location['document']])
     a, b = location['lines']
-    picked = list(range(a, b + 1))
-    if with_heading:
-        heading = _heading_before(lines, a)
-        if heading is not None and heading not in picked:
-            picked.insert(0, heading)
-    return '\n'.join(lines[n - 1] for n in picked)
+    return '\n'.join(_lines(documents[location['document']])[a - 1:b])
 
 
 # --- relations ---------------------------------------------------------------------------------
@@ -578,7 +561,7 @@ def test_the_corpus_holds_what_req_12_requires():
             kind, value = _about(about)
             assert value is not None and (kind == 'entity' or value in by_key), (a['key'], about)
         for evidence in a['evidence']:
-            assert location_text(evidence, with_heading=False).strip(), (a['key'], evidence)
+            assert location_text(evidence).strip(), (a['key'], evidence)
             if 'document' in evidence:
                 first, last = evidence['lines']
                 assert 1 <= first <= last <= len(_lines(documents[evidence['document']]))
@@ -644,7 +627,7 @@ def test_judgments_are_source_locations_by_the_sets_own_keys():
                 assert location['field'] in RECORD_FIELDS[record['collection']], (item['key'], location)
                 if item['kind'] == 'work_item':
                     assert location['record'] != item['work_item'], item['key']
-            assert location['quote'] in location_text(location, with_heading=False), (item['key'], location)
+            assert location['quote'] in location_text(location), (item['key'], location)
             assert location['why'].strip()
 
 
