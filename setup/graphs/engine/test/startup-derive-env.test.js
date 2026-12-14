@@ -32,6 +32,7 @@ const PLATFORM_ENV = [
   'DJANGO_SECRET_KEY=a-test-only-django-key',
   'MEMORY_PGPASSWORD=a-test-only-memory-pg-password',
   'MEMORY_DJANGO_SECRET_KEY=a-test-only-memory-django-key',
+  'ASSERTION_RELAY_SECRET=a-test-only-assertion-relay-secret',
 ].join('\n') + '\n';
 
 function makeRoot({ platformEnv = PLATFORM_ENV, scrummasterEnv = null } = {}) {
@@ -269,4 +270,30 @@ test('a quoted value in the platform .env is unquoted the way Compose unquotes i
   assert.equal(run(root).status, 0);
   const derived = parseEnvFile(path.join(root, 'services', 'core', '.env'));
   assert.equal(derived.PGPASSWORD, 'a quoted password');
+});
+
+test('ASSERTION_RELAY_SECRET reaches the core and memory environment files and no other derived file (I-52)', () => {
+  const root = makeRoot();
+  const result = run(root);
+  assert.equal(result.status, 0, result.stderr);
+  const secret = 'a-test-only-assertion-relay-secret';
+  assert.equal(parseEnvFile(path.join(root, 'services', 'core', '.env')).ASSERTION_RELAY_SECRET, secret);
+  assert.equal(parseEnvFile(path.join(root, 'services', 'memory', '.env')).ASSERTION_RELAY_SECRET, secret);
+  // Every file under the checkout that holds the secret: the platform .env and the two derived files.
+  const holders = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (fs.readFileSync(full, 'utf8').includes(secret)) holders.push(path.relative(root, full));
+    }
+  };
+  walk(root);
+  assert.deepEqual(holders.sort(), ['.env', 'services/core/.env', 'services/memory/.env']);
+  assert.equal(`${result.stdout}${result.stderr}`.includes(secret), false, 'the secret reached the step output');
+});
+
+test('the contract names ASSERTION_RELAY_SECRET as REQUIRED', () => {
+  const contract = spawnSync('bash', [path.join(REPO_ROOT, 'scripts', 'startup', 'env-contract.sh')], { encoding: 'utf8' });
+  assert.match(contract.stdout, /^REQUIRED ASSERTION_RELAY_SECRET$/m);
 });

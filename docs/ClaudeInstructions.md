@@ -501,7 +501,10 @@ platform startup:
 
 1. In the platform `.env` (`~/ai-gang/.env`), set `MEMORY_PGPASSWORD` and
    `MEMORY_DJANGO_SECRET_KEY` (`openssl rand -hex 24` each). Memory never
-   uses the core service's database or key.
+   uses the core service's database or key. Also set `ASSERTION_RELAY_SECRET`
+   (`openssl rand -hex 24`): the secret Core sends with each assertion call it
+   relays and Memory's write routes require; it is copied into Core's and
+   Memory's environment files and no other.
 2. Run `scripts/startup/derive-env.sh` to write `services/memory/.env`. It
    also regenerates `services/core/.env` and sets ScrumMaster's keys, as at
    startup, so the platform `.env`'s `PGPASSWORD` and `DJANGO_SECRET_KEY`
