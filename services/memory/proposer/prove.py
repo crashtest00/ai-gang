@@ -244,11 +244,25 @@ def _json(path: Path):
         return None
 
 
-def _int(path: Path):
+IMAGE_SIZE_METHOD = ('unpacked layer sizes from docker history, summed; added = image minus base, '
+                     'with the base layers the first layers of the image')
+
+
+def _image_size(work: Path, prefix: str):
+    """An image's measurement from proof.sh's measure(): its layer digests,
+    oldest first, and the unpacked size of each history step. Returns
+    (layers, unpacked bytes), or None when either file is missing, empty or
+    unreadable. Not `docker image inspect`'s .Size, which under the containerd
+    image store counts each layer's compressed blob as well as its unpacked
+    snapshot."""
     try:
-        return int(path.read_text().strip())
+        layers = (work / f'{prefix}_layers').read_text().split()
+        sizes = [int(line) for line in (work / f'{prefix}_history').read_text().split()]
     except (OSError, ValueError):
         return None
+    if not layers or not sizes or any(size < 0 for size in sizes):
+        return None
+    return layers, sum(sizes)
 
 
 def _license_says(text: str, spdx: str) -> bool:
@@ -280,8 +294,8 @@ def judge(entry: dict, work: Path, decoding: dict) -> dict:
         'model_publisher': entry['publisher'], 'model_revision': entry['revision'],
         'required_bytes_recorded': entry['required_bytes'],
         'rss_start_bytes': None, 'rss_peak_bytes': None, 'cgroup_peak_bytes': None,
-        'image_size_bytes': None, 'base_image_size_bytes': _int(work / 'base_size'),
-        'image_added_over_base_bytes': None,
+        'image_size_bytes': None, 'base_image_size_bytes': None,
+        'image_added_over_base_bytes': None, 'image_size_method': IMAGE_SIZE_METHOD,
         'kept_candidates': 0, 'dropped_candidates': 0, 'kept': [], 'dropped': [], 'raw_output': None,
         'run_seconds': None, 'decoding': decoding, 'runtime': None, 'status': None, 'oom_killed': None,
     }
@@ -289,18 +303,26 @@ def judge(entry: dict, work: Path, decoding: dict) -> dict:
     if entry['license'] not in ALLOWED_LICENSES:
         reasons.append(f'license {entry["license"]} is not Apache-2.0 or MIT')
 
-    image_size = _int(work / 'image_size')
-    if image_size is None:
+    base = _image_size(work, 'base')
+    if base is not None:
+        result['base_image_size_bytes'] = base[1]
+    if not (work / 'image_layers').exists() and not (work / 'image_history').exists():
         reasons.append('the image did not build: ' + (_tail(work / 'build.log') or 'no build log'))
         return result
-    result['image_size_bytes'] = image_size
-    if result['base_image_size_bytes'] is not None:
-        added = image_size - result['base_image_size_bytes']
+    image = _image_size(work, 'image')
+    if image is not None:
+        result['image_size_bytes'] = image[1]
+    if image is None:
+        reasons.append('the image size was not measured')
+    elif base is None:
+        reasons.append('the base image size was not measured')
+    elif image[0][:len(base[0])] != base[0]:
+        reasons.append('the image does not start with its base\'s layers, so what it adds cannot be measured')
+    else:
+        added = image[1] - base[1]
         result['image_added_over_base_bytes'] = added
         if added > IMAGE_ADDED_CEILING_BYTES:
             reasons.append(f'the image adds {added} bytes over its base, above {IMAGE_ADDED_CEILING_BYTES}')
-    else:
-        reasons.append('the base image size was not measured')
 
     license_path = work / 'license.txt'
     if license_path.exists() and license_path.stat().st_size > 0:
