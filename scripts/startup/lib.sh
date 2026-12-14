@@ -220,23 +220,27 @@ load_decisions() {
 # scripts/init-project.sh refuses to generate a project without it.
 AIGANG_HARNESS_VOLUME=aigang-harness
 
-# Memory is up when all six of its long-running containers are running:
+# Memory is up when all seven of its long-running containers are running:
 # the copier, which keeps the archive; the API, which serves it and answers
 # retrieval; the extraction dispatcher; the extractor, which parses files for
-# it; the indexer, which keeps the corpus index; and the semantic layer, which
-# keeps the derived statements. (`migrate` is one-shot and `memory-postgres`
-# is the database; neither is checked here.)
+# it; the indexer, which keeps the corpus index; the proposal model, which
+# the semantic layer calls; and the semantic layer, which keeps the derived
+# statements. (`migrate` is one-shot and `memory-postgres` is the database;
+# neither is checked here.) The proposal model counts when it is running,
+# whether or not its model loaded: when it did not, it reports why, and
+# everything else in Memory works without it (Assertions REQ-05).
 #
-# `memory_running` alone checks all six; confirm-health.sh's `memory` check
+# `memory_running` alone checks all seven; confirm-health.sh's `memory` check
 # calls it that way. `memory_running --without-indexer` checks the first four
-# only: start-memory.sh (step 6) holds the indexer and the semantic layer back
-# until step 9 has the project container up, because their embedding and
-# inference work starves the host while the project image builds, so step 6
-# cannot wait for them. Nothing else uses the flag.
+# only: start-memory.sh (step 6) holds the indexer, the proposal model and
+# the semantic layer back until step 9 has the project container up, because
+# their embedding, model loading and inference work starve the host while
+# the project image builds, so step 6 cannot wait for them. Nothing else uses
+# the flag.
 memory_running() {
   local name names=(memory-copier memory-api memory-extraction memory-extractor)
   if [[ "${1:-}" != "--without-indexer" ]]; then
-    names+=(memory-indexer memory-semantics)
+    names+=(memory-indexer memory-proposer memory-semantics)
   fi
   for name in "${names[@]}"; do
     [[ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" == "true" ]] || return 1
@@ -247,6 +251,12 @@ memory_running() {
 # (step 9) after it starts the indexer.
 memory_indexer_running() {
   [[ "$(docker inspect -f '{{.State.Running}}' memory-indexer 2>/dev/null)" == "true" ]]
+}
+
+# True when the proposal model's container is running. Used by
+# start-project.sh (step 9) after it starts it.
+memory_proposer_running() {
+  [[ "$(docker inspect -f '{{.State.Running}}' memory-proposer 2>/dev/null)" == "true" ]]
 }
 
 # True when the semantic layer's container is running. Used by

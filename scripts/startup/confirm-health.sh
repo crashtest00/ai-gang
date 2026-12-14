@@ -50,12 +50,16 @@ scrummaster_ok() {
   docker exec scrummaster node -e \
     "fetch('http://localhost:9000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 }
-# Memory is healthy when all six of its long-running containers are
+# Memory is healthy when all seven of its long-running containers are
 # running (lib.sh's memory_running): a stopped copier leaves sessions
 # uncopied, a stopped API leaves the archive unreadable, a stopped
 # memory-extraction or memory-extractor leaves artifact text unextracted,
-# a stopped memory-indexer leaves the corpus index stale, and a stopped
-# memory-semantics leaves the derived statements stale.
+# a stopped memory-indexer leaves the corpus index stale, a stopped
+# memory-proposer leaves no one to report whether proposal is available, and
+# a stopped memory-semantics leaves the derived statements stale. A running
+# memory-proposer whose model did not load is still healthy here: it reports
+# `insufficient-capacity` or `model-failed`, and nothing else depends on it
+# (Assertions REQ-05).
 memory_ok() { memory_running; }
 # The project container is healthy when its Redis subscriber is up: that
 # is the process that turns a dispatched story into an agent run, and a

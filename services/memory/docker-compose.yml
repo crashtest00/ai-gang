@@ -49,9 +49,20 @@
 #                       published on the host: POST/GET /sparql and
 #                       GET /sparql/queries/<id>
 #                       (strategy/v7.0/features/semantic-query-interface.md)
+#   - memory-proposer — the proposal model
+#                       (strategy/v7.0/v7.1/features/assertions.md REQ-05,
+#                       REQ-13): llama.cpp's HTTP server and one open-weights
+#                       model with its license text, all baked into its own
+#                       image (proposer/), and the capacity check and status
+#                       reporter. It joins only `proposer-internal`, an
+#                       internal network shared with memory-semantics alone,
+#                       holds no credential and publishes no port
 #
 # scripts/startup/start-memory.sh creates the shared harness volume
-# (`docker volume create aigang-harness`) and then brings this stack up.
+# (`docker volume create aigang-harness`), builds memory-proposer's image and
+# brings the rest of this stack up except memory-indexer, memory-proposer and
+# memory-semantics; scripts/startup/start-project.sh starts those three, the
+# proposer before the semantic layer.
 services:
   memory-postgres:
     image: postgres:16-alpine
@@ -201,6 +212,8 @@ services:
     command: python manage.py run_semantics
     environment:
       - MEMORY_SEMANTICS_STORE=/var/lib/aigang/memory/semantics
+      - MEMORY_PROPOSER_URL=http://memory-proposer:9400
+      - MEMORY_PROPOSER_STATUS_URL=http://memory-proposer:9401/status
     volumes:
       # The derived store (REQ-06): rebuildable from the extraction records,
       # Core's document metadata and the built-in profile, so disposable.
@@ -216,18 +229,55 @@ services:
     # the `ai-gang` network, as `semantics`, beside memory-api's `memory`:9200:
     # POST/GET /sparql, read-only, and GET /sparql/queries/<id>, a recorded
     # query. Not published on the host.
+    #
+    # It also joins proposer-internal, the one network memory-proposer is on,
+    # and calls it there (Assertions REQ-04, REQ-05, REQ-13): the runtime's
+    # HTTP API at MEMORY_PROPOSER_URL and the reporter's GET /status at
+    # MEMORY_PROPOSER_STATUS_URL. It waits only for memory-proposer to start,
+    # not for its model to load: proposal being unavailable must not hold
+    # back anything else (REQ-05).
     networks:
       ai-gang:
         aliases:
           - semantics
+      proposer-internal: {}
     restart: unless-stopped
     depends_on:
       migrate:
         condition: service_completed_successfully
+      memory-proposer:
+        condition: service_started
+
+  memory-proposer:
+    build: ./proposer
+    image: aigang-memory-proposer
+    container_name: memory-proposer
+    # No env_file: it holds no credential of any kind, neither Memory's
+    # database login nor any platform secret (build brief I-48). Its model,
+    # the model's license text and its decoding settings are in its image.
+    #
+    # REQ-13: attached only to proposer-internal, which is `internal: true`
+    # and which only memory-semantics also joins; not on ai-gang, and no
+    # port published. 9400 is the runtime's HTTP API, 9401 the reporter's
+    # GET /status (proposer/reporter.py).
+    #
+    # REQ-05: at start the reporter compares the memory available to this
+    # container (the lesser of the host's available memory and the
+    # container's memory limit, when an operator sets one) with the model's
+    # recorded requirement. Below it, or when the model fails to load, the
+    # container stays up and reports `insufficient-capacity` or
+    # `model-failed` on GET /status.
+    networks:
+      - proposer-internal
+    restart: unless-stopped
 
 networks:
   ai-gang:
     external: true
+  # memory-proposer's only network (Assertions REQ-13): internal, so it has no
+  # route outside the host, and joined by memory-semantics alone.
+  proposer-internal:
+    internal: true
 
 volumes:
   memory-postgres-data:

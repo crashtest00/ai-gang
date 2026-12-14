@@ -519,7 +519,7 @@ The volume must exist before any project is initialised: `init-project.sh`
 (3.1) refuses without it. Memory's compose file and every project's name it
 `external`, so no `docker compose down -v` deletes it.
 
-Memory runs 8 containers: `memory-postgres` (its own database),
+Memory runs 9 containers: `memory-postgres` (its own database),
 `migrate` (one-shot), `memory-copier` (copies sessions, as root, because the
 harness writes transcripts readable only by its own user), `memory-api`
 (reads sessions, notes and counts, and answers questions against the corpus
@@ -534,7 +534,17 @@ database: it follows the core service's events and reads, the archive
 through `memory-api`, the extracted text, and the Markdown under `docs/` and
 `setup/` at this checkout's HEAD, from the checkout's `.git` directory
 mounted read-only; it reads HEAD when `memory-indexer` starts and on a
-rebuild or platform retry, not on every new commit) and `memory-semantics`
+rebuild or platform retry, not on every new commit), `memory-proposer` (the
+proposal model: a local text-generation runtime, llama.cpp's HTTP server,
+serving one open-weights model on CPU, with the model's license text beside
+it, all built into its own image, so nothing is downloaded at runtime; it is
+on an internal network that only `memory-semantics` also joins, holds no
+credential, publishes no port and can reach nothing outside the deployment;
+at start it compares the memory available to it, the lesser of the host's
+available memory and its container's memory limit, with the model's
+requirement, and when that is too little or the model fails to load it stays
+up and reports `insufficient-capacity` or `model-failed` instead, and the
+rest of Memory works as before) and `memory-semantics`
 (the semantic layer: it derives each document's statements from its
 extracted text under the ontology profile built into Memory, infers by OWL 2
 RL and checks them against the profile's SHACL shapes, and keeps them in an
@@ -544,13 +554,17 @@ writes its semantic query record there (a row per recorded query to
 `/sparql`, below), reads the core service's artifact
 records and Redis event stream, and sends nothing outside the deployment; it
 also answers the semantic query interface, below). Memory is
-healthy when the six long-running containers
+healthy when the seven long-running containers
 `memory-copier`, `memory-api`, `memory-extraction`, `memory-extractor`,
-`memory-indexer` and `memory-semantics` are running — the `memory` line of
-`scripts/startup/confirm-health.sh`. Startup step 6 holds `memory-indexer` and
-`memory-semantics` back, and step 9 starts them once the project container is
-up, because the indexer's embedding and the semantic layer's catch-up
-inference are CPU-heavy while the project image builds.
+`memory-indexer`, `memory-proposer` and `memory-semantics` are running — the
+`memory` line of `scripts/startup/confirm-health.sh`; a running
+`memory-proposer` counts whether or not its model loaded. Startup step 6
+builds `memory-proposer`'s image and holds `memory-indexer`,
+`memory-proposer` and `memory-semantics` back, and step 9 starts them, in
+that order, once the project container is up, because the indexer's
+embedding, the proposer's model loading and the semantic layer's catch-up
+inference are heavy while the project image builds; `memory-semantics` waits
+only for `memory-proposer` to start, not for its model to load.
 Its store is rebuilt from its inputs when empty and whenever a release changes
 the profile; to rebuild it by hand, stop it and run
 `docker compose run --rm memory-semantics python manage.py rebuild_semantics`.

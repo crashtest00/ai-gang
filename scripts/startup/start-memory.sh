@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # Step 6 — create the shared harness volume, then build and start Memory
-# without its indexer or its semantic layer.
+# without its indexer, its proposal model or its semantic layer.
 #
 # `memory-indexer` and `memory-semantics` are deliberately not started here.
 # The indexer begins embedding the platform corpus at once with a local model,
 # and the semantic layer's catch-up derives the whole corpus with inference at
 # start; both are CPU-heavy, and step 9 builds the project container while
 # that would still be running; on a small host the build starves.
-# start-project.sh (step 9) starts both after the project container is up.
-# Everything else in Memory starts here, and the `up` names those services,
-# so neither is ever brought up as a dependency or by accident.
+# `memory-proposer` is held back with them: memory-semantics calls it, and
+# loading its model takes gigabytes of memory the project build needs.
+# start-project.sh (step 9) starts all three after the project container is
+# up, the proposer before the semantic layer. Its image, which is its own
+# (services/memory/proposer/), is built here with the rest of Memory's, so
+# step 9 only starts it. Everything else in Memory starts here, and the `up`
+# names those services, so none of the three is ever brought up as a
+# dependency or by accident.
 #
 # Every project container that runs an agent mounts its own subdirectory of
 # one shared named volume, `aigang-harness`, at the agent harness's
@@ -40,15 +45,20 @@ docker volume create "$AIGANG_HARNESS_VOLUME" >/dev/null \
   || die "could not create the shared harness volume '$AIGANG_HARNESS_VOLUME'"
 log "shared harness volume '$AIGANG_HARNESS_VOLUME' exists"
 
-# Every service in services/memory/docker-compose.yml except memory-indexer
-# and memory-semantics.
+# memory-proposer's image: llama.cpp's server and the proposal model, baked
+# in at build (Assertions REQ-05). Built, not started.
+compose_in services/memory build memory-proposer \
+  || die "memory-proposer's image did not build"
+
+# Every service in services/memory/docker-compose.yml except memory-indexer,
+# memory-proposer and memory-semantics.
 compose_in services/memory up -d --build \
   memory-postgres migrate memory-copier memory-api memory-extraction memory-extractor \
   || die "Memory did not start"
 
 for _ in $(seq 1 60); do
   if memory_running --without-indexer && docker exec memory-api curl -fsS http://localhost:9200/health >/dev/null 2>&1; then
-    log "Memory is answering /health and its four other long-running containers are running; memory-indexer and memory-semantics are held until step 9, after the project container is up"
+    log "Memory is answering /health and its four other long-running containers are running; memory-indexer, memory-proposer and memory-semantics are held until step 9, after the project container is up"
     status service memory healthy
     end_step start-memory
     exit 0
@@ -57,4 +67,4 @@ for _ in $(seq 1 60); do
 done
 
 status service memory unhealthy
-die "Memory did not come up within 120s (memory-api answering /health, the four long-running containers other than memory-indexer and memory-semantics running)"
+die "Memory did not come up within 120s (memory-api answering /health, the four long-running containers other than memory-indexer, memory-proposer and memory-semantics running)"

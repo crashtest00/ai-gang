@@ -1,12 +1,14 @@
 'use strict';
 
-// Memory's indexer and semantic layer start at step 9, not step 6. The
-// indexer's first pass embeds the platform corpus and the semantic layer's
-// catch-up runs inference, both CPU-heavy, and on a small host they starved
-// the project container's build. Step 6 therefore starts every other Memory
-// service and waits for those; step 9 starts memory-indexer and then
-// memory-semantics once the project container is up; step 10 requires all
-// six long-running containers (lib.sh's memory_running).
+// Memory's indexer, proposal model and semantic layer start at step 9, not
+// step 6. The indexer's first pass embeds the platform corpus and the
+// semantic layer's catch-up runs inference, both CPU-heavy, and on a small
+// host they starved the project container's build; the proposal model loads
+// gigabytes into memory. Step 6 therefore builds memory-proposer's image,
+// starts every other Memory service and waits for those; step 9 starts
+// memory-indexer, then memory-proposer, then memory-semantics (which calls
+// the proposer) once the project container is up; step 10 requires all
+// seven long-running containers (lib.sh's memory_running).
 //
 // docker is a stand-in that records every call and answers the questions
 // these steps ask; nothing here touches a real daemon.
@@ -24,9 +26,9 @@ const PROJECT = 'indexer-project';
 const NOT_INDEXER = ['memory-copier', 'memory-api', 'memory-extraction', 'memory-extractor'];
 const COMPOSE_SERVICES = [
   'memory-postgres', 'migrate', 'memory-copier', 'memory-api',
-  'memory-extraction', 'memory-extractor', 'memory-indexer', 'memory-semantics',
+  'memory-extraction', 'memory-extractor', 'memory-indexer', 'memory-proposer', 'memory-semantics',
 ];
-const HELD = ['memory-indexer', 'memory-semantics'];
+const HELD = ['memory-indexer', 'memory-proposer', 'memory-semantics'];
 
 const CONFIG = {
   schemaVersion: 2,
@@ -38,13 +40,14 @@ const CONFIG = {
 // `stopped` names containers that report not running. Everything else is
 // running. The core consumer group exists from the start so step 9's
 // existing wait passes.
-function stubDocker(dir, stopped) {
+function stubDocker(dir, stopped, failingCompose) {
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin, { recursive: true });
   const stub = path.join(bin, 'docker');
   fs.writeFileSync(stub, [
     '#!/usr/bin/env bash',
     'printf "%s|%s\\n" "${PWD#$AIGANG_TEST_ROOT/}" "$*" >> "$AIGANG_TEST_ARGV"',
+    ...(failingCompose ? [`if [[ "$*" == "${failingCompose}" ]]; then exit 1; fi`] : []),
     'if [[ "$1" == "inspect" ]]; then',
     ...stopped.map((name) => `  if [[ "$*" == *" ${name}"* ]]; then printf "false\\n"; exit 0; fi`),
     '  printf "true\\n"; exit 0',
@@ -57,7 +60,7 @@ function stubDocker(dir, stopped) {
   return bin;
 }
 
-function makeEnv({ stopped = [] } = {}) {
+function makeEnv({ stopped = [], failingCompose = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-indexer-deferral-'));
   fs.writeFileSync(path.join(root, 'ai-gang.config.json'), JSON.stringify(CONFIG));
   fs.mkdirSync(path.join(root, 'projects', PROJECT), { recursive: true });
@@ -75,7 +78,7 @@ function makeEnv({ stopped = [] } = {}) {
   fs.mkdirSync(stateDir, { recursive: true });
   const env = {
     ...process.env,
-    PATH: `${stubDocker(root, stopped)}:${process.env.PATH}`,
+    PATH: `${stubDocker(root, stopped, failingCompose)}:${process.env.PATH}`,
     AIGANG_ROOT: root,
     AIGANG_STATE_DIR: stateDir,
     AIGANG_TEST_ROOT: root,
@@ -109,7 +112,7 @@ function memoryUps(env) {
 
 // ---- step 6 ----
 
-test('step 6 names every Memory service except the indexer and the semantic layer, and logs that they are held', () => {
+test('step 6 names every Memory service except the indexer, the proposal model and the semantic layer, and logs that they are held', () => {
   const env = makeEnv();
   const result = runStep('start-memory.sh', env);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
@@ -120,14 +123,35 @@ test('step 6 names every Memory service except the indexer and the semantic laye
   assert.deepEqual(
     named.sort(),
     COMPOSE_SERVICES.filter((s) => !HELD.includes(s)).sort(),
-    'every service but the held two, named, so nothing starts them as a dependency'
+    'every service but the held three, named, so nothing starts them as a dependency'
   );
-  assert.ok(!ups[0].command.includes('memory-indexer'));
-  assert.ok(!ups[0].command.includes('memory-semantics'));
-  assert.match(result.stdout, /memory-indexer and memory-semantics are held until step 9/);
+  for (const held of HELD) {
+    assert.ok(!ups[0].command.includes(held), `step 6 must not start ${held}`);
+  }
+  assert.match(result.stdout, /memory-indexer, memory-proposer and memory-semantics are held until step 9/);
 });
 
-test('step 6 does not wait for the indexer or the semantic layer', () => {
+test("step 6 builds memory-proposer's image before Memory comes up, and only builds it", () => {
+  const env = makeEnv();
+  const result = runStep('start-memory.sh', env);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const memory = calls(env).filter((c) => c.cwd === 'services/memory');
+  const build = memory.findIndex((c) => c.command === 'compose build memory-proposer');
+  const up = memory.findIndex((c) => c.command.startsWith('compose up'));
+  assert.ok(build >= 0 && up >= 0, JSON.stringify(memory));
+  assert.ok(build < up, "the proposer's image is built before the rest of Memory comes up");
+  assert.ok(!memory.some((c) => c.command.startsWith('compose up') && c.command.includes('memory-proposer')),
+    'step 6 must not start memory-proposer');
+});
+
+test("step 6 fails, by name, when memory-proposer's image does not build", () => {
+  const env = makeEnv({ failingCompose: 'compose build memory-proposer' });
+  const result = runStep('start-memory.sh', env);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /memory-proposer's image did not build/);
+});
+
+test('step 6 does not wait for the indexer, the proposal model or the semantic layer', () => {
   const env = makeEnv({ stopped: HELD });
   const result = runStep('start-memory.sh', env);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
@@ -138,6 +162,10 @@ test('step 6 does not wait for the indexer or the semantic layer', () => {
   assert.ok(
     !calls(env).some((c) => c.command.startsWith('inspect') && c.command.includes('memory-semantics')),
     'step 6 must not ask about the semantic layer'
+  );
+  assert.ok(
+    !calls(env).some((c) => c.command.startsWith('inspect') && c.command.includes('memory-proposer')),
+    'step 6 must not ask about the proposal model'
   );
 });
 
@@ -166,7 +194,7 @@ for (const stopped of NOT_INDEXER) {
 
 // ---- step 9 ----
 
-test('step 9 starts the indexer, then the semantic layer, after the project container and the reloads', () => {
+test('step 9 starts the indexer, then the proposal model, then the semantic layer, after the project container and the reloads', () => {
   const env = makeEnv();
   const result = runStep('start-project.sh', env);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
@@ -175,12 +203,30 @@ test('step 9 starts the indexer, then the semantic layer, after the project cont
   const projectUp = all.findIndex((c) => c.cwd === `projects/${PROJECT}` && c.command.startsWith('compose up'));
   const coreRestart = all.findIndex((c) => c.cwd === 'services/core' && c.command.startsWith('compose restart'));
   const indexerUp = all.findIndex((c) => c.cwd === 'services/memory' && c.command === 'compose up -d memory-indexer');
+  const proposerUp = all.findIndex((c) => c.cwd === 'services/memory' && c.command === 'compose up -d memory-proposer');
   const semanticsUp = all.findIndex((c) => c.cwd === 'services/memory' && c.command === 'compose up -d memory-semantics');
-  assert.ok(projectUp >= 0 && coreRestart >= 0 && indexerUp >= 0 && semanticsUp >= 0, JSON.stringify(all));
-  assert.ok(projectUp < coreRestart && coreRestart < indexerUp && indexerUp < semanticsUp,
-    'the indexer and then the semantic layer start last: after the project container is up and the reloads are done');
+  assert.ok(projectUp >= 0 && coreRestart >= 0 && indexerUp >= 0 && proposerUp >= 0 && semanticsUp >= 0,
+    JSON.stringify(all));
+  assert.ok(projectUp < coreRestart && coreRestart < indexerUp && indexerUp < proposerUp && proposerUp < semanticsUp,
+    'the indexer, the proposal model and then the semantic layer start last: after the project container is up and the reloads are done');
+  const proposerChecked = all.findIndex((c) => c.command.startsWith('inspect') && c.command.includes('memory-proposer'));
+  assert.ok(proposerUp < proposerChecked && proposerChecked < semanticsUp,
+    'step 9 waits for memory-proposer to be running before it starts the semantic layer');
+  assert.ok(!all.some((c) => c.command.startsWith('compose up') && c.command.includes('--build')
+      && c.command.includes('memory-proposer')),
+    "step 9 does not rebuild the proposer's image: step 6 built it");
   assert.match(result.stdout, /memory-indexer is running/);
+  assert.match(result.stdout, /memory-proposer is running/);
   assert.match(result.stdout, /memory-semantics is running/);
+});
+
+test('step 9 fails, by name, when the proposal model does not come up, and does not start the semantic layer', () => {
+  const env = makeEnv({ stopped: ['memory-proposer'] });
+  const result = runStep('start-project.sh', env);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /memory-proposer is not running/);
+  assert.ok(!calls(env).some((c) => c.command === 'compose up -d memory-semantics'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(env.AIGANG_STATE_DIR, 'status.json'), 'utf8')).state, 'failed');
 });
 
 test('step 9 fails, by name, when the indexer does not come up', () => {

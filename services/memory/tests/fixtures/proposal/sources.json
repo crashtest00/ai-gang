@@ -1,0 +1,27 @@
+{
+  "_comment": "REQ-04's two fixture documents (Assertions REQ-04, gate G0): each document's file, its declared identifier, and the entities Specification Semantics derives from it, by identity and title. tests/test_proposer_fixture.py checks this list against the deriver's parser, so the proof gives the model the entities production would.",
+  "sources": [
+    {
+      "name": "retention.md",
+      "document_id": "FEATURE-RETENTION",
+      "entities": [
+        {"identity": "FEATURE-RETENTION#§1", "title": "Objective"},
+        {"identity": "FEATURE-RETENTION#§2", "title": "Requirements"},
+        {"identity": "FEATURE-RETENTION#REQ-01", "title": "Retention period"},
+        {"identity": "FEATURE-RETENTION#REQ-02", "title": "Purge"},
+        {"identity": "FEATURE-RETENTION#REQ-03", "title": "Legal hold"}
+      ]
+    },
+    {
+      "name": "export.md",
+      "document_id": "FEATURE-EXPORT",
+      "entities": [
+        {"identity": "FEATURE-EXPORT#§1", "title": "Objective"},
+        {"identity": "FEATURE-EXPORT#§2", "title": "Requirements"},
+        {"identity": "FEATURE-EXPORT#REQ-01", "title": "Export window"},
+        {"identity": "FEATURE-EXPORT#REQ-02", "title": "Export format"},
+        {"identity": "FEATURE-EXPORT#REQ-03", "title": "Held sessions"}
+      ]
+    }
+  ]
+}

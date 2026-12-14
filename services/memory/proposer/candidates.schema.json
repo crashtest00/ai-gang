@@ -1,0 +1,37 @@
+{
+  "$comment": "The shape of the proposal model's answer (Assertions REQ-04): candidate assertions, each with its text, the entities it is about, and its evidence, each piece quoting the text it relies on. The runtime constrains its output to this schema; Memory still checks every candidate before keeping it.",
+  "type": "object",
+  "properties": {
+    "candidates": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {"type": "string"},
+          "about": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string"}},
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {"type": "string"},
+                "start_line": {"type": "integer"},
+                "end_line": {"type": "integer"},
+                "quote": {"type": "string"}
+              },
+              "required": ["source", "start_line", "end_line", "quote"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["text", "about", "evidence"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["candidates"],
+  "additionalProperties": false
+}
