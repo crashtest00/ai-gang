@@ -221,9 +221,12 @@ services:
       - memory-semantics:/var/lib/aigang/memory/semantics
     # Reads the extraction record in memory-postgres and writes the semantic
     # query record there (semantics_query_record, a row per recorded query to
-    # /sparql: semantics/query/endpoint.py); reads Core's artifact records
-    # over HTTP (semantics/declarations/core.py) and Core's Redis stream
-    # aigang:artifacts:events (semantics/declarations/events.py), both on
+    # /sparql: semantics/query/endpoint.py); reads Core's work-item, comment,
+    # delivery-artifact and A2A Task enumerations over HTTP
+    # (semantics/records/follow.py), Core's Redis stream aigang:artifacts:events
+    # (semantics/declarations/events.py), the aigang:workitems:*:events streams
+    # (consumer group memory-semantics-records; semantics/records/events.py), and
+    # memory-api's session listing (semantics/records/follow.py), all on
     # `ai-gang`. It sends nothing outside the deployment (REQ-08). It serves the Semantic Query Interface
     # (strategy/v7.0/features/semantic-query-interface.md) on port 9300 inside
     # the `ai-gang` network, as `semantics`, beside memory-api's `memory`:9200:
