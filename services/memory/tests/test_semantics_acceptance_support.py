@@ -122,6 +122,14 @@ class AcceptanceCore:
                         self.end_headers()
                         self.wfile.write(data)
                         return None
+                # The record graph's reads (semantics.records), with nothing in them: a
+                # process that runs the production registry reads these too.
+                empty = {('work-items', 'changes'): 'workItems', ('work-item-comments', 'changes'): 'comments',
+                         ('work-item-artifacts', 'changes'): 'deliveryArtifacts', ('a2a', 'tasks'): 'tasks'}
+                if tuple(parts) in empty:
+                    return self._json(200, {empty[tuple(parts)]: [], 'nextCursor': '', 'hasMore': False})
+                if parts == ['sessions']:
+                    return self._json(200, {'sessions': [], 'cursor': '', 'more': False})
                 return self._json(404, {'error': 'no route'})
 
             def do_POST(self):
@@ -377,6 +385,7 @@ class Acceptance(QueryLayer):
 def acore(settings, stream_clean):
     fake = AcceptanceCore().start()
     settings.MEMORY_CORE_URL = fake.url
+    settings.MEMORY_API_URL = fake.url     # its empty session listing
     yield fake
     fake.stop()
 

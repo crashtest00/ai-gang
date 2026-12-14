@@ -1,0 +1,87 @@
+# trace — everything a work item's links reach, in one result: the
+# requirement it implements and that requirement's document; its comments, its
+# A2A Tasks and their messages; its delivery artifacts, with each pull
+# request's merge commit; and every session related to any of those
+# (Record Graph REQ-07). Each row is one statement and one source reference:
+# the relation that reached ?to from ?from, the statement's category and
+# where it was read from.
+#
+# Parameter: $entity, as in get.rq: the work item's IRI
+# (<urn:aigang:work-item:…>), or its identifier as a string literal.
+#
+# It follows only these relations of the record graph (REQ-03), from the work
+# item: aig:implements, aig:specificationArtifact (the requirement's
+# document), aig:hasComment, aig:hasTask, aig:produced; then from a Task
+# aig:hasMessage, from a pull request aig:mergedAs, and from a message, a
+# pull request or a commit the session relations aig:sentBySession,
+# aig:openedBySession and aig:committedBySession. Nothing is followed from
+# anything it reaches beyond those. It does not follow a work item's parent,
+# links or informing artifacts, which reach other work items.
+#
+# ?linkType and ?ambiguous come from the relation's own node, when it has
+# one: ?ambiguous is "true" on a commit's session relation that more than one
+# session matches. A source reference of a record names ?sourceOwner (core or
+# memory), ?recordClass, ?recordId and ?recordField, and ?coreRecord holds the
+# four as one string. An inferred statement (?inferredBy) carries the source
+# references of the statements it was inferred from; trace follows none.
+#
+# The assertions and promoted facts about the work item and each entity
+# reached are returned beside these rows (Assertions REQ-08), and followed no
+# further: such a row's ?relation is aig:about, its ?from the entity, its ?to
+# the claim (?toClass aig:Claim) with its ?claimText, and its ?category
+# aig:Assertion or aig:PromotedFact; its source reference is the assertion
+# record (?sourceOwner memory, ?recordClass assertion). The assertions query
+# gives a claim's evidence.
+PREFIX aig: <urn:aigang:ontology:>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+
+SELECT DISTINCT ?node ?from ?fromIdentity ?relation ?to ?toClass ?toIdentity ?linkType ?ambiguous ?category
+       ?claimText ?inferredBy ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord
+       ?sourceOwner ?recordClass ?recordId ?recordField
+WHERE {
+  { BIND($entity AS ?node) FILTER(isIRI(?node)) }
+  UNION { ?node aig:identity $entity }
+  ?node rdf:type aig:WorkItem .
+  {
+    ?node ((aig:hasTask|aig:produced)/(aig:hasMessage|aig:mergedAs)?)? ?from .
+    GRAPH ?g { ?from ?relation ?to }
+    FILTER(?relation IN (aig:implements, aig:specificationArtifact, aig:hasComment, aig:hasTask, aig:produced,
+                         aig:hasMessage, aig:mergedAs, aig:sentBySession, aig:openedBySession,
+                         aig:committedBySession))
+    OPTIONAL { ?g aig:inferredBy ?inferredBy }
+    OPTIONAL { ?to aig:identity ?toIdentity }
+    OPTIONAL {
+      ?to rdf:type ?toClass
+      FILTER(?toClass IN (aig:Document, aig:Section, aig:Item, aig:Comment, aig:A2ATask, aig:A2AMessage,
+                          aig:PullRequest, aig:Commit, aig:CIBuild, aig:Deployment, aig:Session))
+    }
+    OPTIONAL {
+      ?rel rdf:subject ?from ; rdf:predicate ?relation ; rdf:object ?to .
+      OPTIONAL { ?rel aig:linkType ?linkType }
+      OPTIONAL { ?rel aig:ambiguous ?ambiguous }
+    }
+  } UNION {
+    # The work item and every entity the relations above reach.
+    ?node (((aig:hasTask|aig:produced)/(aig:hasMessage|aig:mergedAs)?)?/(aig:implements|aig:specificationArtifact
+           |aig:hasComment|aig:hasTask|aig:produced|aig:hasMessage|aig:mergedAs|aig:sentBySession
+           |aig:openedBySession|aig:committedBySession)?) ?from .
+    GRAPH ?g { ?to rdf:type aig:Claim ; aig:about ?from ; aig:claimText ?claimText }
+    BIND(aig:about AS ?relation) BIND(aig:Claim AS ?toClass)
+  }
+  ?g aig:category ?category .
+  OPTIONAL { ?from aig:identity ?fromIdentity }
+  OPTIONAL {
+    ?g aig:sourceReference ?source .
+    OPTIONAL { ?source aig:artifactId ?artifact }
+    OPTIONAL { ?source aig:sourceUpdatedAt ?sourceUpdatedAt }
+    OPTIONAL { ?source aig:sourceSha256 ?sourceSha256 }
+    OPTIONAL { ?source aig:lineStart ?lineStart }
+    OPTIONAL { ?source aig:lineEnd ?lineEnd }
+    OPTIONAL { ?source aig:coreRecord ?coreRecord }
+    OPTIONAL { ?source aig:sourceOwner ?sourceOwner }
+    OPTIONAL { ?source aig:recordClass ?recordClass }
+    OPTIONAL { ?source aig:recordId ?recordId }
+    OPTIONAL { ?source aig:recordField ?recordField }
+  }
+}
+ORDER BY ?node ?from ?relation ?to ?source

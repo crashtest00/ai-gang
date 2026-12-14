@@ -4,6 +4,12 @@
                                 its update operation is refused (protocol.py)
     GET /sparql/queries/<id>    a recorded request and exactly what it
                                 returned (REQ-03)
+    /assertions, /assertion-calls
+                                the assertion routes (``ROUTES``;
+                                semantics.assertions.routes)
+    /proposals, /proposal-availability
+                                the proposal routes (``ROUTES``;
+                                semantics.proposal.routes)
 
 Every response to a GET or POST to ``/sparql`` carries ``AIGang-Incomplete``
 (REQ-08) and, once recorded, ``AIGang-Query-Record``, the record's id. PUT,
@@ -12,6 +18,16 @@ neither header; a request whose Content-Length is not an integer gets no
 response (``int()`` raises in ``_handle``/``_read_only`` and the server closes
 the connection). The endpoint adds no
 caller authentication, as memory-api adds none (PRD §7.4).
+
+**The relay secret (Assertions REQ-14).** A relayed route (an assertion
+entry, proposal request, promotion or rejection) answers only a call that carries
+``X-Assertion-Relay-Secret`` equal to the ``ASSERTION_RELAY_SECRET`` setting,
+which only Core and Memory hold. The check comes first, before the route's
+own checks or any read of the record, so a call without the secret, or with
+a wrong one, is refused ``relay-required`` (403) whatever it names, and
+leaves no record (build brief I-62). The values are compared in constant
+time; an unset or empty setting refuses every relayed call. The reads, and
+the SPARQL endpoint, check nothing.
 
 **Recording comes before returning (REQ-03).** Each query's row (a GET or
 POST to ``/sparql``) is written before its response is sent; if it cannot be
@@ -25,6 +41,7 @@ derive) and whether the query process's copy is behind the store.
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import re
@@ -32,12 +49,15 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
+from django.conf import settings
 from django.db import DatabaseError, close_old_connections, connection
 
 from .. import query as bounds
+from ..assertions.routes import ROUTES as ASSERTION_ROUTES
 from ..models import SemanticQuery
+from ..proposal.routes import ROUTES as PROPOSAL_ROUTES
 from . import protocol
 from .served import QueryFailed, Served
 
@@ -49,6 +69,28 @@ INCOMPLETE = 'AIGang-Incomplete'
 INCOMPLETE_REASONS = 'AIGang-Incomplete-Reasons'
 QUERY_RECORD = 'AIGang-Query-Record'
 BOUND = 'AIGang-Bound'
+RELAY_HEADER = 'X-Assertion-Relay-Secret'
+RELAY_REQUIRED = 'relay-required'
+
+# The routes beside /sparql: (method, path pattern, handler, relayed). A
+# handler is called as ``handler(endpoint, request, match)`` and returns
+# (status, media type, body, headers). A relayed route is answered only after
+# the relay secret is checked (``relay_secret_matches``).
+ROUTES = ASSERTION_ROUTES + PROPOSAL_ROUTES
+
+
+def relay_secret_matches(given) -> bool:
+    expected = getattr(settings, 'ASSERTION_RELAY_SECRET', '') or ''
+    if not expected:
+        return False
+    return hmac.compare_digest((given or '').encode('utf-8'), expected.encode('utf-8'))
+
+
+class Request:
+    """One request to a route: its query parameters, headers and body."""
+
+    def __init__(self, method, query, headers, body):
+        self.method, self.query, self.headers, self.body = method, query, headers, body
 
 
 def _header_text(text: str) -> str:
@@ -82,6 +124,19 @@ class Endpoint:
     def sync(self) -> None:
         """Bring the served copy up to the store (after a derivation step)."""
         self.served.sync()
+
+    def route(self, method: str, path: str, url_query: str, headers, body: bytes):
+        """The response of the route ``path`` names, or None when none does."""
+        for route_method, pattern, handler, relayed in ROUTES:
+            match = pattern.match(path)
+            if match is None or route_method != method:
+                continue
+            if relayed and not relay_secret_matches(headers.get(RELAY_HEADER)):
+                return 403, JSON, _json({'error': RELAY_REQUIRED,
+                                         'message': 'this call is accepted only as relayed by Core'}), {}
+            query = {k: v[0] for k, v in parse_qs(url_query).items()}
+            return handler(self, Request(method, query, headers, body), match)
+        return None
 
     def close(self) -> None:
         self.server.shutdown()
@@ -205,6 +260,9 @@ class _Handler(BaseHTTPRequestHandler):
             match = _RECORD.match(url.path)
             if match and method == 'GET':
                 return self._send(*self.owner.record(int(match.group(1))))
+            routed = self.owner.route(method, url.path, url.query, self.headers, body)
+            if routed is not None:
+                return self._send(*routed)
             return self._send(404, JSON, _json({'error': f'no route {url.path}'}), {})
         except DatabaseError as err:
             log.error('the record could not be read: %s', err)

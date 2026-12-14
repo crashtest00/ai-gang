@@ -9,6 +9,11 @@ tool. `gateway.js`'s `dispatchGatewayOperation` relays each to `core` with
 `publishCommand` as `recordBetaDeployment` and `recordPipelineFailure`, and
 `command_consumer.handle_command` dispatches them here.
 
+The `beta_deployed` payload also carries `merged_commits` (record-graph.md
+REQ-05): a list of `{"sha": <full hash>, "pull_request": <url or null>}`, one
+per promoted first-parent commit, which `record_beta_deployment` hands to
+`store.pair_merged_commits`.
+
 Neither payload names work by tracker key: Jenkins carries the promoted
 **pull requests** (a promoted commit with no merged PR is carried as its
 SHA), and `core` resolves each reference to the work item that recorded it
@@ -116,6 +121,13 @@ def record_beta_deployment(payload: dict[str, Any], project: str, *,
         apply_beta_deployment_to_work_item(
             work_item_id, payload, completion_key=f'{source_message_id}:{work_item_id}',
         )
+
+    # record-graph.md REQ-05 — pair each merged pull request with the commit
+    # its merge produced. Before the deployment record is written, like the
+    # steps above: a redelivery that died here runs it again, and
+    # `attach_artifact` makes the repeat a no-op. An event without
+    # `merged_commits` pairs nothing and reports nothing.
+    store.pair_merged_commits(payload.get('merged_commits'), message=message)
 
     try:
         with transaction.atomic():

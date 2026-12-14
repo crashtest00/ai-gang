@@ -182,7 +182,7 @@ stack. Jenkins reads this file to know how to build, test, and deploy that
 specific project. Don't hand-roll a Jenkinsfile from scratch or from an old
 copy of this handbook — the template is the source of truth and already
 implements the shared parts (auto-merge to `dev`, promotion to `beta`,
-publishing `beta_deployed` on a successful dev build and `pipeline_retry` on failure, over the gateway stream, for the platform to act on).
+publishing `beta_deployed` (its `pull_requests` list and a `merged_commits` list pairing each promoted commit's full hash with its merged pull request's URL, or null) on a successful dev build and `pipeline_retry` on failure, over the gateway stream, for the platform to act on).
 
 What the template does NOT cover — release candidates and production
 promotion — lives centrally in `jenkins/jenkins.yaml` instead

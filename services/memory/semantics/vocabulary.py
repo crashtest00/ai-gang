@@ -64,6 +64,12 @@ SOURCE_SHA256 = aig('sourceSha256')
 LINE_START = aig('lineStart')
 LINE_END = aig('lineEnd')
 CORE_RECORD = aig('coreRecord')
+# A record's source reference (Record Graph REQ-08): the owner, the record's
+# class and identifier, and the field or link record the statement was read from.
+SOURCE_OWNER = aig('sourceOwner')
+RECORD_CLASS = aig('recordClass')
+RECORD_ID = aig('recordId')
+RECORD_FIELD = aig('recordField')
 INFERRED_BY = aig('inferredBy')
 PREMISE = aig('premise')
 
@@ -78,6 +84,22 @@ PATH = aig('path')
 VALUE = aig('value')
 MESSAGE = aig('message')
 LOCAL_IDENTIFIER = aig('localIdentifier')
+
+# Assertions (Assertions REQ-08, REQ-09). An assertion is one node, ``aig:Claim``,
+# that states its own category (``CATEGORY``), its text, the entities it is
+# about (``ABOUT``, shared with diagnostics, so a query selects claims by
+# ``rdf:type aig:Claim``), its evidence as source-reference nodes with their
+# digests, and, once promoted, its promoter and time. ``aig:evidenceChanged``
+# names each piece of a promoted fact's evidence whose text has changed.
+CLAIM = aig('Claim')
+ASSERTION = aig('Assertion')
+PROMOTED_FACT = aig('PromotedFact')
+CLAIM_TEXT = aig('claimText')
+EVIDENCE = aig('evidence')
+EVIDENCE_DIGEST = aig('evidenceDigest')
+EVIDENCE_CHANGED = aig('evidenceChanged')
+PROMOTED_BY = aig('promotedBy')
+PROMOTED_AT = aig('promotedAt')
 
 # The store's own names. Statements live in named graphs, one per source
 # reference (or per inferred statement's justification, or per diagnostic);

@@ -29,13 +29,18 @@
 # The outbox relay is deliberately not restarted: it takes each row's
 # project from the row itself and never reads the project list.
 #
-# Last, the step starts `memory-indexer` and then `memory-semantics`, which
-# start-memory.sh (step 6) held back. The indexer's first pass embeds the
-# platform corpus and the semantic layer's catch-up derives the whole corpus
-# with inference; both are CPU-heavy, so they start only once the project
-# container is built and running. Their image was built at step 6 (they share
-# `aigang-memory` with the other Memory services), so no --build here.
-# Step 10 still requires both to be running.
+# Last, the step starts `memory-indexer`, `memory-proposer` and then
+# `memory-semantics`, which start-memory.sh (step 6) held back. The indexer's
+# first pass embeds the platform corpus and the semantic layer's catch-up
+# derives the whole corpus with inference; both are CPU-heavy, and the
+# proposer loads its model into gigabytes of memory, so they start only once
+# the project container is built and running. The proposer starts before the
+# semantic layer, which calls it (Assertions REQ-04); the step waits for it
+# to be running, not for its model to load, since proposal being unavailable
+# holds nothing else back (REQ-05). Their images were built at step 6
+# (`aigang-memory`, shared with the other Memory services, and the proposer's
+# own `aigang-memory-proposer`), so no --build here. Step 10 still requires
+# all three to be running.
 
 set -euo pipefail
 STARTUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -86,6 +91,13 @@ compose_in services/memory up -d memory-indexer || die "Memory's indexer did not
 wait_until 30 memory_indexer_running \
   || { status service memory unhealthy; die "memory-indexer is not running after it was started"; }
 log "memory-indexer is running"
+
+log "starting Memory's proposal model, held back since step 6, before the semantic layer that calls it"
+compose_in services/memory up -d memory-proposer || die "Memory's proposal model did not start"
+
+wait_until 30 memory_proposer_running \
+  || { status service memory unhealthy; die "memory-proposer is not running after it was started"; }
+log "memory-proposer is running; it loads its model and reports whether proposal is available on its own"
 
 log "starting Memory's semantic layer, held back since step 6 for the same reason"
 compose_in services/memory up -d memory-semantics || die "Memory's semantic layer did not start"
