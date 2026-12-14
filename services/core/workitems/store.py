@@ -1177,6 +1177,16 @@ def attach_artifact(work_item_id, artifact_type: str, reference: str, *, actor: 
             if pull_request_ref and not existing.pull_request_ref:
                 existing.pull_request_ref = pull_request_ref
                 existing.save(update_fields=['pull_request_ref'])
+                # The pairing is a change a new attachment would have announced:
+                # Memory's record follower re-reads Core's classes only on a
+                # `work_item.*` event, so without this the `aig:mergedAs`
+                # pairing is not derived within the freshness bound. A repeat
+                # with the reference already set takes no branch and emits nothing.
+                _write_outbox_event(
+                    project=item.project, event_type='work_item.artifact_attached', work_item_id=work_item_id,
+                    payload={'id': str(existing.id), 'workItemId': str(work_item_id), 'artifactType': artifact_type,
+                             'reference': reference, 'pullRequestRef': pull_request_ref},
+                )
             result = {'id': str(existing.id), 'workItemId': str(work_item_id),
                       'artifactType': artifact_type, 'reference': reference, 'deduped': True}
             if existing.pull_request_ref:
