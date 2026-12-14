@@ -19,7 +19,7 @@ from django.test import Client
 from workitems import store
 from workitems.command_consumer import handle_command
 from workitems.envelope import Kind, build_envelope
-from workitems.models import BetaDeploymentRecord, WorkItemArtifact
+from workitems.models import BetaDeploymentRecord, OutboxEvent, WorkItemArtifact
 
 PROJECT = 'pairing-project'
 PR_URL = 'https://github.com/crashtest00/ai-gang/pull/231'
@@ -133,6 +133,32 @@ def test_an_admin_added_commit_row_with_the_same_hash_gets_the_reference_set_on_
     changed = get_json('/work-item-artifacts/changes', cursor=cursor, limit=50)['deliveryArtifacts']
     assert [(a['id'], a['pull_request_ref']) for a in changed if a['artifact_type'] == 'commit'] == \
         [(admin_row['id'], PR_URL)]
+
+
+def attached_events(item_id):
+    return list(OutboxEvent.objects.filter(
+        work_item_id=item_id, event_type='work_item.artifact_attached').order_by('created_at'))
+
+
+def test_pairing_an_existing_commit_row_writes_the_artifact_attached_event_once(clean_db):
+    """Memory's record follower re-reads Core's classes only on a `work_item.*`
+    event, so the pairing set on an existing row must announce itself."""
+    item_id = make_item()
+    store.attach_artifact(item_id, 'pull_request', PR_URL)
+    admin_row = store.attach_artifact(item_id, 'commit', SHA)
+    before = len(attached_events(item_id))
+
+    deploy('gw-1', merged=[{'sha': SHA, 'pull_request': PR_URL}])
+
+    assert commit_rows(item_id)[0].pull_request_ref == PR_URL
+    events = attached_events(item_id)
+    assert len(events) == before + 1
+    assert events[-1].payload == {'id': admin_row['id'], 'workItemId': str(item_id), 'artifactType': 'commit',
+                                  'reference': SHA, 'pullRequestRef': PR_URL}
+
+    # a repeat with the reference already equal emits nothing (idempotence)
+    deploy('gw-2', merged=[{'sha': SHA, 'pull_request': PR_URL}], build='build-2')
+    assert len(attached_events(item_id)) == before + 1
 
 
 def test_a_row_already_paired_keeps_its_first_pull_request(clean_db):
