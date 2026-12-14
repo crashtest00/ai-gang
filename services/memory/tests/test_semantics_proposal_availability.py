@@ -9,9 +9,8 @@ import time
 import pytest
 
 from semantics.models import Assertion, AssertionCall
-from tests.test_semantics_assertions_support import ASSERTION
 from tests.test_semantics_proposal_support import (  # noqa: F401 - fixtures
-    PERSON, RETENTION, RETENTION_PERIOD, SECRET, _production_cache_is_fresh, answer, available, entity_iri,
+    PERSON, RETENTION_PERIOD, SECRET, _production_cache_is_fresh, answer, available, entity_iri,
     evidence, insufficient_capacity, meta_core, model_failed, player, runs, source, stub)
 
 pytestmark = pytest.mark.django_db(transaction=True)
