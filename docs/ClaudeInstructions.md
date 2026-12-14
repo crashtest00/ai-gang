@@ -501,7 +501,10 @@ platform startup:
 
 1. In the platform `.env` (`~/ai-gang/.env`), set `MEMORY_PGPASSWORD` and
    `MEMORY_DJANGO_SECRET_KEY` (`openssl rand -hex 24` each). Memory never
-   uses the core service's database or key.
+   uses the core service's database or key. Also set `ASSERTION_RELAY_SECRET`
+   (`openssl rand -hex 24`): the secret Core sends with each assertion call it
+   relays and Memory's write routes require; it is copied into Core's and
+   Memory's environment files and no other.
 2. Run `scripts/startup/derive-env.sh` to write `services/memory/.env`. It
    also regenerates `services/core/.env` and sets ScrumMaster's keys, as at
    startup, so the platform `.env`'s `PGPASSWORD` and `DJANGO_SECRET_KEY`
@@ -516,7 +519,7 @@ The volume must exist before any project is initialised: `init-project.sh`
 (3.1) refuses without it. Memory's compose file and every project's name it
 `external`, so no `docker compose down -v` deletes it.
 
-Memory runs 8 containers: `memory-postgres` (its own database),
+Memory runs 9 containers: `memory-postgres` (its own database),
 `migrate` (one-shot), `memory-copier` (copies sessions, as root, because the
 harness writes transcripts readable only by its own user), `memory-api`
 (reads sessions, notes and counts, and answers questions against the corpus
@@ -531,23 +534,39 @@ database: it follows the core service's events and reads, the archive
 through `memory-api`, the extracted text, and the Markdown under `docs/` and
 `setup/` at this checkout's HEAD, from the checkout's `.git` directory
 mounted read-only; it reads HEAD when `memory-indexer` starts and on a
-rebuild or platform retry, not on every new commit) and `memory-semantics`
+rebuild or platform retry, not on every new commit), `memory-proposer` (the
+proposal model: a local text-generation runtime, llama.cpp's HTTP server,
+serving one open-weights model on CPU, with the model's license text beside
+it, all built into its own image, so nothing is downloaded at runtime; it is
+on an internal network that only `memory-semantics` also joins, holds no
+credential, publishes no port and can reach nothing outside the deployment;
+at start it compares the memory available to it, the lesser of the host's
+available memory and its container's memory limit, with the model's
+requirement, and when that is too little or the model fails to load it stays
+up and reports `insufficient-capacity` or `model-failed` instead, and the
+rest of Memory works as before) and `memory-semantics`
 (the semantic layer: it derives each document's statements from its
 extracted text under the ontology profile built into Memory, infers by OWL 2
 RL and checks them against the profile's SHACL shapes, and keeps them in an
 embedded RDF store on its own `memory-semantics` volume, of which it is the
 only process; it reads the extraction records in Memory's database and
 writes its semantic query record there (a row per recorded query to
-`/sparql`, below), reads the core service's artifact
-records and Redis event stream, and sends nothing outside the deployment; it
+`/sparql`, below), reads the core service's work-item, comment, delivery-artifact
+and A2A Task enumerations, the artifact records and Redis event stream, the
+work-item event streams and the session listing, and sends nothing outside the
+deployment; it
 also answers the semantic query interface, below). Memory is
-healthy when the six long-running containers
+healthy when the seven long-running containers
 `memory-copier`, `memory-api`, `memory-extraction`, `memory-extractor`,
-`memory-indexer` and `memory-semantics` are running — the `memory` line of
-`scripts/startup/confirm-health.sh`. Startup step 6 holds `memory-indexer` and
-`memory-semantics` back, and step 9 starts them once the project container is
-up, because the indexer's embedding and the semantic layer's catch-up
-inference are CPU-heavy while the project image builds.
+`memory-indexer`, `memory-proposer` and `memory-semantics` are running — the
+`memory` line of `scripts/startup/confirm-health.sh`; a running
+`memory-proposer` counts whether or not its model loaded. Startup step 6
+builds `memory-proposer`'s image and holds `memory-indexer`,
+`memory-proposer` and `memory-semantics` back, and step 9 starts them, in
+that order, once the project container is up, because the indexer's
+embedding, the proposer's model loading and the semantic layer's catch-up
+inference are heavy while the project image builds; `memory-semantics` waits
+only for `memory-proposer` to start, not for its model to load.
 Its store is rebuilt from its inputs when empty and whenever a release changes
 the profile; to rebuild it by hand, stop it and run
 `docker compose run --rm memory-semantics python manage.py rebuild_semantics`.
@@ -580,15 +599,56 @@ published on the host), beside `memory-api`'s `memory`:9200:
 
 The named questions ship as SPARQL files in
 `services/memory/semantics/queries/`: `get`, `children`, `cites`, `cited-by`,
-`shares-sources`, `check` and `untyped`. Each file's header says what it
-returns; replace its `$entity` with an entity's IRI or identifier. For
-example, on the host, from the Source checkout:
+`shares-sources`, `check`, `untyped`, `trace` and `assertions`. Each file's
+header says what it returns; replace its `$entity` with an entity's IRI or
+identifier. `assertions` returns every assertion and promoted fact about an
+entity, each with its category (`aig:Assertion` or `aig:PromotedFact`), text,
+evidence and, for a promoted fact, its promoter and whether its evidence
+changed since promotion; a rejected assertion is in no query, and
+`GET /assertions/<id>` returns it. `get` and `trace` return the claims about
+each entity they reach, with direction (`get`) or relation (`trace`) `about`.
+For example, on the host, from the Source checkout:
 
 ```bash
 sed 's/\$entity/"FEATURE-X#REQ-03"/g' services/memory/semantics/queries/cited-by.rq \
   | docker exec -i memory-semantics curl -s -H 'Content-Type: application/sparql-query' \
       --data-binary @- http://localhost:9300/sparql
 ```
+
+**The assertion routes.** `memory-semantics` also serves the assertion record
+on port 9300. `GET /assertions/<id>`, `GET /assertions?about=<IRI>`,
+`GET /assertion-calls/<id>` and `GET /assertion-calls?assertion=<id>` are open
+reads. `POST /assertions` (enter: `{"text", "about": [IRI…], "evidence":
+[{"artifactId","lineStart","lineEnd"} | {"owner","recordClass","recordId",
+"recordField"}]}`), `POST /assertions/<id>/promote`, `POST
+/assertions/<id>/reject` (`{"reason"?}`) and `POST /proposals` are made by a
+person through Core. Called directly they are refused `relay-required`,
+because only Core holds `ASSERTION_RELAY_SECRET`. Agents have no assertion
+tool.
+
+**The proposal routes.** A person asks for proposals through Core, which
+relays the call to `POST /proposals` on `memory-semantics`, body
+`{"sources": [{"artifactId": "<canonical id>"} | {"workItemId": "<id>"}, …]}`:
+each source is a typed library document with a current extraction, or a work
+item, and any other is refused `invalid-source`, naming it. Memory gives
+`memory-proposer`'s model the sources' text with line numbers and the entities
+derived from them, and records each candidate it can check (every quote is
+where it is cited, every entity it is about exists) as an `open` assertion of
+origin `proposed`; the response, `201`, is the run record: its sources, the
+model's identity, its raw output, each candidate kept with its assertion and
+each dropped with its reason (`evidence-unresolved`, `quote-mismatch` or
+`unknown-entity`). `GET /proposals/<run id>` returns any run record again,
+and is not relayed. A run takes minutes on CPU; Memory waits at most
+`MEMORY_PROPOSER_TIMEOUT_SECONDS` (default 3000) for the model, and a run
+that fails is refused `proposal-failed` (502) and recorded. While the model is
+not available the call is refused `proposal-unavailable` (503) with its
+`reason` (`insufficient-capacity` or `model-failed` as `memory-proposer`
+reports it, `loading` while the model loads, `proposer-unreachable` when
+`memory-proposer` does not answer) and recorded; `GET /proposal-availability`
+(not relayed) returns the same state, reason and figures at any time.
+Entering, promoting and rejecting assertions, the assertion reads and every
+query behave the same whether proposal is available or not. Nothing but this
+call starts a proposal.
 
 **Two costs of the embedding index.** Upgrading to the release that adds it runs
 Memory index migration `0004_unit_embedding`, which empties the index; the

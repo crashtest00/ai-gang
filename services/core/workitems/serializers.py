@@ -97,6 +97,9 @@ def serialize_artifact(row: WorkItemArtifact) -> dict:
         'work_item_id': str(row.work_item_id),
         'artifact_type': row.artifact_type,
         'reference': row.reference,
+        # record-graph.md REQ-05: the pull request paired with a `commit`
+        # association's merge; null on every other row.
+        'pull_request_ref': row.pull_request_ref,
         'created_at': _iso(row.created_at),
     }
 

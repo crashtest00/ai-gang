@@ -26,6 +26,10 @@ pyshacl==0.40.2
 # Test tooling.
 pytest>=8.0
 pytest-django>=4.8,<5.0
+# Reads docker-compose.yml in tests/test_proposer_compose.py (Assertions
+# REQ-13). Already installed with tokenizers' dependencies; named here so the
+# suite does not lean on that.
+PyYAML>=6.0,<7.0
 # The extractor's PDF parser, for the suite, which runs the extractor
 # process on the host; the extractor's own image installs it from
 # extractor/requirements.txt, which pins the same version.

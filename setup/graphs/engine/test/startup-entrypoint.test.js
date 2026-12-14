@@ -270,6 +270,7 @@ const PLATFORM_ENV = [
   'DJANGO_SECRET_KEY=a-test-only-django-key',
   'MEMORY_PGPASSWORD=a-test-only-memory-pg-password',
   'MEMORY_DJANGO_SECRET_KEY=a-test-only-memory-django-key',
+  'ASSERTION_RELAY_SECRET=a-test-only-assertion-relay-secret',
 ].join('\n') + '\n';
 
 // A checkout the real entrypoint can validate, derive from and record

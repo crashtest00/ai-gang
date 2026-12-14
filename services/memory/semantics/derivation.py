@@ -51,10 +51,32 @@ class SourceReference:
     line_start: Optional[int] = None
     line_end: Optional[int] = None
     core_record: Optional[str] = None
+    # The record form (Record Graph REQ-08): what a statement read from a
+    # record names. ``owner`` is ``core`` or ``memory``; ``record_class`` and
+    # ``record_id`` name the record the owner's direct read returns, and
+    # ``record_field`` the field or link record in it (``parent_id``,
+    # ``comments[<id>]``) the statement was read from. A document's reference
+    # leaves all four unset.
+    owner: Optional[str] = None
+    record_class: Optional[str] = None
+    record_id: Optional[str] = None
+    record_field: Optional[str] = None
 
     def key(self) -> str:
-        return json.dumps([self.artifact_id, self.updated_at.isoformat() if self.updated_at else None, self.sha256,
-                           self.line_start, self.line_end, self.core_record])
+        key = [self.artifact_id, self.updated_at.isoformat() if self.updated_at else None, self.sha256,
+               self.line_start, self.line_end, self.core_record]
+        if self.owner is not None:
+            key += [self.owner, self.record_class, self.record_id, self.record_field]
+        return json.dumps(key)
+
+
+def record_reference(owner: str, record_class: str, record_id: str, record_field: str) -> SourceReference:
+    """A statement read from a record: its owner, the record's class and
+    identifier, and the field or link record read. ``core_record`` carries the
+    same four as one string, so every query that returns a reference's Core
+    record shows it."""
+    return SourceReference('', core_record=f'{owner}:{record_class}:{record_id}#{record_field}', owner=owner,
+                           record_class=record_class, record_id=record_id, record_field=record_field)
 
 
 @dataclass(frozen=True)

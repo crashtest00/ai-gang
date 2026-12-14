@@ -117,7 +117,15 @@ pipeline {
             // records it as unresolved, which is strictly better than
             // dropping the commit from the event. Nothing here greps for a
             // tracker key -- that regex, and the key it found, are gone.
-            env.PROMOTE_PRS = sh(returnStdout: true, script: '''
+            //
+            // The same lookup also yields PROMOTE_MERGED, the commit-to-pull-
+            // request pairs (Record Graph REQ-05): space-separated tokens,
+            // `<full sha>=<pull request url>` for a commit whose merged PR was
+            // found and the bare `<full sha>` for one whose was not. The
+            // `beta_deployed` event carries them as `merged_commits`, so core
+            // can record which commit each pull request's merge put on the
+            // branch. PROMOTE_PRS is derived from the pairs, unchanged in form.
+            env.PROMOTE_MERGED = sh(returnStdout: true, script: '''
               for sha in $(git rev-list --first-parent --reverse "origin/beta..$PROMOTE_SHA"); do
                 url=$(
                   gh api "repos/{owner}/{repo}/commits/$sha/pulls" \
@@ -125,7 +133,15 @@ pipeline {
                     2>/dev/null | head -1 \
                   || { echo "WARN: PR lookup failed for $sha, carrying its SHA instead" >&2; true; }
                 )
-                if [ -n "$url" ]; then echo "$url"; else echo "$sha"; fi
+                if [ -n "$url" ]; then echo "$sha=$url"; else echo "$sha"; fi
+              done | tr '\\n' ' '
+            ''').trim()
+            env.PROMOTE_PRS = sh(returnStdout: true, script: '''
+              for pair in $PROMOTE_MERGED; do
+                case "$pair" in
+                  *=*) echo "${pair#*=}" ;;
+                  *) echo "$pair" ;;
+                esac
               done | awk '!seen[$0]++' | tr '\\n' ' '
             ''').trim()
             if (env.PROMOTE_SHA == env.BETA_SHA) {
@@ -279,13 +295,15 @@ pipeline {
             sh '''
               rm -f "$PUBLISH_FAILURE_MARKER"
               PR_JSON=$(printf '%s\\n' $PROMOTE_PRS | jq -Rsc 'split("\\n") | map(select(length > 0))')
+              MERGED_JSON=$(printf '%s\\n' $PROMOTE_MERGED | jq -Rsc 'split("\\n") | map(select(length > 0) | capture("^(?<sha>[^=]+)(=(?<pull_request>.*))?$"))')
               jq -nc \
                   --argjson prs "$PR_JSON" \
+                  --argjson merged "$MERGED_JSON" \
                   --arg sha "$DEPLOYED_SHA" \
                   --arg build "$BUILD_IDENTIFIER" \
                   --arg url "$BUILD_URL" \
                   --arg beta "$BETA_URL" \
-                  '{type:"beta_deployed",pull_requests:$prs,deployed_sha:$sha,build_identifier:$build,build_url:$url,beta_url:$beta}' \
+                  '{type:"beta_deployed",pull_requests:$prs,merged_commits:$merged,deployed_sha:$sha,build_identifier:$build,build_url:$url,beta_url:$beta}' \
                 | node /agent-docs/commons/tools/gateway-publish.js "$PROJECT_NAME" - \
                 || { echo "WARN: could not publish beta_deployed for $DEPLOYED_SHA" >&2; echo "$DEPLOYED_SHA" >> "$PUBLISH_FAILURE_MARKER"; }
             '''

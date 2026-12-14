@@ -171,6 +171,34 @@ MEMORY_RETRIEVAL_STATUS_TIMEOUT_SECONDS = _seconds('MEMORY_RETRIEVAL_STATUS_TIME
 # (semantics/profile/; REQ-01).
 MEMORY_SEMANTICS_STORE = os.environ.get('MEMORY_SEMANTICS_STORE', '/var/lib/aigang/memory/semantics')
 MEMORY_SEMANTICS_FOLLOW_SECONDS = _seconds('MEMORY_SEMANTICS_FOLLOW_SECONDS', 5)
+# The record graph (strategy/v7.1/features/record-graph.md) also reads Core's
+# enumerations (MEMORY_CORE_URL), Core's work-item event streams
+# (MEMORY_REDIS_URL) and the session archive through memory-api
+# (MEMORY_API_URL); the archive's listing is followed every
+# MEMORY_INDEX_ARCHIVE_FOLLOW_SECONDS. How long a check of what the owners
+# hold beyond what was read may be reused before asking them again (0: every
+# query asks), and the name of its Redis consumer (unset: the container's
+# hostname, which survives a restart).
+MEMORY_SEMANTICS_RECORD_LAG_CHECK_SECONDS = _seconds('MEMORY_SEMANTICS_RECORD_LAG_CHECK_SECONDS', 2)
+MEMORY_SEMANTICS_RECORD_CONSUMER = os.environ.get('MEMORY_SEMANTICS_RECORD_CONSUMER', '')
+# Assertions (strategy/v7.1/features/assertions.md REQ-14): the relay secret
+# that only Core and Memory hold. memory-semantics' entry, proposal,
+# promotion and rejection routes answer only a call that carries it, as Core
+# relays a person's call; unset or empty, they refuse every call
+# (relay-required). derive-env.sh copies it from the platform .env's
+# ASSERTION_RELAY_SECRET.
+ASSERTION_RELAY_SECRET = os.environ.get('ASSERTION_RELAY_SECRET', '')
+# Assertions REQ-04, REQ-05, REQ-06: memory-semantics' proposal call asks the
+# text-generation runtime in memory-proposer (MEMORY_PROPOSER_URL) for
+# candidate assertions, and reads its status reporter
+# (MEMORY_PROPOSER_STATUS_URL) for the availability read and before each run.
+# docker-compose.yml sets both. How long one proposal request to the runtime
+# may take (seconds): gate G0's run over REQ-04's two fixture documents took
+# 1,781.5 s on 4 vCPU (REQ-05), and Core's relay and gunicorn time out at
+# 3,600 s, so a run that never answers ends here, before Core gives up.
+MEMORY_PROPOSER_URL = os.environ.get('MEMORY_PROPOSER_URL', 'http://memory-proposer:9400').rstrip('/')
+MEMORY_PROPOSER_STATUS_URL = os.environ.get('MEMORY_PROPOSER_STATUS_URL', 'http://memory-proposer:9401/status')
+MEMORY_PROPOSER_TIMEOUT_SECONDS = _seconds('MEMORY_PROPOSER_TIMEOUT_SECONDS', 3000)
 
 # --- Logging -------------------------------------------------------------
 # REQ-08: every read is logged, to stderr, which the container log collects.

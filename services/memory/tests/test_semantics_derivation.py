@@ -376,7 +376,7 @@ def test_run_semantics_derives_under_the_built_in_profile_and_rebuild_semantics_
     assert json.loads(out[0])['derived'] == 3
 
 
-def test_rebuild_semantics_refuses_while_memory_semantics_holds_the_store(tmp_path, settings):
+def test_rebuild_semantics_refuses_while_memory_semantics_holds_the_store(tmp_path, settings, meta_core):
     settings.MEMORY_SEMANTICS_STORE = str(tmp_path / 'store')
     held = Store(str(tmp_path / 'store'))
     with pytest.raises(CommandError, match='stop memory-semantics first'):

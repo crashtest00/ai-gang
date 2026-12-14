@@ -34,6 +34,7 @@ INSTALLED_APPS = [
     'workitems',
     'artifacts',
     'librarian',
+    'assertion_relay',
 ]
 
 MIDDLEWARE = [
@@ -215,3 +216,18 @@ LOGGING = {
         },
     },
 }
+
+# --- Assertion relay (strategy/v7.0/v7.1/features/assertions.md REQ-14) ---
+# Memory's semantic layer, where the assertion routes are served
+# (memory-semantics, alias `semantics` on the ai-gang network, port 9300).
+MEMORY_SEMANTICS_URL = os.environ.get('MEMORY_SEMANTICS_URL', 'http://semantics:9300')
+# The secret Core sends with every relayed call (header
+# X-Assertion-Relay-Secret). Platform startup derives it from the platform
+# .env's variable of the same name into this service's .env. Empty, the relay
+# refuses every call (503) rather than send one Memory would refuse.
+ASSERTION_RELAY_SECRET = os.environ.get('ASSERTION_RELAY_SECRET', '')
+# The relay's own HTTP timeout, in seconds. A proposal run on CPU is long
+# (gate G0's longest passing run took 1781.5 s); this must stay at or below
+# gunicorn's --timeout in docker-compose.yml's core-api command, which a test
+# checks.
+ASSERTION_RELAY_TIMEOUT_SECONDS = float(os.environ.get('ASSERTION_RELAY_TIMEOUT_SECONDS', '3600'))

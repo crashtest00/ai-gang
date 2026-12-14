@@ -144,7 +144,7 @@ aig:DerivedFact a aig:Category ;
 
 aig:category a owl:ObjectProperty ;
     rdfs:label "category" ;
-    rdfs:comment "A statement graph's category." .
+    rdfs:comment "A statement graph's category, in its metadata graph; an assertion node also states its own (Assertions REQ-08)." .
 
 aig:SourceReference a owl:Class ;
     rdfs:label "source reference" ;
@@ -175,6 +175,22 @@ aig:coreRecord a owl:DatatypeProperty ;
     rdfs:label "Core record" ;
     rdfs:comment "The Core field or link record a statement was read from (Document Declarations REQ-07)." .
 
+aig:sourceOwner a owl:DatatypeProperty ;
+    rdfs:label "source owner" ;
+    rdfs:comment "Who holds a record a statement was read from: core or memory (Record Graph REQ-08)." .
+
+aig:recordClass a owl:DatatypeProperty ;
+    rdfs:label "record class" ;
+    rdfs:comment "The class of the record a statement was read from: work_item, a2a_task or session." .
+
+aig:recordId a owl:DatatypeProperty ;
+    rdfs:label "record id" ;
+    rdfs:comment "The identifier the owner's direct read of that record takes." .
+
+aig:recordField a owl:DatatypeProperty ;
+    rdfs:label "record field" ;
+    rdfs:comment "The field or link record of that record the statement was read from, such as parent_id or comments[<id>]." .
+
 aig:inferredBy a owl:DatatypeProperty ;
     rdfs:label "inferred by" ;
     rdfs:comment "The OWL 2 RL rule an inferred statement was concluded by." .
@@ -198,7 +214,7 @@ aig:level a owl:ObjectProperty ;
 
 aig:about a owl:ObjectProperty ;
     rdfs:label "about" ;
-    rdfs:comment "The subject a diagnostic is about." .
+    rdfs:comment "The subject a diagnostic, or an assertion (aig:Claim), is about. Select claims by rdf:type aig:Claim, never by aig:about alone." .
 
 aig:shape a owl:ObjectProperty ;
     rdfs:label "shape" .
@@ -214,3 +230,170 @@ aig:value a rdf:Property ;
 
 aig:message a owl:DatatypeProperty ;
     rdfs:label "message" .
+
+# --- The record graph (Record Graph REQ-02, REQ-03) ----------------------------
+
+aig:WorkItem a owl:Class ;
+    rdfs:subClassOf aig:Entity ;
+    rdfs:label "work item" ;
+    rdfs:comment "A Core work item, named by its canonical id." .
+
+aig:Comment a owl:Class ;
+    rdfs:subClassOf aig:Entity ;
+    rdfs:label "comment" ;
+    rdfs:comment "A work-item comment, named by its canonical id." .
+
+aig:A2ATask a owl:Class ;
+    rdfs:subClassOf aig:Entity ;
+    rdfs:label "A2A task" ;
+    rdfs:comment "An A2A Task Core records, named by its id." .
+
+aig:A2AMessage a owl:Class ;
+    rdfs:subClassOf aig:Entity ;
+    rdfs:label "A2A message" ;
+    rdfs:comment "An A2A message of a Task, named by its message id." .
+
+aig:DeliveryArtifact a owl:Class ;
+    rdfs:subClassOf aig:Entity ;
+    rdfs:label "delivery artifact" ;
+    rdfs:comment "Something a work item produced: a pull request, a commit, a CI build or a deployment." .
+
+aig:PullRequest a owl:Class ;
+    rdfs:subClassOf aig:DeliveryArtifact ;
+    rdfs:label "pull request" ;
+    rdfs:comment "A pull request, named by Core's normalized reference." .
+
+aig:Commit a owl:Class ;
+    rdfs:subClassOf aig:DeliveryArtifact ;
+    rdfs:label "commit" ;
+    rdfs:comment "A commit, named by its full hash (or by the reference Core holds when it is not a full hash)." .
+
+aig:CIBuild a owl:Class ;
+    rdfs:subClassOf aig:DeliveryArtifact ;
+    rdfs:label "CI build" ;
+    rdfs:comment "A continuous-integration build, named by Core's normalized reference." .
+
+aig:Deployment a owl:Class ;
+    rdfs:subClassOf aig:DeliveryArtifact ;
+    rdfs:label "deployment" ;
+    rdfs:comment "A deployment, named by Core's normalized reference." .
+
+aig:Session a owl:Class ;
+    rdfs:subClassOf aig:Entity ;
+    rdfs:label "session" ;
+    rdfs:comment "An agent session whose manifest Memory's archive holds, named by its session id." .
+
+aig:implements a owl:ObjectProperty ;
+    rdfs:label "implements" ;
+    rdfs:comment "The requirement entity a work item's specification link resolves to (REQ-04)." .
+
+aig:implementedBy a owl:ObjectProperty ;
+    owl:inverseOf aig:implements ;
+    rdfs:label "implemented by" .
+
+aig:specificationArtifact a owl:ObjectProperty ;
+    rdfs:label "specification artifact" ;
+    rdfs:comment "The library document a work item's specification link names." .
+
+aig:parentWorkItem a owl:ObjectProperty ;
+    rdfs:label "parent work item" ;
+    rdfs:comment "A work item's parent." .
+
+aig:linkedWorkItem a owl:ObjectProperty ;
+    rdfs:label "linked work item" ;
+    rdfs:comment "A work-item link; its link type is aig:linkType on the relation's node." .
+
+aig:informedBy a owl:ObjectProperty ;
+    rdfs:label "informed by" ;
+    rdfs:comment "A library document an informing artifact link names." .
+
+aig:hasComment a owl:ObjectProperty ;
+    rdfs:label "has comment" ;
+    rdfs:comment "A work item's comment." .
+
+aig:commentOn a owl:ObjectProperty ;
+    owl:inverseOf aig:hasComment ;
+    rdfs:label "comment on" .
+
+aig:hasTask a owl:ObjectProperty ;
+    rdfs:label "has task" ;
+    rdfs:comment "An A2A Task whose workItemId is the work item." .
+
+aig:hasMessage a owl:ObjectProperty ;
+    rdfs:label "has message" ;
+    rdfs:comment "A message of an A2A Task." .
+
+aig:produced a owl:ObjectProperty ;
+    rdfs:label "produced" ;
+    rdfs:comment "A delivery artifact the work item produced." .
+
+aig:producedBy a owl:ObjectProperty ;
+    owl:inverseOf aig:produced ;
+    rdfs:label "produced by" .
+
+aig:mergedAs a owl:ObjectProperty ;
+    rdfs:label "merged as" ;
+    rdfs:comment "The commit a pull request's merge put on the target branch (REQ-05)." .
+
+aig:sentBySession a owl:ObjectProperty ;
+    rdfs:label "sent by session" ;
+    rdfs:comment "The session an A2A message names in its metadata (REQ-06)." .
+
+aig:openedBySession a owl:ObjectProperty ;
+    rdfs:label "opened by session" ;
+    rdfs:comment "A session whose manifest lists the pull request (REQ-06)." .
+
+aig:committedBySession a owl:ObjectProperty ;
+    rdfs:label "committed by session" ;
+    rdfs:comment "A session whose manifest lists a prefix of the commit's hash (REQ-06); several matches are each marked aig:ambiguous." .
+
+aig:linkType a owl:DatatypeProperty ;
+    rdfs:label "link type" ;
+    rdfs:comment "The type of a work-item link, on the node that records the aig:linkedWorkItem relation." .
+
+aig:ambiguous a owl:DatatypeProperty ;
+    rdfs:label "ambiguous" ;
+    rdfs:comment "True on the node of a relation that more than one record matches equally (an abbreviated commit hash several sessions list)." .
+
+# --- Assertions (Assertions REQ-08, REQ-09) -------------------------------------
+#
+# An assertion is a sentence about entities, never a bare relation between
+# them: one node that carries its own category, its text and its evidence, so
+# a query that reaches its content reaches its category. Its statements are
+# written from the assertion record, never derived from a document, and are
+# never a premise of inference.
+
+aig:Assertion a aig:Category ;
+    rdfs:label "assertion" ;
+    rdfs:comment "A claim a person entered, or the platform proposed when a person asked, not yet promoted. Not an organizational fact." .
+
+aig:PromotedFact a aig:Category ;
+    rdfs:label "promoted fact" ;
+    rdfs:comment "A claim a person promoted to an organizational fact. Never retracted by the platform; where it disagrees with a record, the record governs." .
+
+aig:Claim a owl:Class ;
+    rdfs:label "claim" ;
+    rdfs:comment "An assertion or promoted fact: its category, text, the entities it is about and its evidence, rebuilt from the assertion record." .
+
+aig:claimText a owl:DatatypeProperty ;
+    rdfs:label "claim text" ;
+    rdfs:comment "The sentence an assertion states." .
+
+aig:evidence a owl:ObjectProperty ;
+    rdfs:label "evidence" ;
+    rdfs:comment "A source-reference node naming where the claim's evidence is: a library file's lines at an extraction's stamp, or a record's field." .
+
+aig:evidenceDigest a owl:DatatypeProperty ;
+    rdfs:label "evidence digest" ;
+    rdfs:comment "The SHA-256 of the evidence's text, its lines each ending in a line feed, as entered or, for a promoted fact, as at promotion." .
+
+aig:evidenceChanged a owl:ObjectProperty ;
+    rdfs:label "evidence changed" ;
+    rdfs:comment "A piece of a promoted fact's evidence whose location no longer exists or whose text no longer has the digest recorded at promotion." .
+
+aig:promotedBy a owl:DatatypeProperty ;
+    rdfs:label "promoted by" ;
+    rdfs:comment "The person who promoted the claim, as Core named them." .
+
+aig:promotedAt a owl:DatatypeProperty ;
+    rdfs:label "promoted at" .

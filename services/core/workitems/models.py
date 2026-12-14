@@ -235,6 +235,12 @@ class WorkItemArtifact(models.Model):
     reference = models.TextField()
     created_at = models.DateTimeField(default=timezone.now)
 
+    # record-graph.md REQ-05: on a `commit` association, the normalized
+    # reference (`store.normalize_reference`) of the pull request whose merge
+    # put that commit on the target branch. NULL on every other row and on a
+    # commit nobody paired (an agent's or an admin's own).
+    pull_request_ref = models.TextField(null=True, blank=True)
+
     # The enumeration's change cursor (corpus-indexing.md REQ-11): stamped by the
     # database on every insert and update (migration 0010), never by code.
     change_xid = models.BigIntegerField(null=True, blank=True, editable=False)

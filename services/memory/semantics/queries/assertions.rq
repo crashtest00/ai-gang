@@ -1,0 +1,46 @@
+# assertions — every assertion and promoted fact about an entity, each with
+# its category, its text, its evidence and, for a promoted fact, its promoter
+# and whether its evidence has changed since promotion (Assertions REQ-08,
+# REQ-09). A rejected assertion is in the semantic layer nowhere; the
+# assertion read (GET /assertions/<id>) returns it.
+#
+# Parameter: $entity, as in get.rq: the entity's IRI, or its identifier as a
+# string literal (a document identifier or an entity's identity).
+#
+# Claims are selected by rdf:type aig:Claim: aig:about is also what a
+# diagnostic is about. One row per claim and evidence reference. ?category is
+# aig:Assertion (open) or aig:PromotedFact. ?evidenceChanged is true on every
+# row of a promoted fact any of whose evidence changed, and ?changed on the
+# row of each changed reference. The evidence of a promoted fact is as it
+# stood at promotion: the extraction stamp and the digest of the cited text.
+PREFIX aig: <urn:aigang:ontology:>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+
+SELECT DISTINCT ?node ?assertion ?category ?text ?promotedBy ?promotedAt ?evidenceChanged ?evidence ?changed
+       ?evidenceDigest ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord ?sourceOwner
+       ?recordClass ?recordId ?recordField
+WHERE {
+  { BIND($entity AS ?node) FILTER(isIRI(?node)) }
+  UNION { ?node aig:identity $entity }
+  UNION { ?node aig:documentIdentifier $entity }
+  GRAPH ?g {
+    ?assertion rdf:type aig:Claim ; aig:about ?node ; aig:category ?category ; aig:claimText ?text .
+    OPTIONAL { ?assertion aig:promotedBy ?promotedBy }
+    OPTIONAL { ?assertion aig:promotedAt ?promotedAt }
+    BIND(EXISTS { ?assertion aig:evidenceChanged ?anyChanged } AS ?evidenceChanged)
+    ?assertion aig:evidence ?evidence .
+    BIND(EXISTS { ?assertion aig:evidenceChanged ?evidence } AS ?changed)
+    OPTIONAL { ?evidence aig:evidenceDigest ?evidenceDigest }
+    OPTIONAL { ?evidence aig:artifactId ?artifact }
+    OPTIONAL { ?evidence aig:sourceUpdatedAt ?sourceUpdatedAt }
+    OPTIONAL { ?evidence aig:sourceSha256 ?sourceSha256 }
+    OPTIONAL { ?evidence aig:lineStart ?lineStart }
+    OPTIONAL { ?evidence aig:lineEnd ?lineEnd }
+    OPTIONAL { ?evidence aig:coreRecord ?coreRecord }
+    OPTIONAL { ?evidence aig:sourceOwner ?sourceOwner }
+    OPTIONAL { ?evidence aig:recordClass ?recordClass }
+    OPTIONAL { ?evidence aig:recordId ?recordId }
+    OPTIONAL { ?evidence aig:recordField ?recordField }
+  }
+}
+ORDER BY ?node ?assertion ?evidence
