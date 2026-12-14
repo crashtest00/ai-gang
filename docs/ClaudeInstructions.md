@@ -597,15 +597,56 @@ published on the host), beside `memory-api`'s `memory`:9200:
 
 The named questions ship as SPARQL files in
 `services/memory/semantics/queries/`: `get`, `children`, `cites`, `cited-by`,
-`shares-sources`, `check` and `untyped`. Each file's header says what it
-returns; replace its `$entity` with an entity's IRI or identifier. For
-example, on the host, from the Source checkout:
+`shares-sources`, `check`, `untyped`, `trace` and `assertions`. Each file's
+header says what it returns; replace its `$entity` with an entity's IRI or
+identifier. `assertions` returns every assertion and promoted fact about an
+entity, each with its category (`aig:Assertion` or `aig:PromotedFact`), text,
+evidence and, for a promoted fact, its promoter and whether its evidence
+changed since promotion; a rejected assertion is in no query, and
+`GET /assertions/<id>` returns it. `get` and `trace` return the claims about
+each entity they reach, with direction (`get`) or relation (`trace`) `about`.
+For example, on the host, from the Source checkout:
 
 ```bash
 sed 's/\$entity/"FEATURE-X#REQ-03"/g' services/memory/semantics/queries/cited-by.rq \
   | docker exec -i memory-semantics curl -s -H 'Content-Type: application/sparql-query' \
       --data-binary @- http://localhost:9300/sparql
 ```
+
+**The assertion routes.** `memory-semantics` also serves the assertion record
+on port 9300. `GET /assertions/<id>`, `GET /assertions?about=<IRI>`,
+`GET /assertion-calls/<id>` and `GET /assertion-calls?assertion=<id>` are open
+reads. `POST /assertions` (enter: `{"text", "about": [IRI…], "evidence":
+[{"artifactId","lineStart","lineEnd"} | {"owner","recordClass","recordId",
+"recordField"}]}`), `POST /assertions/<id>/promote`, `POST
+/assertions/<id>/reject` (`{"reason"?}`) and `POST /proposals` are made by a
+person through Core. Called directly they are refused `relay-required`,
+because only Core holds `ASSERTION_RELAY_SECRET`. Agents have no assertion
+tool.
+
+**The proposal routes.** A person asks for proposals through Core, which
+relays the call to `POST /proposals` on `memory-semantics`, body
+`{"sources": [{"artifactId": "<canonical id>"} | {"workItemId": "<id>"}, …]}`:
+each source is a typed library document with a current extraction, or a work
+item, and any other is refused `invalid-source`, naming it. Memory gives
+`memory-proposer`'s model the sources' text with line numbers and the entities
+derived from them, and records each candidate it can check (every quote is
+where it is cited, every entity it is about exists) as an `open` assertion of
+origin `proposed`; the response, `201`, is the run record: its sources, the
+model's identity, its raw output, each candidate kept with its assertion and
+each dropped with its reason (`evidence-unresolved`, `quote-mismatch` or
+`unknown-entity`). `GET /proposals/<run id>` returns any run record again,
+and is not relayed. A run takes minutes on CPU; Memory waits at most
+`MEMORY_PROPOSER_TIMEOUT_SECONDS` (default 3000) for the model, and a run
+that fails is refused `proposal-failed` (502) and recorded. While the model is
+not available the call is refused `proposal-unavailable` (503) with its
+`reason` (`insufficient-capacity` or `model-failed` as `memory-proposer`
+reports it, `loading` while the model loads, `proposer-unreachable` when
+`memory-proposer` does not answer) and recorded; `GET /proposal-availability`
+(not relayed) returns the same state, reason and figures at any time.
+Entering, promoting and rejecting assertions, the assertion reads and every
+query behave the same whether proposal is available or not. Nothing but this
+call starts a proposal.
 
 **Two costs of the embedding index.** Upgrading to the release that adds it runs
 Memory index migration `0004_unit_embedding`, which empties the index; the
