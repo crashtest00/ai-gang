@@ -551,8 +551,10 @@ RL and checks them against the profile's SHACL shapes, and keeps them in an
 embedded RDF store on its own `memory-semantics` volume, of which it is the
 only process; it reads the extraction records in Memory's database and
 writes its semantic query record there (a row per recorded query to
-`/sparql`, below), reads the core service's artifact
-records and Redis event stream, and sends nothing outside the deployment; it
+`/sparql`, below), reads the core service's work-item, comment, delivery-artifact
+and A2A Task enumerations, the artifact records and Redis event stream, the
+work-item event streams and the session listing, and sends nothing outside the
+deployment; it
 also answers the semantic query interface, below). Memory is
 healthy when the seven long-running containers
 `memory-copier`, `memory-api`, `memory-extraction`, `memory-extractor`,

@@ -227,7 +227,7 @@ MEMORY_SEMANTICS_URL = os.environ.get('MEMORY_SEMANTICS_URL', 'http://semantics:
 # refuses every call (503) rather than send one Memory would refuse.
 ASSERTION_RELAY_SECRET = os.environ.get('ASSERTION_RELAY_SECRET', '')
 # The relay's own HTTP timeout, in seconds. A proposal run on CPU is long
-# (gate G0's longest passing run took 1781.5 s); this must stay at or above
+# (gate G0's longest passing run took 1781.5 s); this must stay at or below
 # gunicorn's --timeout in docker-compose.yml's core-api command, which a test
 # checks.
 ASSERTION_RELAY_TIMEOUT_SECONDS = float(os.environ.get('ASSERTION_RELAY_TIMEOUT_SECONDS', '3600'))

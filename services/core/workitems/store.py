@@ -2153,8 +2153,8 @@ def record_deletion(obj, *, actor: str) -> None:
     indexer removes that record's units. Three readers act on the stream by
     event type: ScrumMaster's ``dispatchConsumer``, Core's Jira writer, and
     Memory's indexer (``services/memory/index/events.py``,
-    ``RECORD_DELETED``). Only the indexer consumes this type; the other two
-    ignore it.
+    ``RECORD_DELETED``) and semantic layer (``services/memory/semantics/records/events.py``).
+    Two consume this type; one ignores it.
 
     REQ-11: the same call stamps the surviving work item(s), so a changed-since
     enumeration re-returns them (a deleted row leaves nothing to stamp): both
