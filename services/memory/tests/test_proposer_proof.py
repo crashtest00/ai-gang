@@ -270,16 +270,28 @@ NAME = 'qwen3-4b-instruct-2507'
 GIB = 2 ** 30
 
 
+# What proof.sh's measure() writes for Memory's base: its layer digests,
+# oldest first, and each history step's unpacked size, newest first.
+BASE_LAYERS = ['sha256:' + 'a' * 64, 'sha256:' + 'b' * 64]
+BASE_HISTORY = [0, 30_000_000, 0, 100_000_000]
+BASE = sum(BASE_HISTORY)
+
+
 def work_dir(tmp_path, *, name=NAME, image_added=3 * GIB, license_text=None, status='available',
-             rss_start=4 * GIB, rss_peak=5 * GIB, kept=1, built=True, oom=False, run=True):
+             rss_start=4 * GIB, rss_peak=5 * GIB, kept=1, built=True, oom=False, run=True, image_layers=None,
+             measured=True):
     work = tmp_path / 'work' / name
     work.mkdir(parents=True)
-    base = 130_000_000
-    (work / 'base_size').write_text(f'{base}\n')
+    (work / 'base_layers').write_text(''.join(f'{layer}\n' for layer in BASE_LAYERS))
+    (work / 'base_history').write_text(''.join(f'{size}\n' for size in BASE_HISTORY))
     if not built:
         (work / 'build.log').write_text('step 1\nERROR: failed to fetch the model\n')
         return work
-    (work / 'image_size').write_text(f'{base + image_added}\n')
+    if image_layers is None:
+        image_layers = BASE_LAYERS + ['sha256:' + 'c' * 64]
+    (work / 'image_layers').write_text(''.join(f'{layer}\n' for layer in image_layers))
+    (work / 'image_history').write_text(''.join(f'{size}\n' for size in [0, image_added] + BASE_HISTORY)
+                                        if measured else '')
     if license_text is None:
         license_text = (PROPOSER / 'licenses' / f'{name}.txt').read_bytes()
     if license_text:
@@ -315,7 +327,8 @@ def test_a_candidate_within_every_rule_passes_with_its_figures(tmp_path):
     assert result['model_sha256'] == CANDIDATES[NAME]['sha256']
     assert result['rss_start_bytes'] == 4 * GIB and result['rss_peak_bytes'] == 5 * GIB
     assert result['image_added_over_base_bytes'] == 3 * GIB
-    assert result['image_size_bytes'] == 130_000_000 + 3 * GIB
+    assert result['image_size_bytes'] == BASE + 3 * GIB and result['base_image_size_bytes'] == BASE
+    assert result['image_size_method'] == prove.IMAGE_SIZE_METHOD
     assert result['kept_candidates'] == 1 and result['run_seconds'] == 61.5
     assert result['decoding']['temperature'] == 0 and result['decoding']['seed'] == DECODING['seed']
     assert result['runtime']['version'] == 'v1.1.1'
@@ -324,6 +337,8 @@ def test_a_candidate_within_every_rule_passes_with_its_figures(tmp_path):
 @pytest.mark.parametrize('kwargs, reason', [
     ({'built': False}, 'the image did not build: step 1\nERROR: failed to fetch the model'),
     ({'image_added': 6 * 10 ** 9 + 1}, 'the image adds'),
+    ({'image_layers': ['sha256:' + 'f' * 64, 'sha256:' + 'c' * 64]}, "does not start with its base's layers"),
+    ({'measured': False}, 'the image size was not measured'),
     ({'license_text': b''}, 'the image holds no license file'),
     ({'license_text': b'Apache License\nVersion 2.0\nedited'}, 'does not match its pinned SHA-256'),
     ({'status': 'unavailable'}, 'the model was not available'),
@@ -337,6 +352,23 @@ def test_a_candidate_outside_a_rule_fails_and_says_which(tmp_path, kwargs, reaso
     result = judged(tmp_path, **kwargs)
     assert result['pass'] is False
     assert any(reason in r for r in result['reasons']), result['reasons']
+
+
+def test_the_added_size_is_the_unpacked_size_of_the_candidates_own_layers(tmp_path):
+    # Qwen3's model file is 2,497,281,120 bytes and the Dockerfile copies it
+    # once; the containerd store's .Size read about twice that. The judge
+    # sums the unpacked history sizes, so the figure is the layer's own size.
+    result = judged(tmp_path, image_added=2_497_281_120)
+    assert result['image_added_over_base_bytes'] == 2_497_281_120
+    assert result['image_size_bytes'] - result['base_image_size_bytes'] == 2_497_281_120
+
+
+def test_a_base_whose_size_was_not_measured_fails(tmp_path):
+    work = work_dir(tmp_path)
+    (work / 'base_history').unlink()
+    result = prove.judge(CANDIDATES[NAME], work, DECODING)
+    assert result['pass'] is False and result['image_added_over_base_bytes'] is None
+    assert 'the base image size was not measured' in result['reasons']
 
 
 def test_a_license_outside_apache_and_mit_fails(tmp_path):
@@ -374,10 +406,23 @@ if cmd == 'info':
     sys.exit(0)
 if cmd == 'system':
     print('Images|0B\nContainers|0B\nLocal Volumes|0B\nBuild Cache|0B'); sys.exit(0)
+ref = args[-1]
+base = ref.startswith('python:')
 if cmd == 'image' and args[1] == 'inspect':
-    ref = args[-1]
     if '-f' in args:
-        print(130000000 if ref.startswith('python:') else 130000000 + 3 * 2 ** 30)
+        template = args[args.index('-f') + 1]
+        if template == '{{.Size}}':
+            # As the containerd image store reports it: every layer counted
+            # twice, compressed blob and unpacked snapshot.
+            print(2 * (130000000 if base else 130000000 + 3 * 2 ** 30))
+        elif template == '{{range .RootFS.Layers}}{{println .}}{{end}}':
+            print('sha256:base1\nsha256:base2' if base else 'sha256:base1\nsha256:base2\nsha256:model')
+        else:
+            print('unexpected template ' + template, file=sys.stderr); sys.exit(1)
+    sys.exit(0)
+if cmd == 'history':
+    assert '--human=false' in args and args[args.index('--format') + 1] == '{{.Size}}'
+    print('0\n30000000\n100000000' if base else f'0\n{3 * 2 ** 30}\n0\n30000000\n100000000')
     sys.exit(0)
 if cmd == 'pull':
     sys.exit(0)
@@ -465,9 +510,17 @@ def test_proof_sh_writes_each_candidate_and_the_summary_and_removes_what_it_made
                     'rss_start_bytes', 'rss_peak_bytes', 'image_size_bytes', 'image_added_over_base_bytes',
                     'kept_candidates', 'run_seconds', 'decoding'):
             assert key in one, key
+        # The stand-in reports .Size doubled, as the containerd store does;
+        # read from it, the 3 GiB model layer would add over 6 GB and fail.
         assert one['image_added_over_base_bytes'] == 3 * 2 ** 30
+        assert one['base_image_size_bytes'] == 130_000_000
+        assert one['image_size_bytes'] == 130_000_000 + 3 * 2 ** 30
+        assert one['image_size_method'] == prove.IMAGE_SIZE_METHOD
         assert one['kept_candidates'] == 1
         assert one['decoding']['temperature'] == 0
+
+    assert not any('{{.Size}}' in c for c in calls if c[:2] == ['image', 'inspect'])
+    assert sum(1 for c in calls if c[0] == 'history') == 1 + len(names)
 
     builds = [c for c in calls if c[0] == 'build']
     assert [c[c.index('--build-arg') + 1] for c in builds] == [f'MODEL={n}' for n in names]

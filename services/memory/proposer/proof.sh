@@ -92,8 +92,25 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+# Image size is measured from the layers, not from `docker image inspect`'s
+# .Size: under the containerd image store .Size counts each layer twice, its
+# compressed blob and its unpacked snapshot, so a model layer reads about
+# twice its size. Instead, measure() writes the image's layer digests
+# (.RootFS.Layers, oldest first) to <prefix>_layers and each history step's
+# unpacked size in bytes (docker history --human=false) to <prefix>_history.
+# Both stores report history sizes as the unpacked size of that step's own
+# layer (0 for a step that adds none), so their sum is the image's unpacked
+# size under overlay2 and under containerd alike. prove.py's judge checks the
+# base's layers are the first layers of the candidate's image and takes the
+# difference of the two sums: the unpacked size the candidate's own layers add.
+measure() {
+  docker image inspect -f '{{range .RootFS.Layers}}{{println .}}{{end}}' "$1" > "$2_layers" \
+    && docker history --no-trunc --human=false --format '{{.Size}}' "$1" > "$2_history"
+}
+
 docker pull -q "$BASE_IMAGE" >/dev/null || harness_fail "could not pull $BASE_IMAGE"
-base_size="$(docker image inspect -f '{{.Size}}' "$BASE_IMAGE")" || harness_fail "could not measure $BASE_IMAGE"
+mkdir -p "$out/.work" || harness_fail "cannot create $out/.work"
+measure "$BASE_IMAGE" "$out/.work/base" || harness_fail "could not measure $BASE_IMAGE"
 
 # Runs prove.py from this directory in the base image, as the caller, with
 # no network: the judge and the summary need Python, not the host's.
@@ -106,13 +123,13 @@ started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 for name in "${names[@]}"; do
   work="$out/.work/$name"
   rm -rf "$work" && mkdir -p "$work" || harness_fail "cannot create $work"
-  echo "$base_size" > "$work/base_size"
+  cp "$out/.work/base_layers" "$out/.work/base_history" "$work/" || harness_fail "cannot write $work"
   tag="aigang-proposer-proof:$name-$run_id"
   container="aigang-proposer-proof-$name-$run_id"
 
   log "$name: building"
   if docker build --label "$label" --build-arg "MODEL=$name" -t "$tag" "$here" > "$work/build.log" 2>&1; then
-    docker image inspect -f '{{.Size}}' "$tag" > "$work/image_size"
+    measure "$tag" "$work/image" || log "$name: could not measure the image"
     log "$name: starting under --cpus $CPUS --memory $MEMORY"
     if docker run -d --name "$container" --label "$label" --cpus "$CPUS" --memory "$MEMORY" --memory-swap "$MEMORY" \
          --network none "$tag" > /dev/null 2> "$work/run.err"; then
