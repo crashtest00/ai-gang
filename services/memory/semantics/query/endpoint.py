@@ -7,6 +7,9 @@
     /assertions, /assertion-calls
                                 the assertion routes (``ROUTES``;
                                 semantics.assertions.routes)
+    /proposals, /proposal-availability
+                                the proposal routes (``ROUTES``;
+                                semantics.proposal.routes)
 
 Every response to a GET or POST to ``/sparql`` carries ``AIGang-Incomplete``
 (REQ-08) and, once recorded, ``AIGang-Query-Record``, the record's id. PUT,
@@ -17,7 +20,7 @@ the connection). The endpoint adds no
 caller authentication, as memory-api adds none (PRD §7.4).
 
 **The relay secret (Assertions REQ-14).** A relayed route (an assertion
-entry, promotion or rejection) answers only a call that carries
+entry, proposal request, promotion or rejection) answers only a call that carries
 ``X-Assertion-Relay-Secret`` equal to the ``ASSERTION_RELAY_SECRET`` setting,
 which only Core and Memory hold. The check comes first, before the route's
 own checks or any read of the record, so a call without the secret, or with
@@ -54,6 +57,7 @@ from django.db import DatabaseError, close_old_connections, connection
 from .. import query as bounds
 from ..assertions.routes import ROUTES as ASSERTION_ROUTES
 from ..models import SemanticQuery
+from ..proposal.routes import ROUTES as PROPOSAL_ROUTES
 from . import protocol
 from .served import QueryFailed, Served
 
@@ -72,7 +76,7 @@ RELAY_REQUIRED = 'relay-required'
 # handler is called as ``handler(endpoint, request, match)`` and returns
 # (status, media type, body, headers). A relayed route is answered only after
 # the relay secret is checked (``relay_secret_matches``).
-ROUTES = ASSERTION_ROUTES
+ROUTES = ASSERTION_ROUTES + PROPOSAL_ROUTES
 
 
 def relay_secret_matches(given) -> bool:

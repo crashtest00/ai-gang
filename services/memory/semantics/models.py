@@ -18,6 +18,7 @@ SPARQL query can return it as a statement.
 """
 
 from django.db import models
+from django.utils import timezone
 
 OPERATIONS = ('query', 'update')
 BOUNDS = ('time', 'result-size')
@@ -230,4 +231,55 @@ class AssertionCall(models.Model):
             models.CheckConstraint(check=models.Q(operation__in=CALL_OPERATIONS),
                                    name='semantics_assertion_call_operation_valid'),
             models.CheckConstraint(check=~models.Q(actor=''), name='semantics_assertion_call_actor'),
+        ]
+
+
+# --- The proposal run record (assertions.md REQ-06) --------------------------------
+#
+# Every proposal request Core relays leaves one row, whether it ran, was
+# refused or failed. It is Memory's record, never served as statements, and
+# is read back by its identifier (``GET /proposals/<id>``). A proposed
+# assertion holds its run's identifier in ``Assertion.proposal_run``. Nothing
+# deletes a row; the routes offer no write but the proposal call.
+
+PROPOSAL_RUN_STATUSES = ('ran', 'refused', 'failed')
+
+
+class ProposalRun(models.Model):
+    # A UUID, as text: the identifier the call returns and an assertion's
+    # ``proposal_run`` names.
+    id = models.CharField(max_length=36, primary_key=True)
+    # When the request arrived, not when its row was written: a run that
+    # takes half an hour is recorded at its start.
+    created_at = models.DateTimeField(default=timezone.now)
+    requester = models.CharField(max_length=150)
+    status = models.CharField(max_length=8)
+    # ``refused``: the refusal's code and message (``invalid-request``,
+    # ``invalid-source``, ``source-unavailable``, ``proposal-unavailable``).
+    # ``failed``: ``proposal-failed`` and what went wrong.
+    refusal = models.CharField(max_length=32, null=True, blank=True)
+    message = models.TextField(null=True, blank=True)
+    # The sources as resolved, each with its extraction stamp or record
+    # identifier; as named in the request when they could not be resolved.
+    sources = models.JSONField()
+    # The model's identity and version, as memory-proposer reported them:
+    # {"model", "runtime", "decoding"}; null when no model was asked.
+    model = models.JSONField(null=True, blank=True)
+    raw_output = models.TextField(null=True, blank=True)
+    # [{"candidate", "assertion": <id>}] and [{"candidate", "reason", "detail"}].
+    kept = models.JSONField(default=list)
+    dropped = models.JSONField(default=list)
+
+    class Meta:
+        db_table = 'semantics_proposal_run'
+        indexes = [models.Index(fields=['created_at'], name='semantics_proposal_run_time')]
+        constraints = [
+            models.CheckConstraint(check=models.Q(status__in=PROPOSAL_RUN_STATUSES),
+                                   name='semantics_proposal_run_status_valid'),
+            models.CheckConstraint(check=~models.Q(requester=''), name='semantics_proposal_run_requester'),
+            # A run that ran has no refusal; a refused or failed one names it.
+            models.CheckConstraint(
+                check=(models.Q(status='ran', refusal__isnull=True))
+                | (models.Q(status__in=('refused', 'failed'), refusal__isnull=False)),
+                name='semantics_proposal_run_refusal_valid'),
         ]

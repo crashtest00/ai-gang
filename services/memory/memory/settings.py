@@ -188,6 +188,17 @@ MEMORY_SEMANTICS_RECORD_CONSUMER = os.environ.get('MEMORY_SEMANTICS_RECORD_CONSU
 # (relay-required). derive-env.sh copies it from the platform .env's
 # ASSERTION_RELAY_SECRET.
 ASSERTION_RELAY_SECRET = os.environ.get('ASSERTION_RELAY_SECRET', '')
+# Assertions REQ-04, REQ-05, REQ-06: memory-semantics' proposal call asks the
+# text-generation runtime in memory-proposer (MEMORY_PROPOSER_URL) for
+# candidate assertions, and reads its status reporter
+# (MEMORY_PROPOSER_STATUS_URL) for the availability read and before each run.
+# docker-compose.yml sets both. How long one proposal request to the runtime
+# may take (seconds): gate G0's run over REQ-04's two fixture documents took
+# 1,781.5 s on 4 vCPU (REQ-05), and Core's relay and gunicorn time out at
+# 3,600 s, so a run that never answers ends here, before Core gives up.
+MEMORY_PROPOSER_URL = os.environ.get('MEMORY_PROPOSER_URL', 'http://memory-proposer:9400').rstrip('/')
+MEMORY_PROPOSER_STATUS_URL = os.environ.get('MEMORY_PROPOSER_STATUS_URL', 'http://memory-proposer:9401/status')
+MEMORY_PROPOSER_TIMEOUT_SECONDS = _seconds('MEMORY_PROPOSER_TIMEOUT_SECONDS', 3000)
 
 # --- Logging -------------------------------------------------------------
 # REQ-08: every read is logged, to stderr, which the container log collects.
