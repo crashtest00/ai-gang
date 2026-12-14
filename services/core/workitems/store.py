@@ -2150,11 +2150,12 @@ def record_deletion(obj, *, actor: str) -> None:
     ``transaction.atomic`` block, ``GatedAdminMixin``). The row rides the
     project's work-item stream as ``work_item.record_deleted``; the payload
     names the record's class and id and the work item it belonged to, so the
-    indexer removes that record's units. Three readers act on the stream by
-    event type: ScrumMaster's ``dispatchConsumer``, Core's Jira writer, and
+    indexer removes that record's units. Four readers act on the stream by
+    event type: ScrumMaster's ``dispatchConsumer``, Core's Jira writer,
     Memory's indexer (``services/memory/index/events.py``,
-    ``RECORD_DELETED``) and semantic layer (``services/memory/semantics/records/events.py``).
-    Two consume this type; one ignores it.
+    ``RECORD_DELETED``) and Memory's semantic layer
+    (``services/memory/semantics/records/events.py``). The indexer and the
+    semantic layer consume this type; the other two ignore it.
 
     REQ-11: the same call stamps the surviving work item(s), so a changed-since
     enumeration re-returns them (a deleted row leaves nothing to stamp): both
