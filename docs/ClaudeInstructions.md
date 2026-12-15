@@ -637,7 +637,11 @@ records, readable at `GET /sparql/queries/<id>`). A request declaring scope
 `platform` reads no relation. If the interface cannot be reached, errors,
 reaches a bound or does not answer within `MEMORY_SEMANTIC_TIME_LIMIT_SECONDS`
 (3), the passages are the full-text and embedding rankings' alone and
-`incompleteReasons` says why. `off` answers exactly as before, sends the
+`incompleteReasons` says why. scripts/startup/start-memory.sh brings
+memory-api up and holds memory-semantics back until start-project.sh starts
+it, so until memory-semantics is up, retrieval with the setting `on` is
+flagged incomplete with the reason that the semantic query interface could
+not be reached. `off` answers exactly as before, sends the
 interface nothing, and holds neither `selectedBy` nor `semantic`; `degraded`
 seeds from random entities instead, for the evaluation's check that the
 comparison can fail, lists no `unresolvedSeeds`, and is never the default. Every query's
