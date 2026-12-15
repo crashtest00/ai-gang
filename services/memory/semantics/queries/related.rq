@@ -52,6 +52,10 @@
 # line of the next entity not under it (unbound: the span runs to the
 # document's end). A delivery artifact's ?producedRecord is the Core record
 # of each aig:produced statement naming it, one row each.
+# Evaluation (v7.2 pass 2, audit row 14): the paths and what each row reads are
+# LATERAL blocks (SPARQL SEP-0006, which Oxigraph implements), so each is read
+# from the bound seed or row rather than planned over the whole store; the
+# rows, columns and order are those of the earlier one-OPTIONAL-per-path form.
 PREFIX aig: <urn:aigang:ontology:>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 
@@ -115,125 +119,72 @@ WHERE {
         OPTIONAL { ?innermost aig:inDocument ?passageDocument ; aig:line ?innermostLine }
         BIND(COALESCE(?innermost, ?passageDocument) AS ?seed)
       }
-      FILTER EXISTS { GRAPH ?typed { ?seed rdf:type ?anyType } ?typed aig:category aig:DerivedFact }
+      FILTER EXISTS { GRAPH ?typed { ?seed rdf:type ?anyType } FILTER EXISTS { ?typed aig:category aig:DerivedFact } }
     }
   }
 
-  # --- The paths: which relation each step follows --------------------------------
-  VALUES (?rel1 ?rel2) {
-    ("self" UNDEF)
-    ("implements" UNDEF) ("cited-by" UNDEF) ("promoted-fact" UNDEF) ("evidence" UNDEF)
-    ("implements" "implements") ("implements" "cited-by") ("implements" "promoted-fact") ("implements" "evidence")
-    ("promoted-fact" "implements") ("promoted-fact" "cited-by") ("promoted-fact" "promoted-fact")
-    ("promoted-fact" "evidence")
+  # --- The paths: for each seed, itself and each step from it -------------------
+  LATERAL {
+    {
+      ?seed aig:parent* ?seed .
+      BIND("self" AS ?rel1)
+    } UNION {
+      {
+        GRAPH ?graph1 { ?seed aig:implements ?node1 }
+        ?graph1 aig:category ?cat1 . FILTER(?cat1 IN (aig:DerivedFact, aig:PromotedFact))
+        ?graph1 aig:sourceReference ?source1 .
+        BIND("implements" AS ?rel1)
+      } UNION {
+        GRAPH ?graph1 { ?fact1 rdf:type aig:Claim ; aig:category ?cat1 ; aig:about ?seed , ?node1 }
+        FILTER(?cat1 = aig:PromotedFact && ?node1 != ?seed)
+        ?graph1 aig:sourceReference ?source1 .
+        BIND("promoted-fact" AS ?rel1)
+      }
+      # A second step, from the entity the first reached.
+      LATERAL {
+        {
+        } UNION {
+          {
+            GRAPH ?graph2 { ?node1 aig:implements ?node2 }
+            ?graph2 aig:category ?cat2 . FILTER(?cat2 IN (aig:DerivedFact, aig:PromotedFact))
+            ?graph2 aig:sourceReference ?source2 .
+            BIND("implements" AS ?rel2)
+          } UNION {
+            ?cited2 aig:parent* ?node1 .
+            GRAPH ?graph2 { ?node2 aig:cites ?cited2 }
+            FILTER NOT EXISTS { ?node2 aig:parent* ?node1 }
+            ?graph2 aig:category ?cat2 . FILTER(?cat2 IN (aig:DerivedFact, aig:PromotedFact))
+            ?graph2 aig:sourceReference ?source2 .
+            BIND("cited-by" AS ?rel2)
+          } UNION {
+            GRAPH ?graph2 { ?fact2 rdf:type aig:Claim ; aig:category ?cat2 ; aig:about ?node1 , ?node2 }
+            FILTER(?cat2 = aig:PromotedFact && ?node2 != ?node1 && ?node2 != ?seed)
+            ?graph2 aig:sourceReference ?source2 .
+            BIND("promoted-fact" AS ?rel2)
+          } UNION {
+            GRAPH ?graph2 { ?node2 rdf:type aig:Claim ; aig:category ?cat2 ; aig:about ?node1 ; aig:evidence ?source2 }
+            FILTER(?cat2 = aig:PromotedFact)
+            FILTER NOT EXISTS { GRAPH ?graph2 { ?node2 aig:evidenceChanged ?source2 } }
+            BIND("evidence" AS ?rel2)
+          }
+        }
+      }
+    } UNION {
+      {
+        ?cited1 aig:parent* ?seed .
+        GRAPH ?graph1 { ?node1 aig:cites ?cited1 }
+        FILTER NOT EXISTS { ?node1 aig:parent* ?seed }
+        ?graph1 aig:category ?cat1 . FILTER(?cat1 IN (aig:DerivedFact, aig:PromotedFact))
+        ?graph1 aig:sourceReference ?source1 .
+        BIND("cited-by" AS ?rel1)
+      } UNION {
+        GRAPH ?graph1 { ?node1 rdf:type aig:Claim ; aig:category ?cat1 ; aig:about ?seed ; aig:evidence ?source1 }
+        FILTER(?cat1 = aig:PromotedFact)
+        FILTER NOT EXISTS { GRAPH ?graph1 { ?node1 aig:evidenceChanged ?source1 } }
+        BIND("evidence" AS ?rel1)
+      }
+    }
   }
-
-  # One hop.
-  OPTIONAL {
-    FILTER(?rel1 = "implements" && !BOUND(?rel2))
-    GRAPH ?graph1 { ?seed aig:implements ?node1 }
-    ?graph1 aig:category ?cat1 . FILTER(?cat1 IN (aig:DerivedFact, aig:PromotedFact))
-    ?graph1 aig:sourceReference ?source1 .
-  }
-  OPTIONAL {
-    FILTER(?rel1 = "cited-by" && !BOUND(?rel2))
-    ?cited1 aig:parent* ?seed .
-    GRAPH ?graph1 { ?node1 aig:cites ?cited1 }
-    FILTER NOT EXISTS { ?node1 aig:parent* ?seed }
-    ?graph1 aig:category ?cat1 . FILTER(?cat1 IN (aig:DerivedFact, aig:PromotedFact))
-    ?graph1 aig:sourceReference ?source1 .
-  }
-  OPTIONAL {
-    FILTER(?rel1 = "promoted-fact" && !BOUND(?rel2))
-    GRAPH ?graph1 { ?fact1 rdf:type aig:Claim ; aig:category ?cat1 ; aig:about ?seed , ?node1 }
-    FILTER(?cat1 = aig:PromotedFact && ?node1 != ?seed)
-    ?graph1 aig:sourceReference ?source1 .
-  }
-  OPTIONAL {
-    FILTER(?rel1 = "evidence" && !BOUND(?rel2))
-    GRAPH ?graph1 { ?node1 rdf:type aig:Claim ; aig:category ?cat1 ; aig:about ?seed ; aig:evidence ?source1 }
-    FILTER(?cat1 = aig:PromotedFact)
-    FILTER NOT EXISTS { GRAPH ?graph1 { ?node1 aig:evidenceChanged ?source1 } }
-  }
-
-  # Two hops: a first step that reached an entity, then any step from it.
-  OPTIONAL {
-    FILTER(?rel1 = "implements" && ?rel2 = "implements")
-    GRAPH ?graph1 { ?seed aig:implements ?node1 }
-    ?graph1 aig:category ?cat1 . FILTER(?cat1 IN (aig:DerivedFact, aig:PromotedFact))
-    ?graph1 aig:sourceReference ?source1 .
-    GRAPH ?graph2 { ?node1 aig:implements ?node2 }
-    ?graph2 aig:category ?cat2 . FILTER(?cat2 IN (aig:DerivedFact, aig:PromotedFact))
-    ?graph2 aig:sourceReference ?source2 .
-  }
-  OPTIONAL {
-    FILTER(?rel1 = "implements" && ?rel2 = "cited-by")
-    GRAPH ?graph1 { ?seed aig:implements ?node1 }
-    ?graph1 aig:category ?cat1 . FILTER(?cat1 IN (aig:DerivedFact, aig:PromotedFact))
-    ?graph1 aig:sourceReference ?source1 .
-    ?cited2 aig:parent* ?node1 .
-    GRAPH ?graph2 { ?node2 aig:cites ?cited2 }
-    FILTER NOT EXISTS { ?node2 aig:parent* ?node1 }
-    ?graph2 aig:category ?cat2 . FILTER(?cat2 IN (aig:DerivedFact, aig:PromotedFact))
-    ?graph2 aig:sourceReference ?source2 .
-  }
-  OPTIONAL {
-    FILTER(?rel1 = "implements" && ?rel2 = "promoted-fact")
-    GRAPH ?graph1 { ?seed aig:implements ?node1 }
-    ?graph1 aig:category ?cat1 . FILTER(?cat1 IN (aig:DerivedFact, aig:PromotedFact))
-    ?graph1 aig:sourceReference ?source1 .
-    GRAPH ?graph2 { ?fact2 rdf:type aig:Claim ; aig:category ?cat2 ; aig:about ?node1 , ?node2 }
-    FILTER(?cat2 = aig:PromotedFact && ?node2 != ?node1 && ?node2 != ?seed)
-    ?graph2 aig:sourceReference ?source2 .
-  }
-  OPTIONAL {
-    FILTER(?rel1 = "implements" && ?rel2 = "evidence")
-    GRAPH ?graph1 { ?seed aig:implements ?node1 }
-    ?graph1 aig:category ?cat1 . FILTER(?cat1 IN (aig:DerivedFact, aig:PromotedFact))
-    ?graph1 aig:sourceReference ?source1 .
-    GRAPH ?graph2 { ?node2 rdf:type aig:Claim ; aig:category ?cat2 ; aig:about ?node1 ; aig:evidence ?source2 }
-    FILTER(?cat2 = aig:PromotedFact)
-    FILTER NOT EXISTS { GRAPH ?graph2 { ?node2 aig:evidenceChanged ?source2 } }
-  }
-  OPTIONAL {
-    FILTER(?rel1 = "promoted-fact" && ?rel2 = "implements")
-    GRAPH ?graph1 { ?fact1 rdf:type aig:Claim ; aig:category ?cat1 ; aig:about ?seed , ?node1 }
-    FILTER(?cat1 = aig:PromotedFact && ?node1 != ?seed)
-    ?graph1 aig:sourceReference ?source1 .
-    GRAPH ?graph2 { ?node1 aig:implements ?node2 }
-    ?graph2 aig:category ?cat2 . FILTER(?cat2 IN (aig:DerivedFact, aig:PromotedFact))
-    ?graph2 aig:sourceReference ?source2 .
-  }
-  OPTIONAL {
-    FILTER(?rel1 = "promoted-fact" && ?rel2 = "cited-by")
-    GRAPH ?graph1 { ?fact1 rdf:type aig:Claim ; aig:category ?cat1 ; aig:about ?seed , ?node1 }
-    FILTER(?cat1 = aig:PromotedFact && ?node1 != ?seed)
-    ?graph1 aig:sourceReference ?source1 .
-    ?cited2 aig:parent* ?node1 .
-    GRAPH ?graph2 { ?node2 aig:cites ?cited2 }
-    FILTER NOT EXISTS { ?node2 aig:parent* ?node1 }
-    ?graph2 aig:category ?cat2 . FILTER(?cat2 IN (aig:DerivedFact, aig:PromotedFact))
-    ?graph2 aig:sourceReference ?source2 .
-  }
-  OPTIONAL {
-    FILTER(?rel1 = "promoted-fact" && ?rel2 = "promoted-fact")
-    GRAPH ?graph1 { ?fact1 rdf:type aig:Claim ; aig:category ?cat1 ; aig:about ?seed , ?node1 }
-    FILTER(?cat1 = aig:PromotedFact && ?node1 != ?seed)
-    ?graph1 aig:sourceReference ?source1 .
-    GRAPH ?graph2 { ?fact2 rdf:type aig:Claim ; aig:category ?cat2 ; aig:about ?node1 , ?node2 }
-    FILTER(?cat2 = aig:PromotedFact && ?node2 != ?node1 && ?node2 != ?seed)
-    ?graph2 aig:sourceReference ?source2 .
-  }
-  OPTIONAL {
-    FILTER(?rel1 = "promoted-fact" && ?rel2 = "evidence")
-    GRAPH ?graph1 { ?fact1 rdf:type aig:Claim ; aig:category ?cat1 ; aig:about ?seed , ?node1 }
-    FILTER(?cat1 = aig:PromotedFact && ?node1 != ?seed)
-    ?graph1 aig:sourceReference ?source1 .
-    GRAPH ?graph2 { ?node2 rdf:type aig:Claim ; aig:category ?cat2 ; aig:about ?node1 ; aig:evidence ?source2 }
-    FILTER(?cat2 = aig:PromotedFact)
-    FILTER NOT EXISTS { GRAPH ?graph2 { ?node2 aig:evidenceChanged ?source2 } }
-  }
-  FILTER(?rel1 = "self" || (BOUND(?node1) && (!BOUND(?rel2) || BOUND(?node2))))
   BIND(IF(BOUND(?node2), 2, IF(BOUND(?node1), 1, 0)) AS ?hops)
 
   # --- What each step and the path's end are -----------------------------------------
@@ -244,61 +195,62 @@ WHERE {
   BIND(COALESCE(?node1, aig:none) AS ?named1)
   BIND(COALESCE(?node2, aig:none) AS ?named2)
   BIND(COALESCE(?node2, ?node1, ?seed) AS ?target)
-  OPTIONAL { ?from1 aig:artifactId ?artifact1 }
-  OPTIONAL { ?from1 aig:sourceUpdatedAt ?sourceUpdatedAt1 }
-  OPTIONAL { ?from1 aig:sourceSha256 ?sourceSha2561 }
-  OPTIONAL { ?from1 aig:lineStart ?lineStart1 }
-  OPTIONAL { ?from1 aig:lineEnd ?lineEnd1 }
-  OPTIONAL { ?from1 aig:coreRecord ?coreRecord1 }
-  OPTIONAL { ?from1 aig:sourceOwner ?sourceOwner1 }
-  OPTIONAL { ?from1 aig:recordClass ?recordClass1 }
-  OPTIONAL { ?from1 aig:recordId ?recordId1 }
-  OPTIONAL { ?from1 aig:recordField ?recordField1 }
-  OPTIONAL { ?from2 aig:artifactId ?artifact2 }
-  OPTIONAL { ?from2 aig:sourceUpdatedAt ?sourceUpdatedAt2 }
-  OPTIONAL { ?from2 aig:sourceSha256 ?sourceSha2562 }
-  OPTIONAL { ?from2 aig:lineStart ?lineStart2 }
-  OPTIONAL { ?from2 aig:lineEnd ?lineEnd2 }
-  OPTIONAL { ?from2 aig:coreRecord ?coreRecord2 }
-  OPTIONAL { ?from2 aig:sourceOwner ?sourceOwner2 }
-  OPTIONAL { ?from2 aig:recordClass ?recordClass2 }
-  OPTIONAL { ?from2 aig:recordId ?recordId2 }
-  OPTIONAL { ?from2 aig:recordField ?recordField2 }
-  OPTIONAL { ?seed aig:identity ?seedIdentityOwn }
-  OPTIONAL { ?seed aig:documentIdentifier ?seedDocumentIdentifier }
-  OPTIONAL { ?named1 aig:identity ?identity1Own }
-  OPTIONAL { ?named1 aig:documentIdentifier ?identity1Document }
-  OPTIONAL { ?named2 aig:identity ?identity2Own }
-  OPTIONAL { ?named2 aig:documentIdentifier ?identity2Document }
-  OPTIONAL { ?target aig:identity ?targetIdentityOwn }
-  OPTIONAL { ?target aig:documentIdentifier ?targetDocumentIdentifier }
+  LATERAL {
+    OPTIONAL { ?from1 aig:artifactId ?artifact1 }
+    OPTIONAL { ?from1 aig:sourceUpdatedAt ?sourceUpdatedAt1 }
+    OPTIONAL { ?from1 aig:sourceSha256 ?sourceSha2561 }
+    OPTIONAL { ?from1 aig:lineStart ?lineStart1 }
+    OPTIONAL { ?from1 aig:lineEnd ?lineEnd1 }
+    OPTIONAL { ?from1 aig:coreRecord ?coreRecord1 }
+    OPTIONAL { ?from1 aig:sourceOwner ?sourceOwner1 }
+    OPTIONAL { ?from1 aig:recordClass ?recordClass1 }
+    OPTIONAL { ?from1 aig:recordId ?recordId1 }
+    OPTIONAL { ?from1 aig:recordField ?recordField1 }
+    OPTIONAL { ?from2 aig:artifactId ?artifact2 }
+    OPTIONAL { ?from2 aig:sourceUpdatedAt ?sourceUpdatedAt2 }
+    OPTIONAL { ?from2 aig:sourceSha256 ?sourceSha2562 }
+    OPTIONAL { ?from2 aig:lineStart ?lineStart2 }
+    OPTIONAL { ?from2 aig:lineEnd ?lineEnd2 }
+    OPTIONAL { ?from2 aig:coreRecord ?coreRecord2 }
+    OPTIONAL { ?from2 aig:sourceOwner ?sourceOwner2 }
+    OPTIONAL { ?from2 aig:recordClass ?recordClass2 }
+    OPTIONAL { ?from2 aig:recordId ?recordId2 }
+    OPTIONAL { ?from2 aig:recordField ?recordField2 }
+    OPTIONAL { ?seed aig:identity ?seedIdentityOwn }
+    OPTIONAL { ?seed aig:documentIdentifier ?seedDocumentIdentifier }
+    OPTIONAL { ?named1 aig:identity ?identity1Own }
+    OPTIONAL { ?named1 aig:documentIdentifier ?identity1Document }
+    OPTIONAL { ?named2 aig:identity ?identity2Own }
+    OPTIONAL { ?named2 aig:documentIdentifier ?identity2Document }
+    OPTIONAL { ?target aig:identity ?targetIdentityOwn }
+    OPTIONAL { ?target aig:documentIdentifier ?targetDocumentIdentifier }
+    OPTIONAL {
+      ?target rdf:type ?targetType .
+      FILTER(?targetType IN (aig:Document, aig:Section, aig:Item, aig:WorkItem, aig:Comment, aig:A2ATask,
+                             aig:A2AMessage, aig:Session, aig:PullRequest, aig:Commit, aig:CIBuild, aig:Deployment,
+                             aig:Claim))
+    }
+    OPTIONAL {
+      GRAPH ?lineGraph { ?target aig:line ?targetLine }
+      ?lineGraph aig:sourceReference ?lineSource .
+      ?lineSource aig:artifactId ?targetArtifact .
+      OPTIONAL { ?lineSource aig:sourceUpdatedAt ?targetUpdatedAt }
+      OPTIONAL { ?lineSource aig:sourceSha256 ?targetSha256 }
+      OPTIONAL {
+        ?target aig:parent*/aig:parent/^aig:parent/aig:line ?nextLine .
+        FILTER(?nextLine > ?targetLine)
+      }
+    }
+    OPTIONAL {
+      GRAPH ?producedBy { ?producerOfTarget aig:produced ?target }
+      ?producedBy aig:sourceReference ?producedReference .
+      ?producedReference aig:coreRecord ?producedRecord .
+    }
+  }
   BIND(COALESCE(?seedIdentityOwn, ?seedDocumentIdentifier, STR(?seed)) AS ?seedIdentity)
   BIND(IF(BOUND(?node1), COALESCE(?identity1Own, ?identity1Document, STR(?node1)), ?unbound) AS ?identity1)
   BIND(IF(BOUND(?node2), COALESCE(?identity2Own, ?identity2Document, STR(?node2)), ?unbound) AS ?identity2)
   BIND(COALESCE(?targetIdentityOwn, ?targetDocumentIdentifier, STR(?target)) AS ?targetIdentity)
-  OPTIONAL {
-    ?target rdf:type ?targetType .
-    FILTER(?targetType IN (aig:Document, aig:Section, aig:Item, aig:WorkItem, aig:Comment, aig:A2ATask,
-                           aig:A2AMessage, aig:Session, aig:PullRequest, aig:Commit, aig:CIBuild, aig:Deployment,
-                           aig:Claim))
-  }
-  OPTIONAL {
-    GRAPH ?lineGraph { ?target aig:line ?targetLine }
-    ?lineGraph aig:sourceReference ?lineSource .
-    ?lineSource aig:artifactId ?targetArtifact .
-    OPTIONAL { ?lineSource aig:sourceUpdatedAt ?targetUpdatedAt }
-    OPTIONAL { ?lineSource aig:sourceSha256 ?targetSha256 }
-    OPTIONAL {
-      ?target aig:parent* ?level . ?level aig:parent ?above .
-      ?after aig:parent ?above ; aig:line ?nextLine .
-      FILTER(?nextLine > ?targetLine)
-    }
-  }
-  OPTIONAL {
-    GRAPH ?producedBy { ?producerOfTarget aig:produced ?target }
-    ?producedBy aig:sourceReference ?producedReference .
-    ?producedReference aig:coreRecord ?producedRecord .
-  }
 }
 GROUP BY ?seed ?seedKey ?seedFrom ?seedIdentity ?hops
          ?rel1 ?node1 ?identity1 ?cat1 ?artifact1 ?sourceUpdatedAt1 ?sourceSha2561 ?lineStart1 ?lineEnd1
