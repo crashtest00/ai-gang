@@ -565,3 +565,28 @@ test('Semantic Retrieval REQ-07: a section whose passages are all selected by te
   assert.equal(await run([]), v700);
   assert.match(v700, /\[1\] scope: project \| class: comment \| source: core \/work-items\/wi-old-1\?full=true \(record c-1\) \| written: 2026-03-01T00:00:00\+00:00 \(30 days ago\) \| derived from its source and not authoritative \| source status: \{"kind":"work_item","state":"known"\}\n\| Passage 1 text\./);
 });
+
+// REQ-02's 0-hop relation "Itself": Memory selects a seed entity's own units
+// with a path that has no steps, `{ seed, steps: [] }` (services/memory/
+// retrieval/selection.py, `_reaches`, `steps = [...][:hops]` with hops 0).
+// REQ-05 lists that path in `selectedBy`; REQ-07 renders it as the seed alone.
+for (const c of CASES) {
+  test(`Semantic Retrieval REQ-07: the ${c.name} dispatch renders Memory's 0-hop path (a seed's own passage) as the seed alone`, async (t) => {
+    const { published } = standIn(t, c);
+    const seedOnly = { seed: c.full.id, steps: [] };
+    await startMemory(t, () => answer([
+      passage(1, { selectedBy: [seedOnly] }),
+      passage(2, { selectedBy: ['text', seedOnly, REL_PATH] }),
+      passage(3, { selectedBy: ['text'] }),
+    ], { semantic: { used: true, seeds: [c.full.id], unresolvedSeeds: [], queryRecords: [] } }));
+
+    await drive(c);
+
+    const { prompt } = sent(published);
+    const lines = prompt.slice(prompt.indexOf('## RETRIEVED REFERENCE MATERIAL')).split('\n');
+    const at = (rank) => lines.findIndex(l => l.startsWith(`[${rank}] scope:`));
+    assert.equal(lines[at(1) + 1], `related: ${c.full.id}`);
+    assert.equal(lines[at(2) + 1], `related: ${c.full.id} ; ${REL_LINE.slice('related: '.length)}`);
+    assert.equal(lines[at(3) + 1], '| Passage 3 text.', 'a text-only passage has no relation line');
+  });
+}
