@@ -83,7 +83,6 @@ class Selection:
     related: list = field(default_factory=list)        # [(unit id, is a session unit)], best first
     paths: dict = field(default_factory=dict)          # unit id -> [path, ...]
     reasons: list = field(default_factory=list)        # possible incompleteness
-    failed: bool = False
 
 
 def _source(row: dict, n: int) -> dict:
@@ -178,8 +177,8 @@ def _mismatch_reason(artifact: str) -> str:
 def select(seed_list: list, *, work_item_id: Optional[str] = None) -> Selection:
     """Run the selection from ``seed_list`` (``retrieval.seeds.Seed``), best
     seed first. ``work_item_id`` is the request's, reported unresolved when
-    it names no entity. Raises nothing: a failed step is ``failed`` with its
-    reason, and the route answers from V6's rankings alone (REQ-09)."""
+    it names no entity. Raises nothing: a failed step is not ``used`` and gives
+    its reason, and the route answers from V6's rankings alone (REQ-09)."""
     out = Selection()
     if not seed_list:
         if work_item_id:
@@ -191,7 +190,6 @@ def select(seed_list: list, *, work_item_id: Optional[str] = None) -> Selection:
         answer = interface.ask(bind([s for s in seed_list if s.passage is None],
                                     [s for s in seed_list if s.passage is not None]))
     except interface.Failed as failure:
-        out.failed = True
         out.reasons.append(failure.reason)
         out.records = [failure.record] if failure.record is not None else []
         return out

@@ -165,8 +165,11 @@ def answer(request: dict, *, core: Optional[sources.CoreReads] = None) -> dict:
         candidates = ranking.fuse(found, scope=parsed['scope'], limit=parsed['limit'] * 2, params=params)
         text = {c.unit_id for c in found.lexical} | {unit_id for unit_id, _, _ in found.similar}
         # REQ-10: a request declaring the platform scope reads no relation.
+        # The degraded selection never seeds from the work item, so it cannot
+        # say whether the id names one: it reports nothing unresolved.
         semantic = (selection.Selection() if parsed['scope'] == 'platform'
-                    else selection.select(_seeds(parsed, mode, candidates), work_item_id=parsed['workItemId']))
+                    else selection.select(_seeds(parsed, mode, candidates),
+                                          work_item_id=None if mode == 'degraded' else parsed['workItemId']))
         if semantic.related:
             candidates = ranking.fuse(found, scope=parsed['scope'], limit=parsed['limit'] * 2, params=params,
                                       related=semantic.related)

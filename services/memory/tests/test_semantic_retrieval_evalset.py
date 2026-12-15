@@ -193,7 +193,11 @@ def test_req04_on_req13s_set_changing_a_declared_value_changes_the_scores(client
     assert declared['abstention'] >= v6['abstention']
     assert not (degraded['retrieval recall@10'] > v6['retrieval recall@10']
                 and degraded['prompt recall (estimated)'] > v6['prompt recall (estimated)'])
-    for module, name, value in ((selection, 'SEED_COUNT', selection.SEED_COUNT + 2),
+    # The four declared values: the fusion's constant, the ordering within the
+    # relation ranking (its relations' order), K and the cap.
+    for module, name, value in ((ranking, 'RRF_K', 10),
+                                (selection, 'RELATIONS', tuple(reversed(selection.RELATIONS))),
+                                (selection, 'SEED_COUNT', selection.SEED_COUNT + 2),
                                 (ranking, 'RELATED_CAP', ranking.RELATED_CAP // 2)):
         monkeypatch.setattr(module, name, value)
         changed = loaded.measure(client)
