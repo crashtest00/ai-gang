@@ -182,7 +182,9 @@ for (const c of CASES) {
     assert.ok(prompt.indexOf('## WORK ITEM REFERENCES') < prompt.indexOf('## RETRIEVED REFERENCE MATERIAL'),
       'the section is added after the work item references block');
     assert.equal('scope' in memory.requests[0].body, false, 'dispatch declares no scope (REQ-07)');
-    assert.deepEqual(Object.keys(memory.requests[0].body).sort(), ['limit', 'question']);
+    assert.deepEqual(Object.keys(memory.requests[0].body).sort(), ['limit', 'question', 'workItemId']);
+    assert.equal(memory.requests[0].body.workItemId, c.full.id, 'the request names the dispatched work item (Semantic Retrieval REQ-07)');
+    assert.equal(memory.requests[0].body.limit, 20);
     assert.equal(metadata.memoryRetrieval.status, 'placed');
     assert.equal(metadata.memoryRetrieval.queryId, 41);
     assert.deepEqual(metadata.memoryRetrieval.placedUnitIds, ['unit-1', 'unit-2']);
@@ -505,4 +507,61 @@ test('I-07: two concurrent dispatches of one work item, with slow retrieval, mak
   assert.equal(prompts.filter(p => p.includes('## COMMENT THREAD') && !p.includes('## RESUME POINT')).length, 1);
   const task = taskStore.getTaskById(c.full.id);
   assert.ok(task, 'exactly one Task is registered under the work item');
+});
+
+// ---------------------------------------------------------------------------
+// Semantic Retrieval REQ-07 (v7.2): the relation line, through the real paths,
+// against a stub Memory that answers in REQ-05's response shape.
+// ---------------------------------------------------------------------------
+
+const REL_PATH = {
+  seed: 'wi-seed-1',
+  steps: [
+    { relation: 'aig:cites', entity: 'spec-billing#REQ-03', category: 'derived fact', source: { owner: 'core', read: '/x' } },
+    { relation: 'aig:produced', entity: 'pr-77', category: 'promoted fact', source: { owner: 'core', read: '/y' } },
+  ],
+};
+const REL_LINE = 'related: wi-seed-1 -[aig:cites]-> spec-billing#REQ-03 (derived fact) -[aig:produced]-> pr-77 (promoted fact)';
+
+for (const c of CASES) {
+  test(`Semantic Retrieval REQ-07: the ${c.name} dispatch sends the work item's id and renders the relation line within the bound, authored fields whole`, async (t) => {
+    const { published } = standIn(t, c);
+    const many = Array.from({ length: 12 }, (_v, i) => passage(i + 1, {
+      text: `Relevant passage ${i + 1}. `.repeat(40),
+      selectedBy: i === 0 ? ['text', REL_PATH] : ['text'],
+    }));
+    const memory = await startMemory(t, () => answer(many, {
+      semantic: { used: true, seeds: [], unresolvedSeeds: [], queryRecords: [] },
+    }));
+
+    await drive(c);
+
+    assert.equal(memory.requests[0].body.workItemId, c.full.id);
+    const { prompt, metadata } = sent(published);
+    const section = prompt.slice(prompt.indexOf('## RETRIEVED REFERENCE MATERIAL'));
+    assert.ok(section.length <= 6000, `section ${section.length} within 6000`);
+    const lines = section.split('\n');
+    const header = lines.findIndex(l => l.startsWith('[1] scope:'));
+    assert.equal(lines[header + 1], REL_LINE, 'the relation line follows the passage header');
+    assert.equal(section.split('\n').filter(l => l.startsWith('related:')).length, 1, 'only the passage with a path has one');
+    assert.equal(section.includes('source:\u0020core /x'), false, 'no source reference is printed in the line');
+    assert.equal(metadata.memoryRetrieval.status, 'placed');
+    assert.ok(prompt.startsWith(BASELINE[c.name].slice(0, 200)), 'authored fields keep their position');
+    assert.equal(prompt.indexOf('Relevant passage 1.') > 0, true);
+  });
+}
+
+test('Semantic Retrieval REQ-07: a section whose passages are all selected by text is identical to the v7.0.0 rendering of the same response', async (t) => {
+  const c = CASES[0];
+  const run = async (selectedBy) => {
+    taskStore._reset();
+    const { published } = standIn(t, c);
+    await startMemory(t, () => answer([passage(1, selectedBy ? { selectedBy } : {}), passage(2, selectedBy ? { selectedBy } : {})]));
+    await drive(c);
+    return sent(published).prompt;
+  };
+  const v700 = await run(undefined); // no selectedBy: what v7.0.0 receives
+  assert.equal(await run(['text']), v700);
+  assert.equal(await run([]), v700);
+  assert.match(v700, /\[1\] scope: project \| class: comment \| source: core \/work-items\/wi-old-1\?full=true \(record c-1\) \| written: 2026-03-01T00:00:00\+00:00 \(30 days ago\) \| derived from its source and not authoritative \| source status: \{"kind":"work_item","state":"known"\}\n\| Passage 1 text\./);
 });
