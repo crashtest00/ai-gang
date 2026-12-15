@@ -108,10 +108,20 @@ class SelectionLayer(AssertionLayer):
         return item['id']
 
     def comment(self, work_item_id, body) -> str:
-        return self.fake.comment(work_item_id, body)['id']
+        return self._held(work_item_id, 'comments', self.fake.comment(work_item_id, body), StatusCore.COMMENT_KEYS)
 
     def delivery(self, work_item_id, kind, reference) -> str:
-        return self.fake.delivery(work_item_id, kind, reference)['id']
+        return self._held(work_item_id, 'artifacts', self.fake.delivery(work_item_id, kind, reference),
+                          StatusCore.ARTIFACT_KEYS)
+
+    def _held(self, work_item_id, field, row, keys) -> str:
+        """Core's work item names the comments and delivery artifacts it
+        holds, and a new one changes it (``record_deletion``'s survivor
+        rule), so its enumeration returns it again with the row."""
+        item = self.fake.records['work_items'][work_item_id]
+        item[field] = item[field] + [{k: row.get(k) for k in keys}]
+        self.fake.put('work_items', item)
+        return row['id']
 
     # --- the deployment's loops ---------------------------------------------------------
 

@@ -14,14 +14,32 @@ a step is the relation, the identity of what it reached, its category
 carries identities and relation names only, never the text of a statement or
 claim (REQ-05).
 
-**Ordering** (``order``), declared at build (REQ-04): fewer hops first; then
-the seed's place (the request's work item, then the identifiers the
-question names in their order, then V6's ranking's passages in theirs); then
-the path's relations in ``RELATIONS``' order; then the unit's place in its
-source. The first path to reach a unit places it.
+**Ordering** (``order``), declared at build (REQ-04): a path of one hop,
+then of two, then a seed's own units (0 hops) last; then the seed's place
+(the request's work item, then the identifiers the question names in their
+order, then V6's ranking's passages in theirs); then the path's relations in
+``RELATIONS``' order; then the unit's place in its source. The first path to
+reach a unit places it. A seed's own units come last because they add least:
+a ranking seed's are the passage V6 already ranks and its neighbours, and
+the request's work item's are its authored fields, which the dispatched
+prompt already holds (BF-039).
 
-Values recorded at build (REQ-04): the seed count K is SEED_COUNT, 3 (V6's
-own measure looks at the first three passages, Knowledge Retrieval REQ-09).
+Values recorded at build (REQ-04): the seed count K is SEED_COUNT, 1, and
+the ordering above. Measured on REQ-13's set (tests/test_semantic_retrieval_
+evalset.py: retrieval recall@10 through this route, and the prompt recall
+estimated within the 6,000-character bound, since the prompt is
+ScrumMaster's). Over three runs (equal scores tie by unit id, which a run
+assigns afresh) the layer off scored 0.693 and between 0.493 and 0.517; the
+declared values 0.787 and between 0.600 and 0.642. K 3 and K 5 scored
+0.787 and 0.517: a second and third ranking seed only crowded the prompt.
+Fewer hops first with a seed's own units first scored 0.680 and 0.493 at K 3,
+below the layer off: the seeds' own units, already ranked or already in the
+prompt, displaced the passages relations add. A work item's own units
+(BF-039) fall at a mean rank of 1.29 in its dispatch query's result with the
+layer on and 1.0 with it off, and all 14 are placed in the estimated prompt
+either way: V6's query, built from the work item's own text, already ranks
+them first. The degraded selection scored 0.633 and between 0.445 and 0.469,
+failing REQ-13's condition 1, and lowered abstention from 0.2 to 0.
 """
 
 from __future__ import annotations
@@ -35,7 +53,7 @@ from index.models import CLASS_SESSION
 
 from . import interface, seeds as seeding, units
 
-SEED_COUNT = 3
+SEED_COUNT = 1
 RELATIONS = ('implements', 'cited-by', 'promoted-fact', 'evidence')
 QUERY = Path(__file__).resolve().parents[1] / 'semantics' / 'queries' / 'related.rq'
 CATEGORY = {'urn:aigang:ontology:DerivedFact': 'derived fact', 'urn:aigang:ontology:PromotedFact': 'promoted fact'}
@@ -148,7 +166,7 @@ def _units_of(reach: _Reach) -> units.Mapped:
 
 def order(reach: _Reach, seed_place: dict) -> tuple:
     """A path's place in the relation ranking (the module's docstring)."""
-    return (reach.hops, seed_place.get((reach.seed_key, reach.origin), len(seed_place)),
+    return (reach.hops == 0, reach.hops, seed_place.get((reach.seed_key, reach.origin), len(seed_place)),
             tuple(RELATIONS.index(r) for r in reach.relations))
 
 

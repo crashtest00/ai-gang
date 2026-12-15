@@ -5,7 +5,8 @@ real layer (tests/test_semantic_retrieval_support.py's fixture corpus)."""
 
 import pytest
 
-from retrieval import seeds, selection
+from index.models import IndexUnit
+from retrieval import seeds, selection, units
 from tests.test_semantic_retrieval_support import (  # noqa: F401 - fixtures
     AIG, _production_cache_is_fresh, archive_api, checkout, core, corpus, deployment, layer, meta_core,
     redis_client)
@@ -96,3 +97,9 @@ def test_a_span_ends_before_the_next_entity_not_under_it(layer, corpus):
     r = next(r for r in rows if r['targetIdentity'] == 'FEATURE-ALPHA#REQ-04')
     assert int(r['targetLine']) == 18 and int(r['spanNext']) == 31
     assert r['targetArtifact'] == corpus['alpha'] and r['targetUpdatedAt'] and r['targetSha256']
+    # Build brief I-05: the layer writes the stamp as an xsd:dateTime and the index as Python's isoformat;
+    # the strings differ and the instants are equal, which is how retrieval.units compares them.
+    unit = IndexUnit.objects.filter(reference__artifactId=corpus['alpha']).first()
+    assert r['targetUpdatedAt'] != unit.reference['stamp']['updatedAt']
+    assert units.same_instant(r['targetUpdatedAt'], unit.reference['stamp']['updatedAt'])
+    assert r['targetSha256'] == unit.reference['stamp']['sha256']

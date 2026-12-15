@@ -28,7 +28,7 @@ def test_req04_each_declared_value_is_live(client, layer, corpus, monkeypatch):
     W = corpus['W']
     declared = _scores(answered(client, QUESTION, workItemId=W))
     assert declared
-    monkeypatch.setattr(selection, 'SEED_COUNT', 1)                       # K
+    monkeypatch.setattr(selection, 'SEED_COUNT', selection.SEED_COUNT + 2)  # K
     assert _scores(answered(client, QUESTION, workItemId=W)) != declared
     monkeypatch.undo()
     monkeypatch.setattr(ranking, 'RELATED_CAP', 1)                        # the cap

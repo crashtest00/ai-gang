@@ -126,7 +126,8 @@ def _passage(rank_number: int, candidate: ranking.Candidate, status: Optional[di
 def _seeds(parsed: dict, mode: str, v6: list) -> list:
     """The seeds of a request, best first (``retrieval.seeds``)."""
     if mode == 'degraded':
-        return seeds.at_random(selection.SEED_COUNT, f"{parsed['question']}\n{parsed['workItemId'] or ''}")
+        count = (1 if parsed['workItemId'] else 0) + len(seeds.from_question(parsed['question'])) + selection.SEED_COUNT
+        return seeds.at_random(count, f"{parsed['question']}\n{parsed['workItemId'] or ''}")
     found = [seeds.work_item(parsed['workItemId'])] if parsed['workItemId'] else []
     return found + seeds.from_question(parsed['question']) + seeds.from_ranking(v6, selection.SEED_COUNT)
 

@@ -22,8 +22,10 @@ places, and is written as a row of ``related.rq``'s parameters
     from). A note, a platform passage or an untyped document seeds nothing.
 
 The degraded selection (REQ-13, ``MEMORY_SEMANTIC_SELECTION=degraded``) seeds
-from random entities instead: those of ``K`` project passages drawn at random
-from the index, the same for the same request, with ``from`` ``random``.
+from random entities instead: as many as the request would have had (its
+work item, the identifiers its question names and K), each the entity of a
+project passage drawn at random from the index, the same for the same
+request, with ``from`` ``random``.
 """
 
 from __future__ import annotations
@@ -120,24 +122,27 @@ def from_ranking(candidates: list, count: int) -> list[Seed]:
 
 
 def at_random(count: int, request_key: str) -> list[Seed]:
-    """The degraded selection's seeds: the entities of ``count`` project
-    units drawn at random, the same draw for the same ``request_key``."""
+    """The degraded selection's seeds: ``count`` seeds from project units
+    drawn at random (a unit that seeds nothing is passed over), the same draw
+    for the same ``request_key``."""
     with connection.cursor() as cur:
         cur.execute('SELECT id FROM index_unit WHERE current AND scope = %s ORDER BY id', [SCOPE_PROJECT])
         ids = [row[0] for row in cur.fetchall()]
-    draw = random.Random(hashlib.sha256(request_key.encode('utf-8')).hexdigest())
-    chosen = draw.sample(ids, min(count, len(ids)))
-    if not chosen:
-        return []
-    with connection.cursor() as cur:
-        cur.execute('SELECT id, source_class, reference FROM index_unit WHERE id = ANY(%s)', [chosen])
-        rows = {row[0]: row for row in cur.fetchall()}
+    random.Random(hashlib.sha256(request_key.encode('utf-8')).hexdigest()).shuffle(ids)
     seeds = []
-    for unit_id in chosen:
-        if unit_id in rows:
+    for start in range(0, len(ids), 200):
+        batch = ids[start:start + 200]
+        with connection.cursor() as cur:
+            cur.execute('SELECT id, source_class, reference FROM index_unit WHERE id = ANY(%s)', [batch])
+            rows = {row[0]: row for row in cur.fetchall()}
+        for unit_id in batch:
+            if unit_id not in rows:
+                continue
             _, source_class, reference = rows[unit_id]
             reference = json.loads(reference) if isinstance(reference, str) else reference
             seed = of_unit(source_class, reference, unit_id, FROM_RANDOM)
             if seed is not None:
                 seeds.append(seed)
+                if len(seeds) == count:
+                    return seeds
     return seeds

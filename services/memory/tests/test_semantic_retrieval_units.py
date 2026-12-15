@@ -7,6 +7,7 @@ import pytest
 
 from extraction.models import ExtractionRecord
 from index.models import IndexUnit
+from semantics.records.names import delivery_node, normalize_reference
 from tests.retrieval_evalset import QUESTIONS
 from tests.test_semantic_retrieval_support import (  # noqa: F401 - fixtures
     _production_cache_is_fresh, answered, archive_api, checkout, core, corpus, deployment, layer, meta_core,
@@ -112,3 +113,26 @@ def test_req03_a_promoted_facts_evidence_selects_by_its_text_until_its_lines_cha
     assert not _ending(body, 'evidence')
     # The fact is still promoted: its other entity is still reached.
     assert _ending(body, 'promoted-fact', 'FEATURE-DELTA#REQ-02')
+
+
+def test_req03_a_delivery_artifact_and_a_record_location_evidence_become_their_records_units(client, layer, corpus):
+    W, R = corpus['W'], layer.entity(corpus['alpha'], 'REQ-04')
+    comment = layer.comment(W, 'The gate radio relays every standby call to the dock office.')
+    url = 'https://git.example.com/Acme/Yard/pull/9'
+    row = layer.delivery(W, 'pull_request', url)
+    layer.settle()
+    reference = normalize_reference(url)
+    fact = layer.enter('The standby lane was built in one pull request.',
+                       [R, delivery_node('pull_request', reference).value],
+                       [{'owner': 'core', 'recordClass': 'work_item', 'recordId': W,
+                         'recordField': f'comments[{comment}].body'}])
+    assert fact.status == 201, fact.body
+    assert layer.promote(fact.json['id']).status == 200
+    layer.settle()
+    body = answered(client, NOTHING, workItemId=W, limit=50)
+    # The pull request, named by its reference, becomes the units of the row its aig:produced was read from.
+    delivered = {u.pk for u in IndexUnit.objects.filter(reference__deliveryArtifactId=row)}
+    assert delivered and _ending(body, 'promoted-fact', reference) == delivered
+    # The evidence, a field of a comment read through its work item, becomes the comment's units.
+    commented = {u.pk for u in IndexUnit.objects.filter(reference__commentId=comment)}
+    assert commented and _ending(body, 'evidence', f"urn:aigang:assertion:{fact.json['id']}") == commented

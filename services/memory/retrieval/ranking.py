@@ -394,13 +394,15 @@ def rank(question: str, *, scope: Optional[str] = None, limit: int = 10,
 #              class, as in V6's two (session units among session units, the
 #              rest among the rest), and session weighting and the session cap
 #              apply after fusion, as to every candidate
-#   ordering   within the relation ranking: fewer hops from a seed first, then
-#              the order ``selection.order`` gives (the seed's place, the
-#              path's relations, the unit's place in its source)
-#   cap        RELATED_CAP units of each weight class enter the ranking, the
-#              depth each of V6's rankings holds at the default limit
-#              (FUSION_DEPTH); see ``selection`` for the seed count K
-RELATED_CAP = FUSION_DEPTH
+#   ordering   within the relation ranking: one hop, then two, then a seed's
+#              own units, then as ``selection.order`` says (the seed's place,
+#              the path's relations, the unit's place in its source)
+#   cap        RELATED_CAP, 20, units of each weight class enter the ranking:
+#              the depth each of V6's rankings holds at the route's default
+#              (twice the default limit of 10). Measured on REQ-13's set with
+#              ``selection``'s K and ordering: 20 scored retrieval recall@10
+#              0.787, 10 scored 0.767 and 5 0.747, at the same prompt recall
+RELATED_CAP = 20
 
 
 def _capped(related: list, cap: int) -> list:

@@ -266,11 +266,15 @@ def test_req11_dropping_and_rebuilding_the_store_and_the_index_restores_identica
 def test_the_degraded_selection_seeds_from_random_entities_the_same_for_the_same_request(client, layer, corpus,
                                                                                           settings):
     settings.MEMORY_SEMANTIC_SELECTION = 'degraded'
-    first = answered(client, QUESTION, workItemId=corpus['W'])
-    again = answered(client, QUESTION, workItemId=corpus['W'])
-    seeds = first['semantic']['seeds']
-    assert seeds and {s['from'] for s in seeds} == {'random'}
-    assert seeds == again['semantic']['seeds'] and _ranked(first) == _ranked(again)
-    assert QueryLog.objects.get(pk=first['queryId']).parameters['semanticSelection'] == 'degraded'
-    other = answered(client, 'Who keeps the gate log?', workItemId=corpus['W'])['semantic']['seeds']
-    assert {s['from'] for s in other} <= {'random'}
+    asked = [(QUESTION, {'workItemId': corpus['W']}), ('Who keeps the gate log?', {'workItemId': corpus['W']}),
+             ('What does FEATURE-ALPHA#REQ-04 require?', {}), ('How are late fees disputed?', {})]
+    seeded = []
+    for question, fields in asked:
+        first = answered(client, question, **fields)
+        again = answered(client, question, **fields)
+        seeds = first['semantic']['seeds']
+        assert {s['from'] for s in seeds} <= {'random'}            # never the work item, an identifier or V6's
+        assert seeds == again['semantic']['seeds'] and _ranked(first) == _ranked(again)
+        assert QueryLog.objects.get(pk=first['queryId']).parameters['semanticSelection'] == 'degraded'
+        seeded += seeds
+    assert seeded, 'no random draw seeded anything'
