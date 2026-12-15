@@ -236,6 +236,16 @@ def test_req11_selection_keeps_no_state_of_its_own():
     assert sorted(p.name for p in migrations.glob('0*.py')) == ['0001_initial.py']
 
 
+def test_req11_the_interface_is_reached_directly_never_through_a_proxy_the_environment_names(
+        client, layer, corpus, monkeypatch):
+    for name in ('http_proxy', 'HTTP_PROXY', 'all_proxy', 'ALL_PROXY'):
+        monkeypatch.setenv(name, 'http://127.0.0.1:9')            # a proxy that would refuse, were it used
+    monkeypatch.delenv('no_proxy', raising=False)
+    monkeypatch.delenv('NO_PROXY', raising=False)
+    body = answered(client, QUESTION, workItemId=corpus['W'])
+    assert body['semantic']['used'] is True and related_units(body)
+
+
 def _by_source(body):
     """Each passage by its source reference, with its paths: unit ids change
     when the index is rebuilt; references and paths do not."""

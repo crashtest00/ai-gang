@@ -53,6 +53,11 @@ in a ranking is counted within its own class, so session units can neither
 fill a ranking nor push an authored unit's place down, however many match.
 At an equal fused score, an authored unit comes first.
 
+**A third ranking** joins the same fusion when semantic selection is on
+(Semantic Retrieval REQ-04): the passages the semantic layer's relations
+reach (``retrieval.selection``), fused by ``fuse`` below with the same
+constant and the same per-class places. ``rank`` is V6's two alone.
+
 Scope is a ``WHERE`` clause of each query that finds units, so it is
 enforced where the query runs and never by filtering results afterwards
 (REQ-06). Units whose ``current`` flag is false (a library file's replaced

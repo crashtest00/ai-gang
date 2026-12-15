@@ -38,6 +38,10 @@ from typing import Optional
 
 from django.conf import settings
 
+# The interface is inside the deployment: a proxy named in the process's
+# environment is never used for it, so no seed or path can leave (REQ-11).
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 QUERY_RECORD = 'AIGang-Query-Record'
 INCOMPLETE = 'AIGang-Incomplete'
 INCOMPLETE_REASONS = 'AIGang-Incomplete-Reasons'
@@ -93,7 +97,7 @@ def ask(text: str) -> Answer:
                                                              'Accept': 'application/sparql-results+json'})
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(request, timeout=limit) as reply:
+        with _DIRECT.open(request, timeout=limit) as reply:
             body, headers = reply.read(), reply.headers
     except urllib.error.HTTPError as err:
         record = _record(err.headers)
