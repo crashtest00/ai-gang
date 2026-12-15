@@ -143,4 +143,4 @@ async function runSet({ setDir, mapFile, label, memoryUrl, coreUrl, krSetFile, d
   };
 }
 
-module.exports = { runSet, RUN_FORMAT, LABELS };
+module.exports = { runSet, RUN_FORMAT };

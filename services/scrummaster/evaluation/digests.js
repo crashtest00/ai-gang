@@ -73,4 +73,4 @@ function setDigest(digests) {
   return sha256(Object.keys(digests).sort().map(f => `${f} ${digests[f]}\n`).join(''));
 }
 
-module.exports = { RECORDED, DigestRefusal, verifySet, setDigest, sha256 };
+module.exports = { verifySet, setDigest, sha256 };

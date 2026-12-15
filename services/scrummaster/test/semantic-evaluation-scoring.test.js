@@ -7,7 +7,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const scorer = require('../evaluation/scorer');
-const { compareRuns, ComparisonRefusal } = require('../evaluation/report');
+const { compareRuns } = require('../evaluation/report');
 const { RUN_FORMAT } = require('../evaluation/run');
 
 // Two documents, a work item and a comment. Ids are what a deployment assigned.
@@ -20,6 +20,12 @@ const RECORDS = new Map([
 const doc = (id, a, b, cls = 'specification') => ({ class: cls, reference: { artifactId: id, lineStart: a, lineEnd: b } });
 const field = (cls, key, id, name) => ({ class: cls, reference: { [key]: id, fields: [{ path: ['comments', { id }, name] }] } });
 
+// Whether one passage covers one judged location, asked through the measure itself.
+function covered(passage, location) {
+  const item = { key: 'x', kind: 'question', relevant: [location] };
+  return scorer.retrievalRecall([item], [{ key: 'x', passages: [passage] }], IDS, RECORDS).score === 1;
+}
+
 const ITEMS = [
   { key: 'q1', kind: 'question', relevant: [{ document: 'spec', lines: [10, 12] }, { document: 'brief', lines: [3, 3] }] },
   { key: 'q2', kind: 'question', relevant: [{ record: 'c-1', field: 'body' }] },
@@ -31,14 +37,14 @@ const ITEMS = [
 
 test('a document passage covers a location when its lines overlap, at either edge', () => {
   const loc = { document: 'spec', lines: [10, 12] };
-  const covers = p => scorer.covers(p, loc, IDS, RECORDS);
+  const covers = p => covered(p, loc);
   assert.equal(covers(doc('A', 12, 20)), true, 'touches the last line');
   assert.equal(covers(doc('A', 1, 10)), true, 'touches the first line');
   assert.equal(covers(doc('A', 11, 11)), true, 'inside');
   assert.equal(covers(doc('A', 13, 20)), false, 'just after');
   assert.equal(covers(doc('A', 1, 9)), false, 'just before');
   assert.equal(covers(doc('B', 10, 12)), false, 'another document');
-  assert.equal(covers(doc('A', 10, 12, 'session'), loc, IDS, RECORDS), false, 'not a document class');
+  assert.equal(covers(doc('A', 10, 12, 'session')), false, 'not a document class');
   assert.equal(covers(doc('A', 10, 12, 'library_file')), true, 'an untyped document is a library file');
   assert.equal(covers(null), false);
   assert.equal(covers({ class: 'specification' }), false);
@@ -46,13 +52,13 @@ test('a document passage covers a location when its lines overlap, at either edg
 
 test('a record passage covers a location by record id, class and the field its path ends in', () => {
   const loc = { record: 'c-1', field: 'body' };
-  const covers = p => scorer.covers(p, loc, IDS, RECORDS);
+  const covers = p => covered(p, loc);
   assert.equal(covers(field('work_item_comment', 'commentId', 'C1', 'body')), true);
   assert.equal(covers(field('work_item_comment', 'commentId', 'C1', 'author')), false, 'another field of the same record');
   assert.equal(covers(field('work_item_comment', 'commentId', 'C9', 'body')), false, 'another record');
   assert.equal(covers(field('work_item', 'workItemId', 'C1', 'body')), false, 'another class');
-  assert.equal(scorer.covers(field('work_item', 'workItemId', 'W1', 'description'), { record: 'wi-1', field: 'description' }, IDS, RECORDS), true);
-  assert.equal(scorer.covers(field('work_item', 'workItemId', 'W1', 'description'), { record: 'nope', field: 'description' }, IDS, RECORDS), false);
+  assert.equal(covered(field('work_item', 'workItemId', 'W1', 'description'), { record: 'wi-1', field: 'description' }), true);
+  assert.equal(covered(field('work_item', 'workItemId', 'W1', 'description'), { record: 'nope', field: 'description' }), false);
 });
 
 test('retrieval recall@10 is the mean share of judged locations the first ten passages cover', () => {
@@ -222,7 +228,7 @@ test('the degraded run must fail condition 1: the comparison succeeds only when 
 });
 
 test('runs that cannot be compared are refused, not scored', () => {
-  const refuse = (a, b, pattern) => assert.throws(() => compareRuns(a, b), err => err instanceof ComparisonRefusal && pattern.test(err.message));
+  const refuse = (a, b, pattern) => assert.throws(() => compareRuns(a, b), err => err.name === 'ComparisonRefusal' && pattern.test(err.message));
   refuse({ ...on(), format: 'x' }, off(), /not a semantic-evaluation-run\/1/);
   refuse(off(), off(), /labelled off; it must be a run labelled on or degraded/);
   refuse(on(), on(), /labelled on; it must be a run labelled off/);

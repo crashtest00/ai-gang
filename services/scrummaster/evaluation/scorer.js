@@ -193,7 +193,4 @@ function conditions(on, off) {
   return [first, second, third, fourth];
 }
 
-module.exports = {
-  KR_THRESHOLDS, covers, retrievalRecall, promptRecall, abstention, knowledgeRetrieval,
-  claimViolations, conditions,
-};
+module.exports = { retrievalRecall, promptRecall, abstention, knowledgeRetrieval, claimViolations, conditions };

@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { runSet } = require('../evaluation/run');
-const { compareRuns, ComparisonRefusal } = require('../evaluation/report');
+const { compareRuns } = require('../evaluation/report');
 const { SET_DIR, startServer, json, fakeMap, passageCovering, noise } = require('./semantic-evaluation-support.test.js');
 
 const { set, map } = fakeMap();
@@ -199,7 +199,7 @@ test('a failed dispatch retrieval is recorded, and the comparison refuses to sco
   assert.equal(run.failures.length, workItems.length);
   assert.equal(run.failures[0].status, 'error');
   const offRun = await runSet(options(await memory({ layer: false, cover: firstOnly }), 'off'));
-  assert.throws(() => compareRuns(run, offRun), err => err instanceof ComparisonRefusal && /failed dispatch retrieval/.test(err.message));
+  assert.throws(() => compareRuns(run, offRun), err => err.name === 'ComparisonRefusal' && /failed dispatch retrieval/.test(err.message));
 });
 
 test('a run whose answers disagree with its label is refused', async () => {

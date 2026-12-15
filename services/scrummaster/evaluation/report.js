@@ -72,4 +72,4 @@ function compareRuns(on, off) {
   };
 }
 
-module.exports = { compareRuns, ComparisonRefusal };
+module.exports = { compareRuns };

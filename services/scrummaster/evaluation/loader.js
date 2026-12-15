@@ -320,4 +320,4 @@ async function loadSet(opts) {
   return { format: 'semantic-evaluation-map/1', set: { digest: setDigest(digests) }, ...ids };
 }
 
-module.exports = { loadSet, DEFAULT_FRESHNESS_SECONDS, DEFAULT_SETTLE_SECONDS };
+module.exports = { loadSet };

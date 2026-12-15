@@ -28,4 +28,4 @@ function readSet(dir) {
   return { manifest, documents, records, recordsByKey, items, assertions: records.assertions };
 }
 
-module.exports = { readSet, COLLECTIONS };
+module.exports = { readSet };
