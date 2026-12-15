@@ -69,7 +69,7 @@ from __future__ import annotations
 import json
 import math
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 import numpy as np
@@ -336,19 +336,27 @@ def _units(ids: list[int], scope: Optional[str]) -> dict:
         return {row[0]: row for row in cur.fetchall()}
 
 
-def rank(question: str, *, scope: Optional[str] = None, limit: int = 10,
-         params: Params = Params(), lexical_only: bool = False) -> list[Candidate]:
-    """The units most relevant to ``question``, best first, at most
-    ``limit``. ``scope`` is ``project``, ``platform`` or None for both; the
-    caller has validated it. ``lexical_only`` skips the embedding ranking,
-    for when the model is unavailable (``embedding.ModelUnavailable``)."""
+@dataclass
+class Rankings:
+    """V6's two rankings of one question, before fusion: full-text search's
+    candidates and the embedding's ``(unit id, cosine, is a session unit)``,
+    each best first, cut to its depth and, for the embedding, to its cutoff.
+    ``answers`` is false when V6 abstains (REQ-09); both are then empty."""
+    lexical: list
+    similar: list
+    answers: bool
+
+
+def rankings(question: str, *, scope: Optional[str] = None, limit: int = 10,
+             params: Params = Params(), lexical_only: bool = False) -> Rankings:
+    """V6's two rankings of ``question``, unfused (``rank`` fuses them)."""
     depth = max(FUSION_DEPTH, limit)
     found, present = _lexical(question, scope, params)
     similar = [] if lexical_only else _similar(question, scope, depth)
     top_similarity = max((sim for _, sim, _ in similar), default=None)
     lexical_answers = bool(_floored(found, present, params))
     if not lexical_answers and (top_similarity is None or top_similarity < params.embedding_cutoff):
-        return []
+        return Rankings([], [], False)
 
     # When the floor finds no relevant lexical match, every unit full-text
     # search matched shares only words its floor judged incidental: fused,
@@ -360,13 +368,68 @@ def rank(question: str, *, scope: Optional[str] = None, limit: int = 10,
     # question: a unit similar to nothing asked is not a match, and without
     # this every answered question would be padded to its limit with them.
     similar = [found_unit for found_unit in similar if found_unit[1] >= params.embedding_cutoff]
+    return Rankings(lexical, similar, True)
+
+
+def rank(question: str, *, scope: Optional[str] = None, limit: int = 10,
+         params: Params = Params(), lexical_only: bool = False) -> list[Candidate]:
+    """The units most relevant to ``question``, best first, at most
+    ``limit``. ``scope`` is ``project``, ``platform`` or None for both; the
+    caller has validated it. ``lexical_only`` skips the embedding ranking,
+    for when the model is unavailable (``embedding.ModelUnavailable``)."""
+    return fuse(rankings(question, scope=scope, limit=limit, params=params, lexical_only=lexical_only),
+                scope=scope, limit=limit, params=params)
+
+
+# --- The relation ranking (Semantic Retrieval REQ-04) ----------------------------
+#
+# Passages selected through the semantic layer's relations
+# (``retrieval.selection``) form a third ranking, fused with V6's two by the
+# same reciprocal rank fusion. Declared at build, measured on REQ-13's set and
+# never tuned per query (REQ-04 records them):
+#
+#   fusion     reciprocal rank fusion with V6's constant, RRF_K = 60: a unit
+#              scores sum 1 / (RRF_K + place) over the rankings it is in. Its
+#              place in the relation ranking is counted within its weight
+#              class, as in V6's two (session units among session units, the
+#              rest among the rest), and session weighting and the session cap
+#              apply after fusion, as to every candidate
+#   ordering   within the relation ranking: fewer hops from a seed first, then
+#              the order ``selection.order`` gives (the seed's place, the
+#              path's relations, the unit's place in its source)
+#   cap        RELATED_CAP units of each weight class enter the ranking, the
+#              depth each of V6's rankings holds at the default limit
+#              (FUSION_DEPTH); see ``selection`` for the seed count K
+RELATED_CAP = FUSION_DEPTH
+
+
+def _capped(related: list, cap: int) -> list:
+    kept, counts = [], {True: 0, False: 0}
+    for unit_id, session in related:
+        if counts[session] < cap:
+            counts[session] += 1
+            kept.append((unit_id, session))
+    return kept
+
+
+def fuse(found: Rankings, *, scope: Optional[str] = None, limit: int = 10, params: Params = Params(),
+         related: Optional[list] = None) -> list[Candidate]:
+    """V6's two rankings fused, best first, at most ``limit``; with
+    ``related``, the relation ranking fused with them, as ``(unit id, is a
+    session unit)`` best first, at most RELATED_CAP of each weight class. Without
+    ``related`` the result is V6's (``rank``)."""
+    related = _capped(related or [], RELATED_CAP)
+    if not found.answers and not related:
+        return []
+    lexical, similar = found.lexical, found.similar
     # REQ-10: a unit's place in each ranking is counted among its own weight
     # class (session units among session units, the rest among the rest), so
     # however many session units match, an authored unit's place, and so its
     # fused score, is what it would be without them.
     fused: dict = {}
     for ranking in ([(c.unit_id, c.source_class == CLASS_SESSION) for c in lexical],
-                    [(unit_id, session) for unit_id, _, session in similar]):
+                    [(unit_id, session) for unit_id, _, session in similar],
+                    related):
         places = {True: 0, False: 0}
         for unit_id, session in ranking:
             places[session] += 1
@@ -381,8 +444,9 @@ def rank(question: str, *, scope: Optional[str] = None, limit: int = 10,
         candidate = by_id.get(unit_id)
         if candidate is None:  # removed between the two reads
             continue
-        candidate.score = score * _weight(candidate, params)
-        candidates.append(candidate)
+        # A copy: one question's rankings are fused once for V6's seeds and
+        # again with the relation ranking (retrieval.service).
+        candidates.append(replace(candidate, score=score * _weight(candidate, params)))
     embedding_place = {unit_id: place for place, (unit_id, _, _) in enumerate(similar)}
     # At an equal fused score an authored unit comes first (REQ-10).
     candidates.sort(key=lambda c: (-c.score, c.source_class == CLASS_SESSION,

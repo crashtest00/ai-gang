@@ -14,6 +14,11 @@ os.environ.setdefault('PGPORT', '15432')
 os.environ.setdefault('PGUSER', 'workitem')
 os.environ.setdefault('PGPASSWORD', 'workitem')
 os.environ.setdefault('PGDATABASE', 'memory')
+# No memory-semantics serves the semantic query interface to the suite, so
+# retrieval runs as V6's unless a test turns semantic selection on (with an
+# interface of its own: tests/test_semantic_retrieval_support.py). The
+# deployment's default is on (memory/settings.py; Semantic Retrieval REQ-08).
+os.environ.setdefault('MEMORY_SEMANTIC_SELECTION', 'off')
 
 import pytest  # noqa: E402
 

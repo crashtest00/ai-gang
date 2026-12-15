@@ -43,7 +43,7 @@
 # source reference is the assertion record) or "evidence" (?nodeN is the
 # fact; the source reference is the evidence, as it stood at promotion). A
 # second step follows only a first step that reached an entity
-# ("implements" or "promoted-fact").
+# ("implements" or "promoted-fact"), and never back to the seed.
 #
 # ?target is what the path ends on: the seed, or the last step's node. Its
 # rdf:type is ?targetType, its identity ?targetIdentity; a section, item or
@@ -183,7 +183,7 @@ WHERE {
     ?graph1 aig:category ?cat1 . FILTER(?cat1 IN (aig:DerivedFact, aig:PromotedFact))
     ?graph1 aig:sourceReference ?source1 .
     GRAPH ?graph2 { ?fact2 rdf:type aig:Claim ; aig:category ?cat2 ; aig:about ?node1 , ?node2 }
-    FILTER(?cat2 = aig:PromotedFact && ?node2 != ?node1)
+    FILTER(?cat2 = aig:PromotedFact && ?node2 != ?node1 && ?node2 != ?seed)
     ?graph2 aig:sourceReference ?source2 .
   }
   OPTIONAL {
@@ -221,7 +221,7 @@ WHERE {
     FILTER(?cat1 = aig:PromotedFact && ?node1 != ?seed)
     ?graph1 aig:sourceReference ?source1 .
     GRAPH ?graph2 { ?fact2 rdf:type aig:Claim ; aig:category ?cat2 ; aig:about ?node1 , ?node2 }
-    FILTER(?cat2 = aig:PromotedFact && ?node2 != ?node1)
+    FILTER(?cat2 = aig:PromotedFact && ?node2 != ?node1 && ?node2 != ?seed)
     ?graph2 aig:sourceReference ?source2 .
   }
   OPTIONAL {

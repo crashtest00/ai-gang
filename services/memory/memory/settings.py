@@ -161,6 +161,23 @@ MEMORY_EMBED_THREADS = int(os.environ.get('MEMORY_EMBED_THREADS') or 0)
 # How long one status read of Core may take before the result says the status
 # is unavailable (REQ-05).
 MEMORY_RETRIEVAL_STATUS_TIMEOUT_SECONDS = _seconds('MEMORY_RETRIEVAL_STATUS_TIMEOUT_SECONDS', 10)
+# Semantic selection (strategy/v7.0/v7.2/features/semantic-retrieval.md): the
+# retrieval route also selects passages through the semantic layer's
+# relations, read through the semantic query interface that memory-semantics
+# serves (MEMORY_SEMANTICS_URL, on the ai-gang network). ``on`` (the default)
+# selects through relations; ``off`` is V6's retrieval exactly, and the route
+# sends the interface nothing (REQ-08); ``degraded`` seeds the selection from
+# random entities instead, for REQ-13's check that the comparison can fail,
+# and is never the default. The setting's state is recorded with every query.
+# How long the route waits for the interface before answering from V6's
+# rankings alone and saying so (REQ-09; seconds).
+SEMANTIC_SELECTION_VALUES = ('on', 'off', 'degraded')
+MEMORY_SEMANTIC_SELECTION = os.environ.get('MEMORY_SEMANTIC_SELECTION', 'on').strip().lower() or 'on'
+if MEMORY_SEMANTIC_SELECTION not in SEMANTIC_SELECTION_VALUES:
+    raise ImproperlyConfigured(f'MEMORY_SEMANTIC_SELECTION is {MEMORY_SEMANTIC_SELECTION!r}; it must be one of '
+                               f"{', '.join(SEMANTIC_SELECTION_VALUES)}")
+MEMORY_SEMANTICS_URL = os.environ.get('MEMORY_SEMANTICS_URL', 'http://semantics:9300').rstrip('/')
+MEMORY_SEMANTIC_TIME_LIMIT_SECONDS = _seconds('MEMORY_SEMANTIC_TIME_LIMIT_SECONDS', 3)
 
 # --- The semantic layer (strategy/v7.0/features/ontology-profile.md) ----------
 # memory-semantics owns the derived store, an embedded RDF store on Memory's
