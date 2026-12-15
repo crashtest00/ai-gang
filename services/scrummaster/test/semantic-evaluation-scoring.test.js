@@ -229,10 +229,42 @@ test('the degraded run must fail condition 1: the comparison succeeds only when 
 
 test('runs that cannot be compared are refused, not scored', () => {
   const refuse = (a, b, pattern) => assert.throws(() => compareRuns(a, b), err => err.name === 'ComparisonRefusal' && pattern.test(err.message));
-  refuse({ ...on(), format: 'x' }, off(), /not a semantic-evaluation-run\/1/);
+  refuse({ ...on(), format: 'x' }, off(), /not a semantic-evaluation-run\/2/);
+  refuse({ ...on(), format: 'semantic-evaluation-run/1' }, off(), /not a semantic-evaluation-run\/2/);
   refuse(off(), off(), /labelled off; it must be a run labelled on or degraded/);
   refuse(on(), on(), /labelled on; it must be a run labelled off/);
   refuse(on({ set: { digest: 'T' } }), off(), /different sets/);
   refuse(on({ mapDigest: 'N' }), off(), /different corpus loads/);
   refuse(on(), off({ failures: [{ workItem: 'w1', status: 'timeout' }] }), /failed dispatch retrieval.*w1: timeout/);
+});
+
+// ---- REQ-13: a run file whose answers recorded a failed semantic selection -------
+
+const OUTAGE = 'the semantic query interface answered 503';
+const answered = (key, over = {}) => ({ key, incompleteReasons: [], semantic: { used: true }, ...over });
+
+test('a run file whose question or work item recorded a semantic-layer reason is refused, on and degraded', () => {
+  const refuse = (a, pattern) => assert.throws(() => compareRuns(a, off()), err => err.name === 'ComparisonRefusal' && pattern.test(err.message));
+  refuse(on({ questions: [answered('q1'), answered('q2', { incompleteReasons: ['sessions: the archive has changes the index has not read', OUTAGE] })] }),
+    /the on run recorded 1 answer\(s\) whose semantic selection failed or did not run \(q2: the semantic query interface answered 503\)/);
+  refuse(on({ workItems: [{ key: 'w1', incompleteReasons: ['the semantic layer reports that its results may be incomplete'] }] }), /w1: the semantic layer reports/);
+  refuse(run('degraded', { measures: { retrievalRecallAt10: 0.45, promptRecall: 0.3, abstention: 0.75 }, questions: [answered('q1', { incompleteReasons: [OUTAGE] })] }),
+    /the degraded run recorded 1 answer/);
+  // Reasons that are not the layer's pass.
+  assert.equal(compareRuns(on({ questions: [answered('q1', { incompleteReasons: ['embedding model unavailable'] })] }), off()).ok, true);
+});
+
+test('a degraded run file whose selection did not run is refused; a layer-on file with an unseeded answer is not', () => {
+  const degraded = run('degraded', { measures: { retrievalRecallAt10: 0.45, promptRecall: 0.3, abstention: 0.75 },
+    questions: [answered('q1'), answered('q2', { semantic: { used: false } })] });
+  assert.throws(() => compareRuns(degraded, off()), err => err.name === 'ComparisonRefusal' && /q2: the degraded selection did not run/.test(err.message));
+  assert.equal(compareRuns(on({ questions: [answered('q1'), answered('q2', { semantic: { used: false } })] }), off()).ok, true);
+});
+
+test('a degraded run with semantic failures does not yield "the comparison can fail"', () => {
+  // Scored like V6 alone, it fails condition 1, which without the refusal would read as the expected outcome.
+  const vacuous = run('degraded', { questions: [answered('q1', { incompleteReasons: [OUTAGE], semantic: { used: false } })] });
+  let result = null;
+  assert.throws(() => { result = compareRuns(vacuous, off()); }, err => err.name === 'ComparisonRefusal');
+  assert.equal(result, null);
 });

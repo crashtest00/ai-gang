@@ -9,7 +9,7 @@
 // condition 1 fails, and says the harness cannot fail when it does not.
 
 const scorer = require('./scorer');
-const { RUN_FORMAT } = require('./run');
+const { RUN_FORMAT, semanticFailures } = require('./run');
 
 class ComparisonRefusal extends Error {
   constructor(message) {
@@ -20,7 +20,9 @@ class ComparisonRefusal extends Error {
 
 // The two runs must be comparable before they are compared: same format, the
 // right labels, the same frozen set, the same corpus load (one index snapshot),
-// and no dispatch retrieval that failed (a failure would score as no recall).
+// no dispatch retrieval that failed (a failure would score as no recall), and
+// no answer whose semantic selection failed or, in a degraded run, did not run
+// (it would score as V6 alone; `semanticFailures` in run.js).
 function assertComparable(on, off) {
   for (const [name, run] of [['on', on], ['off', off]]) {
     if (!run || run.format !== RUN_FORMAT) throw new ComparisonRefusal(`the --${name} file is not a ${RUN_FORMAT} run file`);
@@ -32,6 +34,10 @@ function assertComparable(on, off) {
   for (const run of [on, off]) {
     if (run.failures.length > 0) {
       throw new ComparisonRefusal(`the ${run.label} run has ${run.failures.length} failed dispatch retrieval(s) (${run.failures.map(f => `${f.workItem}: ${f.status}`).join(', ')}); a failure would score as no recall`);
+    }
+    const semantic = semanticFailures(run.label, [...(run.questions || []), ...(run.workItems || [])]);
+    if (semantic.length > 0) {
+      throw new ComparisonRefusal(`the ${run.label} run recorded ${semantic.length} answer(s) whose semantic selection failed or did not run (${semantic.join(' | ')}); they would score as V6 alone`);
     }
   }
 }

@@ -5,7 +5,10 @@
 // (MEMORY_SEMANTIC_SELECTION = on | off | degraded) that the live driver sets by
 // restarting memory-api; this module cannot flip it, so it records the label the
 // driver gives and checks the answers agree with it (a layer-off response holds
-// no `semantic` object, a layer-on or degraded one does).
+// no `semantic` object, a layer-on or degraded one does), and that the layer's
+// selection actually ran (`semanticFailures`): a run whose semantic step failed
+// scores as V6 alone, so it would compare equal to layer off and a degraded run
+// would "fail" condition 1 without its random seeds ever being read.
 //
 // Questions go to memory-api's route as a person would send them. Work items
 // are read from Core and dispatched the way ScrumMaster dispatches them, through
@@ -22,7 +25,8 @@ const { retrieveForDispatch } = require('../src/dispatchContext');
 const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt } = require('../src/prompt');
 const canonicalWorkItems = require('../src/canonicalWorkItems');
 
-const RUN_FORMAT = 'semantic-evaluation-run/1';
+// /2: each question records its incompleteReasons, which `semanticFailures` reads.
+const RUN_FORMAT = 'semantic-evaluation-run/2';
 const LABELS = ['on', 'off', 'degraded'];
 const RETRIEVAL_LIMIT = 10;
 
@@ -64,6 +68,51 @@ function checkLayer(label, answers) {
   }
 }
 
+// Memory's own reasons for a semantic step that failed or may have missed
+// relations, as it puts them in `incompleteReasons`: interface.Failed's
+// ("the semantic query interface could not be reached / answered <code> /
+// reached its <bound> bound / did not answer within <n> seconds / answered with
+// a result that is not SPARQL JSON"), and selection.select's ("the semantic
+// layer reports that its results may be incomplete", "the semantic layer and the
+// index hold different extractions of artifact <id>, ...")
+// (services/memory/retrieval/interface.py, selection.py). The index's own lag
+// reasons and "embedding model unavailable" do not start this way.
+const SEMANTIC_REASON = /^the semantic (?:query interface|layer) /;
+
+// Why the answers of a run labelled `label` do not show the layer's selection
+// running, one line per answer; empty when they do. `items` are the run's
+// question answers (`{ key, semantic, incompleteReasons }`) and work items
+// (`{ key, incompleteReasons }`, no `semantic`: retrieveForDispatch does not
+// keep it). Two rules:
+// - on and degraded: no answer carries a semantic-layer reason.
+// - degraded: every answer that records `semantic` has `semantic.used === true`.
+//   The degraded selection draws its seeds at random from the project's units
+//   whatever the question (services/memory/retrieval/service.py `_seeds`,
+//   seeds.py `at_random`), so on a loaded corpus it always runs; `used` false
+//   means it never read the layer. With the layer on, `used` false is legitimate
+//   (a no-answer question can have no seed), so the rule is degraded's alone.
+function semanticFailures(label, items) {
+  if (label === 'off') return [];
+  const out = [];
+  for (const item of items) {
+    const reasons = (Array.isArray(item.incompleteReasons) ? item.incompleteReasons : [])
+      .filter(r => typeof r === 'string' && SEMANTIC_REASON.test(r));
+    if (reasons.length > 0) out.push(`${item.key}: ${reasons.join('; ')}`);
+    else if (label === 'degraded' && 'semantic' in item && !(item.semantic && item.semantic.used === true)) {
+      out.push(`${item.key}: the degraded selection did not run (semantic.used is not true)`);
+    }
+  }
+  return out;
+}
+
+function refuseSemanticFailures(label, items) {
+  const failed = semanticFailures(label, items);
+  if (failed.length > 0) {
+    throw new Error(`the run is labelled ${label}, but the semantic selection failed or did not run for ${failed.length} answer(s), ` +
+      `so it would score as V6 alone: ${failed.join(' | ')}`);
+  }
+}
+
 async function runSet({ setDir, mapFile, label, memoryUrl, coreUrl, krSetFile, deployment, commit, timeoutMs = 60000 }) {
   if (!LABELS.includes(label)) throw new Error(`--label is one of ${LABELS.join(', ')}`);
   const digests = verifySet(setDir); // refuses before anything is asked
@@ -78,7 +127,8 @@ async function runSet({ setDir, mapFile, label, memoryUrl, coreUrl, krSetFile, d
   for (const item of set.items.filter(i => i.kind === 'question')) {
     const body = await ask(session, memoryUrl, item.text, timeoutMs);
     questionAnswers.push({
-      key: item.key, queryId: body.queryId, incomplete: !!body.incomplete, semantic: body.semantic || null,
+      key: item.key, queryId: body.queryId, incomplete: !!body.incomplete,
+      incompleteReasons: Array.isArray(body.incompleteReasons) ? body.incompleteReasons : [], semantic: body.semantic || null,
       passages: body.passages.slice(0, RETRIEVAL_LIMIT).map(slimPassage),
     });
   }
@@ -107,6 +157,7 @@ async function runSet({ setDir, mapFile, label, memoryUrl, coreUrl, krSetFile, d
   }
 
   checkLayer(label, questionAnswers);
+  refuseSemanticFailures(label, [...questionAnswers, ...workItems]);
 
   const retrievals = questionAnswers.map(a => ({ key: a.key, passages: a.passages }));
   const promptsPlaced = workItems.map(w => ({ key: w.key, placed: w.placed }));
@@ -120,9 +171,11 @@ async function runSet({ setDir, mapFile, label, memoryUrl, coreUrl, krSetFile, d
     const answers = [];
     for (const q of krSet.questions) {
       const body = await ask(session, memoryUrl, q.text, timeoutMs);
-      answers.push({ text: q.text, semantic: body.semantic || null, passages: body.passages });
+      answers.push({ key: q.text, text: q.text, semantic: body.semantic || null, passages: body.passages,
+        incompleteReasons: Array.isArray(body.incompleteReasons) ? body.incompleteReasons : [] });
     }
     checkLayer(label, answers);
+    refuseSemanticFailures(label, answers);
     knowledgeRetrieval = scorer.knowledgeRetrieval(krSet, answers);
   }
 
@@ -143,4 +196,4 @@ async function runSet({ setDir, mapFile, label, memoryUrl, coreUrl, krSetFile, d
   };
 }
 
-module.exports = { runSet, RUN_FORMAT };
+module.exports = { runSet, semanticFailures, RUN_FORMAT };

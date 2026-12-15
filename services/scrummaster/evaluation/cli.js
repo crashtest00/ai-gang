@@ -29,10 +29,14 @@
 //            through ScrumMaster's own dispatch code (issueLikeFromCanonical,
 //            retrieveForDispatch, the three prompt builders), the claim-text scan of
 //            every prompt, and, with --kr-set, Knowledge Retrieval REQ-09's set.
-//            Refuses when the answers disagree with --label.
+//            Refuses when the answers disagree with --label, and, for on and
+//            degraded, when any answer's incompleteReasons carries a semantic-layer
+//            reason (the selection failed) or, for degraded, any question's
+//            semantic.used is not true (the random selection did not run).
 //   compare  REQ-13's four conditions. Exit 0 when all hold; for an --on file
 //            labelled degraded, exit 0 only when condition 1 FAILS. Exit 1
-//            otherwise, 2 on a refusal (changed set, mismatched runs) or error.
+//            otherwise, 2 on a refusal (changed set, mismatched runs, a run whose
+//            answers recorded a failed or unrun semantic selection) or error.
 //
 // --kr-set is a JSON file the driver produces from Memory's Knowledge Retrieval
 // REQ-09 set, with the set seeded in the deployment:
