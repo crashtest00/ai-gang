@@ -14,13 +14,20 @@ os.environ.setdefault('PGPORT', '15432')
 os.environ.setdefault('PGUSER', 'workitem')
 os.environ.setdefault('PGPASSWORD', 'workitem')
 os.environ.setdefault('PGDATABASE', 'memory')
-# No memory-semantics serves the semantic query interface to the suite, so
-# retrieval runs as V6's unless a test turns semantic selection on (with an
-# interface of its own: tests/test_semantic_retrieval_support.py). The
-# deployment's default is on (memory/settings.py; Semantic Retrieval REQ-08).
-os.environ.setdefault('MEMORY_SEMANTIC_SELECTION', 'off')
 
 import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _semantic_selection_off(settings):
+    """No memory-semantics serves the semantic query interface to the
+    suite, so retrieval runs as V6's unless a test turns semantic selection
+    on (with an interface of its own: tests/test_semantic_retrieval_support.py).
+    The deployment's default is on (memory/settings.py; Semantic Retrieval
+    REQ-08). Set per test, through pytest-django's ``settings``: pytest-django
+    imports memory.settings before this file runs, so an environment default
+    set here would come too late."""
+    settings.MEMORY_SEMANTIC_SELECTION = 'off'
 
 
 class Clock:
