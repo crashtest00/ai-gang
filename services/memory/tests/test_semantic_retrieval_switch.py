@@ -198,6 +198,26 @@ def test_req09_the_routes_latency_with_the_layer_on_is_below_scrummasters_ten_se
     assert p95 < 10
 
 
+def test_with_the_layer_on_a_missing_embedding_model_answers_from_full_text_flagged_incomplete(
+        client, layer, corpus, settings, tmp_path):
+    """V6's row 36 (Knowledge Retrieval REQ-07) on the production default:
+    the route's model-unavailable branch with the setting ``on`` ranks by full
+    text alone, still selects through relations, and says it is incomplete."""
+    from index import embedding
+    fields = {'workItemId': corpus['W'], 'limit': 50}
+    settings.MEMORY_EMBED_MODEL_DIR = str(tmp_path / 'no-model')
+    embedding._loaded.clear()
+    v6_full_text = {p['unitId'] for p in _v6(client, settings, QUESTION, **fields)['passages']}
+    body = answered(client, QUESTION, **fields)
+    assert settings.MEMORY_SEMANTIC_SELECTION == 'on' and body['semantic']['used'] is True
+    by_text = {p['unitId'] for p in body['passages'] if 'text' in p['selectedBy']}
+    assert by_text and by_text <= v6_full_text       # full text only: no passage the embedding ranking found
+    assert related_units(body)                       # the relation ranking still joins
+    assert body['incomplete'] is True and body['nothingRelevant'] is False
+    assert 'embedding model unavailable' in body['incompleteReasons']
+    assert QueryLog.objects.get(pk=body['queryId']).index_incomplete is True
+
+
 # --- REQ-10 ----------------------------------------------------------------------------------
 
 def test_req10_relations_reach_project_passages_only_and_platform_reads_no_relation(
