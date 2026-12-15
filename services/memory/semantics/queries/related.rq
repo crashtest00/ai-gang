@@ -52,10 +52,13 @@
 # line of the next entity not under it (unbound: the span runs to the
 # document's end). A delivery artifact's ?producedRecord is the Core record
 # of each aig:produced statement naming it, one row each.
-# Evaluation (v7.2 pass 2, audit row 14): the paths and what each row reads are
-# LATERAL blocks (SPARQL SEP-0006, which Oxigraph implements), so each is read
-# from the bound seed or row rather than planned over the whole store; the
-# rows, columns and order are those of the earlier one-OPTIONAL-per-path form.
+#
+# Not pure SPARQL 1.1: this query uses Oxigraph's LATERAL extension (SPARQL
+# SEP-0006), so it runs only on an Oxigraph store. The paths and what each row
+# reads are LATERAL blocks, so each is read from the bound seed or row rather
+# than planned over the whole store (v7.2 pass 2, audit row 14); the rows,
+# columns and order are those of the earlier one-OPTIONAL-per-path form
+# (tests/fixtures/related_one_optional_per_path.rq).
 PREFIX aig: <urn:aigang:ontology:>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 

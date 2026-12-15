@@ -604,7 +604,9 @@ The named questions ship as SPARQL files in
 Each file's header says what it returns; replace its `$entity` with an
 entity's IRI or identifier. `related` is what `/retrieve`'s semantic selection
 follows (below): its header says how its seeds are written in place of its
-`# $seeds` and `# $passages` lines. `assertions` returns every assertion and promoted fact about an
+`# $seeds` and `# $passages` lines. Unlike the others, `related` is not pure
+SPARQL 1.1: it uses Oxigraph's `LATERAL` extension (SPARQL SEP-0006), so it
+runs only on an Oxigraph store. `assertions` returns every assertion and promoted fact about an
 entity, each with its category (`aig:Assertion` or `aig:PromotedFact`), text,
 evidence and, for a promoted fact, its promoter and whether its evidence
 changed since promotion; a rejected assertion is in no query, and
