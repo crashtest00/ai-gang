@@ -284,6 +284,7 @@ def test_the_degraded_selection_seeds_from_random_entities_the_same_for_the_same
         again = answered(client, question, **fields)
         seeds = first['semantic']['seeds']
         assert {s['from'] for s in seeds} <= {'random'}            # never the work item, an identifier or V6's
+        assert first['semantic']['unresolvedSeeds'] == []        # a valid work item id is not unresolved
         assert seeds == again['semantic']['seeds'] and _ranked(first) == _ranked(again)
         assert QueryLog.objects.get(pk=first['queryId']).parameters['semanticSelection'] == 'degraded'
         seeded += seeds

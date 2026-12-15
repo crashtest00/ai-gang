@@ -640,7 +640,7 @@ reaches a bound or does not answer within `MEMORY_SEMANTIC_TIME_LIMIT_SECONDS`
 `incompleteReasons` says why. `off` answers exactly as before, sends the
 interface nothing, and holds neither `selectedBy` nor `semantic`; `degraded`
 seeds from random entities instead, for the evaluation's check that the
-comparison can fail, and is never the default. Every query's
+comparison can fail, lists no `unresolvedSeeds`, and is never the default. Every query's
 `GET /retrieve/queries/<id>` record holds the setting's state
 (`parameters.semanticSelection`) and the `workItemId`. The setting is read from
 Memory's environment (`services/memory/.env.example`).
