@@ -524,8 +524,9 @@ Memory runs 9 containers: `memory-postgres` (its own database),
 harness writes transcripts readable only by its own user), `memory-api`
 (reads sessions, notes and counts, and answers questions against the corpus
 index with `/retrieve`, on port 9200 inside the `ai-gang` network; it reads
-the core service and Redis at query time and sends nothing outside the
-deployment), `memory-extraction` (extracts the text of artifact-library files:
+the core service, Redis and the semantic query interface (`semantics:9300`,
+below) at query time and sends nothing outside the deployment),
+`memory-extraction` (extracts the text of artifact-library files:
 it reads each upload event and, every 30 minutes, the whole library from the
 core service, and keeps the extracted text in Memory's database),
 `memory-extractor` (parses those files for it, from its own image, with no
@@ -599,9 +600,11 @@ published on the host), beside `memory-api`'s `memory`:9200:
 
 The named questions ship as SPARQL files in
 `services/memory/semantics/queries/`: `get`, `children`, `cites`, `cited-by`,
-`shares-sources`, `check`, `untyped`, `trace` and `assertions`. Each file's
-header says what it returns; replace its `$entity` with an entity's IRI or
-identifier. `assertions` returns every assertion and promoted fact about an
+`shares-sources`, `check`, `untyped`, `trace`, `assertions` and `related`.
+Each file's header says what it returns; replace its `$entity` with an
+entity's IRI or identifier. `related` is what `/retrieve`'s semantic selection
+follows (below): its header says how its seeds are written in place of its
+`# $seeds` and `# $passages` lines. `assertions` returns every assertion and promoted fact about an
 entity, each with its category (`aig:Assertion` or `aig:PromotedFact`), text,
 evidence and, for a promoted fact, its promoter and whether its evidence
 changed since promotion; a rejected assertion is in no query, and
@@ -614,6 +617,33 @@ sed 's/\$entity/"FEATURE-X#REQ-03"/g' services/memory/semantics/queries/cited-by
   | docker exec -i memory-semantics curl -s -H 'Content-Type: application/sparql-query' \
       --data-binary @- http://localhost:9300/sparql
 ```
+
+**Semantic selection in `/retrieve`.** `memory-api`'s `/retrieve` (`POST`
+with a JSON body, or `GET` with the same fields) also takes `workItemId`, a
+work item's canonical id (a UUID; anything else is refused with 400 naming the
+field). With `MEMORY_SEMANTIC_SELECTION` `on`, the default, it also selects
+passages through the semantic layer's relations: from the work item, the
+identifiers the question names (`FEATURE-X#REQ-04`, `FEATURE-X`) and the
+entities holding its own top passages, it runs `related` through the semantic
+query interface at `MEMORY_SEMANTICS_URL` (`http://semantics:9300`) and ranks
+the passages those relations reach beside its own. Each passage then carries
+`selectedBy`: `"text"` when the full-text and embedding rankings selected it,
+and each relation path that did (`{"seed", "steps": [{"relation", "entity",
+"category", "source"}]}`, identities and relation names only). The response
+carries `semantic`: `used`, `seeds` (each `{"entity", "from"}`, `from` being
+`workItemId`, `question`, `ranking` or `random`), `unresolvedSeeds` (a
+`workItemId` that names no work item) and `queryRecords` (the semantic query
+records, readable at `GET /sparql/queries/<id>`). A request declaring scope
+`platform` reads no relation. If the interface cannot be reached, errors,
+reaches a bound or does not answer within `MEMORY_SEMANTIC_TIME_LIMIT_SECONDS`
+(3), the passages are the full-text and embedding rankings' alone and
+`incompleteReasons` says why. `off` answers exactly as before, sends the
+interface nothing, and holds neither `selectedBy` nor `semantic`; `degraded`
+seeds from random entities instead, for the evaluation's check that the
+comparison can fail, and is never the default. Every query's
+`GET /retrieve/queries/<id>` record holds the setting's state
+(`parameters.semanticSelection`) and the `workItemId`. The setting is read from
+Memory's environment (`services/memory/.env.example`).
 
 **The assertion routes.** `memory-semantics` also serves the assertion record
 on port 9300. `GET /assertions/<id>`, `GET /assertions?about=<IRI>`,

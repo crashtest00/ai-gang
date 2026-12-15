@@ -2,8 +2,11 @@
 
 - ``POST /retrieve`` with a JSON body, or ``GET /retrieve?question=…``, the
   same fields either way: ``question`` (required), ``scope`` (``project`` or
-  ``platform``; none searches both), ``limit``, ``sessionWeight`` and
-  ``sessionCap``. A person, a test harness and Dispatch Context Assembly
+  ``platform``; none searches both), ``limit``, ``sessionWeight``,
+  ``sessionCap`` and ``workItemId`` (a work item's canonical id, which seeds
+  semantic selection; Semantic Retrieval REQ-01). With semantic selection on,
+  each passage also carries ``selectedBy`` and the response ``semantic``
+  (``service``'s docstring). A person, a test harness and Dispatch Context Assembly
   call the same route and get the same shape. A request declaring any other
   scope, or any field outside those, is refused with 400 and the reason.
 - ``GET /retrieve/queries/<id>`` — a recorded query and exactly what it
