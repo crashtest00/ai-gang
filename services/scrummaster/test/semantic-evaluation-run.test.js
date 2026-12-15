@@ -52,15 +52,19 @@ const itemFor = text => questions.find(q => q.text === text)
 
 // A memory-api whose passages cover `cover(item)` of each item's judged
 // locations, with the layer's `semantic` object present or absent.
-async function memory({ layer, cover, decorate = list => list, status = 200 }) {
+// `reasons(item, request)` gives each answer's incompleteReasons and
+// `semantic(item, request)` its semantic object, for the failure cases.
+const USED = () => ({ used: true, seeds: [], unresolvedSeeds: [], queryRecords: [] });
+async function memory({ layer, cover, decorate = list => list, status = 200, reasons = () => [], semantic = USED }) {
   const server = await startServer((req, body, res) => {
     const request = JSON.parse(body.toString());
     if (status !== 200) return json(res, status, { error: 'down' });
     const item = itemFor(request.question);
     const covered = item ? item.relevant.slice(0, cover(item)) : [];
     const passages = decorate(covered.map((loc, i) => passageCovering(set, map, loc, i + 1)), item, request);
-    const answer = { question: request.question, passages, withheld: [], incomplete: false, incompleteReasons: [], notice: 'n', queryId: 7 };
-    if (layer) answer.semantic = { used: true, seeds: [], unresolvedSeeds: [], queryRecords: [] };
+    const incompleteReasons = reasons(item, request);
+    const answer = { question: request.question, passages, withheld: [], incomplete: incompleteReasons.length > 0, incompleteReasons, notice: 'n', queryId: 7 };
+    if (layer) answer.semantic = semantic(item, request);
     return json(res, 200, answer);
   });
   servers.push(server);
@@ -84,7 +88,8 @@ test('a layer-on run covers every judged location; its measures are the known an
   assert.equal(result.workItems.length, workItems.length);
   assert.equal(result.claimViolations.length, 0);
   assert.equal(result.failures.length, 0);
-  assert.equal(result.format, 'semantic-evaluation-run/1');
+  assert.equal(result.format, 'semantic-evaluation-run/2');
+  assert.ok(result.questions.every(q => Array.isArray(q.incompleteReasons)));
   assert.match(result.set.digest, /^[0-9a-f]{64}$/);
   assert.ok(result.questions.every(q => q.semantic && q.semantic.used === true));
 });
@@ -219,4 +224,67 @@ test('the runs of one load compare; runs of two loads do not', async () => {
   fs.writeFileSync(other, JSON.stringify({ ...map, assertions: { extra: 1 } }));
   const b = await runSet({ ...options(offMem, 'off'), mapFile: other });
   assert.throws(() => compareRuns(a, b), /different corpus loads/);
+});
+
+// ---- REQ-13: a run whose semantic selection failed or did not run is refused --------
+// Memory's reason strings, as services/memory/retrieval/interface.py and
+// selection.py write them.
+const OUTAGE = 'the semantic query interface could not be reached: [Errno 111] Connection refused';
+const LAYER_INCOMPLETE = 'the semantic layer reports that its results may be incomplete: a bound was reached';
+const MISMATCH = 'the semantic layer and the index hold different extractions of artifact a-1, so passages related through it were not selected';
+
+test('a layer-on or degraded run whose question answers carry a semantic-layer reason is refused', async () => {
+  for (const reason of [OUTAGE, LAYER_INCOMPLETE, MISMATCH, 'the semantic query interface did not answer within 2 seconds']) {
+    const mem = await memory({ layer: true, cover: all, reasons: item => (item && item.kind === 'question' ? [reason] : []) });
+    for (const label of ['on', 'degraded']) {
+      await assert.rejects(runSet(options(mem, label)), err => err.message.includes(`labelled ${label}, but the semantic selection failed or did not run for ${questions.length} answer(s)`)
+        && err.message.includes(reason), `${label}: ${reason}`);
+    }
+  }
+});
+
+test('a semantic-layer reason on a work item\'s dispatch retrieval, through retrieveForDispatch, is refused', async () => {
+  const mem = await memory({ layer: true, cover: all, reasons: item => (item && item.kind === 'work_item' ? [OUTAGE] : []) });
+  await assert.rejects(runSet(options(mem, 'on')), err => err.message.includes(`failed or did not run for ${workItems.length} answer(s)`)
+    && err.message.includes(`${workItems[0].key}: ${OUTAGE}`));
+});
+
+test('reasons that are not the semantic layer\'s (index lag, the embedding model) do not refuse a run', async () => {
+  const mem = await memory({ layer: true, cover: all, reasons: () => ['comments: a catch-up is pending', 'embedding model unavailable'] });
+  const result = await runSet(options(mem, 'degraded'));
+  assert.equal(result.label, 'degraded');
+  assert.deepEqual(result.questions[0].incompleteReasons, ['comments: a catch-up is pending', 'embedding model unavailable']);
+});
+
+test('a degraded run in which the selection did not run (semantic.used false) is refused; a layer-on run may have unseeded answers', async () => {
+  const unused = () => ({ used: false, seeds: [], unresolvedSeeds: [], queryRecords: [] });
+  const mem = await memory({ layer: true, cover: all, semantic: unused });
+  await assert.rejects(runSet(options(mem, 'degraded')), /labelled degraded, but the semantic selection failed or did not run .*the degraded selection did not run \(semantic\.used is not true\)/);
+  // A no-answer question can have no seed with the layer on: `used` false alone is not a failure there.
+  const noSeed = await memory({ layer: true, cover: all, semantic: item => (item && item.relevant.length === 0 ? unused() : USED()) });
+  assert.equal((await runSet(options(noSeed, 'on'))).label, 'on');
+});
+
+test('a Knowledge Retrieval answer with a semantic-layer reason refuses the run', async () => {
+  const krFile = path.join(tmp, 'kr-outage.json');
+  fs.writeFileSync(krFile, JSON.stringify({ questions: [{ text: 'kr question?', relevant: ['p1'] }], passages: [{ id: 'p1', class: 'specification', text: 't' }] }));
+  const mem = await memory({ layer: true, cover: all, reasons: (item, request) => (request.question === 'kr question?' ? [OUTAGE] : []) });
+  await assert.rejects(runSet(options(mem, 'on', { krSetFile: krFile })), err => err.message.includes(`kr question?: ${OUTAGE}`));
+});
+
+test('a degraded run during a semantics outage cannot show that the comparison can fail', async () => {
+  // V6 alone, for both runs: the degraded run "fails" condition 1 only because nothing semantic ran.
+  const offRun = await runSet(options(await memory({ layer: false, cover: firstOnly }), 'off'));
+  const outage = await memory({ layer: true, cover: firstOnly, reasons: () => [OUTAGE],
+    semantic: () => ({ used: false, seeds: [], unresolvedSeeds: [], queryRecords: [] }) });
+  await assert.rejects(runSet(options(outage, 'degraded')), /semantic selection failed or did not run/);
+
+  // A run file that recorded the outage anyway (written by hand, or by an older harness) is refused by compare.
+  const healthy = await runSet(options(await memory({ layer: true, cover: firstOnly }), 'degraded'));
+  const recorded = JSON.parse(JSON.stringify(healthy));
+  for (const q of recorded.questions) { q.incompleteReasons = [OUTAGE]; q.semantic.used = false; }
+  let result = null;
+  assert.throws(() => { result = compareRuns(recorded, offRun); },
+    err => err.name === 'ComparisonRefusal' && /recorded \d+ answer\(s\) whose semantic selection failed or did not run/.test(err.message));
+  assert.equal(result, null, 'no "the comparison can fail" outcome is produced');
 });

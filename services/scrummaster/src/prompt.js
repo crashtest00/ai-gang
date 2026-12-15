@@ -284,14 +284,17 @@ function passageHeader(p) {
 // Format: `related: <seed> -[<relation>]-> <entity> (<category>) ...`, one
 // chain per path, paths separated by ` ; `. It carries identities, relation
 // names and categories only, never source text, and passes through oneLine
-// like every printed value. An entry that is the string "text", or is not a
-// path with at least one step, adds nothing; a passage with no `selectedBy`
-// (layer off) or text-only renders exactly as at v7.0.0.
+// like every printed value. A path with no steps is REQ-02's 0-hop relation
+// "Itself" (a seed entity's own passage): its chain is the seed alone,
+// `related: <seed>`. An entry that is the string "text", or is not a path
+// (no `steps` array, or no steps and no seed), adds nothing; a passage with
+// no `selectedBy` (layer off) or text-only renders exactly as at v7.0.0.
 function relationLine(selectedBy) {
   if (!Array.isArray(selectedBy)) return '';
   const chains = [];
   for (const entry of selectedBy) {
-    if (!entry || typeof entry !== 'object' || !Array.isArray(entry.steps) || entry.steps.length === 0) continue;
+    if (!entry || typeof entry !== 'object' || !Array.isArray(entry.steps)) continue;
+    if (entry.steps.length === 0 && (entry.seed === undefined || entry.seed === null || String(entry.seed) === '')) continue;
     let chain = String(entry.seed === undefined || entry.seed === null ? '' : entry.seed);
     for (const step of entry.steps) {
       const s = step && typeof step === 'object' ? step : {};
