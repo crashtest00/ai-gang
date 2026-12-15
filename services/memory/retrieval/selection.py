@@ -51,7 +51,7 @@ from typing import Optional
 
 from index.models import CLASS_SESSION
 
-from . import interface, seeds as seeding, units
+from . import interface, ranking, seeds as seeding, units
 
 SEED_COUNT = 1
 RELATIONS = ('implements', 'cited-by', 'promoted-fact', 'evidence')
@@ -245,7 +245,16 @@ def select(seed_list: list, *, work_item_id: Optional[str] = None) -> Selection:
                 seen_units[unit_id] = len(seen_units)
     if seen_units:
         session_units = _sessions(list(seen_units))
-    out.related = [(unit_id, unit_id in session_units) for unit_id in seen_units]
+    # REQ-04's cap: at most RELATED_CAP units of each weight class enter the
+    # ranking; a unit beyond it was not selected through a relation.
+    counts = {True: 0, False: 0}
+    for unit_id in seen_units:
+        session = unit_id in session_units
+        if counts[session] < ranking.RELATED_CAP:
+            counts[session] += 1
+            out.related.append((unit_id, session))
+        else:
+            out.paths.pop(unit_id, None)
     return out
 
 

@@ -32,7 +32,10 @@ def test_req04_each_declared_value_is_live(client, layer, corpus, monkeypatch):
     assert _scores(answered(client, QUESTION, workItemId=W)) != declared
     monkeypatch.undo()
     monkeypatch.setattr(ranking, 'RELATED_CAP', 1)                        # the cap
-    assert _scores(answered(client, QUESTION, workItemId=W)) != declared
+    capped = answered(client, QUESTION, workItemId=W)
+    assert _scores(capped) != declared
+    # A unit the relations reached beyond the cap entered no ranking through them, so it lists no path.
+    assert len(related_units(capped)) == 1
     monkeypatch.undo()
     monkeypatch.setattr(selection, 'RELATIONS', tuple(reversed(selection.RELATIONS)))   # the ordering
     assert _scores(answered(client, QUESTION, workItemId=W)) != declared

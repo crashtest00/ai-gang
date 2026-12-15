@@ -410,22 +410,13 @@ def rank(question: str, *, scope: Optional[str] = None, limit: int = 10,
 RELATED_CAP = 20
 
 
-def _capped(related: list, cap: int) -> list:
-    kept, counts = [], {True: 0, False: 0}
-    for unit_id, session in related:
-        if counts[session] < cap:
-            counts[session] += 1
-            kept.append((unit_id, session))
-    return kept
-
-
 def fuse(found: Rankings, *, scope: Optional[str] = None, limit: int = 10, params: Params = Params(),
          related: Optional[list] = None) -> list[Candidate]:
     """V6's two rankings fused, best first, at most ``limit``; with
     ``related``, the relation ranking fused with them, as ``(unit id, is a
-    session unit)`` best first, at most RELATED_CAP of each weight class. Without
-    ``related`` the result is V6's (``rank``)."""
-    related = _capped(related or [], RELATED_CAP)
+    session unit)`` best first (``selection.select`` holds it to RELATED_CAP
+    of each weight class). Without ``related`` the result is V6's (``rank``)."""
+    related = related or []
     if not found.answers and not related:
         return []
     lexical, similar = found.lexical, found.similar
