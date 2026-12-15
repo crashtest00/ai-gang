@@ -127,7 +127,18 @@ services:
     image: aigang-memory
     container_name: memory-api
     env_file: .env
-    command: gunicorn memory.wsgi:application --bind 0.0.0.0:9200
+    # One worker with 8 threads, never one sync worker. A /retrieve with
+    # semantic selection on waits (up to its 3 s limit) on memory-semantics'
+    # /sparql, and every /sparql answer computes its incompleteness signal by
+    # reading this service's session listing (GET /sessions). With one sync
+    # worker that callback waits behind the /retrieve that caused it, so every
+    # selection timed out. Threads serve it while a /retrieve waits. 8 covers
+    # the concurrent /retrieve callers (ScrumMaster's dispatches, the
+    # evaluation harness, a person) with threads left for the callbacks; one
+    # worker keeps one copy of the embedding model and the vector cache.
+    # The Dockerfile's CMD is the same command
+    # (tests/test_semantic_retrieval_server_concurrency.py).
+    command: gunicorn memory.wsgi:application --bind 0.0.0.0:9200 --workers 1 --worker-class gthread --threads 8
     environment:
       - MEMORY_ARCHIVE_ROOT=/var/lib/aigang/memory/archive
     volumes:
