@@ -271,10 +271,36 @@ function passageHeader(p) {
     ? 'written: time not recorded'
     : `written: ${p.writtenAt} (${formatAge(p.ageSeconds)} ago)`;
   const status = p.sourceStatus ? JSON.stringify(p.sourceStatus) : 'not checked';
-  return oneLine(
+  const header = oneLine(
     `[${p.rank}] scope: ${p.scope} | class: ${p.class} | source: ${where}${record} | ${written} | ` +
     `derived from its source and not authoritative | source status: ${status}`
   );
+  const related = relationLine(p.selectedBy);
+  return related ? `${header}\n${related}` : header;
+}
+
+// The relation line (Semantic Retrieval REQ-07): one more header line, present
+// only when the passage was selected through at least one relation path.
+// Format: `related: <seed> -[<relation>]-> <entity> (<category>) ...`, one
+// chain per path, paths separated by ` ; `. It carries identities, relation
+// names and categories only, never source text, and passes through oneLine
+// like every printed value. An entry that is the string "text", or is not a
+// path with at least one step, adds nothing; a passage with no `selectedBy`
+// (layer off) or text-only renders exactly as at v7.0.0.
+function relationLine(selectedBy) {
+  if (!Array.isArray(selectedBy)) return '';
+  const chains = [];
+  for (const entry of selectedBy) {
+    if (!entry || typeof entry !== 'object' || !Array.isArray(entry.steps) || entry.steps.length === 0) continue;
+    let chain = String(entry.seed === undefined || entry.seed === null ? '' : entry.seed);
+    for (const step of entry.steps) {
+      const s = step && typeof step === 'object' ? step : {};
+      chain += ` -[${s.relation === undefined || s.relation === null ? '' : s.relation}]-> ` +
+        `${s.entity === undefined || s.entity === null ? '' : s.entity} (${s.category === undefined || s.category === null ? '' : s.category})`;
+    }
+    chains.push(chain);
+  }
+  return chains.length > 0 ? oneLine(`related: ${chains.join(' ; ')}`) : '';
 }
 
 function buildRetrievedSection(retrieved) {
