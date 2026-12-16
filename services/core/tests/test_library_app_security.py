@@ -165,6 +165,81 @@ def test_a_directory_replaced_by_a_link_is_refused_by_the_merge(lib):
     assert (lib.main / 'strategy' / 'sub' / 'c.md').read_bytes() == C
 
 
+# ------------------------------------------------------------------ row 30
+
+def _swap_parent_after_resolve(monkeypatch, directory, outside):
+    """The seam between ``resolve``'s real-path check and the open: as soon
+    as ``resolve`` returns, ``directory`` is moved aside and a link to
+    ``outside`` put in its place, as an agent racing the request would."""
+    real_resolve = documents.resolve
+
+    def resolve_then_swap(ref):
+        document = real_resolve(ref)
+        os.rename(directory, f'{directory}-moved')
+        os.symlink(outside, directory, target_is_directory=True)
+        return document
+
+    monkeypatch.setattr(documents, 'resolve', resolve_then_swap)
+
+
+def _undo_swap(directory):
+    os.unlink(directory)
+    os.rename(f'{directory}-moved', directory)
+
+
+def _outside_with(env, name: str, content: bytes):
+    outside = env.tmp / 'outside'
+    outside.mkdir(exist_ok=True)
+    (outside / name).write_bytes(content)
+    return outside
+
+
+def test_a_git_portion_parent_swapped_for_a_link_after_resolve_is_not_followed(lib, monkeypatch):
+    _three(lib)
+    client = person()
+    token = csrf(client)
+    ref = git_ref('strategy/a.md')
+    etag = read(client, ref)['ETag']
+    outside = _outside_with(lib, 'a.md', SECRET)
+    directory = str(lib.tree / 'strategy')
+
+    _swap_parent_after_resolve(monkeypatch, directory, outside)
+    response = read(client, ref)
+    assert response.status_code == 404
+    assert SECRET not in response.content
+    _undo_swap(directory)
+
+    (outside / 'a.md').write_bytes(A)  # the same bytes, so the If-Match check would pass there
+    response = save(client, ref, b'written through the link\n', etag, token=token)
+    assert response.status_code == 409
+    assert (outside / 'a.md').read_bytes() == A
+    _undo_swap(directory)
+    assert (lib.tree / 'strategy' / 'a.md').read_bytes() == A
+
+
+def test_an_artifact_shard_swapped_for_a_link_after_resolve_is_not_followed(lib, monkeypatch):
+    artifact = upload(admin_client(), content=MARKDOWN_BYTES, filename='spec.md')
+    client = person()
+    token = csrf(client)
+    etag = read(client, str(artifact.id))['ETag']
+    stored = stored_path(lib, artifact)
+    outside = _outside_with(lib, stored.name, SECRET)
+    directory = str(stored.parent)
+
+    _swap_parent_after_resolve(monkeypatch, directory, outside)
+    response = read(client, str(artifact.id))
+    assert response.status_code == 404
+    assert SECRET not in response.content
+    _undo_swap(directory)
+
+    (outside / stored.name).write_bytes(MARKDOWN_BYTES)
+    response = save(client, str(artifact.id), b'written through the link\n', etag, token=token)
+    assert response.status_code == 409
+    assert (outside / stored.name).read_bytes() == MARKDOWN_BYTES
+    _undo_swap(directory)
+    assert stored.read_bytes() == MARKDOWN_BYTES
+
+
 # ------------------------------------------------------------------ row 16
 
 def test_get_artifact_refuses_a_stored_file_swapped_for_a_link(lib):

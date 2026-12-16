@@ -21,7 +21,10 @@ commit, no registration, no announcement (REQ-15).
 
 **Links.** The library follows no symbolic link: a git-portion path must
 resolve to itself under its repository's working tree, and every read and
-write opens the file with ``O_NOFOLLOW``.
+write opens the file with ``artifacts.storage.open_beneath``, one component
+at a time from the volume's root with ``O_NOFOLLOW`` (REQ-09; §4 Security).
+The real-path check in ``resolve`` answers early; the component-wise open is
+what holds when a directory is swapped for a link after that check.
 """
 
 from __future__ import annotations
@@ -53,6 +56,9 @@ class Document:
     full_path: str
     artifact: Artifact | None
     in_git_portion: bool
+    # The volume's root and the path under it that every open walks.
+    root: str
+    relative: str
 
 
 def etag_of(content: bytes) -> str:
@@ -90,7 +96,8 @@ def _git_document(record_path: str, artifact: Artifact | None = None) -> Documen
     full = os.path.join(repo.work_dir, relative)
     if os.path.realpath(full) != full:
         raise DocumentError(404, {'error': 'the path resolves through a symbolic link'})
-    return Document(ref=record_path, full_path=full, artifact=artifact, in_git_portion=True)
+    return Document(ref=record_path, full_path=full, artifact=artifact, in_git_portion=True,
+                    root=gitrepo.work_root(), relative=f'{name}/{relative}')
 
 
 def resolve(ref: str) -> Document:
@@ -107,21 +114,23 @@ def resolve(ref: str) -> Document:
         raise DocumentError(404, {'error': 'not found'})
     if artifact.source == SOURCE_GIT:
         return _git_document(artifact.path, artifact)
-    full = os.path.join(os.path.realpath(artifact.file.storage.location), storage.artifact_relative_path(artifact.id))
+    root = os.path.realpath(artifact.file.storage.location)
+    relative = storage.artifact_relative_path(artifact.id)
+    full = os.path.join(root, relative)
     if os.path.realpath(full) != full:
         raise DocumentError(404, {'error': 'the path resolves through a symbolic link'})
-    return Document(ref=str(artifact.id), full_path=full, artifact=artifact, in_git_portion=False)
+    return Document(ref=str(artifact.id), full_path=full, artifact=artifact, in_git_portion=False,
+                    root=root, relative=relative)
 
 
 # --------------------------------------------------------------------- read
 
 def read_bytes(document: Document) -> bytes | None:
     """The file's bytes, or None when there is no regular file there. Opens
-    with ``O_NOFOLLOW``: a symbolic link is not read."""
+    with ``open_beneath``: a symbolic link, at the file or any directory
+    above it, is not followed."""
     try:
-        fd = os.open(document.full_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except (FileNotFoundError, NotADirectoryError):
-        return None
+        fd = storage.open_beneath(document.root, document.relative, os.O_RDONLY | os.O_NONBLOCK)
     except OSError:
         return None
     try:
@@ -137,11 +146,17 @@ def read_bytes(document: Document) -> bytes | None:
 
 # --------------------------------------------------------------------- save
 
-def _write(path: str, content: bytes) -> None:
+def _write(document: Document, content: bytes) -> None:
     """Overwrite the file in place (same inode, owner and group), never
-    through a link, and leave it ``0664``."""
-    fd = os.open(path, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
+    through a link at the file or any directory above it, and leave it
+    ``0664``."""
     try:
+        fd = storage.open_beneath(document.root, document.relative, os.O_WRONLY | os.O_TRUNC | os.O_NONBLOCK)
+    except OSError:
+        raise DocumentError(409, {'error': 'the document is gone'}) from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise DocumentError(409, {'error': 'the document is gone'})
         view = memoryview(content)
         while view:
             view = view[os.write(fd, view):]
@@ -165,7 +180,7 @@ def save(document: Document, content: bytes, if_match: str | None) -> dict:
         if etag_of(present) not in expected:
             raise DocumentError(409, {'error': 'the document changed since it was read',
                                       'etag': etag_of(present)})
-        _write(document.full_path, content)
+        _write(document, content)
         if not document.in_git_portion:
             with transaction.atomic():
                 announce.announce_change(Artifact.objects.select_for_update().get(pk=document.artifact.pk))
