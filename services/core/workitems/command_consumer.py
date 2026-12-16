@@ -50,7 +50,8 @@ def handle_command(envelope: dict[str, Any]) -> Any:
     from v5.2 recordBetaDeployment and recordPipelineFailure, the two
     commands the gateway relays Jenkins' own payloads to
     (canonical-delivery-state.md REQ-01), and from v6.0 recordA2AVerdict
-    (durable-a2a-message-record.md REQ-04), which is not routed either.
+    (durable-a2a-message-record.md REQ-04), which is not routed either, and
+    from v8.0 recordDecision (decision-records.md REQ-07), likewise unrouted.
 
     Origin is always DIRECT here — this consumer IS the "direct" internal-API
     write path the router routes; a Jira-originated write instead goes through
@@ -137,6 +138,15 @@ def handle_command(envelope: dict[str, Any]) -> Any:
         # artifact row. A malformed one raises ValidationError, dead-lettered
         # at once with no rejection comment, since it names no work item.
         return store.record_a2a_verdict(envelope)
+    if command == 'recordDecision':
+        # decision-records.md REQ-07 — the one write path of a decision
+        # record. Not routed, like recordA2AVerdict: a decision record
+        # exists only in Core, so no project mode decides whether it is
+        # written, and the store function takes no origin. Its `project` is
+        # the envelope's. A malformed or conflicting one raises
+        # ValidationError, dead-lettered at once with no rejection comment,
+        # since it names no work item to comment on.
+        return store.record_decision(payload, envelope['project'], actor=actor)
 
     err = ValueError(f'unknown command "{command}"')
     err.permanent = True  # not retryable — a malformed/unsupported command will never succeed.

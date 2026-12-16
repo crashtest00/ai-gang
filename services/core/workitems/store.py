@@ -54,6 +54,7 @@ from __future__ import annotations
 import re
 import logging
 import uuid
+from datetime import datetime
 from typing import Any, Optional
 from urllib.parse import urlsplit, urlunsplit
 
@@ -66,6 +67,7 @@ from . import assignment, jira_writer, project_config, status_vocabulary, write_
 from .envelope import validate_envelope
 from .models import (
     A2AArtifact, A2AConflict, A2AMessage, A2ATask, A2AVerdict,
+    DecisionAccessLog, DecisionOption, DecisionPremise, DecisionRecord, DecisionWorkItem,
     OutboxEvent, WorkItem, WorkItemArtifact, WorkItemArtifactLink, WorkItemComment, WorkItemHistory, WorkItemLink,
     WorkItemReleaseDetail, WorkItemSpecificationLink, WorkItemStoryDetail,
 )
@@ -2260,3 +2262,338 @@ def record_deletion(obj, *, actor: str) -> None:
     _write_outbox_event(
         project=project, event_type=RECORD_DELETED_EVENT_TYPE, work_item_id=work_item_id, payload=data,
     )
+
+
+# ---------------------------------------------------------------------------
+# v8.0 — decision records (decision-records.md)
+# ---------------------------------------------------------------------------
+
+DECISION_EVENT_RECORDED = 'decision.recorded'
+_NEED_MORE_INFO = 'need more info'
+
+
+def _is_need_more_info(what_happens: Any) -> bool:
+    """REQ-02: trimmed, whitespace runs collapsed, case folded."""
+    return isinstance(what_happens, str) and ' '.join(what_happens.split()).casefold() == _NEED_MORE_INFO
+
+
+def _nonblank(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _positive_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _parse_uuid(value: Any) -> Optional[uuid.UUID]:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
+
+
+def _parse_decided_at(value: Any) -> Optional[datetime]:
+    """REQ-01: an ISO 8601 timestamp WITH a zone; a zone-less one is refused
+    rather than assumed."""
+    if not _nonblank(value):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None and parsed.utcoffset() is not None else None
+
+
+def _decision_premises_content(raw: Any, problems: list) -> list[tuple]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        problems.append('premises must be a list')
+        return []
+    content = []
+    for position, premise in enumerate(raw):
+        label = f'premises[{position}]'
+        if not isinstance(premise, dict):
+            problems.append(f'{label} must be an object')
+            continue
+        statement, kind, binding = premise.get('statement'), premise.get('kind'), premise.get('binding')
+        if not _nonblank(statement):
+            problems.append(f'{label}.statement is required and must not be blank')
+        if kind not in DecisionPremise.KINDS:
+            problems.append(f'{label}.kind must be one of {", ".join(DecisionPremise.KINDS)}, got {kind!r}')
+        elif kind == DecisionPremise.CONSTRAINT and not _nonblank(binding):
+            problems.append(f'{label}.binding is required and must not be blank for a constraint')
+        if binding is not None and not isinstance(binding, str):
+            problems.append(f'{label}.binding must be a string')
+            binding = None
+        content.append((position, statement, kind, binding))
+    return content
+
+
+def _decision_options_content(raw: Any, problems: list) -> list[tuple]:
+    """(number, what_happens, example, cost) in number order. Refusals are
+    appended to `problems`; the two rules that need the whole list (two real
+    options, a pick that is not `Need more info`) are checked by the caller."""
+    if not isinstance(raw, list) or not raw:
+        problems.append('options is required and must be a non-empty list')
+        return []
+    content, seen = [], set()
+    for index, option in enumerate(raw):
+        label = f'options[{index}]'
+        if not isinstance(option, dict):
+            problems.append(f'{label} must be an object')
+            continue
+        number, what_happens = option.get('number'), option.get('whatHappens')
+        example, cost = option.get('example'), option.get('cost')
+        if not _positive_int(number):
+            problems.append(f'{label}.number must be a positive integer, got {number!r}')
+        elif number in seen:
+            problems.append(f'{label}.number {number} is a duplicate')
+        else:
+            seen.add(number)
+        if not _nonblank(what_happens):
+            problems.append(f'{label}.whatHappens is required and must not be blank')
+        if example is not None and not isinstance(example, str):
+            problems.append(f'{label}.example must be a string')
+            example = None
+        if cost is not None and not isinstance(cost, str):
+            problems.append(f'{label}.cost must be a string')
+            cost = None
+        if not _is_need_more_info(what_happens) and not _nonblank(cost):
+            problems.append(f'{label}.cost is required and must not be blank except on the Need more info option')
+        content.append((number, what_happens, example, cost))
+    return sorted(content, key=lambda o: o[0] if _positive_int(o[0]) else 0)
+
+
+def _validate_decision(payload: dict, actor: Any) -> dict:
+    """REQ-01 to REQ-06 and REQ-09, before anything is written. Returns the
+    record's content in one normalised shape (the shape `_stored_decision_content`
+    reads back from the database, so REQ-08 compares like with like); raises
+    ValidationError naming every field that failed."""
+    problems: list[str] = []
+
+    record_id = _parse_uuid(payload.get('id'))
+    if record_id is None:
+        problems.append('id is required and must be a UUID supplied by the caller')
+    for field, value in (('actor', actor), ('question', payload.get('question')),
+                         ('background', payload.get('background')), ('decidedBy', payload.get('decidedBy'))):
+        if not _nonblank(value):
+            problems.append(f'{field} is required and must not be blank')
+    decided_at = _parse_decided_at(payload.get('decidedAt'))
+    if decided_at is None:
+        problems.append('decidedAt is required and must be an ISO 8601 timestamp with a zone')
+
+    premises = _decision_premises_content(payload.get('premises'), problems)
+    options = _decision_options_content(payload.get('options'), problems)
+
+    by_number = {o[0]: o for o in options if _positive_int(o[0])}
+    if sum(1 for o in options if not _is_need_more_info(o[1])) < 2:
+        problems.append('options must include at least two options besides Need more info')
+    pick, chosen = payload.get('menuPick'), payload.get('chosen')
+    for field, value in (('menuPick', pick), ('chosen', chosen)):
+        if not _positive_int(value):
+            problems.append(f'{field} is required and must be the number of one of the record\'s options')
+        elif value not in by_number:
+            if options:
+                problems.append(f'{field} {value} is not the number of any option of this record')
+        elif _is_need_more_info(by_number[value][1]):
+            problems.append(f'{field} {value} names the Need more info option, which is not an answer')
+
+    reason = payload.get('reason')
+    if reason is not None and not isinstance(reason, str):
+        problems.append('reason must be a string')
+        reason = None
+    if reason is None or not reason.strip():
+        reason = DecisionRecord.NO_REASON
+
+    sources = payload.get('sources')
+    if sources is None:
+        sources = []
+    elif not isinstance(sources, list) or not all(isinstance(src, str) for src in sources):
+        problems.append('sources must be a list of strings')
+        sources = []
+
+    supersedes = payload.get('supersedes')
+    supersedes_id = None
+    if supersedes is not None:
+        supersedes_id = _parse_uuid(supersedes)
+        if supersedes_id is None:
+            problems.append('supersedes must be the id of a decision record')
+        elif not DecisionRecord.objects.filter(id=supersedes_id).exists():
+            problems.append(f'supersedes {supersedes_id} is not a decision record')
+
+    raw_links = payload.get('workItemIds')
+    link_ids: list[uuid.UUID] = []
+    if raw_links is not None:
+        if not isinstance(raw_links, list):
+            problems.append('workItemIds must be a list of work item ids')
+        else:
+            for raw in raw_links:
+                link_id = _parse_uuid(raw)
+                if link_id is None:
+                    problems.append(f'workItemIds entry {raw!r} is not a work item id')
+                elif link_id in link_ids:
+                    problems.append(f'workItemIds names {link_id} more than once')
+                else:
+                    link_ids.append(link_id)
+            known = set(WorkItem.objects.filter(id__in=link_ids).values_list('id', flat=True))
+            for link_id in link_ids:
+                if link_id not in known:
+                    problems.append(f'workItemIds entry {link_id} is not a work item')
+
+    if problems:
+        raise ValidationError('recordDecision: ' + '; '.join(problems))
+    return {
+        'id': record_id, 'question': payload['question'], 'background': payload['background'],
+        'menu_pick_number': pick, 'chosen_option_number': chosen, 'reason': reason,
+        'decided_by': payload['decidedBy'], 'decided_at': decided_at, 'sources': list(sources),
+        'supersedes': supersedes_id, 'premises': premises, 'options': options,
+        'work_item_ids': frozenset(link_ids), 'work_item_order': link_ids,
+    }
+
+
+def _stored_decision_content(record: DecisionRecord) -> dict:
+    """REQ-08's notion of identical content, read from the stored rows.
+    `recorded_by` and `recorded_at` are left out on purpose, so a retry by
+    another actor, or later, is still a retry."""
+    return {
+        'id': record.id, 'question': record.question, 'background': record.background,
+        'menu_pick_number': record.menu_pick_number, 'chosen_option_number': record.chosen_option_number,
+        'reason': record.reason, 'decided_by': record.decided_by, 'decided_at': record.decided_at,
+        'sources': list(record.sources), 'supersedes': record.supersedes_id,
+        'premises': [(p.position, p.statement, p.kind, p.binding) for p in record.premises.order_by('position')],
+        'options': [(o.number, o.what_happens, o.example, o.cost) for o in record.options.order_by('number')],
+        'work_item_ids': frozenset(record.work_item_links.values_list('work_item_id', flat=True)),
+    }
+
+
+def _decision_same_content(stored: dict, wanted: dict) -> bool:
+    keys = [k for k in stored if k != 'work_item_ids']
+    return (all(stored[k] == wanted[k] for k in keys)
+            and stored['work_item_ids'] == wanted['work_item_ids'])
+
+
+def _decision_view(record: DecisionRecord) -> dict:
+    """REQ-11's shape: every REQ-01 field, the premises in order, the options
+    in number order, the sources in order, the linked work item ids, the id
+    this record supersedes and the ids that supersede it."""
+    return {
+        'id': str(record.id), 'project': record.project, 'question': record.question,
+        'background': record.background, 'menu_pick_number': record.menu_pick_number,
+        'chosen_option_number': record.chosen_option_number, 'reason': record.reason,
+        'decided_by': record.decided_by, 'decided_at': record.decided_at.isoformat(),
+        'recorded_by': record.recorded_by, 'recorded_at': record.recorded_at.isoformat(),
+        'sources': list(record.sources),
+        'supersedes': str(record.supersedes_id) if record.supersedes_id else None,
+        'superseded_by': [str(i) for i in record.superseded_by.order_by('decided_at', 'recorded_at', 'id')
+                          .values_list('id', flat=True)],
+        'premises': [{'position': p.position, 'statement': p.statement, 'kind': p.kind, 'binding': p.binding}
+                     for p in record.premises.order_by('position')],
+        'options': [{'number': o.number, 'what_happens': o.what_happens, 'example': o.example, 'cost': o.cost}
+                    for o in record.options.order_by('number')],
+        'work_item_ids': [str(i) for i in record.work_item_links.order_by('id').values_list('work_item_id', flat=True)],
+    }
+
+
+def record_decision(payload: dict, project: str, *, actor: Any) -> dict:
+    """decision-records.md REQ-07: the ONE function that creates a decision
+    record, called only by the `recordDecision` command. It takes no
+    `origin` and does not call `write_gate`: a decision record exists only in
+    Core, so no project mode decides whether it is written.
+
+    Validates the whole payload first (REQ-01 to REQ-06, REQ-09) and raises
+    ValidationError for any failure, writing nothing. Then, in one
+    transaction, the record, its premises, options and links, and the
+    `decision.recorded` outbox row (REQ-10).
+
+    Idempotent on the caller's `id` (REQ-08): the same id with identical
+    content returns the stored record, writes no row and no outbox row; the
+    same id with different content raises ValidationError and leaves the
+    stored record as it was. Returns the REQ-11 view, plus `deduped`."""
+    if not isinstance(payload, dict):
+        raise ValidationError('recordDecision: the payload must be an object')
+    if not _nonblank(project):
+        raise ValidationError('recordDecision: the command envelope carries no project')
+    wanted = _validate_decision(payload, actor)
+
+    with transaction.atomic():
+        existing = DecisionRecord.objects.filter(id=wanted['id']).first()
+        if existing is None:
+            try:
+                with transaction.atomic():
+                    record = DecisionRecord.objects.create(
+                        id=wanted['id'], project=project, question=wanted['question'],
+                        background=wanted['background'], menu_pick_number=wanted['menu_pick_number'],
+                        chosen_option_number=wanted['chosen_option_number'], reason=wanted['reason'],
+                        decided_by=wanted['decided_by'], decided_at=wanted['decided_at'], recorded_by=actor,
+                        recorded_at=timezone.now(), sources=wanted['sources'], supersedes_id=wanted['supersedes'],
+                    )
+            except IntegrityError:
+                # The same id committed by another transaction while this one
+                # was open: read it back and treat this write as the retry.
+                existing = DecisionRecord.objects.get(id=wanted['id'])
+        if existing is not None:
+            if not _decision_same_content(_stored_decision_content(existing), wanted):
+                raise ValidationError(
+                    f'recordDecision: decision record {wanted["id"]} is already stored with different content; '
+                    'a record is never changed, so a changed mind is a new record that supersedes it'
+                )
+            return {**_decision_view(existing), 'deduped': True}
+
+        DecisionPremise.objects.bulk_create([
+            DecisionPremise(record=record, position=position, statement=statement, kind=kind, binding=binding)
+            for position, statement, kind, binding in wanted['premises']
+        ])
+        DecisionOption.objects.bulk_create([
+            DecisionOption(record=record, number=number, what_happens=what_happens, example=example, cost=cost)
+            for number, what_happens, example, cost in wanted['options']
+        ])
+        DecisionWorkItem.objects.bulk_create([
+            DecisionWorkItem(record=record, work_item_id=work_item_id) for work_item_id in wanted['work_item_order']
+        ])
+        # work_item_id is null, not the first link: a record can name several
+        # work items, and a work-item consumer reading the column would take
+        # the event for one of that item's (REQ-10).
+        _write_outbox_event(
+            project=project, event_type=DECISION_EVENT_RECORDED, work_item_id=None,
+            payload={'id': str(record.id), 'project': project, 'chosenOptionNumber': record.chosen_option_number,
+                     'workItemIds': [str(i) for i in wanted['work_item_order']]},
+        )
+        return {**_decision_view(record), 'deduped': False}
+
+
+def _log_decision_access(operation: str, decision_id, actor: Optional[str]) -> None:
+    DecisionAccessLog.objects.create(operation=operation, decision_id=decision_id, actor=actor,
+                                      occurred_at=timezone.now())
+
+
+def get_decision_record(decision_id: str, *, actor: Optional[str] = None) -> Optional[dict]:
+    """REQ-11: one record in the shape it was put in, or None. The read is
+    recorded in `decision_access_log`, with the record's id when it resolved
+    and null when it did not; it writes nothing to Streams or `access_log`."""
+    parsed = _parse_uuid(decision_id)
+    record = DecisionRecord.objects.filter(id=parsed).first() if parsed is not None else None
+    _log_decision_access('getDecisionRecord', record.id if record is not None else None, actor)
+    return _decision_view(record) if record is not None else None
+
+
+def list_decision_records(*, project: Optional[str] = None, work_item_id: Optional[str] = None,
+                          actor: Optional[str] = None) -> list[dict]:
+    """REQ-11: every matching record in `decided_at` order, filtered by
+    `project` and `work_item_id` when given; not paged. The read is recorded
+    with a null `decision_id`."""
+    records = DecisionRecord.objects.all()
+    if project:
+        records = records.filter(project=project)
+    if work_item_id:
+        parsed = _parse_uuid(work_item_id)
+        if parsed is None:
+            raise ValidationError(f'workItemId {work_item_id!r} is not a work item id')
+        records = records.filter(work_item_links__work_item_id=parsed)
+    views = [_decision_view(r) for r in records.order_by('decided_at', 'recorded_at', 'id')]
+    _log_decision_access('listDecisionRecords', None, actor)
+    return views

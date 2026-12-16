@@ -955,3 +955,150 @@ class A2AVerdict(models.Model):
 
     def __str__(self) -> str:
         return f'A2A verdict {self.message_id}: {self.verdict or self.outcome}'
+
+
+# ---------------------------------------------------------------------------
+# v8.0 — decision records (decision-records.md)
+# ---------------------------------------------------------------------------
+#
+# An answered decision as data: the question, its background, the premises it
+# took as given, every option, the option the menu picked, the option chosen
+# and the reason as given. Written only by `store.record_decision` (the
+# `recordDecision` command) and never changed afterwards: migration 0013
+# puts the append-only trigger of `work_item_history` on the four record
+# tables (REQ-08). `id` is caller-supplied, never minted here (REQ-08), as
+# `WorkItem.id` is.
+
+class DecisionRecord(models.Model):
+    """REQ-01. No status, owner, priority or due date: a record is an
+    answer, not a ticket."""
+
+    NO_REASON = 'no reason given'
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    project = models.TextField()
+    question = models.TextField()
+    background = models.TextField()
+    menu_pick_number = models.PositiveIntegerField()
+    chosen_option_number = models.PositiveIntegerField()
+    reason = models.TextField()
+    decided_by = models.TextField()
+    decided_at = models.DateTimeField()
+    recorded_by = models.TextField()
+    recorded_at = models.DateTimeField(default=timezone.now)
+    # REQ-05: ordered opaque strings, never parsed, resolved or followed.
+    sources = models.JSONField(default=list)
+    # REQ-09: the one earlier record this one replaces, if the writer says so.
+    supersedes = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.PROTECT, db_column='supersedes',
+        related_name='superseded_by',
+    )
+
+    class Meta:
+        db_table = 'decision_record'
+        indexes = [
+            models.Index(fields=['project', 'decided_at'], name='idx_decision_record_project'),
+        ]
+        constraints = [
+            models.CheckConstraint(check=models.Q(menu_pick_number__gte=1), name='ck_decision_record_pick'),
+            models.CheckConstraint(check=models.Q(chosen_option_number__gte=1), name='ck_decision_record_chosen'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.id}: {self.question[:60]}'
+
+
+class DecisionPremise(models.Model):
+    """REQ-03. `position` is the premise's order as given."""
+
+    CONSTRAINT = 'constraint'
+    CHOICE = 'choice'
+    KINDS = (CONSTRAINT, CHOICE)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    record = models.ForeignKey(DecisionRecord, on_delete=models.PROTECT, related_name='premises')
+    position = models.PositiveIntegerField()
+    statement = models.TextField()
+    kind = models.TextField()
+    binding = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'decision_premise'
+        ordering = ['position']
+        constraints = [
+            models.UniqueConstraint(fields=['record', 'position'], name='uq_decision_premise_position'),
+            models.CheckConstraint(check=models.Q(kind__in=['constraint', 'choice']), name='ck_decision_premise_kind'),
+            models.CheckConstraint(
+                check=~models.Q(kind='constraint') | models.Q(binding__isnull=False),
+                name='ck_decision_premise_binding',
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.kind}: {self.statement[:60]}'
+
+
+class DecisionOption(models.Model):
+    """REQ-02. `cost` is null only on the `Need more info` row; the rules
+    that need the whole record (two real options, a pick that is not that
+    row) are the write function's, since a row constraint cannot express
+    them."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    record = models.ForeignKey(DecisionRecord, on_delete=models.PROTECT, related_name='options')
+    number = models.PositiveIntegerField()
+    what_happens = models.TextField()
+    example = models.TextField(null=True, blank=True)
+    cost = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'decision_option'
+        ordering = ['number']
+        constraints = [
+            models.UniqueConstraint(fields=['record', 'number'], name='uq_decision_option_number'),
+            models.CheckConstraint(check=models.Q(number__gte=1), name='ck_decision_option_number'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.number}. {self.what_happens[:60]}'
+
+
+class DecisionWorkItem(models.Model):
+    """REQ-06. A real foreign key, `PROTECT`: a work item a record links
+    cannot be deleted, and a link to an id that is no work item cannot be
+    stored."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    record = models.ForeignKey(DecisionRecord, on_delete=models.PROTECT, related_name='work_item_links')
+    work_item = models.ForeignKey(
+        WorkItem, on_delete=models.PROTECT, db_column='work_item_id', related_name='decision_links',
+    )
+
+    class Meta:
+        db_table = 'decision_work_item'
+        constraints = [
+            models.UniqueConstraint(fields=['record', 'work_item'], name='uq_decision_work_item'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.record_id} -> {self.work_item_id}'
+
+
+class DecisionAccessLog(models.Model):
+    """REQ-11. A read of a decision record, recorded here and not in
+    Streams. A table of its own because `access_log`'s subject column is
+    `work_item_id` and a decision id is not a work-item id (the reason
+    `artifacts.ArtifactAccessLog` gives). `decision_id` is null for a list
+    read and for a read of an id that resolves to nothing."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    operation = models.TextField()
+    decision_id = models.UUIDField(null=True, blank=True)
+    actor = models.TextField(null=True, blank=True)
+    occurred_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'decision_access_log'
+
+    def __str__(self) -> str:
+        return f'{self.operation} {self.decision_id or "-"}'
