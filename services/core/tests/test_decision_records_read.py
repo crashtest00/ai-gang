@@ -183,9 +183,9 @@ def test_req12_a_direct_post_to_each_is_refused_and_changes_nothing(decision_db)
     assert client.post('/django-admin/workitems/decisionrecord/add/', {'question': 'x'}).status_code == 403
     assert client.post(f'/django-admin/workitems/decisionrecord/{rid}/change/', {'reason': 'tampered'}).status_code == 403
     assert client.post(f'/django-admin/workitems/decisionrecord/{rid}/delete/', {'post': 'yes'}).status_code == 403
-    assert client.post('/django-admin/workitems/decisionrecord/',
-                       {'action': 'delete_selected', '_selected_action': [rid], 'post': 'yes'}).status_code in (
-        200, 302, 403)
+    bulk = client.post('/django-admin/workitems/decisionrecord/',
+                       {'action': 'delete_selected', '_selected_action': [rid], 'post': 'yes'})
+    assert bulk.status_code == 200, "the changelist re-renders: delete_selected is not an available action, so nothing runs"
     assert DecisionRecord.objects.filter(id=rid).exists()
     assert DecisionRecord.objects.get(id=rid).reason == 'no reason given'
     assert (DecisionPremise.objects.count(), DecisionOption.objects.count(),
