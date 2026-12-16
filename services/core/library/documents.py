@@ -24,11 +24,15 @@ resolve to itself under its repository's working tree, and every read and
 write opens the file with ``artifacts.storage.open_beneath``, one component
 at a time from the volume's root with ``O_NOFOLLOW`` (REQ-09; §4 Security).
 The real-path check in ``resolve`` answers early; the component-wise open is
-what holds when a directory is swapped for a link after that check.
+what holds when a directory is swapped for a link after that check. The list
+walks each working tree by descriptor the same way: a subdirectory is opened
+with ``O_NOFOLLOW`` from its parent's descriptor and listed through it, and
+one that is a link by then is skipped.
 """
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
@@ -189,16 +193,43 @@ def save(document: Document, content: bytes, if_match: str | None) -> dict:
 
 # --------------------------------------------------------------------- list
 
-def _tree(directory: str, relative: str, repo: gitrepo.Repo, ids: dict[str, str]) -> list[dict]:
+# A directory that is gone, is a link, or is no longer a directory when it is
+# opened: the listing skips it.
+_NOT_A_DIRECTORY = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
+
+
+def _open_child_directory(parent_fd: int, name: str) -> int | None:
+    """``name`` under the directory ``parent_fd`` holds, opened with
+    ``O_NOFOLLOW`` relative to it; ``None`` if it is no longer a directory."""
+    try:
+        return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
+    except OSError as err:
+        if err.errno in _NOT_A_DIRECTORY:
+            return None
+        raise
+
+
+def _tree(directory_fd: int, relative: str, repo: gitrepo.Repo, ids: dict[str, str]) -> list[dict]:
+    """The entries of the directory ``directory_fd`` holds. The walk is by
+    descriptor: each subdirectory is opened from its parent's descriptor
+    with ``O_NOFOLLOW`` and listed through that descriptor, so a
+    subdirectory swapped for a link after it is seen as a directory is
+    skipped, never listed (REQ-09; §4 Security)."""
     entries = []
-    with os.scandir(directory) as scan:
+    with os.scandir(directory_fd) as scan:
         for entry in sorted(scan, key=lambda e: e.name):
             if entry.name == '.git':
                 continue
             path = f'{relative}/{entry.name}' if relative else entry.name
             if entry.is_dir(follow_symlinks=False):
-                entries.append({'name': entry.name, 'type': 'directory',
-                                'children': _tree(entry.path, path, repo, ids)})
+                child_fd = _open_child_directory(directory_fd, entry.name)
+                if child_fd is None:
+                    continue
+                try:
+                    entries.append({'name': entry.name, 'type': 'directory',
+                                    'children': _tree(child_fd, path, repo, ids)})
+                finally:
+                    os.close(child_fd)
             elif entry.is_file(follow_symlinks=False):
                 record_path = repo.record_path(path)
                 entries.append({'name': entry.name, 'type': 'file', 'ref': record_path,
@@ -213,8 +244,18 @@ def listing() -> dict:
     repos = []
     for name in gitrepo.list_repos():
         repo = gitrepo.Repo(name)
-        if repo.has_work_tree():
-            repos.append({'repo': name, 'tree': _tree(repo.work_dir, '', repo, ids)})
+        if not repo.has_work_tree():
+            continue
+        try:
+            work_fd = storage.open_directory_beneath(gitrepo.work_root(), name)
+        except OSError as err:
+            if err.errno in _NOT_A_DIRECTORY:
+                continue
+            raise
+        try:
+            repos.append({'repo': name, 'tree': _tree(work_fd, '', repo, ids)})
+        finally:
+            os.close(work_fd)
     others = [{'id': str(a.id), 'originalFilename': a.original_filename, 'source': a.source}
               for a in Artifact.objects.exclude(source=SOURCE_GIT).order_by('original_filename', 'id')
               .only('id', 'original_filename', 'source')]

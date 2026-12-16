@@ -16,6 +16,9 @@ seam, a wrapper that swaps the link in just after Core's last check by path.
   REQ-06; doc-vs-code audit row 35).
 - The admin's re-upload writes through no link at the file or its shard
   (REQ-13; V7 artifact upload REQ-04; doc-vs-code audit row 36).
+- A person's list (``GET /api/documents``) names nothing under a
+  subdirectory of the working tree swapped for a link after the walk sees
+  it as a directory (REQ-09, §4 Security; doc-vs-code audit row 39).
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ from django.core.management.base import CommandError
 from artifacts import admin as artifact_admin
 from artifacts import registration, storage
 from artifacts.models import Artifact
-from library import gitrepo
+from library import documents, gitrepo
 from library.management.commands import library_import
 from tests.artifacts_support import (
     MARKDOWN_BYTES, admin_client, change_url, files_under, post_upload, stored_path, upload,
@@ -394,3 +397,103 @@ def test_a_reupload_over_a_regular_stored_file_still_overwrites_in_place(lib):
     assert response.status_code == 302
     assert stored_path(lib, artifact).read_bytes() == NEW_BYTES
     assert files_under(lib.root) == [artifact.path]
+
+
+# ------------------------------------------------------------------ row 39
+
+OUTSIDE_NAME = 'SECRET-NAME-outside-the-library.txt'
+
+
+def _listing_with_outside(env):
+    """``strategy/sub`` in the working tree, and an outside directory
+    holding a file whose name must never reach the list."""
+    import_folder(env, {'a.md': A, 'sub/c.md': B})
+    outside = _outside_dir(env)
+    (outside / OUTSIDE_NAME).write_bytes(SECRET)
+    return outside
+
+
+def _swap_sub(env, outside):
+    sub = env.tree / 'strategy' / 'sub'
+    os.rename(sub, env.tmp / 'sub-aside')
+    sub.symlink_to(outside, target_is_directory=True)
+
+
+def _list(client):
+    response = client.get('/api/documents')
+    assert response.status_code == 200, response.content
+    return response
+
+
+def _strategy_children(response) -> dict[str, dict]:
+    (repo,) = response.json()['git']
+    (strategy,) = repo['tree']
+    return {child['name']: child for child in strategy['children']}
+
+
+def test_a_subdirectory_swapped_for_a_link_before_it_is_listed_is_not_listed_through(lib, monkeypatch):
+    """The seam is the walk's step into a subdirectory it has seen as a
+    directory: as the walk descends into ``strategy/sub``, the agent moves it
+    aside and puts a link to an outside directory in its place."""
+    outside = _listing_with_outside(lib)
+    real_tree = documents._tree
+    swapped = []
+
+    def swap_then_descend(directory, relative, repo, ids):
+        if relative == 'strategy/sub' and not swapped:
+            _swap_sub(lib, outside)
+            swapped.append(relative)
+        return real_tree(directory, relative, repo, ids)
+
+    monkeypatch.setattr(documents, '_tree', swap_then_descend)
+    response = _list(person())
+    monkeypatch.undo()
+
+    assert swapped, 'the seam never ran'
+    assert OUTSIDE_NAME.encode() not in response.content
+    assert 'SECRET' not in response.content.decode()
+
+
+def test_a_subdirectory_swapped_for_a_link_after_the_directory_check_is_skipped(lib, monkeypatch):
+    """The seam is between the walk's check that ``strategy/sub`` is a
+    directory and its open: the open finds a link and the walk skips it."""
+    outside = _listing_with_outside(lib)
+    real_open = documents._open_child_directory
+    swapped = []
+
+    def swap_then_open(parent_fd, name):
+        if name == 'sub' and not swapped:
+            _swap_sub(lib, outside)
+            swapped.append(name)
+        return real_open(parent_fd, name)
+
+    monkeypatch.setattr(documents, '_open_child_directory', swap_then_open)
+    response = _list(person())
+    monkeypatch.undo()
+
+    assert swapped, 'the seam never ran'
+    assert OUTSIDE_NAME.encode() not in response.content
+    children = _strategy_children(response)
+    assert 'sub' not in children
+    assert children['a.md']['ref'] == 'git/library/strategy/a.md'
+
+
+def test_a_real_nested_subdirectory_is_still_listed(lib):
+    import_folder(lib, {'a.md': A, 'sub/c.md': B, 'sub/deeper/d.md': B})
+    outside = _outside_dir(lib)
+    (outside / OUTSIDE_NAME).write_bytes(SECRET)
+    (lib.tree / 'strategy' / 'planted').symlink_to(outside, target_is_directory=True)
+
+    response = _list(person())
+
+    assert OUTSIDE_NAME.encode() not in response.content
+    children = _strategy_children(response)
+    assert 'planted' not in children
+    sub = children['sub']
+    assert sub['type'] == 'directory'
+    names = {child['name']: child for child in sub['children']}
+    assert names['c.md'] == {'name': 'c.md', 'type': 'file', 'ref': 'git/library/strategy/sub/c.md',
+                             'id': str(record_for('strategy/sub/c.md').id)}
+    assert names['deeper']['type'] == 'directory'
+    assert names['deeper']['children'][0]['ref'] == 'git/library/strategy/sub/deeper/d.md'
+    assert list(names) == sorted(names)
