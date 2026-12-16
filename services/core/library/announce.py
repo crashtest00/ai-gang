@@ -1,0 +1,55 @@
+"""
+In-process registration and announcement — Agent Document Access REQ-14,
+REQ-17, REQ-18, REQ-19.
+
+Core's library app writes the ``artifacts`` app's records through the ORM;
+there is no HTTP call. Every function here writes in the caller's
+transaction, so a record and its ``artifact.uploaded`` event commit or roll
+back together (the outbox, ``artifacts.events.record_upload``).
+
+- ``register_git_file``: a file a merge (or the import) added to ``main``
+  becomes a record whose ``path`` is ``git/<repo>/<path>``, ``source``
+  ``git``, ``latest_commit`` the commit, ``uploaded_by`` the actor, with the
+  document type when one is given; event ``created``.
+- ``announce_change``: a registered document changed (a merge, a save
+  outside the git portion, or a commit the reconcile pass found):
+  ``updated_at`` is now, ``latest_commit`` the commit when there is one;
+  event ``replaced``. No actor is kept: the record's ``uploaded_by`` is left
+  as it is.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+
+from django.utils import timezone
+
+from artifacts import events
+from artifacts.models import SOURCE_GIT, Artifact, DocumentType
+
+
+def register_git_file(record_path: str, *, commit: str, actor: str, document_type: str | None = None) -> Artifact:
+    now = timezone.now()
+    type_row = DocumentType.objects.get(pk=document_type) if document_type is not None else None
+    artifact = Artifact.objects.create(
+        id=uuid.uuid4(), file=record_path, original_filename=os.path.basename(record_path), uploaded_by=actor,
+        created_at=now, updated_at=now, document_type=type_row, source=SOURCE_GIT, latest_commit=commit,
+    )
+    events.record_upload(artifact, created=True)
+    return artifact
+
+
+def announce_change(artifact: Artifact, *, commit: str | None = None) -> None:
+    artifact.updated_at = timezone.now()
+    fields = ['updated_at']
+    if commit is not None:
+        artifact.latest_commit = commit
+        fields.append('latest_commit')
+    artifact.save(update_fields=fields)
+    events.record_upload(artifact, created=False)
+
+
+def records_by_path(record_paths) -> dict[str, Artifact]:
+    """The records that already exist for these paths, by path."""
+    return {a.path: a for a in Artifact.objects.filter(file__in=list(record_paths))}

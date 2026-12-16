@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     'django.contrib.postgres',
     'workitems',
     'artifacts',
+    'library',
     'librarian',
     'assertion_relay',
 ]
@@ -157,6 +158,13 @@ RELAY_ROW_DELAY_MS = int(os.environ.get('RELAY_ROW_DELAY_MS', '0'))  # test-only
 # docker-compose.yml; the test suite points it at a temp directory instead.
 # Layout under this root is documented in artifacts/README.md.
 ARTIFACT_ROOT = os.environ.get('ARTIFACT_ROOT', '/var/lib/aigang/artifacts')
+
+
+# --- Library (v8.0 Agent Document Access REQ-19) -------------------------
+# Seconds between two passes of `manage.py library_reconcile`, which records
+# a commit that reached the library's `main` without Core's merge.
+# Provisional (E-4), recorded once measured.
+LIBRARY_RECONCILE_SECONDS = int(os.environ.get('LIBRARY_RECONCILE_SECONDS', '60'))
 
 
 # --- Librarian (artifact delivery on request) ----------------------------

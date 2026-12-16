@@ -1,0 +1,120 @@
+"""
+``python manage.py library_import --folder strategy/ --from <path> [--repo <name>]``
+— an operator imports an existing folder once (Agent Document Access
+REQ-14, E-5).
+
+Run in Core's ``api`` container with the source folder mounted there. It:
+
+1. lists the regular files under ``--from`` (no symbolic link, nothing under
+   a ``.git`` directory) and prints the record path each will have,
+   ``git/<repo>/<folder>/<file>``, before anything is written; a path longer
+   than the record's 255 characters stops the import here;
+2. creates the repository if it is absent (``main``, REQ-13);
+3. copies the files into ``main``'s checkout at ``<folder>/`` and commits
+   them as one commit with the trailer ``Actor: library-import``; nothing
+   changed means no commit;
+4. makes the working tree (``work``) if there is none;
+5. registers each listed file that has no record, as a merge does
+   (REQ-17), with creator ``library-import`` and the file's latest commit
+   on ``main``; a listed file that has a record keeps it, and is announced
+   (REQ-18) if its latest commit is not the recorded one.
+
+It registers only the files it listed. Running it again on an unchanged
+folder makes no commit and no record.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
+
+from artifacts import storage
+
+from library import announce, gitrepo
+
+ACTOR = 'library-import'
+DEFAULT_REPO = 'library'
+
+
+def _source_files(source: str) -> list[str]:
+    """Regular files under ``source``, relative, sorted; links not
+    followed."""
+    found = []
+    for dirpath, dirnames, filenames in os.walk(source):
+        dirnames[:] = sorted(d for d in dirnames if d != '.git' and not os.path.islink(os.path.join(dirpath, d)))
+        for name in sorted(filenames):
+            full = os.path.join(dirpath, name)
+            if os.path.isfile(full) and not os.path.islink(full):
+                found.append(os.path.relpath(full, source).replace(os.sep, '/'))
+    return found
+
+
+class Command(BaseCommand):
+    help = "Import an existing folder into the library's git portion and register its files (once)."
+
+    def add_arguments(self, parser):
+        parser.add_argument('--folder', required=True, help='The folder inside the repository, e.g. strategy/.')
+        parser.add_argument('--from', dest='source', required=True, help='The folder to import, as mounted here.')
+        parser.add_argument('--repo', default=DEFAULT_REPO, help=f'The repository (default {DEFAULT_REPO}).')
+
+    def handle(self, *args, folder, source, repo, **options):
+        try:
+            repo = gitrepo.Repo(repo)
+            folder = gitrepo.clean_relative_path(folder.rstrip('/'))
+        except gitrepo.BadPath as err:
+            raise CommandError(str(err)) from err
+        source = os.path.realpath(source)
+        if not os.path.isdir(source):
+            raise CommandError(f'--from {source} is not a directory')
+        files = [f'{folder}/{relative}' for relative in _source_files(source)]
+        if not files:
+            raise CommandError(f'--from {source} holds no file to import')
+        too_long = [p for p in files if len(repo.record_path(p)) > gitrepo.MAX_RECORD_PATH]
+        if too_long:
+            raise CommandError(f'record paths are at most {gitrepo.MAX_RECORD_PATH} characters; too long: '
+                               + ', '.join(too_long))
+
+        self.stdout.write(f'[library_import] will register {len(files)} file(s) in {repo.name}:')
+        for path in files:
+            self.stdout.write(f'  {repo.record_path(path)}')
+
+        with gitrepo.git_lock():
+            if not repo.exists():
+                repo.create()
+                self.stdout.write(f'[library_import] created repository {repo.main_dir}')
+            for path in files:
+                target = os.path.join(repo.main_dir, path)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if os.path.islink(target):
+                    os.unlink(target)
+                shutil.copyfile(os.path.join(source, path[len(folder) + 1:]), target, follow_symlinks=False)
+                os.chmod(target, storage.FILE_MODE)
+            repo.git('add', '--pathspec-from-file=-', '--pathspec-file-nul',
+                     stdin=b''.join(p.encode('utf-8') + b'\x00' for p in files))
+            has_head = repo.git('rev-parse', '--verify', '--quiet', 'HEAD', check=False).returncode == 0
+            staged = repo.git('diff', '--cached', '--quiet', check=False).returncode != 0 if has_head else True
+            if staged:
+                repo.git('commit', '--quiet', '-m', gitrepo.commit_message(f'Import {folder}/', ACTOR))
+                self.stdout.write(f'[library_import] committed {repo.rev(gitrepo.MAIN_BRANCH)} to main')
+            else:
+                self.stdout.write('[library_import] nothing changed; no commit')
+            repo.ensure_work_tree()
+
+            registered = announced = 0
+            with transaction.atomic():
+                existing = announce.records_by_path(repo.record_path(p) for p in files)
+                for path in files:
+                    commit = repo.latest_commit(path)
+                    record = existing.get(repo.record_path(path))
+                    if record is None:
+                        artifact = announce.register_git_file(repo.record_path(path), commit=commit, actor=ACTOR)
+                        self.stdout.write(f'  registered {artifact.id} {artifact.path}')
+                        registered += 1
+                    elif record.latest_commit != commit:
+                        announce.announce_change(record, commit=commit)
+                        announced += 1
+        self.stdout.write(f'[library_import] {registered} registered, {announced} announced, '
+                          f'{len(files) - registered - announced} unchanged')

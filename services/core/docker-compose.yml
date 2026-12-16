@@ -22,13 +22,17 @@
 #   - pm-agents     — the PM Agents container (v8.0 Agent Document Access
 #                     REQ-01), from its own image (../pm-agents), the only
 #                     container outside Core that mounts the library
+#   - library-reconcile — `manage.py library_reconcile` (Agent Document
+#                     Access REQ-19): records a commit that reached the
+#                     library's `main` without Core's merge
 #
 # The library (Agent Document Access REQ-01, REQ-02) is three volumes:
 #   - artifact-data — every artifact's file; `api` and `pm-agents` read-write,
 #                     `librarian` read-only, and nothing else
 #   - library-main  — the git portion's `main` checkout, seen at the fixed
 #                     subpath `git/` of the artifact root; `api` read-write,
-#                     `librarian` and `pm-agents` read-only
+#                     `librarian`, `pm-agents` and `library-reconcile`
+#                     read-only
 #   - library-work  — the git portion's single working tree; `api` and
 #                     `pm-agents` read-write
 services:
@@ -204,6 +208,30 @@ services:
         condition: service_completed_successfully
       api:
         condition: service_started
+
+  library-reconcile:
+    # Core learns a commit that reached the library's `main` without its
+    # merge (v8.0 Agent Document Access REQ-19): at start and every
+    # LIBRARY_RECONCILE_SECONDS, `git log` per registered git document,
+    # announced in Core where it differs from the recorded commit. Its own
+    # container from Core's image, as `relay` is.
+    build: .
+    container_name: core-library-reconcile
+    env_file: .env
+    command: python manage.py library_reconcile
+    environment:
+      # `main` is read at ARTIFACT_ROOT/git, the subpath `api` sees it at.
+      - ARTIFACT_ROOT=/var/lib/aigang/artifacts
+    volumes:
+      # The git portion's `main`, READ-ONLY: this container only reads it
+      # (REQ-02). It mounts nothing else of the library.
+      - library-main:/var/lib/aigang/artifacts/git:ro
+    networks:
+      - ai-gang
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
   pm-agents:
     # The PM Agents container (v8.0 Agent Document Access REQ-01): agents
