@@ -182,7 +182,9 @@ for (const c of CASES) {
     assert.ok(prompt.indexOf('## WORK ITEM REFERENCES') < prompt.indexOf('## RETRIEVED REFERENCE MATERIAL'),
       'the section is added after the work item references block');
     assert.equal('scope' in memory.requests[0].body, false, 'dispatch declares no scope (REQ-07)');
-    assert.deepEqual(Object.keys(memory.requests[0].body).sort(), ['limit', 'question']);
+    assert.deepEqual(Object.keys(memory.requests[0].body).sort(), ['limit', 'question', 'workItemId']);
+    assert.equal(memory.requests[0].body.workItemId, c.full.id, 'the request names the dispatched work item (Semantic Retrieval REQ-07)');
+    assert.equal(memory.requests[0].body.limit, 20);
     assert.equal(metadata.memoryRetrieval.status, 'placed');
     assert.equal(metadata.memoryRetrieval.queryId, 41);
     assert.deepEqual(metadata.memoryRetrieval.placedUnitIds, ['unit-1', 'unit-2']);
@@ -506,3 +508,144 @@ test('I-07: two concurrent dispatches of one work item, with slow retrieval, mak
   const task = taskStore.getTaskById(c.full.id);
   assert.ok(task, 'exactly one Task is registered under the work item');
 });
+
+// ---------------------------------------------------------------------------
+// Semantic Retrieval REQ-07 (v7.2): the relation line, through the real paths,
+// against a stub Memory that answers in REQ-05's response shape.
+// ---------------------------------------------------------------------------
+
+const REL_PATH = {
+  seed: 'wi-seed-1',
+  steps: [
+    { relation: 'aig:cites', entity: 'spec-billing#REQ-03', category: 'derived fact', source: { owner: 'core', read: '/x' } },
+    { relation: 'aig:produced', entity: 'pr-77', category: 'promoted fact', source: { owner: 'core', read: '/y' } },
+  ],
+};
+const REL_LINE = 'related: wi-seed-1 -[aig:cites]-> spec-billing#REQ-03 (derived fact) -[aig:produced]-> pr-77 (promoted fact)';
+
+for (const c of CASES) {
+  test(`Semantic Retrieval REQ-07: the ${c.name} dispatch sends the work item's id and renders the relation line within the bound, authored fields whole`, async (t) => {
+    const { published } = standIn(t, c);
+    const many = Array.from({ length: 12 }, (_v, i) => passage(i + 1, {
+      text: `Relevant passage ${i + 1}. `.repeat(40),
+      selectedBy: i === 0 ? ['text', REL_PATH] : ['text'],
+    }));
+    const memory = await startMemory(t, () => answer(many, {
+      semantic: { used: true, seeds: [], unresolvedSeeds: [], queryRecords: [] },
+    }));
+
+    await drive(c);
+
+    assert.equal(memory.requests[0].body.workItemId, c.full.id);
+    const { prompt, metadata } = sent(published);
+    const section = prompt.slice(prompt.indexOf('## RETRIEVED REFERENCE MATERIAL'));
+    assert.ok(section.length <= 6000, `section ${section.length} within 6000`);
+    const lines = section.split('\n');
+    const header = lines.findIndex(l => l.startsWith('[1] scope:'));
+    assert.equal(lines[header + 1], REL_LINE, 'the relation line follows the passage header');
+    assert.equal(section.split('\n').filter(l => l.startsWith('related:')).length, 1, 'only the passage with a path has one');
+    assert.equal(section.includes('source:\u0020core /x'), false, 'no source reference is printed in the line');
+    assert.equal(metadata.memoryRetrieval.status, 'placed');
+    assert.ok(prompt.startsWith(BASELINE[c.name].slice(0, 200)), 'authored fields keep their position');
+    assert.equal(prompt.indexOf('Relevant passage 1.') > 0, true);
+  });
+}
+
+test('Semantic Retrieval REQ-07: a section whose passages are all selected by text is identical to the v7.0.0 rendering of the same response', async (t) => {
+  const c = CASES[0];
+  const run = async (selectedBy) => {
+    taskStore._reset();
+    const { published } = standIn(t, c);
+    await startMemory(t, () => answer([passage(1, selectedBy ? { selectedBy } : {}), passage(2, selectedBy ? { selectedBy } : {})]));
+    await drive(c);
+    return sent(published).prompt;
+  };
+  const v700 = await run(undefined); // no selectedBy: what v7.0.0 receives
+  assert.equal(await run(['text']), v700);
+  assert.equal(await run([]), v700);
+  assert.match(v700, /\[1\] scope: project \| class: comment \| source: core \/work-items\/wi-old-1\?full=true \(record c-1\) \| written: 2026-03-01T00:00:00\+00:00 \(30 days ago\) \| derived from its source and not authoritative \| source status: \{"kind":"work_item","state":"known"\}\n\| Passage 1 text\./);
+});
+
+// REQ-02's 0-hop relation "Itself": Memory selects a seed entity's own units
+// with a path that has no steps, `{ seed, steps: [] }` (services/memory/
+// retrieval/selection.py, `_reaches`, `steps = [...][:hops]` with hops 0).
+// REQ-05 lists that path in `selectedBy`; REQ-07 renders it as the seed alone.
+for (const c of CASES) {
+  test(`Semantic Retrieval REQ-07: the ${c.name} dispatch renders Memory's 0-hop path (a seed's own passage) as the seed alone`, async (t) => {
+    const { published } = standIn(t, c);
+    const seedOnly = { seed: c.full.id, steps: [] };
+    await startMemory(t, () => answer([
+      passage(1, { selectedBy: [seedOnly] }),
+      passage(2, { selectedBy: ['text', seedOnly, REL_PATH] }),
+      passage(3, { selectedBy: ['text'] }),
+    ], { semantic: { used: true, seeds: [c.full.id], unresolvedSeeds: [], queryRecords: [] } }));
+
+    await drive(c);
+
+    const { prompt } = sent(published);
+    const lines = prompt.slice(prompt.indexOf('## RETRIEVED REFERENCE MATERIAL')).split('\n');
+    const at = (rank) => lines.findIndex(l => l.startsWith(`[${rank}] scope:`));
+    assert.equal(lines[at(1) + 1], `related: ${c.full.id}`);
+    assert.equal(lines[at(2) + 1], `related: ${c.full.id} ; ${REL_LINE.slice('related: '.length)}`);
+    assert.equal(lines[at(3) + 1], '| Passage 3 text.', 'a text-only passage has no relation line');
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Semantic Retrieval REQ-06 (prompt half): an unpromoted assertion does not
+// reach a dispatched agent's prompt. Three assertions about requirement R: the
+// first promoted, the second rejected, the third left unpromoted. Memory's
+// response holds V6 index units and paths of identities and relation names
+// (REQ-05), as Memory emits them; the claims are the stub's knowledge, not part
+// of what it would answer. To show the prompt is built only from the passages'
+// printed fields and their relation lines, the claim texts and tokens are also
+// planted in every response field ScrumMaster does not print: `semantic`, the
+// withheld list, each passage's reference and unprinted keys, each step's source
+// reference, and an unknown top-level field. None may reach the prompt.
+// ---------------------------------------------------------------------------
+
+const ASSERTIONS = [
+  { id: 'as-promoted', state: 'promoted', claim: 'The ledger export is signed by the Quillfeather key before upload', token: 'Quillfeather' },
+  { id: 'as-rejected', state: 'rejected', claim: 'Refunds above the limit are settled through the Marrowgate account', token: 'Marrowgate' },
+  { id: 'as-open', state: 'open', claim: 'Every invoice batch is replayed nightly by the Tessaline job', token: 'Tessaline' },
+];
+const PLANTED = ASSERTIONS.map(a => `${a.claim} (${a.token})`).join(' / ');
+
+for (const c of CASES) {
+  test(`Semantic Retrieval REQ-06: the ${c.name} dispatch's prompts hold no claim text or token of a promoted, rejected or unpromoted assertion`, async (t) => {
+    const { published } = standIn(t, c);
+    const toPromoted = {
+      seed: c.full.id,
+      steps: [
+        { relation: 'implements', entity: 'FEATURE-FIXTURE#REQ-04', category: 'derived fact', source: { artifactId: 'doc-1', claim: PLANTED } },
+        { relation: 'promoted-fact', entity: 'as-promoted', category: 'promoted fact', source: { artifactId: 'doc-1', claim: PLANTED } },
+      ],
+    };
+    const leaky = (rank, over) => passage(rank, { reference: { claim: PLANTED }, claim: PLANTED, evidenceOf: PLANTED, ...over });
+    const memory = await startMemory(t, () => answer([
+      leaky(1, { text: 'Evidence passage one: the export step runs after the build.', selectedBy: ['text', toPromoted] }),
+      leaky(2, { text: 'Passage two: the dispatch notes.', selectedBy: ['text', { seed: c.full.id, steps: [] }] }),
+      leaky(3, { text: 'Passage three: unrelated wording match.', selectedBy: ['text'] }),
+    ], {
+      semantic: { used: true, seeds: [{ entity: c.full.id, from: 'work item', claim: PLANTED }], unresolvedSeeds: [PLANTED], queryRecords: [11], claims: ASSERTIONS },
+      withheld: [{ unitId: 'unit-9', reason: PLANTED, reference: { claim: PLANTED } }],
+      assertions: ASSERTIONS,
+    }));
+
+    await drive(c);
+
+    assert.equal(memory.requests[0].body.workItemId, c.full.id);
+    const { message, prompt } = sent(published);
+    // The passages and their relation lines did render: the check is not vacuous.
+    assert.match(prompt, /Evidence passage one: the export step runs after the build\./);
+    assert.match(prompt, new RegExp(`related: ${c.full.id} -\\[implements\\]-> FEATURE-FIXTURE#REQ-04 \\(derived fact\\) -\\[promoted-fact\\]-> as-promoted \\(promoted fact\\)`));
+    assert.match(prompt, /Memory withheld 1 passage\(s\)/);
+    const everything = JSON.stringify(message);
+    for (const a of ASSERTIONS) {
+      for (const needle of [a.claim, a.token]) {
+        assert.equal(prompt.includes(needle), false, `the ${a.state} assertion's "${needle}" is in the prompt`);
+        assert.equal(everything.includes(needle), false, `the ${a.state} assertion's "${needle}" is in the dispatched message`);
+      }
+    }
+  });
+}

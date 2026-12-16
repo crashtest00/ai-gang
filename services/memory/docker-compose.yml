@@ -16,8 +16,10 @@
 #                       retrieval: POST/GET /retrieve and
 #                       GET /retrieve/queries/<id>
 #                       (strategy/v6.0/v6.1/features/knowledge-retrieval.md);
-#                       it reads Core and Redis on ai-gang at query time, and
-#                       embeds each question with the image's local model
+#                       it reads Core and Redis on ai-gang at query time,
+#                       embeds each question with the image's local model, and
+#                       queries memory-semantics' semantic query interface at
+#                       semantics:9300 for the semantic selection
 #   - memory-extraction — artifact text extraction's dispatcher
 #                       (strategy/v6.0/v6.1/features/artifact-text-extraction.md):
 #                       consumes artifact.uploaded events, runs the
@@ -48,7 +50,9 @@
 #                       on port 9300 as alias `semantics` on ai-gang, not
 #                       published on the host: POST/GET /sparql and
 #                       GET /sparql/queries/<id>
-#                       (strategy/v7.0/features/semantic-query-interface.md)
+#                       (strategy/v7.0/features/semantic-query-interface.md);
+#                       memory-api queries it there for retrieval's
+#                       semantic selection
 #   - memory-proposer — the proposal model
 #                       (strategy/v7.0/v7.1/features/assertions.md REQ-05,
 #                       REQ-13): llama.cpp's HTTP server and one open-weights
@@ -123,7 +127,18 @@ services:
     image: aigang-memory
     container_name: memory-api
     env_file: .env
-    command: gunicorn memory.wsgi:application --bind 0.0.0.0:9200
+    # One worker with 8 threads, never one sync worker. A /retrieve with
+    # semantic selection on waits (up to its 3 s limit) on memory-semantics'
+    # /sparql, and every /sparql answer computes its incompleteness signal by
+    # reading this service's session listing (GET /sessions). With one sync
+    # worker that callback waits behind the /retrieve that caused it, so every
+    # selection timed out. Threads serve it while a /retrieve waits. 8 covers
+    # the concurrent /retrieve callers (ScrumMaster's dispatches, the
+    # evaluation harness, a person) with threads left for the callbacks; one
+    # worker keeps one copy of the embedding model and the vector cache.
+    # The Dockerfile's CMD is the same command
+    # (tests/test_semantic_retrieval_server_concurrency.py).
+    command: gunicorn memory.wsgi:application --bind 0.0.0.0:9200 --workers 1 --worker-class gthread --threads 8
     environment:
       - MEMORY_ARCHIVE_ROOT=/var/lib/aigang/memory/archive
     volumes:
@@ -231,7 +246,8 @@ services:
     # (strategy/v7.0/features/semantic-query-interface.md) on port 9300 inside
     # the `ai-gang` network, as `semantics`, beside memory-api's `memory`:9200:
     # POST/GET /sparql, read-only, and GET /sparql/queries/<id>, a recorded
-    # query. Not published on the host.
+    # query. Not published on the host. memory-api queries it there for
+    # retrieval's semantic selection (retrieval/interface.py).
     #
     # It also joins proposer-internal, the one network memory-proposer is on,
     # and calls it there (Assertions REQ-04, REQ-05, REQ-13): the runtime's

@@ -1,0 +1,140 @@
+{
+  "description": "Semantic Retrieval REQ-12's evaluation set: a Source fixture corpus, its records, and the items with their judged-relevant locations. Every file of the set is listed here; a judgment names a document or record by the key given here, never by an id a deployment assigns.",
+  "documents": [
+    {
+      "key": "product-requirements",
+      "file": "corpus/product-requirements.md",
+      "original_filename": "product-requirements.md",
+      "scope": "project",
+      "document_type": "Major-version PRD"
+    },
+    {
+      "key": "yard-appointments",
+      "file": "corpus/yard-appointments.md",
+      "original_filename": "yard-appointments.md",
+      "scope": "project",
+      "document_type": "Feature Specification"
+    },
+    {
+      "key": "temperature-watch",
+      "file": "corpus/temperature-watch.md",
+      "original_filename": "temperature-watch.md",
+      "scope": "project",
+      "document_type": "Feature Specification"
+    },
+    {
+      "key": "pick-sequencing",
+      "file": "corpus/pick-sequencing.md",
+      "original_filename": "pick-sequencing.md",
+      "scope": "project",
+      "document_type": "Feature Specification"
+    },
+    {
+      "key": "lot-recall",
+      "file": "corpus/lot-recall.md",
+      "original_filename": "lot-recall.md",
+      "scope": "project",
+      "document_type": "Feature Specification"
+    },
+    {
+      "key": "storage-billing",
+      "file": "corpus/storage-billing.md",
+      "original_filename": "storage-billing.md",
+      "scope": "project",
+      "document_type": "Feature Specification"
+    },
+    {
+      "key": "crew-planning",
+      "file": "corpus/crew-planning.md",
+      "original_filename": "crew-planning.md",
+      "scope": "project",
+      "document_type": "Feature Specification"
+    },
+    {
+      "key": "customer-returns",
+      "file": "corpus/customer-returns.md",
+      "original_filename": "customer-returns.md",
+      "scope": "project",
+      "document_type": "Feature Specification"
+    },
+    {
+      "key": "release-2-brief",
+      "file": "corpus/release-2-brief.md",
+      "original_filename": "release-2-brief.md",
+      "scope": "project",
+      "document_type": "Build Brief"
+    },
+    {
+      "key": "ops-meeting-notes",
+      "file": "corpus/ops-meeting-notes.md",
+      "original_filename": "ops-meeting-notes.md",
+      "scope": "project",
+      "document_type": null
+    },
+    {
+      "key": "quality-memo",
+      "file": "corpus/quality-memo.md",
+      "original_filename": "quality-memo.md",
+      "scope": "project",
+      "document_type": null
+    },
+    {
+      "key": "night-shift-runbook",
+      "file": "corpus/night-shift-runbook.md",
+      "original_filename": "night-shift-runbook.md",
+      "scope": "project",
+      "document_type": null
+    },
+    {
+      "key": "haulier-letter",
+      "file": "corpus/haulier-letter.md",
+      "original_filename": "haulier-letter.md",
+      "scope": "project",
+      "document_type": null
+    },
+    {
+      "key": "receiving-desk-handbook",
+      "file": "corpus/receiving-desk-handbook.md",
+      "original_filename": "receiving-desk-handbook.md",
+      "scope": "project",
+      "document_type": null
+    },
+    {
+      "key": "recall-review",
+      "file": "corpus/recall-review.md",
+      "original_filename": "recall-review.md",
+      "scope": "project",
+      "document_type": null
+    },
+    {
+      "key": "sampling-temperature",
+      "file": "platform/sampling-temperature.md",
+      "original_filename": "sampling-temperature.md",
+      "scope": "platform",
+      "document_type": null
+    }
+  ],
+  "records": "records.json",
+  "items": "items.json",
+  "files": [
+    "corpus/crew-planning.md",
+    "corpus/customer-returns.md",
+    "corpus/haulier-letter.md",
+    "corpus/lot-recall.md",
+    "corpus/night-shift-runbook.md",
+    "corpus/ops-meeting-notes.md",
+    "corpus/pick-sequencing.md",
+    "corpus/product-requirements.md",
+    "corpus/quality-memo.md",
+    "corpus/recall-review.md",
+    "corpus/receiving-desk-handbook.md",
+    "corpus/release-2-brief.md",
+    "corpus/storage-billing.md",
+    "corpus/temperature-watch.md",
+    "corpus/yard-appointments.md",
+    "items.json",
+    "manifest.json",
+    "platform/sampling-temperature.md",
+    "records.json"
+  ]
+}

@@ -8,13 +8,34 @@ exactly what was returned (``QueryLog``, REQ-03).
 
 Retrieval writes nothing to the corpus (REQ-02): the only write is the
 query-log row, a table the index never reads.
+
+**Semantic selection** (Semantic Retrieval; ``retrieval.selection``). With
+``MEMORY_SEMANTIC_SELECTION`` ``on`` (the default) the route also selects
+passages through the semantic layer's relations: from the request's
+``workItemId``, the identifiers its question names and the entities holding
+V6's top passages, it runs ``related.rq`` through the semantic query
+interface and fuses the passages the relations reach with V6's two rankings
+(``ranking.fuse``). Every passage then carries ``selectedBy`` (``"text"``
+when V6's rankings selected it, and each relation path that did), and the
+response carries ``semantic``: whether the layer was used, the seeds and
+where each came from, the ``workItemId`` that named no entity
+(``unresolvedSeeds``) and the semantic query records the selection made
+(``queryRecords``). A request declaring scope ``platform`` sends the
+interface nothing (REQ-10). When the step cannot complete, the passages are
+V6's alone and ``incompleteReasons`` says why (REQ-09). With the setting
+``off`` the route is V6's exactly: it sends the interface nothing and its
+response holds v7.0.0's keys (REQ-08). ``degraded`` seeds from random
+entities (REQ-13). The setting's state is in each query-log row's
+``parameters`` as ``semanticSelection``, with the request's ``workItemId``.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from typing import Optional
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -22,7 +43,7 @@ from index.embedding import ModelUnavailable
 from index.models import SCOPES
 from index.status import index_status
 
-from . import ranking, sources
+from . import ranking, seeds, selection, sources
 from .models import QueryLog
 
 log = logging.getLogger(__name__)
@@ -38,7 +59,9 @@ NOTICE = ('Each passage is derived from a source record and is not authoritative
 # The fields a request may carry. There is deliberately no project, tenant
 # or instance field (REQ-06): an instance hosts one project, so a request
 # naming one is refused rather than ignored.
-REQUEST_FIELDS = ('question', 'scope', 'limit', 'sessionWeight', 'sessionCap')
+REQUEST_FIELDS = ('question', 'scope', 'limit', 'sessionWeight', 'sessionCap', 'workItemId')
+# Core's canonical work item id is a UUID (services/core/workitems/models.py).
+_CANONICAL_ID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
 
 
 class Refused(Exception):
@@ -69,7 +92,13 @@ def parse(body: dict) -> dict:
     cap = body.get('sessionCap')
     if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int) or cap < 0):
         raise Refused('sessionCap must be a whole number, zero or more')
-    return {'question': question, 'scope': scope, 'limit': limit,
+    work_item_id = body.get('workItemId')
+    if work_item_id is not None:
+        if not isinstance(work_item_id, str) or not _CANONICAL_ID.match(work_item_id):
+            raise Refused(f'workItemId must be a work item\'s canonical id, a UUID '
+                          f'(xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx), not {work_item_id!r}')
+        work_item_id = work_item_id.lower()
+    return {'question': question, 'scope': scope, 'limit': limit, 'workItemId': work_item_id,
             'params': ranking.Params(session_weight=float(weight), session_cap=cap)}
 
 
@@ -94,8 +123,18 @@ def _passage(rank_number: int, candidate: ranking.Candidate, status: Optional[di
     }
 
 
+def _seeds(parsed: dict, mode: str, v6: list) -> list:
+    """The seeds of a request, best first (``retrieval.seeds``)."""
+    if mode == 'degraded':
+        count = (1 if parsed['workItemId'] else 0) + len(seeds.from_question(parsed['question'])) + selection.SEED_COUNT
+        return seeds.at_random(count, f"{parsed['question']}\n{parsed['workItemId'] or ''}")
+    found = [seeds.work_item(parsed['workItemId'])] if parsed['workItemId'] else []
+    return found + seeds.from_question(parsed['question']) + seeds.from_ranking(v6, selection.SEED_COUNT)
+
+
 def answer(request: dict, *, core: Optional[sources.CoreReads] = None) -> dict:
     parsed = parse(request)
+    mode = settings.MEMORY_SEMANTIC_SELECTION
     core = core or sources.CoreReads()
     lag = index_status()
     now = timezone.now()
@@ -103,16 +142,37 @@ def answer(request: dict, *, core: Optional[sources.CoreReads] = None) -> dict:
     # Ranked with room to spare: a withheld passage must not leave the
     # result short of passages that exist.
     model_unavailable = False
+    semantic = text = None
     try:
-        candidates = ranking.rank(parsed['question'], scope=parsed['scope'], limit=parsed['limit'] * 2,
-                                  params=params)
+        if mode == 'off':
+            candidates = ranking.rank(parsed['question'], scope=parsed['scope'], limit=parsed['limit'] * 2,
+                                      params=params)
+        else:
+            found = ranking.rankings(parsed['question'], scope=parsed['scope'], limit=parsed['limit'] * 2,
+                                     params=params)
     except ModelUnavailable as err:
         # Answered from the full-text ranking alone and flagged incomplete
         # (REQ-07); every such query is logged.
         log.warning('embedding model unavailable; retrieval answers from full-text ranking only: %s', err)
         model_unavailable = True
-        candidates = ranking.rank(parsed['question'], scope=parsed['scope'], limit=parsed['limit'] * 2,
-                                  params=params, lexical_only=True)
+        if mode == 'off':
+            candidates = ranking.rank(parsed['question'], scope=parsed['scope'], limit=parsed['limit'] * 2,
+                                      params=params, lexical_only=True)
+        else:
+            found = ranking.rankings(parsed['question'], scope=parsed['scope'], limit=parsed['limit'] * 2,
+                                     params=params, lexical_only=True)
+    if mode != 'off':
+        candidates = ranking.fuse(found, scope=parsed['scope'], limit=parsed['limit'] * 2, params=params)
+        text = {c.unit_id for c in found.lexical} | {unit_id for unit_id, _, _ in found.similar}
+        # REQ-10: a request declaring the platform scope reads no relation.
+        # The degraded selection never seeds from the work item, so it cannot
+        # say whether the id names one: it reports nothing unresolved.
+        semantic = (selection.Selection() if parsed['scope'] == 'platform'
+                    else selection.select(_seeds(parsed, mode, candidates),
+                                          work_item_id=None if mode == 'degraded' else parsed['workItemId']))
+        if semantic.related:
+            candidates = ranking.fuse(found, scope=parsed['scope'], limit=parsed['limit'] * 2, params=params,
+                                      related=semantic.related)
 
     passages, withheld = [], []
     for candidate in candidates:
@@ -129,10 +189,15 @@ def answer(request: dict, *, core: Optional[sources.CoreReads] = None) -> dict:
                                        "artifact's present record" if status['state'] == 'known'
                                        else 'its source no longer exists'})
             continue
-        passages.append(_passage(len(passages) + 1, candidate, status, now))
+        passage = _passage(len(passages) + 1, candidate, status, now)
+        if semantic is not None:
+            passage['selectedBy'] = (['text'] if candidate.unit_id in text else []) + list(
+                semantic.paths.get(candidate.unit_id, []))
+        passages.append(passage)
 
-    incomplete = bool(lag['incomplete']) or model_unavailable
-    reasons = list(lag['reasons']) + ([MODEL_UNAVAILABLE_REASON] if model_unavailable else [])
+    semantic_reasons = semantic.reasons if semantic is not None else []
+    incomplete = bool(lag['incomplete']) or model_unavailable or bool(semantic_reasons)
+    reasons = list(lag['reasons']) + ([MODEL_UNAVAILABLE_REASON] if model_unavailable else []) + semantic_reasons
     body = {
         'question': parsed['question'],
         'scope': parsed['scope'],
@@ -147,12 +212,17 @@ def answer(request: dict, *, core: Optional[sources.CoreReads] = None) -> dict:
         'statusUnavailable': any((p['sourceStatus'] or {}).get('state') == 'unavailable' for p in passages),
         'notice': NOTICE,
     }
+    if semantic is not None:
+        body['semantic'] = {'used': semantic.used, 'seeds': semantic.seeds, 'unresolvedSeeds': semantic.unresolved,
+                            'queryRecords': semantic.records}
+    parameters = {'limit': parsed['limit'], 'sessionWeight': params.session_weight,
+                  'sessionCap': params.session_cap, 'semanticSelection': mode}
+    if parsed['workItemId'] is not None:
+        parameters['workItemId'] = parsed['workItemId']
     with transaction.atomic():
         entry = QueryLog.objects.create(
             question=parsed['question'], scope_declared=parsed['scope'], scopes_searched=body['scopesSearched'],
-            parameters={'limit': parsed['limit'], 'sessionWeight': params.session_weight,
-                        'sessionCap': params.session_cap},
-            response={}, index_incomplete=incomplete)
+            parameters=parameters, response={}, index_incomplete=incomplete)
         body['queryId'] = entry.id
         entry.response = body
         entry.save(update_fields=['response'])
