@@ -57,7 +57,6 @@ class DocumentError(Exception):
 @dataclass
 class Document:
     ref: str
-    full_path: str
     artifact: Artifact | None
     in_git_portion: bool
     # The volume's root and the path under it that every open walks.
@@ -100,8 +99,8 @@ def _git_document(record_path: str, artifact: Artifact | None = None) -> Documen
     full = os.path.join(repo.work_dir, relative)
     if os.path.realpath(full) != full:
         raise DocumentError(404, {'error': 'the path resolves through a symbolic link'})
-    return Document(ref=record_path, full_path=full, artifact=artifact, in_git_portion=True,
-                    root=gitrepo.work_root(), relative=f'{name}/{relative}')
+    return Document(ref=record_path, artifact=artifact, in_git_portion=True, root=gitrepo.work_root(),
+                    relative=f'{name}/{relative}')
 
 
 def resolve(ref: str) -> Document:
@@ -123,8 +122,7 @@ def resolve(ref: str) -> Document:
     full = os.path.join(root, relative)
     if os.path.realpath(full) != full:
         raise DocumentError(404, {'error': 'the path resolves through a symbolic link'})
-    return Document(ref=str(artifact.id), full_path=full, artifact=artifact, in_git_portion=False,
-                    root=root, relative=relative)
+    return Document(ref=str(artifact.id), artifact=artifact, in_git_portion=False, root=root, relative=relative)
 
 
 # --------------------------------------------------------------------- read
