@@ -69,7 +69,44 @@ class NotAStoredFile(OSError):
     """The path is not a regular file reached without a symbolic link."""
 
 
-def open_beneath(root: str, relative: str, flags: int, mode: int = 0o666) -> int:
+def _components(relative: str) -> list[str]:
+    parts = relative.split('/')
+    if not relative or relative.startswith('/') or any(p in ('', '.', '..') for p in parts):
+        raise NotAStoredFile(f'{relative!r} is not a normalized relative path')
+    return parts
+
+
+def open_directory_beneath(root: str, relative: str, *, create: bool = False) -> int:
+    """A descriptor for the directory ``root/relative`` (``''`` for ``root``
+    itself), each component opened with ``O_NOFOLLOW`` from the one before it,
+    as ``open_beneath`` does. With ``create``, a missing component is made
+    with ``mkdir`` relative to its parent's descriptor (``mkdirat``, which
+    follows no link either) and given ``DIRECTORY_MODE``, keeping the
+    set-group-id bit it inherits, whatever the process umask. A link or a
+    non-directory on the way raises ``OSError`` (``ELOOP`` or ``ENOTDIR``)."""
+    parts = _components(relative) if relative else []
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for part in parts:
+            made = False
+            if create:
+                try:
+                    os.mkdir(part, DIRECTORY_MODE, dir_fd=directory)
+                    made = True
+                except FileExistsError:
+                    pass
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+            os.close(directory)
+            directory = child
+            if made:
+                os.fchmod(directory, (os.fstat(directory).st_mode & stat.S_ISGID) | DIRECTORY_MODE)
+    except BaseException:
+        os.close(directory)
+        raise
+    return directory
+
+
+def open_beneath(root: str, relative: str, flags: int, mode: int = 0o666, *, create_parents: bool = False) -> int:
     """A descriptor for ``root/relative``, opened following no symbolic link
     below ``root``: each directory is opened with ``O_NOFOLLOW`` from the one
     before it (``openat``), and the last component with ``flags`` and
@@ -77,16 +114,11 @@ def open_beneath(root: str, relative: str, flags: int, mode: int = 0o666) -> int
     or ``ENOTDIR``), so a directory swapped for a link after a caller's
     checks is still not followed. ``root`` is trusted as it is; callers pass
     its real path. ``relative`` is ``a/b/c``: no empty, ``.`` or ``..``
-    component."""
-    parts = relative.split('/')
-    if not relative or relative.startswith('/') or any(p in ('', '.', '..') for p in parts):
-        raise NotAStoredFile(f'{relative!r} is not a normalized relative path')
-    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    component. With ``create_parents``, missing directories are made as
+    ``open_directory_beneath`` makes them."""
+    parts = _components(relative)
+    directory = open_directory_beneath(root, '/'.join(parts[:-1]), create=create_parents)
     try:
-        for part in parts[:-1]:
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
-            os.close(directory)
-            directory = child
         return os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=directory)
     finally:
         os.close(directory)
@@ -201,20 +233,34 @@ class ArtifactFileStorage(FileSystemStorage):
         return name
 
     def _save(self, name, content):
-        """An upload larger than ``FILE_UPLOAD_MAX_MEMORY_SIZE`` is spooled
-        to a temp file, and ``FileSystemStorage._save`` then moves it with
-        ``file_move_safe(..., allow_overwrite=False)``, which raises
-        ``FileExistsError`` — whereupon ``_save``'s retry loop asks
-        ``get_available_name`` for a different name, gets the same one
-        back, and spins forever. Unlinking first is what keeps the large
-        upload path on the same overwrite-in-place contract the small one
-        gets from ``O_TRUNC``.
+        """Writes the upload through ``open_beneath`` (Agent Document Access
+        §4 Security; row 36): the shard is opened, or made, with no link
+        followed, and the file is opened ``O_WRONLY|O_CREAT|O_TRUNC`` with
+        ``O_NOFOLLOW`` relative to it and set to ``FILE_MODE`` by
+        descriptor. A stored file or shard an agent swapped for a link
+        raises ``NotAStoredFile`` and nothing is written, so the link's
+        target is never written as root.
+
+        The same descriptor serves a spooled large upload: its temp file is
+        copied in, not moved, so the overwrite-in-place contract (REQ-04)
+        holds for it as for a small one, and Django's ``file_move_safe``,
+        which follows links, is never used.
         """
-        if hasattr(content, 'temporary_file_path'):
-            full_path = self.path(name)
-            if os.path.exists(full_path):
-                os.remove(full_path)
-        return super()._save(name, content)
+        root = os.path.realpath(self.location)
+        try:
+            fd = open_beneath(root, name, self.OS_OPEN_FLAGS | os.O_NONBLOCK, FILE_MODE, create_parents=True)
+        except OSError as err:
+            raise NotAStoredFile(f'{name!r} cannot be written without following a symbolic link: {err}') from err
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise NotAStoredFile(f'{name!r} is not a regular file')
+            os.fchmod(fd, FILE_MODE)
+            with os.fdopen(fd, 'wb', closefd=False) as out:
+                for chunk in content.chunks():
+                    out.write(chunk)
+        finally:
+            os.close(fd)
+        return name
 
 
 def artifact_storage() -> ArtifactFileStorage:
