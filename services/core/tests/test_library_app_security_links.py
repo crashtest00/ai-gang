@@ -8,27 +8,29 @@ registration through ``POST /artifacts/register`` with an agent credential,
 and the re-upload through Core's admin change view. A race is played at a
 seam, a wrapper that swaps the link in just after Core's last check by path.
 
-- The merge refuses a working tree whose directory is a link, and the work
-  root is not the agents' to rename entries in (REQ-02, REQ-16; doc-vs-code
-  audit row 33).
-- The import writes through no link under ``main`` (REQ-14, REQ-17; row 34).
 - Registration follows no link at the shard or the destination (REQ-05,
-  REQ-06; row 35).
+  REQ-06; doc-vs-code audit row 35).
 - The admin's re-upload writes through no link at the file or its shard
-  (REQ-13; V7 artifact upload REQ-04; row 36).
+  (REQ-13; V7 artifact upload REQ-04; doc-vs-code audit row 36).
 """
 
 from __future__ import annotations
 
+import itertools
+import json
 import os
+import stat
+import uuid
 
 import pytest
 
 from artifacts import admin as artifact_admin
+from artifacts import registration
 from artifacts.models import Artifact
 from tests.artifacts_support import (
     MARKDOWN_BYTES, admin_client, change_url, files_under, post_upload, stored_path, upload,
 )
+from tests.test_library_access_support import AGENT, issue, register, write_incoming
 from tests.test_library_app_support import lib, outbox_events
 
 __all__ = ['lib']
@@ -41,6 +43,87 @@ def _outside_dir(env, name: str = 'outside'):
     outside = env.tmp / name
     outside.mkdir()
     return outside
+
+
+# ------------------------------------------------------------------ row 35
+
+def _mode(path) -> int:
+    return stat.S_IMODE(os.lstat(path).st_mode)
+
+
+def test_registration_follows_no_link_planted_at_the_shard_name(lib):
+    """The id is random, so the agent plants a link at every shard name."""
+    issued = issue(AGENT)
+    path = write_incoming(lib, AGENT, 'x.md', b'# agent file\n')
+    outside = _outside_dir(lib)
+    for pair in itertools.product('0123456789abcdef', repeat=2):
+        (lib.root / ''.join(pair)).symlink_to(outside, target_is_directory=True)
+
+    response = register(issued.token, path)
+
+    assert response.status_code == 409, response.content
+    assert 'symbolic link' in json.loads(response.content)['error']
+    assert os.listdir(outside) == []
+    assert (lib.root / path).read_bytes() == b'# agent file\n'
+    assert Artifact.objects.count() == 0
+    assert outbox_events() == []
+
+
+def _is_id(name: str) -> bool:
+    try:
+        return str(uuid.UUID(name)) == name
+    except ValueError:
+        return False
+
+
+def test_registration_does_not_chmod_a_destination_swapped_for_a_link_after_the_inode_check(lib, monkeypatch):
+    """The seam is the inode check itself: as soon as Core has looked at the
+    renamed file (``stat``/``lstat`` of the id path), the agent moves it
+    aside and puts a link to a file of root's in its place."""
+    issued = issue(AGENT)
+    path = write_incoming(lib, AGENT, 'x.md', b'# agent file\n')
+    (lib.root / path).chmod(0o600)
+    precious = lib.tmp / 'precious'
+    precious.write_bytes(SECRET)
+    precious.chmod(0o600)
+    real_lstat, real_stat = os.lstat, os.stat
+    swapped = []
+
+    def look_then_swap(real):
+        def wrapper(target, *args, **kwargs):
+            result = real(target, *args, **kwargs)
+            name = os.path.basename(os.fsdecode(target))
+            if not swapped and _is_id(name):
+                destination = lib.root / name[:2] / name
+                if stat.S_ISREG(real_lstat(destination).st_mode):
+                    os.rename(destination, lib.tmp / 'moved-aside')
+                    destination.symlink_to(precious)
+                    swapped.append(destination)
+            return result
+        return wrapper
+
+    monkeypatch.setattr(registration.os, 'lstat', look_then_swap(real_lstat))
+    monkeypatch.setattr(registration.os, 'stat', look_then_swap(real_stat))
+    response = register(issued.token, path)
+    monkeypatch.undo()
+
+    assert swapped, 'the seam never ran'
+    assert response.status_code == 201, response.content
+    assert _mode(precious) == 0o600
+    assert precious.read_bytes() == SECRET
+    assert _mode(lib.tmp / 'moved-aside') == 0o664  # the agent's own file took the mode
+
+
+def test_registration_still_makes_a_group_writable_shard_and_file(lib):
+    issued = issue(AGENT)
+    old_umask = os.umask(0o077)
+    try:
+        response = register(issued.token, write_incoming(lib, AGENT, 'x.md'))
+    finally:
+        os.umask(old_umask)
+    stored = lib.root / json.loads(response.content)['path']
+    assert response.status_code == 201
+    assert _mode(stored) == 0o664 and _mode(stored.parent) & 0o775 == 0o775
 
 
 # ------------------------------------------------------------------ row 36

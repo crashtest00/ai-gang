@@ -16,10 +16,16 @@ link (its real path must equal its normalized path). It must name a regular
 file. The file is opened with ``O_NOFOLLOW`` before the rename, and the
 renamed file's inode is compared with the opened one after it: a path swapped
 for another between the check and the rename is put back and refused.
+
+**Links** (§4 Security; row 35). The artifact root and its shards are the PM
+Agents container's group's to write, so the move names every file by its
+directory's descriptor: no link at the incoming directory, the shard or the
+destination is followed, and the mode is set by descriptor.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import stat
 import uuid
@@ -82,49 +88,72 @@ def register_incoming(*, agent_id: str, session_id: str, incoming_path: str, ori
             raise RegistrationRefused(400, f'{document_type!r} is not a valid document type')
 
     source = _confined_source(agent_id, incoming_path)
-    try:
-        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        raise RegistrationRefused(404, 'incoming file not found') from None
-    except OSError as err:
-        raise RegistrationRefused(400, f'incomingPath cannot be opened as a regular file: {err.strerror}') from None
-    try:
-        opened = os.fstat(fd)
-    finally:
-        os.close(fd)
-    if not stat.S_ISREG(opened.st_mode):
-        raise RegistrationRefused(400, 'incomingPath does not name a regular file')
-
+    root = os.path.realpath(settings.ARTIFACT_ROOT)
+    source_dir, source_name = os.path.split(os.path.relpath(source, root))
     artifact_id = uuid.uuid4()
     relative = storage.artifact_relative_path(artifact_id)
-    destination = storage.artifact_storage().path(relative)
-    shard = os.path.dirname(destination)
-    if not os.path.isdir(shard):
-        os.makedirs(shard, exist_ok=True)
-        # Whatever the process umask: group-writable, keeping the
-        # set-group-id bit the shard inherits from the volume's root.
-        os.chmod(shard, (os.stat(shard).st_mode & stat.S_ISGID) | storage.DIRECTORY_MODE)
-    try:
-        os.rename(source, destination)
-    except FileNotFoundError:
-        # A replay racing this call moved it first.
-        raise RegistrationRefused(404, 'incoming file not found') from None
-    moved = os.lstat(destination)
-    if (moved.st_dev, moved.st_ino) != (opened.st_dev, opened.st_ino):
-        os.rename(destination, source)
-        raise RegistrationRefused(400, 'incomingPath changed while it was being registered')
+    shard_name, name = relative.split('/')
 
-    try:
-        os.chmod(destination, storage.FILE_MODE)
-        now = timezone.now()
-        with transaction.atomic():
-            artifact = Artifact.objects.create(
-                id=artifact_id, file=relative, original_filename=original_filename,
-                uploaded_by=f'{agent_id}:{session_id}', created_at=now, updated_at=now,
-                document_type=type_row, source=SOURCE_AGENT,
-            )
-            events.record_upload(artifact, created=True)
-    except BaseException:
-        os.rename(destination, source)
-        raise
+    # Every step names a file by its directory's descriptor, never by a path
+    # (§4 Security; row 35): the incoming file is opened O_NOFOLLOW in its
+    # directory, the shard is opened or made with no link followed, the
+    # rename is renameat between the two descriptors, and the mode is set
+    # with fchmod on the file's own descriptor. A link planted at the shard
+    # name, or swapped in at the destination after the inode check, is never
+    # followed.
+    with contextlib.ExitStack() as descriptors:
+        try:
+            incoming_fd = storage.open_directory_beneath(root, source_dir)
+        except FileNotFoundError:
+            raise RegistrationRefused(404, 'incoming file not found') from None
+        except OSError:
+            raise RegistrationRefused(400, 'incomingPath resolves through a symbolic link') from None
+        descriptors.callback(os.close, incoming_fd)
+        try:
+            fd = os.open(source_name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                         dir_fd=incoming_fd)
+        except FileNotFoundError:
+            raise RegistrationRefused(404, 'incoming file not found') from None
+        except OSError as err:
+            raise RegistrationRefused(400, f'incomingPath cannot be opened as a regular file: {err.strerror}') \
+                from None
+        descriptors.callback(os.close, fd)
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            raise RegistrationRefused(400, 'incomingPath does not name a regular file')
+        try:
+            shard_fd = storage.open_directory_beneath(root, shard_name, create=True)
+        except OSError:
+            raise RegistrationRefused(409, f"the id path's directory {shard_name}/ is a symbolic link or not a "
+                                           'directory; nothing was registered') from None
+        descriptors.callback(os.close, shard_fd)
+
+        def put_back():
+            os.rename(name, source_name, src_dir_fd=shard_fd, dst_dir_fd=incoming_fd)
+
+        try:
+            os.rename(source_name, name, src_dir_fd=incoming_fd, dst_dir_fd=shard_fd)
+        except FileNotFoundError:
+            # A replay racing this call moved it first.
+            raise RegistrationRefused(404, 'incoming file not found') from None
+        moved = os.stat(name, dir_fd=shard_fd, follow_symlinks=False)
+        if (moved.st_dev, moved.st_ino) != (opened.st_dev, opened.st_ino):
+            put_back()
+            raise RegistrationRefused(400, 'incomingPath changed while it was being registered')
+
+        try:
+            # The descriptor opened before the rename is the file the inode
+            # check matched, wherever a swap has since put a link.
+            os.fchmod(fd, storage.FILE_MODE)
+            now = timezone.now()
+            with transaction.atomic():
+                artifact = Artifact.objects.create(
+                    id=artifact_id, file=relative, original_filename=original_filename,
+                    uploaded_by=f'{agent_id}:{session_id}', created_at=now, updated_at=now,
+                    document_type=type_row, source=SOURCE_AGENT,
+                )
+                events.record_upload(artifact, created=True)
+        except BaseException:
+            put_back()
+            raise
     return artifact
