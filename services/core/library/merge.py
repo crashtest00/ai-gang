@@ -91,7 +91,7 @@ def _catch_up(repo: gitrepo.Repo, *, work_before: str, snapshot: str, target: st
         repo.git('update-ref', f'refs/heads/{gitrepo.WORK_BRANCH}', snapshot, work_before)
     if target == snapshot:
         return True
-    result = repo.git('reset', '--quiet', '--keep', target, cwd=repo.work_dir, check=False)
+    result = repo.git('reset', '--quiet', '--keep', target, work_tree=True, check=False)
     if result.returncode != 0:
         logger.error('library merge: work could not be moved to %s: %s', target,
                      result.stderr.decode('utf-8', 'replace').strip())
@@ -168,9 +168,9 @@ def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str]) -> 
             raise MergeRefused(404, {'error': f'no library repository {repo.name!r} with a working tree'})
         main_before = repo.rev(gitrepo.MAIN_BRANCH)
         work_before = repo.rev(gitrepo.WORK_BRANCH)
-        repo.git('add', '--all', cwd=repo.work_dir)
+        repo.git('add', '--all', work_tree=True)
         try:
-            tree = repo.out('write-tree', cwd=repo.work_dir)
+            tree = repo.out('write-tree', work_tree=True)
             if tree == repo.tree_of(work_before):
                 snapshot = work_before
             else:
@@ -196,7 +196,7 @@ def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str]) -> 
                         'paths': too_long})
         except BaseException:
             # The index goes back to work's commit; the files are untouched.
-            repo.git('reset', '--quiet', cwd=repo.work_dir, check=False)
+            repo.git('reset', '--quiet', work_tree=True, check=False)
             raise
 
         if nothing:

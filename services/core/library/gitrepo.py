@@ -19,10 +19,22 @@ reconcile pass take ``git_lock``, a PostgreSQL session-level advisory lock
 database connection, so the lock excludes two threads of one ``gunicorn``
 worker as well as two workers, ``library_import`` and ``library_reconcile``.
 
-**Ownership** (git's ``safe.directory``). Every git call names the
-repository's two paths, and only those, with ``-c safe.directory=<path>``,
-so git works in a repository another user owns without a system-wide
-exception in Core's image.
+**Which repository git reads** (REQ-02, REQ-16). Core never lets git find
+the repository from a directory: every call names the git directory and the
+work tree explicitly (``--git-dir``, ``--work-tree``). The working tree is on
+``library-work``, which the PM Agents container writes, so its ``.git`` file
+is the agents' to rewrite; Core never reads it. A call on the working tree
+uses the worktree's administrative directory under ``main``'s ``.git/worktrees/``
+(``library-main``, which only Core writes), found from ``main``'s side. Every
+call also sets ``core.fsmonitor=false``, which overrides any repository's
+config, so no fsmonitor program runs, including one named by a repository an
+agent nests in the working tree.
+
+**Ownership** (git's ``safe.directory``). Every git call names ``main``'s
+path, and only that, with ``-c safe.directory=<path>``, so git works in a
+repository another user owns without a system-wide exception in Core's image.
+The working tree is never named: trusting it is what would let an agent's
+``.git`` file choose the repository.
 
 **Modes** (REQ-02). Every git call runs with umask ``002``, so a file git
 writes in the working tree is ``0664`` and a directory ``0775``, taking the
@@ -145,8 +157,28 @@ class Repo:
     def exists(self) -> bool:
         return os.path.isdir(os.path.join(self.main_dir, '.git'))
 
+    def work_git_dir(self) -> str | None:
+        """The working tree's administrative directory, ``main``'s
+        ``.git/worktrees/<id>``, whose ``gitdir`` file names this working
+        tree; or None. Read from ``main``'s side only: the working tree's own
+        ``.git`` file is the agents' to rewrite."""
+        worktrees = os.path.join(self.main_dir, '.git', 'worktrees')
+        target = os.path.join(self.work_dir, '.git')
+        try:
+            names = sorted(os.listdir(worktrees))
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        for name in names:
+            try:
+                with open(os.path.join(worktrees, name, 'gitdir'), encoding='utf-8') as fh:
+                    if fh.read().strip() == target:
+                        return os.path.join(worktrees, name)
+            except OSError:
+                continue
+        return None
+
     def has_work_tree(self) -> bool:
-        return os.path.isfile(os.path.join(self.work_dir, '.git'))
+        return os.path.isdir(self.work_dir) and self.work_git_dir() is not None
 
     def record_path(self, relative: str) -> str:
         """The record's ``path`` for a file of this repository (REQ-17)."""
@@ -154,26 +186,40 @@ class Repo:
 
     # --------------------------------------------------------------- git
 
-    def git(self, *args: str, cwd: str | None = None, check: bool = True, env: dict | None = None,
+    def git(self, *args: str, work_tree: bool = False, check: bool = True, env: dict | None = None,
             stdin: bytes | None = None) -> subprocess.CompletedProcess:
-        """Run git on this repository: its two paths as ``safe.directory``,
-        umask 002, and no inherited repository variables."""
+        """Run git on this repository, naming its git directory and work tree
+        (``main``'s, or with ``work_tree`` the working tree's), with ``main``
+        as ``safe.directory``, umask 002, and no inherited repository
+        variables. See the module docstring."""
+        if work_tree:
+            git_dir = self.work_git_dir()
+            if git_dir is None:
+                raise GitError(args, 128, f'no working tree for {self.name!r}')
+            location, cwd = ['--git-dir', git_dir, '--work-tree', self.work_dir], self.work_dir
+        else:
+            location, cwd = ['--git-dir', os.path.join(self.main_dir, '.git'), '--work-tree', self.main_dir], \
+                self.main_dir
+        return self._run([*location, *args], cwd=cwd, check=check, env=env, stdin=stdin)
+
+    def _run(self, args: list[str], *, cwd: str, check: bool = True, env: dict | None = None,
+             stdin: bytes | None = None) -> subprocess.CompletedProcess:
         command = [
-            'git', '-c', f'safe.directory={self.main_dir}', '-c', f'safe.directory={self.work_dir}',
+            'git', '-c', f'safe.directory={self.main_dir}', '-c', 'core.fsmonitor=false',
             '-c', f'user.name={COMMITTER_NAME}', '-c', f'user.email={COMMITTER_EMAIL}',
             '-c', 'core.quotePath=false', *args,
         ]
         environment = {k: v for k, v in os.environ.items() if k not in _REPOSITORY_VARIABLES}
         environment.update({'LC_ALL': 'C', 'GIT_TERMINAL_PROMPT': '0'})
         environment.update(env or {})
-        result = subprocess.run(command, cwd=cwd or self.main_dir, capture_output=True, env=environment,
+        result = subprocess.run(command, cwd=cwd, capture_output=True, env=environment,
                                 umask=GIT_UMASK, input=stdin)
         if check and result.returncode != 0:
             raise GitError(args, result.returncode, result.stderr.decode('utf-8', 'replace'))
         return result
 
-    def out(self, *args: str, cwd: str | None = None) -> str:
-        return self.git(*args, cwd=cwd).stdout.decode('utf-8').strip()
+    def out(self, *args: str, work_tree: bool = False) -> str:
+        return self.git(*args, work_tree=work_tree).stdout.decode('utf-8').strip()
 
     def rev(self, ref: str) -> str:
         return self.out('rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}')
@@ -195,7 +241,7 @@ class Repo:
         """An empty repository with ``main`` (REQ-13), before its first
         commit."""
         os.makedirs(self.main_dir, exist_ok=True)
-        self.git('init', '--quiet', f'--initial-branch={MAIN_BRANCH}')
+        self._run(['init', '--quiet', f'--initial-branch={MAIN_BRANCH}', self.main_dir], cwd=self.main_dir)
 
     def ensure_work_tree(self) -> None:
         """The single working tree, on the branch ``work``, made from
