@@ -50,11 +50,9 @@ ENV NODE_PATH=/usr/local/lib/node_modules
 
 WORKDIR /var/lib/aigang/library-work
 
+# Nothing is mounted under the agent user's home, so the agent runtime and
+# the skills install create their folders there themselves, as that user.
 USER aigang
-
-# The agent runtime's home folders, made as the user it runs as, so that
-# installing the commons' skills and starting a session can write there.
-RUN mkdir -p /home/aigang/.claude/projects /home/aigang/.claude/skills
 
 # Replaces the template's ENTRYPOINT, which starts the subscriber under pm2,
 # and the base image's, which would run its own entrypoint script: the

@@ -81,10 +81,13 @@ def test_no_record_field_is_derived_from_content(artifact_env):
         'id', 'file', 'original_filename', 'uploaded_by', 'created_at', 'updated_at',
         # v7.0 Document Declarations: Core's document metadata.
         'document_type', 'status', 'latest_commit', 'status_changes', 'supersedes_links', 'superseded_by_links',
+        # v8.0 Agent Document Access: where the file came from.
+        'source',
     }
     for artifact in (first, second):
         assert artifact.document_type is None
         assert artifact.status is None
+        assert artifact.source == 'upload'
 
 
 def test_every_upload_gets_its_own_canonical_id_and_path(artifact_env):
