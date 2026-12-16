@@ -2,7 +2,7 @@
 REQ-04, REQ-07).
 
 ``read`` turns the lifecycle declarations of a profile that loaded whole into
-plain data. Load-time validation (R1 to R6) is ``semantics.profile``'s, so
+plain data. Load-time validation (R1 to R7) is ``semantics.profile``'s, so
 every step it meets here already has its order, its ``aig:storiesPer`` and
 well-formed values. The result is computed from the profile alone: not from
 the derived store and not from Core. A produced type name is carried as

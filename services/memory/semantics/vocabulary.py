@@ -103,7 +103,7 @@ PROMOTED_AT = aig('promotedAt')
 
 # The lifecycle vocabulary (Lifecycle Profile REQ-02): the terms a profile's
 # lifecycle declarations are written in, interpreted by the fixed readers
-# (profile.py's R1-R6, lifecycle/steps.py), never by code a profile holds.
+# (profile.py's R1-R7, lifecycle/steps.py), never by code a profile holds.
 LIFECYCLE_STEP = aig('LifecycleStep')
 LIFECYCLE_ORDER = aig('order')
 LIFECYCLE_PRODUCES = aig('produces')
