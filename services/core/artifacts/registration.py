@@ -98,7 +98,12 @@ def register_incoming(*, agent_id: str, session_id: str, incoming_path: str, ori
     artifact_id = uuid.uuid4()
     relative = storage.artifact_relative_path(artifact_id)
     destination = storage.artifact_storage().path(relative)
-    os.makedirs(os.path.dirname(destination), mode=storage.DIRECTORY_MODE, exist_ok=True)
+    shard = os.path.dirname(destination)
+    if not os.path.isdir(shard):
+        os.makedirs(shard, exist_ok=True)
+        # Whatever the process umask: group-writable, keeping the
+        # set-group-id bit the shard inherits from the volume's root.
+        os.chmod(shard, (os.stat(shard).st_mode & stat.S_ISGID) | storage.DIRECTORY_MODE)
     try:
         os.rename(source, destination)
     except FileNotFoundError:

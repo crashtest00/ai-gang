@@ -108,8 +108,14 @@ def test_a_body_naming_an_actor_is_registered_under_the_credential(library_env):
 
 def test_the_registered_file_is_group_writable_for_the_pm_agents_user(library_env):
     issued = issue(AGENT)
-    body = json.loads(register(issued.token, write_incoming(library_env, AGENT, 'x.md')).content)
-    assert stat.S_IMODE(os.stat(library_env.root / body['path']).st_mode) == 0o664
+    old_umask = os.umask(0o077)  # the shard's mode must not depend on the process umask
+    try:
+        body = json.loads(register(issued.token, write_incoming(library_env, AGENT, 'x.md')).content)
+    finally:
+        os.umask(old_umask)
+    stored = library_env.root / body['path']
+    assert stat.S_IMODE(os.stat(stored).st_mode) == 0o664
+    assert stat.S_IMODE(os.stat(stored.parent).st_mode) & 0o775 == 0o775
 
 
 def test_malformed_bodies_are_refused_400(library_env):
