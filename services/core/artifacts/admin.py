@@ -15,16 +15,28 @@ and choosing a new file (REQ-04): same id, same path, new bytes.
 no content check, no validator on the field and no size limit beyond
 Django's defaults. "Any file MUST be accepted whatever its type, size
 class or content, with no metadata supplied alongside it" (REQ-01).
+
+**Except a git-portion document** (v8.0 Agent Document Access, §4 error and
+edge cases; I-1). A record whose ``source`` is ``git`` reads ``main``'s bytes
+in the library's git repository, and ``main`` is written only by the
+library's merge. A re-upload of one is refused, naming the working tree, and
+the record and its bytes are left as they were.
 """
 
 from __future__ import annotations
 
+from django import forms
 from django.contrib import admin
 from django.db import models, transaction
 from django.utils import timezone
 
 from . import events
-from .models import Artifact, ArtifactAccessLog, ArtifactSupersession, DocumentType, apply_metadata
+from .models import SOURCE_GIT, Artifact, ArtifactAccessLog, ArtifactSupersession, DocumentType, apply_metadata
+
+GIT_REUPLOAD_REFUSAL = (
+    "This document is in the library's git portion: Core serves the bytes on main. Change it in the "
+    "library's working tree and merge it to main; a re-upload here is refused."
+)
 
 
 def _actor(request) -> str:
@@ -32,11 +44,23 @@ def _actor(request) -> str:
     return username or 'admin-ui'
 
 
+class ArtifactAdminForm(forms.ModelForm):
+    """Refuses a re-upload of a ``source`` ``git`` record before anything
+    is written (I-1)."""
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.instance.pk and self.instance.source == SOURCE_GIT and 'file' in self.changed_data:
+            self.add_error('file', GIT_REUPLOAD_REFUSAL)
+        return cleaned
+
+
 @admin.register(Artifact)
 class ArtifactAdmin(admin.ModelAdmin):
-    list_display = ('id', 'original_filename', 'path', 'uploaded_by', 'created_at', 'updated_at')
+    form = ArtifactAdminForm
+    list_display = ('id', 'original_filename', 'path', 'source', 'uploaded_by', 'created_at', 'updated_at')
     ordering = ('-created_at',)
-    readonly_fields = ('id', 'path', 'uploaded_by', 'created_at', 'updated_at', 'status', 'latest_commit',
+    readonly_fields = ('id', 'path', 'source', 'uploaded_by', 'created_at', 'updated_at', 'status', 'latest_commit',
                        'supersedes_list', 'superseded_by_list')
 
     # Django's form-level FileField refuses a zero-byte upload outright
@@ -58,7 +82,7 @@ class ArtifactAdmin(admin.ModelAdmin):
         # The status and the links are shown, not edited here: they are set
         # through the authenticated call (REQ-04, REQ-05).
         return ('file', 'original_filename', 'document_type', 'status', 'latest_commit', 'supersedes_list',
-                'superseded_by_list', 'id', 'path', 'uploaded_by', 'created_at', 'updated_at')
+                'superseded_by_list', 'id', 'path', 'source', 'uploaded_by', 'created_at', 'updated_at')
 
     @admin.display(description='Supersedes')
     def supersedes_list(self, obj):

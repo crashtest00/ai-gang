@@ -20,6 +20,21 @@ filesystem at all (REQ-05), so there is nothing to take an extension
 from, and nothing on the volume that a tool could dispatch on by name.
 This is the same "custody without interpretation" line the PRD draws
 (§8) expressed in the layout.
+
+**Modes** (Agent Document Access REQ-05, REQ-07). Core's ``api`` runs as
+root, while the PM Agents container runs as a non-root user that has to
+create files under ``_incoming/<agentId>/`` and edit stored artifacts in
+place. The library is shared through its group: ``prepare_library_volumes``
+(run as ``api`` starts) gives the volume's directories the PM Agents
+container's group with the set-group-id bit, so every file and directory
+made under them inherits that group, and this storage writes files
+group-writable (``FILE_MODE``) in group-writable directories
+(``DIRECTORY_MODE``).
+
+**Not here.** ``INCOMING_DIR`` (``_incoming/``) is where an agent writes a
+file before registering it (REQ-05); ``GIT_DIR`` (``git/``) is the mount
+point of the library's git portion (REQ-02). Neither is an id path, and no
+id path can collide with them: a shard is two hex digits.
 """
 
 from __future__ import annotations
@@ -33,6 +48,14 @@ from django.core.files.storage import FileSystemStorage
 
 # Characters of the canonical id used as the shard directory name.
 SHARD_LENGTH = 2
+
+# Group-writable, so the PM Agents container's user, in the library's
+# group, can edit a stored file in place (REQ-07). See "Modes" above.
+FILE_MODE = 0o664
+DIRECTORY_MODE = 0o775
+
+INCOMING_DIR = '_incoming'
+GIT_DIR = 'git'
 
 
 def _validated_artifact_id(value) -> str:
@@ -107,6 +130,14 @@ class ArtifactFileStorage(FileSystemStorage):
     @property
     def location(self):
         return os.path.abspath(self.base_location)
+
+    @property
+    def file_permissions_mode(self):
+        return FILE_MODE
+
+    @property
+    def directory_permissions_mode(self):
+        return DIRECTORY_MODE
 
     def get_available_name(self, name, max_length=None):
         return name
