@@ -994,6 +994,10 @@ test("core's pipeline_retry for a person's task dispatches nobody and logs one p
   }));
   let dispatched = false;
   t.mock.method(handlers, 'dispatchTask', async () => { dispatched = true; });
+  // Every status write ScrumMaster makes is a canonical command published to
+  // core (transitionStatus among them): none may be published.
+  const published = [];
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload) => { published.push(payload); });
   const errors = [];
   const logs = [];
   t.mock.method(console, 'error', (...args) => errors.push(args.join(' ')));
@@ -1003,6 +1007,7 @@ test("core's pipeline_retry for a person's task dispatches nobody and logs one p
   await handlePipelineRetry(msg, retryEnvelope(msg), PROJECT_NAME);
 
   assert.equal(dispatched, false);
+  assert.deepEqual(published, [], 'a person\'s task is not touched: no status or other command is published');
   assert.deepEqual(errors, [], 'a person\'s task is not an unresolved retry');
   const lines = logs.filter(line => /a person's task/.test(line));
   assert.equal(lines.length, 1);
