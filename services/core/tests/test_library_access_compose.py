@@ -126,7 +126,7 @@ def test_pm_agents_runs_as_interpolated_ids_that_api_shares_the_library_with():
     assert re.search(rf'^      - LIBRARY_GID=\$\{{{gid_var}[:?}}]', services['api'], re.M)
     assert re.search(rf'^      - LIBRARY_WORK_ROOT={WORK_ROOT}$', services['api'], re.M)
     assert re.search(r'^      context: \.\./pm-agents$', block, re.M)
-    assert 'env_file' not in block  # Core's .env holds its database credentials
+    assert not re.search(r'^    env_file:', block, re.M)  # Core's .env holds its database credentials
 
 
 def test_api_prepares_the_volumes_before_gunicorn():
