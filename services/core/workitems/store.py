@@ -2586,6 +2586,9 @@ def list_decision_records(*, project: Optional[str] = None, work_item_id: Option
     """REQ-11: every matching record in `decided_at` order, filtered by
     `project` and `work_item_id` when given; not paged. The read is recorded
     with a null `decision_id`."""
+    # Recorded before any refusal: a list read that the filter refuses is
+    # still a read (REQ-11), as a by-id read of a malformed id is.
+    _log_decision_access('listDecisionRecords', None, actor)
     records = DecisionRecord.objects.all()
     if project:
         records = records.filter(project=project)
@@ -2594,6 +2597,4 @@ def list_decision_records(*, project: Optional[str] = None, work_item_id: Option
         if parsed is None:
             raise ValidationError(f'workItemId {work_item_id!r} is not a work item id')
         records = records.filter(work_item_links__work_item_id=parsed)
-    views = [_decision_view(r) for r in records.order_by('decided_at', 'recorded_at', 'id')]
-    _log_decision_access('listDecisionRecords', None, actor)
-    return views
+    return [_decision_view(r) for r in records.order_by('decided_at', 'recorded_at', 'id')]

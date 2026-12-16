@@ -82,6 +82,13 @@ def test_req11_a_malformed_work_item_filter_is_a_client_error(decision_db):
     assert response.json()['error'] == 'VALIDATION_ERROR'
 
 
+def test_req11_a_refused_list_read_is_still_recorded_in_decision_access_log(decision_db):
+    before = DecisionAccessLog.objects.count()
+    assert _get('/decision-records', actor='dave', workItemId='not-a-uuid').status_code == 400
+    rows = list(DecisionAccessLog.objects.order_by('occurred_at'))[before:]
+    assert [(r.operation, r.decision_id, r.actor) for r in rows] == [('listDecisionRecords', None, 'dave')]
+
+
 def test_req11_an_unknown_id_is_404(decision_db):
     assert _get(f'/decision-records/{uuid.uuid4()}').status_code == 404
     assert _get('/decision-records/not-a-uuid').status_code == 404
