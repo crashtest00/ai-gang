@@ -1,0 +1,11 @@
+# A step 8 whose aig:produces names a Core valid type, appended to a copy of the built-in profile.
+
+@prefix aig: <urn:aigang:ontology:> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+aig:lifecycleStep8 a aig:LifecycleStep ;
+    rdfs:label "Build" ;
+    aig:order 8 ;
+    aig:storiesPer aig:Version ;
+    aig:produces "Test Plan" .

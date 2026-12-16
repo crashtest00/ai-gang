@@ -20,7 +20,9 @@ The profile is loaded whole or not at all. ``load`` raises
   ``owl:hasKey``, a maximum cardinality of one);
 - imports anything but one of its own files (REQ-10). An import is never
   fetched; an IRI no file of the profile declares as its ontology is
-  refused.
+  refused;
+- breaks one of the lifecycle rules R1 to R6 (Lifecycle Profile REQ-05;
+  ``_Checker._check_lifecycle``), each named with the file, line and reason.
 
 Each problem names the construct, the file, the line and the reason. A
 restriction is recognised by ``owl:onProperty``, with or without
@@ -38,11 +40,19 @@ from pyoxigraph import BlankNode, Literal, NamedNode
 
 from . import recognition, turtle
 from .inference import Rules
-from .vocabulary import AIG, OWL, RDF, RDF_TYPE, RDFS, REC, SH, XSD
+from .vocabulary import (AIG, LIFECYCLE_CHECK, LIFECYCLE_DOCUMENT, LIFECYCLE_INVOCATION,
+                         LIFECYCLE_MECHANICAL_CHECK_WORK, LIFECYCLE_MODEL, LIFECYCLE_ORDER, LIFECYCLE_PRODUCES,
+                         LIFECYCLE_REQUIRED_SECTION, LIFECYCLE_STEP, LIFECYCLE_STORIES_PER, LIFECYCLE_VERSION,
+                         LIFECYCLE_WORK, LIFECYCLE_WORK_KINDS, OWL, RDF, RDF_TYPE, RDFS, REC, SH, XSD, XSD_INTEGER)
 
 BUILT_IN = Path(__file__).resolve().parent / 'profile'
 
 _PREFIXES = {OWL: 'owl', RDFS: 'rdfs', RDF: 'rdf', REC: 'rec', AIG: 'aig', SH: 'sh', XSD: 'xsd'}
+
+
+_XSD_STRING = NamedNode(XSD + 'string')
+_STEP_PROPERTIES = frozenset((LIFECYCLE_ORDER, LIFECYCLE_PRODUCES, LIFECYCLE_STORIES_PER, LIFECYCLE_REQUIRED_SECTION,
+                              LIFECYCLE_WORK, LIFECYCLE_CHECK, LIFECYCLE_MODEL))
 
 
 def _o(name):
@@ -245,6 +255,100 @@ class _Checker:
             self._check_cardinality(t)
         for t in self.triples:
             self._check_positions(t)
+        self._check_lifecycle()
+
+    # --- the lifecycle rules R1 to R6 (Lifecycle Profile REQ-05) ---------------
+
+    def _lifecycle_refuse(self, triple, focus, rule, reason):
+        self.refuse(triple, focus, f'{rule} {short(triple.predicate)}', reason)
+
+    @staticmethod
+    def _is_string(term) -> bool:
+        return isinstance(term, Literal) and term.language is None and term.datatype == _XSD_STRING
+
+    def _check_lifecycle(self):
+        steps = [t.subject for t in self.triples
+                 if t.predicate == RDF_TYPE and t.object == LIFECYCLE_STEP]
+        step_set = set(steps)
+        for t in self.triples:
+            if t.predicate in _STEP_PROPERTIES and t.subject not in step_set:
+                self._lifecycle_refuse(t, 'p', 'R6', f'{short(t.predicate)} is a property of an aig:LifecycleStep, '
+                                       'and this subject is not declared one (a step is "a aig:LifecycleStep")')
+            elif t.predicate == LIFECYCLE_INVOCATION and t.subject in step_set:
+                self._lifecycle_refuse(t, 'p', 'R6', 'aig:invocation is a property of a check, not of a step; a step '
+                                       'lists its checks with aig:check')
+        seen_orders: dict = {}
+        for step in dict.fromkeys(steps):
+            self._check_step(step, seen_orders)
+        for owner in dict.fromkeys(t.subject for t in self.triples if t.predicate == LIFECYCLE_INVOCATION):
+            self._check_text_values(owner, LIFECYCLE_INVOCATION, 'R5', 'aig:invocation')
+
+    def _check_text_values(self, node, predicate, empty_rule, name, single=True):
+        found = self.values(node, predicate)
+        for t in found:
+            if not self._is_string(t.object):
+                self._lifecycle_refuse(t, 'p', 'R6', f'{name} takes a string')
+            elif t.object.value == '':
+                self._lifecycle_refuse(t, 'p', empty_rule, f'{name} is an empty string')
+        if single and len(found) > 1:
+            self._lifecycle_refuse(found[1], 'p', 'R6', f'{name} takes one value; it is given {len(found)} times')
+        return found
+
+    def _check_step(self, step, seen_orders):
+        type_triple = next(t for t in self.by_subject[step] if t.predicate == RDF_TYPE and t.object == LIFECYCLE_STEP)
+        # R1: the order.
+        orders = self.values(step, LIFECYCLE_ORDER)
+        if not orders:
+            self.refuse(type_triple, 'o', 'R1 aig:order', 'the step has no aig:order; a step\'s order is a positive '
+                        'integer, unique in the profile')
+        for t in orders:
+            n = _integer(t.object) if isinstance(t.object, Literal) and t.object.datatype == XSD_INTEGER else None
+            if n is None or n < 1:
+                self._lifecycle_refuse(t, 'p', 'R1', 'aig:order is not a positive integer')
+            elif n in seen_orders:
+                self._lifecycle_refuse(t, 'p', 'R1', f'aig:order {n} is already the order of another step; an '
+                                       'order is unique in the profile')
+            else:
+                seen_orders[n] = step
+        if len(orders) > 1:
+            self._lifecycle_refuse(orders[1], 'p', 'R6', f'aig:order takes one value; it is given {len(orders)} times')
+        # R2: storiesPer.
+        stories = self.values(step, LIFECYCLE_STORIES_PER)
+        produces = self.values(step, LIFECYCLE_PRODUCES)
+        if not stories:
+            self.refuse(type_triple, 'o', 'R2 aig:storiesPer', 'the step has no aig:storiesPer; it is aig:Version '
+                        'or aig:Document')
+        for t in stories:
+            if t.object not in (LIFECYCLE_VERSION, LIFECYCLE_DOCUMENT):
+                self._lifecycle_refuse(t, 'p', 'R6', 'aig:storiesPer takes aig:Version or aig:Document')
+            elif t.object == LIFECYCLE_DOCUMENT and not produces:
+                self._lifecycle_refuse(t, 'p', 'R2', 'aig:storiesPer aig:Document needs aig:produces: one story '
+                                       'per document of a produced type')
+        if len(stories) > 1:
+            self._lifecycle_refuse(stories[1], 'p', 'R6',
+                                   f'aig:storiesPer takes one value; it is given {len(stories)} times')
+        # R3: produces and requiredSection.
+        self._check_text_values(step, LIFECYCLE_PRODUCES, 'R3', 'aig:produces', single=False)
+        sections = self._check_text_values(step, LIFECYCLE_REQUIRED_SECTION, 'R3', 'aig:requiredSection',
+                                           single=False)
+        if sections and not produces:
+            self._lifecycle_refuse(sections[0], 'p', 'R3', 'aig:requiredSection needs aig:produces: a section is '
+                                   'required of a produced type')
+        # R4: work and checks.
+        work = self.values(step, LIFECYCLE_WORK)
+        for t in work:
+            if t.object not in LIFECYCLE_WORK_KINDS:
+                self._lifecycle_refuse(t, 'p', 'R4', 'aig:work takes one of aig:DraftWork, aig:AdjudicateWork, '
+                                       'aig:ClaimCheckWork, aig:MechanicalCheckWork, aig:AuditPassWork')
+        listed = self.values(step, LIFECYCLE_CHECK)
+        for t in listed:
+            if isinstance(t.object, Literal):
+                self._lifecycle_refuse(t, 'p', 'R6', 'aig:check names a check individual, not a literal')
+        if listed and not any(t.object == LIFECYCLE_MECHANICAL_CHECK_WORK for t in work):
+            self._lifecycle_refuse(listed[0], 'p', 'R4', 'the step lists aig:check values and no '
+                                   'aig:MechanicalCheckWork among its aig:work')
+        # R5: the model.
+        self._check_text_values(step, LIFECYCLE_MODEL, 'R5', 'aig:model')
 
     def _check_terms(self, t):
         for term in (t.subject, t.predicate, t.object):

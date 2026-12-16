@@ -397,3 +397,144 @@ aig:promotedBy a owl:DatatypeProperty ;
 
 aig:promotedAt a owl:DatatypeProperty ;
     rdfs:label "promoted at" .
+
+# --- The lifecycle (Lifecycle Profile REQ-01, REQ-02) ---------------------------
+#
+# The steps of AI Gang's definition lifecycle, the document type each produces,
+# the work and mechanical checks of each and the model of one, as data. Memory
+# serves them at GET /lifecycle. The profile names steps only: a document's
+# type, status and supersession are Core's metadata, and each aig:produces
+# value names one of Core's valid types. A command in aig:invocation is data;
+# only an agent working a task runs it.
+
+aig:LifecycleStep a owl:Class ;
+    rdfs:label "lifecycle step" ;
+    rdfs:comment "One step of the lifecycle. Its IRI is its stable identity." .
+
+aig:Version a owl:Class ;
+    rdfs:label "version" ;
+    rdfs:comment "The value of aig:storiesPer for a step with one story per version." .
+
+aig:DraftWork a owl:Class ;
+    rdfs:label "draft work" ;
+    rdfs:comment "A task that creates or revises a document." .
+
+aig:AdjudicateWork a owl:Class ;
+    rdfs:label "adjudicate work" ;
+    rdfs:comment "A task that sorts a question into a finding or an open decision." .
+
+aig:ClaimCheckWork a owl:Class ;
+    rdfs:label "claim check work" ;
+    rdfs:comment "A task that checks a document's claims about code." .
+
+aig:MechanicalCheckWork a owl:Class ;
+    rdfs:label "mechanical check work" ;
+    rdfs:comment "A task that runs the step's mechanical checks." .
+
+aig:AuditPassWork a owl:Class ;
+    rdfs:label "audit pass work" ;
+    rdfs:comment "A task that runs one audit pass." .
+
+aig:order a owl:DatatypeProperty ;
+    rdfs:label "order" ;
+    rdfs:comment "A step's position: a positive integer, unique in the profile." .
+
+aig:produces a owl:DatatypeProperty ;
+    rdfs:label "produces" ;
+    rdfs:comment "The name of a Core valid type a story of the step produces a document of." .
+
+aig:storiesPer a owl:ObjectProperty ;
+    rdfs:label "stories per" ;
+    rdfs:comment "aig:Version: one story per version. aig:Document: one story per document of a produced type." .
+
+aig:requiredSection a owl:DatatypeProperty ;
+    rdfs:label "required section" ;
+    rdfs:comment "A heading text, without its number, that a complete document of a produced type has." .
+
+aig:work a owl:ObjectProperty ;
+    rdfs:label "work" ;
+    rdfs:comment "A kind of PM Agent task a story of the step may hold." .
+
+aig:check a owl:ObjectProperty ;
+    rdfs:label "check" ;
+    rdfs:comment "A mechanical check run at the step." .
+
+aig:model a owl:DatatypeProperty ;
+    rdfs:label "model" ;
+    rdfs:comment "An opaque model value every task of the step runs on. No service interprets it." .
+
+aig:invocation a owl:DatatypeProperty ;
+    rdfs:label "invocation" ;
+    rdfs:comment "A check's command, without arguments, that an agent runs. No service runs it." .
+
+aig:lifecycleStep1 a aig:LifecycleStep ;
+    rdfs:label "Start from a prompt or roadmap item" ;
+    aig:order 1 ;
+    aig:storiesPer aig:Version .
+
+aig:lifecycleStep2 a aig:LifecycleStep ;
+    rdfs:label "Draft the PRD" ;
+    aig:order 2 ;
+    aig:storiesPer aig:Version ;
+    aig:produces "Major-version PRD" ;
+    aig:requiredSection "Product Contract" , "Problem" , "Intended Users" , "Goals" , "Success Measures" ,
+                        "Non-Goals" , "Compatibility and Product Boundaries" ,
+                        "Release-Wide Acceptance Criteria" , "Risks" ;
+    aig:work aig:DraftWork , aig:AdjudicateWork , aig:MechanicalCheckWork ;
+    aig:check aig:checkVendorTerms .
+
+aig:lifecycleStep4 a aig:LifecycleStep ;
+    rdfs:label "Draft feature docs" ;
+    aig:order 4 ;
+    aig:storiesPer aig:Document ;
+    aig:produces "Feature Specification" ;
+    aig:requiredSection "Objective" , "Scope" , "Requirements" , "Implementation Status" ;
+    aig:work aig:DraftWork , aig:AdjudicateWork , aig:MechanicalCheckWork ;
+    aig:check aig:checkSourceInventory , aig:checkVendorTerms .
+
+aig:lifecycleStep6 a aig:LifecycleStep ;
+    rdfs:label "Run the Shovel Ready audit until it passes" ;
+    aig:order 6 ;
+    aig:storiesPer aig:Version ;
+    aig:work aig:AuditPassWork , aig:ClaimCheckWork , aig:MechanicalCheckWork , aig:DraftWork ,
+             aig:AdjudicateWork ;
+    aig:check aig:checkDecisionContract , aig:checkRemediationSweep , aig:checkSpecConsistency ;
+    aig:model "opus" .
+
+aig:lifecycleStep7 a aig:LifecycleStep ;
+    rdfs:label "Draft the build brief" ;
+    aig:order 7 ;
+    aig:storiesPer aig:Version ;
+    aig:produces "Build Brief" ;
+    aig:work aig:DraftWork , aig:AdjudicateWork , aig:MechanicalCheckWork ;
+    aig:check aig:checkBriefOwnership .
+
+aig:checkSourceInventory
+    rdfs:label "source-inventory" ;
+    rdfs:comment "An edit to a `source-search` block, or a re-pin" ;
+    aig:invocation "python3 strategy/tools/source-inventory.py" .
+
+aig:checkVendorTerms
+    rdfs:label "vendor-terms" ;
+    rdfs:comment "A new or edited PRD, release brief or feature specification" ;
+    aig:invocation "python3 strategy/tools/check-vendor-terms.py" .
+
+aig:checkDecisionContract
+    rdfs:label "decision-contract" ;
+    rdfs:comment "A decision's resolution text — what a value now means or where it comes from" ;
+    aig:invocation "python3 strategy/tools/check-decision-contract.py" .
+
+aig:checkRemediationSweep
+    rdfs:label "remediation-sweep" ;
+    rdfs:comment "A finding's fix" ;
+    aig:invocation "python3 strategy/tools/check-remediation-sweep.py" .
+
+aig:checkSpecConsistency
+    rdfs:label "spec-consistency" ;
+    rdfs:comment "run during a pass; its output feeds that pass's findings, not one edit" ;
+    aig:invocation "python3 strategy/tools/check-spec-consistency.py" .
+
+aig:checkBriefOwnership
+    rdfs:label "brief-ownership" ;
+    rdfs:comment "A new or rebuilt build brief" ;
+    aig:invocation "python3 strategy/tools/check-brief-ownership.py" .

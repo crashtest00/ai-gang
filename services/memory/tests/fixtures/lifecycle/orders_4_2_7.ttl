@@ -1,0 +1,23 @@
+# A lifecycle declared in file order 7, 2, 4: one step with a model and produced sections.
+
+@prefix aig: <urn:aigang:ontology:> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+aig:late a aig:LifecycleStep ;
+    rdfs:label "Late" ;
+    aig:order 7 ;
+    aig:storiesPer aig:Version .
+
+aig:early a aig:LifecycleStep ;
+    rdfs:label "Early" ;
+    aig:order 2 ;
+    aig:storiesPer aig:Document ;
+    aig:produces "Feature Specification" ;
+    aig:requiredSection "Objective" , "Scope" ;
+    aig:model "x" .
+
+aig:middle a aig:LifecycleStep ;
+    rdfs:label "Middle" ;
+    aig:order 4 ;
+    aig:storiesPer aig:Version .
