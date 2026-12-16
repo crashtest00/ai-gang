@@ -113,3 +113,53 @@ def test_the_merge_runs_no_fsmonitor_of_a_repository_nested_in_the_working_tree(
     assert body['result'] == 'merged', body
     assert not marker.exists()
     assert git(lib.main, 'show', 'main:strategy/b.md') == (B + b'edited\n').decode().strip()
+
+
+# ------------------------------------------------------------------ row 26
+
+def _refused_and_unchanged(env, response, paths, records):
+    assert response.status_code == 400, response.content
+    assert response.json()['paths'] == paths
+    for record, events, commit in records:
+        record.refresh_from_db()
+        assert outbox_events(record.id) == events
+        assert record.latest_commit == commit
+
+
+def test_a_registered_file_replaced_by_a_link_is_refused_by_the_merge(lib):
+    _three(lib)
+    secret = lib.tmp / 'secret.txt'
+    secret.write_bytes(SECRET)
+    record = record_for('strategy/a.md')
+    events = outbox_events(record.id)
+    main_before = head(lib)
+    (lib.tree / 'strategy' / 'a.md').unlink()
+    (lib.tree / 'strategy' / 'a.md').symlink_to(secret)
+
+    response = _merge_as(person())
+
+    _refused_and_unchanged(lib, response, ['strategy/a.md'], [(record, events, main_before)])
+    assert head(lib) == main_before
+    assert not os.path.islink(lib.main / 'strategy' / 'a.md')
+    assert (lib.main / 'strategy' / 'a.md').read_bytes() == A
+    served = Client().get(f'/artifacts/{record.id}')
+    assert served.status_code == 200 and b''.join(served.streaming_content) == A
+
+
+def test_a_directory_replaced_by_a_link_is_refused_by_the_merge(lib):
+    _three(lib)
+    outside = lib.tmp / 'outside'
+    outside.mkdir()
+    (outside / 'c.md').write_bytes(SECRET)
+    record = record_for('strategy/sub/c.md')
+    events = outbox_events(record.id)
+    main_before = head(lib)
+    (lib.tree / 'strategy' / 'sub' / 'c.md').unlink()
+    (lib.tree / 'strategy' / 'sub').rmdir()
+    (lib.tree / 'strategy' / 'sub').symlink_to(outside, target_is_directory=True)
+
+    response = _merge_as(person())
+
+    _refused_and_unchanged(lib, response, ['strategy/sub'], [(record, events, main_before)])
+    assert head(lib) == main_before
+    assert (lib.main / 'strategy' / 'sub' / 'c.md').read_bytes() == C

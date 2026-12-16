@@ -18,6 +18,11 @@ One merge, under ``gitrepo.git_lock``:
    refused with 400 (it is checked before anything, then against the
    merge's added files). A file whose record path ``git/<repo>/<path>`` is
    longer than the record's 255 characters is refused with 400 (I-36).
+   A file on ``main`` that the merge would turn into a link or any other
+   non-file (git mode other than ``100644``/``100755``), or a directory on
+   ``main`` it would replace with one, is refused with 400 (REQ-17,
+   REQ-18; §4 Security): ``main`` takes no link where a document was, as
+   REQ-17 registers no added link.
 4. **Commit.** One commit on ``main`` with the merged tree and ``main`` as
    its only parent (a squash), the actor in its ``Actor:`` trailer;
    ``main``'s checkout fast-forwards to it.
@@ -70,18 +75,35 @@ def _merge_tree(repo: gitrepo.Repo, ours: str, theirs: str) -> tuple[str, list[s
     return fields[0], sorted(set(fields[1:])) if result.returncode == 1 else []
 
 
-def _changes(repo: gitrepo.Repo, old: str, new: str) -> tuple[list[str], list[str]]:
-    """The paths a tree change adds, and the paths it changes in place."""
-    raw = repo.git('diff-tree', '-r', '--no-renames', '--name-status', '-z', old, new).stdout.decode('utf-8')
+REGULAR_FILE_MODES = ('100644', '100755')
+
+
+def _changes(repo: gitrepo.Repo, old: str, new: str) -> tuple[list[str], list[str], list[str]]:
+    """The paths a tree change adds, the paths it changes in place, and the
+    paths on ``old`` it would make a link or other non-file: a file whose
+    new mode is not a regular file's, or a removed file under a path the
+    change makes a link or other non-file (a directory replaced by one)."""
+    raw = repo.git('diff-tree', '-r', '--no-renames', '-z', old, new).stdout.decode('utf-8')
     fields = raw.split('\x00')
-    added, changed = [], []
+    added, changed, removed, non_files, linked = [], [], [], set(), []
     for i in range(0, len(fields) - 1, 2):
-        status, path = fields[i], fields[i + 1]
+        new_mode, status = fields[i].split(' ')[1], fields[i][-1]
+        path = fields[i + 1]
         if status == 'A':
             added.append(path)
+            if new_mode not in REGULAR_FILE_MODES:
+                non_files.add(path)
         elif status in ('M', 'T'):
             changed.append(path)
-    return added, changed
+            if new_mode not in REGULAR_FILE_MODES:
+                linked.append(path)
+        elif status == 'D':
+            removed.append(path)
+    for path in removed:
+        parts = path.split('/')
+        ancestors = ('/'.join(parts[:n]) for n in range(1, len(parts)))
+        linked.extend(a for a in ancestors if a in non_files)
+    return added, changed, sorted(set(linked))
 
 
 def _catch_up(repo: gitrepo.Repo, *, work_before: str, snapshot: str, target: str) -> bool:
@@ -183,7 +205,11 @@ def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str]) -> 
                 nothing = True
             else:
                 nothing = False
-                added, changed = _changes(repo, main_before, merged_tree)
+                added, changed, linked = _changes(repo, main_before, merged_tree)
+                if linked:
+                    raise MergeRefused(400, {'error': 'the merge would replace a file or directory on main with '
+                                                      'a link or other non-file; restore it as a file',
+                                             'paths': linked})
                 strays = sorted(set(document_types) - set(added))
                 if strays:
                     raise MergeRefused(400, {'error': 'documentTypes names files this merge does not add',
