@@ -32,6 +32,8 @@ def serialize_work_item(item) -> dict:
         'description': item.description,
         'status': item.status,
         'assignee_agent_id': item.assignee_agent_id,
+        # human-work-items.md REQ-04: the User Assignee, as a username or null.
+        'assignee_user': item.assignee_user.get_username() if item.assignee_user_id else None,
         'priority': item.priority,
         'writes_files': item.writes_files,
         'writes_services': item.writes_services,

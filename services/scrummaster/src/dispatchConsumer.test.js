@@ -535,3 +535,101 @@ test('BF-053: an event that loses the arrival claim neither touches the Task nor
   assert.deepEqual(published, []);
   assert.equal(taskStore.getTaskById('wi-lost'), null);
 });
+
+// ---------------------------------------------------------------------------
+// human-work-items.md REQ-05/REQ-06 — a person's task (a User Assignee and no
+// Agent Assignee) is dispatched on no path and logged once per event; an item
+// with both assignees dispatches to its agent as before. Driven through the
+// consumer's own entry, handleWorkItemEventEnvelope, for every event kind.
+// ---------------------------------------------------------------------------
+
+function personsTaskHarness(t, record) {
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => record);
+  t.mock.method(canonicalWorkItems, 'getMode', async () => ({ mode: 'local', jiraProjectKey: null }));
+  const published = [];
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload) => { published.push(payload); });
+  const dispatched = [];
+  t.mock.method(handlers, 'dispatchTask', async (issue, agent) => { dispatched.push({ key: issue.key, agentId: agent.id }); });
+  const sessions = [];
+  t.mock.method(streams, 'publish', async (...args) => { sessions.push(args); return { deduped: false }; });
+  const logs = [];
+  t.mock.method(console, 'log', (...args) => logs.push(args.join(' ')));
+  const personLines = () => logs.filter(line => /a person's task/.test(line));
+  return { published, dispatched, sessions, personLines };
+}
+
+function personsItem(overrides = {}) {
+  return {
+    id: 'wi-person-1', project: PROJECT, type: 'task', status: 'ready',
+    assignee_agent_id: null, assignee_user: 'pat', external_key: null, parent_id: null,
+    display_name: 'Test the signup form', description: 'by hand', comments: [],
+    history: [{ id: 'h-1', field: 'status', old_value: null, new_value: 'ready' }],
+    ...overrides,
+  };
+}
+
+function eventEnvelope(eventType, workItemId, messageId, data = {}) {
+  return { messageId, payload: { eventType, workItemId, data: { id: workItemId, ...data } } };
+}
+
+function assertPersonsTaskOnly(h, workItemId) {
+  assert.deepEqual(h.dispatched, [], 'no task is dispatched');
+  assert.deepEqual(h.sessions, [], 'nothing reaches an agent stream');
+  assert.deepEqual(h.published, [], 'ScrumMaster changes no status');
+  assert.equal(taskStore.getTaskById(workItemId), null, 'no A2A task is registered');
+  const lines = h.personLines();
+  assert.equal(lines.length, 1, `exactly one person's-task line: ${JSON.stringify(lines)}`);
+  assert.match(lines[0], new RegExp(workItemId));
+  assert.match(lines[0], /"pat"/);
+}
+
+test("REQ-05: a ready person's task on work_item.created is not dispatched and is logged once", async (t) => {
+  const h = personsTaskHarness(t, personsItem());
+  await handleWorkItemEventEnvelope(eventEnvelope('work_item.created', 'wi-person-1', 'env-p1'), PROJECT);
+  assertPersonsTaskOnly(h, 'wi-person-1');
+});
+
+test("REQ-05: a person's task on work_item.status_changed is logged once, not once per guard", async (t) => {
+  const h = personsTaskHarness(t, personsItem());
+  await handleWorkItemEventEnvelope(eventEnvelope('work_item.status_changed', 'wi-person-1', 'env-p2'), PROJECT);
+  assertPersonsTaskOnly(h, 'wi-person-1');
+});
+
+test("REQ-05: a rework trigger (in-review -> in-progress) on a person's task dispatches nothing", async (t) => {
+  const h = personsTaskHarness(t, personsItem({
+    status: 'in-progress',
+    history: [
+      { id: 'h-1', field: 'status', old_value: 'ready', new_value: 'in-progress' },
+      { id: 'h-2', field: 'status', old_value: 'in-progress', new_value: 'in-review' },
+      { id: 'h-3', field: 'status', old_value: 'in-review', new_value: 'in-progress' },
+    ],
+  }));
+  await handleWorkItemEventEnvelope(eventEnvelope('work_item.status_changed', 'wi-person-1', 'env-p3'), PROJECT);
+  assertPersonsTaskOnly(h, 'wi-person-1');
+});
+
+test("REQ-05: a cleared block on a person's task dispatches nothing and is logged once", async (t) => {
+  const h = personsTaskHarness(t, personsItem({ status: 'in-progress' }));
+  await handleWorkItemEventEnvelope({
+    messageId: 'env-p4',
+    payload: { eventType: 'work_item.jira_side_effect', workItemId: 'wi-person-1', data: { kind: 'blocked_cleared' } },
+  }, PROJECT);
+  assertPersonsTaskOnly(h, 'wi-person-1');
+});
+
+test('REQ-05: an item with neither assignee writes no person\'s-task line', async (t) => {
+  const h = personsTaskHarness(t, personsItem({ assignee_user: null }));
+  await handleWorkItemEventEnvelope(eventEnvelope('work_item.status_changed', 'wi-person-1', 'env-p5'), PROJECT);
+  assert.deepEqual(h.dispatched, []);
+  assert.deepEqual(h.personLines(), []);
+});
+
+test('REQ-06: a ready item with both assignees is dispatched to its agent once, with no person\'s-task line', async (t) => {
+  const h = personsTaskHarness(t, personsItem({ id: 'wi-both-1', assignee_agent_id: 'backend-agent' }));
+  await handleWorkItemEventEnvelope(eventEnvelope('work_item.created', 'wi-both-1', 'env-b1'), PROJECT);
+  await handleWorkItemEventEnvelope(eventEnvelope('work_item.status_changed', 'wi-both-1', 'env-b2'), PROJECT);
+
+  assert.deepEqual(h.dispatched, [{ key: 'wi-both-1', agentId: 'backend-agent' }]);
+  assert.deepEqual(h.published.map(c => [c.command, c.status]), [['transitionStatus', 'in-progress']]);
+  assert.deepEqual(h.personLines(), []);
+});

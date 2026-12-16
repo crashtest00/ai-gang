@@ -335,10 +335,27 @@ class WorkItemArtifactLinkInline(admin.TabularInline):
         return False
 
 
+class AssignedToMeFilter(admin.SimpleListFilter):
+    """human-work-items.md REQ-07 — "Assigned to me": every work item whose
+    User Assignee is the signed-in user, whatever its status."""
+    title = 'Assigned to me'
+    parameter_name = 'assigned_to_me'
+
+    def lookups(self, request, model_admin):
+        return [('yes', 'Assigned to me')]
+
+    def queryset(self, request, queryset):
+        if self.value() == 'yes':
+            return queryset.filter(assignee_user=request.user)
+        return queryset
+
+
 @admin.register(WorkItem)
 class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
-    list_display = ('display_name', 'type', 'project', 'status', 'assignee_agent_id', 'priority', 'external_key', 'updated_at')
-    list_filter = ('project', 'type', 'status')
+    list_display = ('display_name', 'type', 'project', 'status', 'assignee_agent_id', 'assignee_user', 'priority',
+                    'external_key', 'updated_at')
+    list_filter = (AssignedToMeFilter, 'project', 'type', 'status')
+    list_select_related = ('assignee_user',)
     search_fields = ('=id', 'external_key', 'display_name', 'description')
     readonly_fields = ('created_at', 'updated_at')
     form = WorkItemAdminForm
@@ -346,7 +363,7 @@ class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
                WorkItemArtifactInline, WorkItemCommentInline, WorkItemHistoryInline,
                WorkItemSpecificationLinkInline, WorkItemArtifactLinkInline]
     fields = ('id', 'project', 'type', 'display_name', 'description', 'status', 'assignee_agent_id',
-               'priority', 'writes_files', 'writes_services', 'parent', 'external_key', 'created_at', 'updated_at')
+               'assignee_user', 'priority', 'writes_files', 'writes_services', 'parent', 'external_key', 'created_at', 'updated_at')
 
     def get_inlines(self, request, obj):
         """WorkItemStoryDetail/WorkItemReleaseDetail are 1:1 child tables
@@ -417,8 +434,16 @@ class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
 
             # The assignee goes first, so a transition to `ready` sees it.
             new_status, new_assignee = obj.status, obj.assignee_agent_id
+            new_user = obj.assignee_user.get_username() if obj.assignee_user_id else None
             if 'assignee_agent_id' in changed and new_assignee:
                 updated = store.assign_work_item(obj.pk, new_assignee, actor=actor, origin=write_gate.Origins.ADMIN_UI)
+                self._copy_fields(obj, updated)
+            # human-work-items.md REQ-04: the User Assignee, set or cleared
+            # through the store's assignment handler — a clear included, so
+            # it is validated, recorded in history and announced like a set.
+            if 'assignee_user' in changed:
+                updated = store.assign_work_item(obj.pk, user=new_user, actor=actor,
+                                                 origin=write_gate.Origins.ADMIN_UI)
                 self._copy_fields(obj, updated)
             if 'status' in changed:
                 updated = store.transition_status(obj.pk, new_status, actor=actor, origin=write_gate.Origins.ADMIN_UI)
@@ -451,6 +476,7 @@ class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
             'status': obj.status or 'proposed',
             'priority': obj.priority if obj.priority is not None else 0,
             'assigneeAgentId': obj.assignee_agent_id,
+            'assigneeUser': obj.assignee_user.get_username() if obj.assignee_user_id else None,
             'parentId': obj.parent_id,
             'writesFiles': obj.writes_files,
             'writesServices': obj.writes_services,
@@ -466,7 +492,7 @@ class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
     @staticmethod
     def _copy_fields(obj, source: WorkItem) -> None:
         for f in ('id', 'external_key', 'type', 'display_name', 'description', 'status', 'assignee_agent_id',
-                  'priority', 'writes_files', 'writes_services', 'parent_id', 'project', 'created_at', 'updated_at'):
+                  'assignee_user_id', 'priority', 'writes_files', 'writes_services', 'parent_id', 'project', 'created_at', 'updated_at'):
             setattr(obj, f, getattr(source, f))
 
     @staticmethod

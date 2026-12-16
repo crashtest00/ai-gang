@@ -112,7 +112,8 @@ def models_q_from_or_to(work_item_id):
 
 
 def list_work_items(*, project: Optional[str] = None, status: Optional[str] = None,
-                     assignee_agent_id: Optional[str] = None, parent_id=None,
+                     assignee_agent_id: Optional[str] = None, assignee_user: Optional[str] = None,
+                     parent_id=None,
                      spec_artifact_id=None, requirement_id: Optional[str] = None,
                      actor: Optional[str] = None) -> list[WorkItem]:
     """In Jira mode, the internal canonical store must remain
@@ -124,14 +125,20 @@ def list_work_items(*, project: Optional[str] = None, status: Optional[str] = No
     `spec_artifact_id`/`requirement_id` are work-items.md REQ-06's forward
     query: given an (artifact id, requirement id) pair, enumerate every
     work item recording that specification link. A direct read, like every
-    other filter this function already applies — no Streams involved."""
-    qs = WorkItem.objects.all()
+    other filter this function already applies — no Streams involved.
+
+    `assignee_user` is a username: human-work-items.md REQ-07's "assigned
+    to me" read, every item whose User Assignee it is, whatever its
+    status."""
+    qs = WorkItem.objects.select_related('assignee_user')
     if project:
         qs = qs.filter(project=project)
     if status:
         qs = qs.filter(status=status)
     if assignee_agent_id:
         qs = qs.filter(assignee_agent_id=assignee_agent_id)
+    if assignee_user:
+        qs = qs.filter(assignee_user__username=assignee_user)
     if parent_id:
         qs = qs.filter(parent_id=parent_id)
     if spec_artifact_id:

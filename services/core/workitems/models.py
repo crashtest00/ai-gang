@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import uuid
 
+from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models.fields.json import KeyTextTransform
@@ -44,6 +45,17 @@ class WorkItem(models.Model):
     # / ProjectStatusConfig).
     status = models.TextField()
     assignee_agent_id = models.TextField(null=True, blank=True, db_column='assignee_agent_id')
+    # human-work-items.md REQ-01 — the User Assignee: a person, independent
+    # of `assignee_agent_id`. A real foreign key, so it cannot dangle (the
+    # database refuses a nonexistent user), and PROTECT, so deleting an
+    # account that is some item's User Assignee is refused — the account is
+    # deactivated instead. Only `store.py` writes it, after
+    # `assignment.validate_assignment` (REQ-02, REQ-03). Its index is the
+    # partial `idx_work_item_assignee_user` below.
+    assignee_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+        db_index=False, related_name='assigned_work_items', verbose_name='User assignee',
+    )
     priority = models.SmallIntegerField(default=0)
     writes_files = ArrayField(models.TextField(), null=True, blank=True)
     writes_services = ArrayField(models.TextField(), null=True, blank=True)
@@ -73,6 +85,8 @@ class WorkItem(models.Model):
                          condition=models.Q(parent__isnull=False)),
             models.Index(fields=['assignee_agent_id'], name='idx_work_item_assignee',
                          condition=models.Q(assignee_agent_id__isnull=False)),
+            models.Index(fields=['assignee_user'], name='idx_work_item_assignee_user',
+                         condition=models.Q(assignee_user__isnull=False)),
         ]
         constraints = [
             models.CheckConstraint(check=models.Q(priority__in=[0, 1, 2, 3, 4]), name='ck_work_item_priority'),
