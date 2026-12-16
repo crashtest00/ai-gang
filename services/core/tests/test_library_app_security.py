@@ -240,6 +240,35 @@ def test_an_artifact_shard_swapped_for_a_link_after_resolve_is_not_followed(lib,
     assert stored.read_bytes() == MARKDOWN_BYTES
 
 
+# ------------------------------------------------------------------ row 31
+
+@pytest.mark.parametrize('method, path', [
+    ('delete', '/api/me'),
+    ('post', '/api/me'),
+    ('post', '/api/documents'),
+    ('delete', '/api/merge'),
+    ('get', '/api/merge'),
+    ('patch', f'/api/documents/{uuid.uuid4()}/status'),
+    ('get', '/api/x'),
+    ('post', '/api/no/such/route'),
+    ('get', '/api'),
+    ('get', '/api/'),
+])
+def test_every_api_request_with_neither_credential_is_401(lib, method, path):
+    response = getattr(Client(), method)(path)
+    assert response.status_code == 401, (method, path, response.status_code)
+    assert response.json()['login']
+
+
+def test_an_unknown_api_path_or_method_is_answered_only_after_authentication(lib):
+    client = person()
+    token = csrf(client)
+    assert client.get('/api/x').status_code == 404
+    assert client.delete('/api/me', headers={'X-CSRFToken': token}).status_code == 405
+    assert client.delete('/api/me').status_code == 403  # a session's state-changing call carries the CSRF token
+    assert person('nobody', permitted=False).get('/api/x').status_code == 403
+
+
 # ------------------------------------------------------------------ row 16
 
 def test_get_artifact_refuses_a_stored_file_swapped_for_a_link(lib):
