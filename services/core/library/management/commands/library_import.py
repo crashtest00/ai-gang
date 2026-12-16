@@ -5,8 +5,9 @@ REQ-14, E-5).
 
 Run in Core's ``api`` container with the source folder mounted there. It:
 
-1. lists the regular files under ``--from`` (no symbolic link, nothing under
-   a ``.git`` directory) and prints the record path each will have,
+1. opens ``--from`` once, following no link, and lists the regular files
+   under it through that descriptor (no symbolic link, nothing under a
+   ``.git`` directory) and prints the record path each will have,
    ``git/<repo>/<folder>/<file>``, before anything is written; a path longer
    than the record's 255 characters stops the import here;
 2. creates the repository if it is absent (``main``, REQ-13);
@@ -52,33 +53,74 @@ ACTOR = 'library-import'
 DEFAULT_REPO = 'library'
 
 
-def _source_files(source: str) -> list[str]:
-    """Regular files under ``source``, relative, sorted; links not
-    followed."""
+# A source directory that is gone, is a link, or is no longer a directory
+# when it is opened: the listing skips it.
+_NOT_A_DIRECTORY = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
+_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _source_files(source_fd: int) -> list[str]:
+    """Regular files under the ``--from`` directory ``source_fd`` holds,
+    relative, sorted (see ``_walk``)."""
+    return _walk(source_fd, '')
+
+
+def _walk(source_fd: int, relative: str) -> list[str]:
+    """Regular files under the directory ``source_fd`` holds, relative,
+    sorted; nothing under ``.git``. The walk is by descriptor: each
+    subdirectory is opened ``O_NOFOLLOW`` from its parent's descriptor and
+    listed through it, so no link is followed and a directory swapped for
+    one during the walk is skipped (§4 Security; row 46)."""
     found = []
-    for dirpath, dirnames, filenames in os.walk(source):
-        dirnames[:] = sorted(d for d in dirnames if d != '.git' and not os.path.islink(os.path.join(dirpath, d)))
-        for name in sorted(filenames):
-            full = os.path.join(dirpath, name)
-            if os.path.isfile(full) and not os.path.islink(full):
-                found.append(os.path.relpath(full, source).replace(os.sep, '/'))
+    with os.scandir(source_fd) as scan:
+        entries = sorted(scan, key=lambda e: e.name)
+    for entry in entries:
+        path = f'{relative}/{entry.name}' if relative else entry.name
+        if entry.is_dir(follow_symlinks=False):
+            if entry.name == '.git':
+                continue
+            try:
+                child_fd = os.open(entry.name, _DIRECTORY_FLAGS, dir_fd=source_fd)
+            except OSError as err:
+                if err.errno in _NOT_A_DIRECTORY:
+                    continue
+                raise
+            try:
+                found.extend(_walk(child_fd, path))
+            finally:
+                os.close(child_fd)
+        elif entry.is_file(follow_symlinks=False):
+            found.append(path)
     return found
 
 
 class SourceRefused(OSError):
     """A listed source file that cannot be read without following a link,
-    or is not a regular file."""
+    is not a regular file, or is gone."""
 
 
-def _open_source(source: str, relative: str) -> int:
-    """A read-only descriptor for the listed file ``source/relative``,
-    opened following no symbolic link beneath ``source`` (§4 Security;
-    row 40): a file, or a directory above it, swapped for a link after the
-    listing raises ``SourceRefused``, as does anything not a regular file."""
+def _open_source(source_fd: int, relative: str) -> int:
+    """A read-only descriptor for the listed file ``relative`` under the
+    ``--from`` directory ``source_fd`` holds, each component opened
+    ``O_NOFOLLOW`` from the one before it (§4 Security; rows 40, 46): a
+    file, or a directory above it, swapped for a link after the listing
+    raises ``SourceRefused``, as does anything not a regular file. The
+    ``--from`` folder itself is this descriptor, not its path, so a link
+    swapped in for it is not followed either."""
+    parts = relative.split('/')
+    directory = source_fd
     try:
-        fd = storage.open_beneath(source, relative, os.O_RDONLY | os.O_NONBLOCK)
+        for part in parts[:-1]:
+            child = os.open(part, _DIRECTORY_FLAGS, dir_fd=directory)
+            if directory != source_fd:
+                os.close(directory)
+            directory = child
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
     except OSError as err:
         raise SourceRefused(err.errno, err.strerror) from err
+    finally:
+        if directory != source_fd:
+            os.close(directory)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise SourceRefused(errno.EINVAL, 'not a regular file')
@@ -175,10 +217,21 @@ class Command(BaseCommand):
             folder = gitrepo.clean_relative_path(folder.rstrip('/'))
         except gitrepo.BadPath as err:
             raise CommandError(str(err)) from err
+        # ``--from`` is opened once, and every file listed and read relative
+        # to that descriptor, so a link swapped in for the folder after this
+        # open is not followed (§4 Security; row 46).
         source = os.path.realpath(source)
-        if not os.path.isdir(source):
-            raise CommandError(f'--from {source} is not a directory')
-        files = [f'{folder}/{relative}' for relative in _source_files(source)]
+        try:
+            source_fd = os.open(source, _DIRECTORY_FLAGS)
+        except OSError as err:
+            raise CommandError(f'--from {source} is not a directory') from err
+        try:
+            self._import(repo, folder, source, source_fd)
+        finally:
+            os.close(source_fd)
+
+    def _import(self, repo: gitrepo.Repo, folder: str, source: str, source_fd: int) -> None:
+        files = [f'{folder}/{relative}' for relative in _source_files(source_fd)]
         if not files:
             raise CommandError(f'--from {source} holds no file to import')
         too_long = [p for p in files if len(repo.record_path(p)) > gitrepo.MAX_RECORD_PATH]
@@ -196,7 +249,7 @@ class Command(BaseCommand):
         try:
             for path in files:
                 with _named_refusal(repo, path):
-                    opened[path] = _open_source(source, path[len(folder) + 1:])
+                    opened[path] = _open_source(source_fd, path[len(folder) + 1:])
             with gitrepo.git_lock():
                 self._write_and_register(repo, folder, files, opened)
         finally:

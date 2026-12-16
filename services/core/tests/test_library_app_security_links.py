@@ -18,6 +18,8 @@ seam, a wrapper that swaps the link in just after Core's last check by path.
   (REQ-13; V7 artifact upload REQ-04; doc-vs-code audit row 36).
 - A refused import leaves ``main``'s checkout as it found it (REQ-14, I-2;
   doc-vs-code audit row 45).
+- The import holds its ``--from`` folder by descriptor, so the folder
+  swapped for a link is not followed (§4 Security; doc-vs-code audit row 46).
 - A person's list (``GET /api/documents``) names nothing under a
   subdirectory of the working tree swapped for a link after the walk sees
   it as a directory (REQ-09, §4 Security; doc-vs-code audit row 39).
@@ -344,6 +346,53 @@ def test_a_write_refused_after_earlier_files_puts_main_back(lib, monkeypatch):
     assert not os.path.lexists(lib.main / 'strategy' / 'b-new.md')
     assert head(lib) == main_before
     assert record_for('strategy/b-new.md') is None
+
+
+# ------------------------------------------------------------------ row 46
+
+@pytest.mark.parametrize('when', ['after-listing', 'before-listing'])
+def test_the_from_folder_swapped_for_a_link_is_not_followed(lib, monkeypatch, when):
+    """Row 46: an agent that can write the parent of ``--from`` swaps the
+    folder itself for a link to an outside folder holding a file of the
+    same name (and one of its own) once the command has opened it, after or
+    before the listing. Neither the outside bytes nor the outside name
+    reach ``main``, a record or the operator's listing: the import reads the
+    folder it opened."""
+    outside = _outside_dir(lib)
+    (outside / 'a.md').write_bytes(SECRET)
+    (outside / 'OUTSIDE-NAME.md').write_bytes(SECRET)
+    source = lib.tmp / 'swapped-root'
+    source.mkdir()
+    (source / 'a.md').write_bytes(A)
+    real_listing = library_import._source_files
+    swapped = []
+
+    def swap():
+        os.rename(source, lib.tmp / 'root-aside')
+        source.symlink_to(outside, target_is_directory=True)
+        swapped.append(when)
+
+    def listing_with_swap(root):
+        if when == 'before-listing':
+            swap()
+        listed = real_listing(root)
+        if when == 'after-listing':
+            swap()
+        return listed
+
+    monkeypatch.setattr(library_import, '_source_files', listing_with_swap)
+    out = io.StringIO()
+    call_command('library_import', '--folder', 'strategy/', '--from', str(source), stdout=out)
+
+    assert swapped == [when]
+    assert 'OUTSIDE-NAME' not in out.getvalue()
+    assert _no_secret_in_main(lib)
+    assert (lib.main / 'strategy' / 'a.md').read_bytes() == A
+    assert not os.path.lexists(lib.main / 'strategy' / 'OUTSIDE-NAME.md')
+    assert record_for('strategy/OUTSIDE-NAME.md') is None
+    assert record_for('strategy/a.md') is not None
+    assert git(lib.main, 'show', 'main:strategy/a.md').encode() + b'\n' == A
+    assert _porcelain(lib) == ''
 
 
 def test_a_link_planted_in_the_source_is_still_skipped(lib):
