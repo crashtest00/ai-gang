@@ -163,7 +163,8 @@ test("every OPTIONAL variable's default matches what .env.template ships", () =>
 // Every variable derive-env.sh copies out of the platform .env by name, rather
 // than through the contract's env_value: the `env_file_get "$AIGANG_ENV_FILE"
 // <NAME>` calls, plus the loops over JIRA_FIELD_ID_VARS and, since V5.1's Jira
-// client, JIRA_CREDENTIAL_VARS. Read out of the script so this is the real set,
+// client, JIRA_CREDENTIAL_VARS, and MEMORY_INDEXER_VARS (the memory-indexer's
+// CPU limit and embedding threads). Read out of the script so this is the real set,
 // not a restated copy of it.
 function copiedThroughVariables() {
   const text = fs.readFileSync(DERIVE_ENV, 'utf8');
@@ -171,7 +172,7 @@ function copiedThroughVariables() {
   for (const m of text.matchAll(/env_file_get "\$AIGANG_ENV_FILE" ([A-Z][A-Z0-9_]*)/g)) {
     names.add(m[1]);
   }
-  for (const arrayName of ['JIRA_FIELD_ID_VARS', 'JIRA_CREDENTIAL_VARS']) {
+  for (const arrayName of ['JIRA_FIELD_ID_VARS', 'JIRA_CREDENTIAL_VARS', 'MEMORY_INDEXER_VARS']) {
     const list = text.match(new RegExp(`${arrayName}=\\(([^)]*)\\)`));
     assert.ok(list, `${arrayName} is no longer an array literal in derive-env.sh`);
     for (const name of list[1].match(/[A-Z][A-Z0-9_]*/g) || []) names.add(name);
@@ -208,6 +209,7 @@ test('a copied-through variable is omitted from the derived .env when the platfo
   const text = fs.readFileSync(DERIVE_ENV, 'utf8');
   assert.match(text, /if webhook_secret="\$\(env_file_get "\$AIGANG_ENV_FILE" WEBHOOK_SECRET\)" && \[\[ -n "\$webhook_secret" \]\]; then/);
   assert.match(text, /if jira_value="\$\(env_file_get "\$AIGANG_ENV_FILE" "\$jira_var"\)" && \[\[ -n "\$jira_value" \]\]; then/);
+  assert.match(text, /if memory_indexer_value="\$\(env_file_get "\$AIGANG_ENV_FILE" "\$memory_indexer_var"\)" && \[\[ -n "\$memory_indexer_value" \]\]; then/);
 });
 
 // ---- the reverse direction: .env.template -> the contract ----
