@@ -362,8 +362,10 @@ which the next request would simply correct.
 | Command | `python manage.py run_librarian` |
 | User | `${AIGANG_PROJECTS_UID}:${AIGANG_PROJECTS_GID}` — the owner of the host's `projects/`, which `scripts/startup/derive-env.sh` reads from that directory into this stack's `.env` on every startup. Project images' agent user runs as the owner of its checkout too (`scripts/init-project.sh` passes it to `Docker Templates/Dockerfile-node.template` as build args). A delivered file has to be one the agent can edit, delete and `git clean`; as root, or as another uid, it would not be. |
 | `artifact-data:/var/lib/aigang/artifacts` | **read-only** — the librarian only ever copies out of it. Upload is the admin's, on `api` (PRD §7.1, "upload is the only way in"). |
+| `library-main:/var/lib/aigang/artifacts/git:ro` | **read-only** — the git portion's `main` checkout at the fixed subpath `git/` of the artifact root, seen by the librarian at the same path `api` sees it (Agent Document Access REQ-02), so a git document is delivered as any other artifact. |
 | `../../projects:/var/lib/aigang/projects` | read-write — delivery writes into `<project>/src`, the repository's working tree. |
 | `PROJECTS_REPO_SUBDIR=src` | The working-tree subdirectory of each project directory — see "Repositories". |
+| `depends_on` | `api` (condition: `service_started`) — the librarian starts after `api`, which creates the git mount point on the read-only artifact volume (this is why `library-main` is usable in this service). Also depends on `migrate` (condition: `service_completed_successfully`). |
 
 Its own container because it is the one service that mounts the project
 repositories, which is a privilege the rest of the instance does not need
