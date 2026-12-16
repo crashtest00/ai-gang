@@ -1,0 +1,265 @@
+# related — what a semantic selection follows from its seeds (Semantic
+# Retrieval REQ-01, REQ-02, REQ-06): from each seed entity, the seed itself,
+# the requirement a work item implements, the statements citing an entity or
+# anything under it from outside it (as cited-by.rq returns them), and the
+# promoted facts about an entity (the other entities each is about, and its
+# evidence), at most two hops from the seed. Only statements whose category is
+# aig:DerivedFact or aig:PromotedFact are followed; an open assertion
+# (aig:Assertion) is followed nowhere, and a rejected one is in no graph.
+# Evidence a promoted fact marks with aig:evidenceChanged is not followed.
+#
+# Parameters, each written in place of the comment line "# $seeds" or
+# "# $passages" inside a VALUES block below, as that block's rows (unwritten,
+# the block is empty and the query returns no row):
+#
+#   $seeds     one row per seed key: ( <key> "<from>" ), where <key> is an
+#              entity's IRI (a work item's <urn:aigang:work-item:<id>>, a
+#              comment's, message's or session's), an identity or document
+#              identifier as a string literal ("FEATURE-X#REQ-04",
+#              "FEATURE-X"), or a delivery artifact's Core record as a
+#              string literal, the ?coreRecord of the aig:produced statement
+#              its index row was read from ("core:work_item:<id>#artifacts[<row>]").
+#              <from> is where the seed came from: "workItemId", "question",
+#              "ranking", or "random" for the degraded selection's.
+#   $passages  one row per passage that seeds by its place in a document:
+#              ( "<key>" "ranking" <urn:aigang:artifact:<id>> <first line>
+#              <last line> ), lines as integers. The seed is the innermost
+#              entity whose span holds every line of the passage: the
+#              document itself, or the section or item with the greatest
+#              line whose span reaches past the passage's last line. An
+#              entity's span runs from its own line to the line before the
+#              next entity of the document that is not under it (a later
+#              sibling of it or of an ancestor), or to the document's end.
+#
+# A seed that no derived fact types is no seed: it returns no row.
+#
+# One row per seed, path and source reference. ?hops is 0, 1 or 2. Step n
+# (1 or 2) is ?relN, its category ?catN and the source reference it was read
+# from (?artifactN … ?recordFieldN); ?nodeN is what it reached, with its
+# identity ?identityN (its document identifier for a document, its IRI where
+# it has neither). ?relN is "implements" (a work item to its requirement),
+# "cited-by" (?nodeN is the citing entity; the source reference is the
+# citation), "promoted-fact" (?nodeN is another entity the fact is about; the
+# source reference is the assertion record) or "evidence" (?nodeN is the
+# fact; the source reference is the evidence, as it stood at promotion). A
+# second step follows only a first step that reached an entity
+# ("implements" or "promoted-fact"), and never back to the seed.
+#
+# ?target is what the path ends on: the seed, or the last step's node. Its
+# rdf:type is ?targetType, its identity ?targetIdentity; a section, item or
+# document's own line is ?targetLine, read from ?targetArtifact at the
+# extraction stamped ?targetUpdatedAt and ?targetSha256, and ?spanNext is the
+# line of the next entity not under it (unbound: the span runs to the
+# document's end). A delivery artifact's ?producedRecord is the Core record
+# of each aig:produced statement naming it, one row each.
+#
+# Not pure SPARQL 1.1: this query uses Oxigraph's LATERAL extension (SPARQL
+# SEP-0006), so it runs only on an Oxigraph store. The paths and what each row
+# reads are LATERAL blocks, so each is read from the bound seed or row rather
+# than planned over the whole store (v7.2 pass 2, audit row 14); the rows,
+# columns and order are those of the earlier one-OPTIONAL-per-path form
+# (tests/fixtures/related_one_optional_per_path.rq).
+PREFIX aig: <urn:aigang:ontology:>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+
+SELECT ?seed ?seedKey ?seedFrom ?seedIdentity ?hops
+       ?rel1 ?node1 ?identity1 ?cat1 ?artifact1 ?sourceUpdatedAt1 ?sourceSha2561 ?lineStart1 ?lineEnd1
+       ?coreRecord1 ?sourceOwner1 ?recordClass1 ?recordId1 ?recordField1
+       ?rel2 ?node2 ?identity2 ?cat2 ?artifact2 ?sourceUpdatedAt2 ?sourceSha2562 ?lineStart2 ?lineEnd2
+       ?coreRecord2 ?sourceOwner2 ?recordClass2 ?recordId2 ?recordField2
+       ?target ?targetType ?targetIdentity ?targetLine ?targetArtifact ?targetUpdatedAt ?targetSha256
+       ?producedRecord (MIN(?nextLine) AS ?spanNext)
+WHERE {
+  # --- The seeds ----------------------------------------------------------------
+  {
+    SELECT DISTINCT ?seed ?seedKey ?seedFrom WHERE {
+      {
+        VALUES (?seedKey ?seedFrom) {
+          # $seeds
+        }
+        FILTER(isIRI(?seedKey))
+        BIND(?seedKey AS ?seed)
+      } UNION {
+        VALUES (?seedKey ?seedFrom) {
+          # $seeds
+        }
+        ?seed aig:identity ?seedKey .
+      } UNION {
+        VALUES (?seedKey ?seedFrom) {
+          # $seeds
+        }
+        ?seed aig:documentIdentifier ?seedKey .
+      } UNION {
+        VALUES (?seedKey ?seedFrom) {
+          # $seeds
+        }
+        ?producedSource aig:coreRecord ?seedKey .
+        ?producedGraph aig:sourceReference ?producedSource .
+        GRAPH ?producedGraph { ?producer aig:produced ?seed }
+      } UNION {
+        {
+          SELECT ?seedKey ?seedFrom ?passageDocument (MAX(?candidateLine) AS ?innermostLine) WHERE {
+            {
+              SELECT ?seedKey ?seedFrom ?passageDocument ?passageEnd ?candidate ?candidateLine
+                     (MIN(?afterLine) AS ?candidateNext) WHERE {
+                VALUES (?seedKey ?seedFrom ?passageDocument ?passageStart ?passageEnd) {
+                  # $passages
+                }
+                ?candidate aig:inDocument? ?passageDocument ; aig:line ?candidateLine .
+                FILTER(?candidateLine <= ?passageStart)
+                OPTIONAL {
+                  ?candidate aig:parent* ?level . ?level aig:parent ?above .
+                  ?after aig:parent ?above ; aig:line ?afterLine .
+                  FILTER(?afterLine > ?candidateLine)
+                }
+              }
+              GROUP BY ?seedKey ?seedFrom ?passageDocument ?passageEnd ?candidate ?candidateLine
+            }
+            FILTER(!BOUND(?candidateNext) || ?candidateNext > ?passageEnd)
+          }
+          GROUP BY ?seedKey ?seedFrom ?passageDocument
+        }
+        OPTIONAL { ?innermost aig:inDocument ?passageDocument ; aig:line ?innermostLine }
+        BIND(COALESCE(?innermost, ?passageDocument) AS ?seed)
+      }
+      FILTER EXISTS { GRAPH ?typed { ?seed rdf:type ?anyType } FILTER EXISTS { ?typed aig:category aig:DerivedFact } }
+    }
+  }
+
+  # --- The paths: for each seed, itself and each step from it -------------------
+  LATERAL {
+    {
+      ?seed aig:parent* ?seed .
+      BIND("self" AS ?rel1)
+    } UNION {
+      {
+        GRAPH ?graph1 { ?seed aig:implements ?node1 }
+        ?graph1 aig:category ?cat1 . FILTER(?cat1 IN (aig:DerivedFact, aig:PromotedFact))
+        ?graph1 aig:sourceReference ?source1 .
+        BIND("implements" AS ?rel1)
+      } UNION {
+        GRAPH ?graph1 { ?fact1 rdf:type aig:Claim ; aig:category ?cat1 ; aig:about ?seed , ?node1 }
+        FILTER(?cat1 = aig:PromotedFact && ?node1 != ?seed)
+        ?graph1 aig:sourceReference ?source1 .
+        BIND("promoted-fact" AS ?rel1)
+      }
+      # A second step, from the entity the first reached.
+      LATERAL {
+        {
+        } UNION {
+          {
+            GRAPH ?graph2 { ?node1 aig:implements ?node2 }
+            ?graph2 aig:category ?cat2 . FILTER(?cat2 IN (aig:DerivedFact, aig:PromotedFact))
+            ?graph2 aig:sourceReference ?source2 .
+            BIND("implements" AS ?rel2)
+          } UNION {
+            ?cited2 aig:parent* ?node1 .
+            GRAPH ?graph2 { ?node2 aig:cites ?cited2 }
+            FILTER NOT EXISTS { ?node2 aig:parent* ?node1 }
+            ?graph2 aig:category ?cat2 . FILTER(?cat2 IN (aig:DerivedFact, aig:PromotedFact))
+            ?graph2 aig:sourceReference ?source2 .
+            BIND("cited-by" AS ?rel2)
+          } UNION {
+            GRAPH ?graph2 { ?fact2 rdf:type aig:Claim ; aig:category ?cat2 ; aig:about ?node1 , ?node2 }
+            FILTER(?cat2 = aig:PromotedFact && ?node2 != ?node1 && ?node2 != ?seed)
+            ?graph2 aig:sourceReference ?source2 .
+            BIND("promoted-fact" AS ?rel2)
+          } UNION {
+            GRAPH ?graph2 { ?node2 rdf:type aig:Claim ; aig:category ?cat2 ; aig:about ?node1 ; aig:evidence ?source2 }
+            FILTER(?cat2 = aig:PromotedFact)
+            FILTER NOT EXISTS { GRAPH ?graph2 { ?node2 aig:evidenceChanged ?source2 } }
+            BIND("evidence" AS ?rel2)
+          }
+        }
+      }
+    } UNION {
+      {
+        ?cited1 aig:parent* ?seed .
+        GRAPH ?graph1 { ?node1 aig:cites ?cited1 }
+        FILTER NOT EXISTS { ?node1 aig:parent* ?seed }
+        ?graph1 aig:category ?cat1 . FILTER(?cat1 IN (aig:DerivedFact, aig:PromotedFact))
+        ?graph1 aig:sourceReference ?source1 .
+        BIND("cited-by" AS ?rel1)
+      } UNION {
+        GRAPH ?graph1 { ?node1 rdf:type aig:Claim ; aig:category ?cat1 ; aig:about ?seed ; aig:evidence ?source1 }
+        FILTER(?cat1 = aig:PromotedFact)
+        FILTER NOT EXISTS { GRAPH ?graph1 { ?node1 aig:evidenceChanged ?source1 } }
+        BIND("evidence" AS ?rel1)
+      }
+    }
+  }
+  BIND(IF(BOUND(?node2), 2, IF(BOUND(?node1), 1, 0)) AS ?hops)
+
+  # --- What each step and the path's end are -----------------------------------------
+  # Each is read through a variable that is always bound (aig:none names
+  # nothing), so a row without a step reads nothing for it.
+  BIND(COALESCE(?source1, aig:none) AS ?from1)
+  BIND(COALESCE(?source2, aig:none) AS ?from2)
+  BIND(COALESCE(?node1, aig:none) AS ?named1)
+  BIND(COALESCE(?node2, aig:none) AS ?named2)
+  BIND(COALESCE(?node2, ?node1, ?seed) AS ?target)
+  LATERAL {
+    OPTIONAL { ?from1 aig:artifactId ?artifact1 }
+    OPTIONAL { ?from1 aig:sourceUpdatedAt ?sourceUpdatedAt1 }
+    OPTIONAL { ?from1 aig:sourceSha256 ?sourceSha2561 }
+    OPTIONAL { ?from1 aig:lineStart ?lineStart1 }
+    OPTIONAL { ?from1 aig:lineEnd ?lineEnd1 }
+    OPTIONAL { ?from1 aig:coreRecord ?coreRecord1 }
+    OPTIONAL { ?from1 aig:sourceOwner ?sourceOwner1 }
+    OPTIONAL { ?from1 aig:recordClass ?recordClass1 }
+    OPTIONAL { ?from1 aig:recordId ?recordId1 }
+    OPTIONAL { ?from1 aig:recordField ?recordField1 }
+    OPTIONAL { ?from2 aig:artifactId ?artifact2 }
+    OPTIONAL { ?from2 aig:sourceUpdatedAt ?sourceUpdatedAt2 }
+    OPTIONAL { ?from2 aig:sourceSha256 ?sourceSha2562 }
+    OPTIONAL { ?from2 aig:lineStart ?lineStart2 }
+    OPTIONAL { ?from2 aig:lineEnd ?lineEnd2 }
+    OPTIONAL { ?from2 aig:coreRecord ?coreRecord2 }
+    OPTIONAL { ?from2 aig:sourceOwner ?sourceOwner2 }
+    OPTIONAL { ?from2 aig:recordClass ?recordClass2 }
+    OPTIONAL { ?from2 aig:recordId ?recordId2 }
+    OPTIONAL { ?from2 aig:recordField ?recordField2 }
+    OPTIONAL { ?seed aig:identity ?seedIdentityOwn }
+    OPTIONAL { ?seed aig:documentIdentifier ?seedDocumentIdentifier }
+    OPTIONAL { ?named1 aig:identity ?identity1Own }
+    OPTIONAL { ?named1 aig:documentIdentifier ?identity1Document }
+    OPTIONAL { ?named2 aig:identity ?identity2Own }
+    OPTIONAL { ?named2 aig:documentIdentifier ?identity2Document }
+    OPTIONAL { ?target aig:identity ?targetIdentityOwn }
+    OPTIONAL { ?target aig:documentIdentifier ?targetDocumentIdentifier }
+    OPTIONAL {
+      ?target rdf:type ?targetType .
+      FILTER(?targetType IN (aig:Document, aig:Section, aig:Item, aig:WorkItem, aig:Comment, aig:A2ATask,
+                             aig:A2AMessage, aig:Session, aig:PullRequest, aig:Commit, aig:CIBuild, aig:Deployment,
+                             aig:Claim))
+    }
+    OPTIONAL {
+      GRAPH ?lineGraph { ?target aig:line ?targetLine }
+      ?lineGraph aig:sourceReference ?lineSource .
+      ?lineSource aig:artifactId ?targetArtifact .
+      OPTIONAL { ?lineSource aig:sourceUpdatedAt ?targetUpdatedAt }
+      OPTIONAL { ?lineSource aig:sourceSha256 ?targetSha256 }
+      OPTIONAL {
+        ?target aig:parent*/aig:parent/^aig:parent/aig:line ?nextLine .
+        FILTER(?nextLine > ?targetLine)
+      }
+    }
+    OPTIONAL {
+      GRAPH ?producedBy { ?producerOfTarget aig:produced ?target }
+      ?producedBy aig:sourceReference ?producedReference .
+      ?producedReference aig:coreRecord ?producedRecord .
+    }
+  }
+  BIND(COALESCE(?seedIdentityOwn, ?seedDocumentIdentifier, STR(?seed)) AS ?seedIdentity)
+  BIND(IF(BOUND(?node1), COALESCE(?identity1Own, ?identity1Document, STR(?node1)), ?unbound) AS ?identity1)
+  BIND(IF(BOUND(?node2), COALESCE(?identity2Own, ?identity2Document, STR(?node2)), ?unbound) AS ?identity2)
+  BIND(COALESCE(?targetIdentityOwn, ?targetDocumentIdentifier, STR(?target)) AS ?targetIdentity)
+}
+GROUP BY ?seed ?seedKey ?seedFrom ?seedIdentity ?hops
+         ?rel1 ?node1 ?identity1 ?cat1 ?artifact1 ?sourceUpdatedAt1 ?sourceSha2561 ?lineStart1 ?lineEnd1
+         ?coreRecord1 ?sourceOwner1 ?recordClass1 ?recordId1 ?recordField1
+         ?rel2 ?node2 ?identity2 ?cat2 ?artifact2 ?sourceUpdatedAt2 ?sourceSha2562 ?lineStart2 ?lineEnd2
+         ?coreRecord2 ?sourceOwner2 ?recordClass2 ?recordId2 ?recordField2
+         ?target ?targetType ?targetIdentity ?targetLine ?targetArtifact ?targetUpdatedAt ?targetSha256
+         ?producedRecord
+ORDER BY ?seedFrom ?seedKey ?hops ?rel1 ?rel2 ?target ?node1 ?node2

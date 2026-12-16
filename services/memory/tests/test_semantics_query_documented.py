@@ -51,6 +51,9 @@ def test_each_documented_query_runs_over_the_endpoint_and_carries_category_and_s
     ids = corpus(served)
     served.core.upload(None)          # an untyped library file, for untyped's count
     served.settle()
+    if name == 'related':   # its parameters are rows of seeds (test_semantic_retrieval_related.py); none: no row
+        assert served.sparql(documented(name), how='direct').rows() == []
+        return
     entity = None if name in ('check', 'untyped') else entity_iri(ids['A'], 'REQ-01')
     rows = served.run(name, entity)
     if name in ('trace', 'assertions'):   # over this corpus, which holds no work item and no assertion, nothing

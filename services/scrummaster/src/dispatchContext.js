@@ -160,6 +160,15 @@ function failure(status, reason, startedAt, extra = {}) {
   return { retrieved: null, record: { status, reason, ...extra, elapsedMs: Date.now() - startedAt } };
 }
 
+// The request carries the dispatched work item's canonical id (`issue.key`,
+// set from the canonical row's id) beside the question (Semantic Retrieval
+// REQ-07). No scope; the limit is unchanged.
+function requestBody(issue, question) {
+  const body = { question, limit: REQUEST_LIMIT };
+  if (typeof issue.key === 'string' && issue.key) body.workItemId = issue.key;
+  return body;
+}
+
 async function retrieveForDispatch(issue, { client = axios } = {}) {
   const startedAt = Date.now();
   const base = memoryBaseUrl();
@@ -171,7 +180,7 @@ async function retrieveForDispatch(issue, { client = axios } = {}) {
   let response;
   try {
     // No `scope`: dispatch covers both `project` and `platform` (REQ-07).
-    const result = await postWithDeadline(client, `${base}/retrieve`, { question, limit: REQUEST_LIMIT }, timeoutMs());
+    const result = await postWithDeadline(client, `${base}/retrieve`, requestBody(issue, question), timeoutMs());
     response = result && result.data;
   } catch (err) {
     if (err instanceof RetrievalTimeout) return failure('timeout', err.message, startedAt);

@@ -58,3 +58,36 @@ The two overrides the test files honour, if Redis is somewhere else:
 `REDIS_TEST_URL` (used by `test/streams.test.js` and
 `test/idempotency.test.js`) and `REDIS_TEST_HOST`/`REDIS_TEST_PORT` (used by
 the integration tests). The check dials whichever of those you have set.
+
+## The semantic-retrieval evaluation harness
+
+`evaluation/cli.js` scores Semantic Retrieval's frozen evaluation set
+(`services/memory/tests/fixtures/semantic_evalset/`) against a live deployment,
+and compares a layer-on (or degraded) run with a layer-off run (REQ-12, REQ-13).
+Questions go through memory-api's `POST /retrieve`; work items go through
+ScrumMaster's own dispatch code without launching an agent. Memory's selection
+setting (`MEMORY_SEMANTIC_SELECTION` = `on` | `off` | `degraded`) is a
+deployment setting the harness cannot change: the driver restarts memory-api
+with each value and runs `run` in between.
+
+| Subcommand | What it does | Required | Optional |
+| --- | --- | --- | --- |
+| `verify` | Checks each set file against REQ-12's recorded SHA-256; refuses, naming the file and both digests, on any difference. | `--set DIR` | — |
+| `load` | Writes the corpus and assertions through Core, waits the freshness bound, and writes the id map. Once per deployment. | `--set DIR --core URL --semantics URL --project NAME --user NAME --out MAPFILE` | `--freshness-seconds N --settle-seconds N` |
+| `run` | Scores one pass with the given label and writes a run file. Refuses answers that disagree with the label or whose semantic selection failed or (degraded) did not run. | `--set DIR --map MAPFILE --label on\|off\|degraded --memory URL --core URL --out RUNFILE` | `--kr-set FILE --deployment TEXT --commit SHA --timeout-ms N` |
+| `compare` | Checks REQ-13's four conditions over two run files. | `--on RUNFILE --off RUNFILE` | `--out REPORTFILE` |
+
+Environment: `load` reads Core's password from `CORE_PASSWORD`, never from an
+argument, and never prints it. The other subcommands need no environment.
+
+Exit codes:
+
+- `0`: `verify`, `load` or `run` succeeded; `compare` found all four
+  conditions hold, or, for an `--on` file labelled `degraded`, found that
+  condition 1 fails.
+- `1`: `compare` only, otherwise.
+- `2`: a refusal (a changed set, mismatched runs, a run whose answers recorded a
+  failed or unrun semantic selection) or any other error, including a missing
+  argument or an unknown subcommand.
+
+The full usage is the comment at the top of `evaluation/cli.js`.
