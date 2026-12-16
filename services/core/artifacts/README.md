@@ -8,7 +8,9 @@ An artifact is a file a human hands to a running AI Gang. This app stores
 it, fixes its path, gives it a canonical id, and hands the bytes back when
 something names that id. It never parses a file or requires one to be shaped a
 particular way to be accepted. Since v7.0 a person may set metadata on the
-record (below); nothing is derived from the file's content.
+record (below); nothing is derived from the file's content. Since v8.0 an
+agent in the PM Agents container may register a file it wrote, and set
+metadata, with a credential of its own (below, "Agent access").
 
 ## Storage layout
 
@@ -96,8 +98,9 @@ In practice that means:
 
 Retrieval is a direct synchronous GET. The table below lists this app's
 HTTP routes: its `GET` routes are unauthenticated like the service's other
-reads, and its one `POST`, `POST /artifacts/<id>/metadata`, requires an
-authenticated admin session (see "The call", below). A read of one artifact (`GET /artifacts/<id>`) is recorded in
+reads, and its two `POST`s are authenticated: `POST /artifacts/<id>/metadata`
+by an admin session or an agent credential (see "The call", below), and
+`POST /artifacts/register` by an agent credential (see "Agent access"). A read of one artifact (`GET /artifacts/<id>`) is recorded in
 the `artifact_access_log` table rather than on Streams
 (`internal-work-item-service.md` REQ-04); the listing, `GET /artifacts`,
 writes no `artifact_access_log` row.
@@ -105,12 +108,13 @@ writes no `artifact_access_log` row.
 | Method and path | Returns |
 | --- | --- |
 | `GET /artifacts/<id>` | The artifact's bytes, as `application/octet-stream` |
-| `GET /artifacts/<id>?record=true` | The record: `id`, `path`, `originalFilename`, `uploadedBy`, `createdAt`, `updatedAt` |
+| `GET /artifacts/<id>?record=true` | The record: `id`, `path`, `originalFilename`, `uploadedBy`, `createdAt`, `updatedAt`, `source`, and the document metadata below |
 | `GET /artifacts[?cursor=&limit=]` | The listing: `artifacts` (each `id` and `updatedAt`), `nextCursor`, `hasMore`; id order, at most 1000 a page |
 | `GET /artifacts/document-types` | Core's whole valid-types table (`views.list_document_types`) |
-| `POST /artifacts/<id>/metadata` | Sets type, status and supersession; an authenticated admin session (`views.set_metadata`) |
+| `POST /artifacts/<id>/metadata` | Sets type, status and supersession; an authenticated admin session or an agent credential with `status` (`views.set_metadata`) |
+| `POST /artifacts/register` | Makes a file an agent wrote under `_incoming/<agentId>/` an artifact; an agent credential with `register` (`views.register`) |
 
-All five are defined in `artifacts/urls.py`; this app registers no other route.
+All six are defined in `artifacts/urls.py`; this app registers no other route.
 
 The listing exists for the extraction sweep (`artifact-text-extraction.md`
 REQ-04), which compares every file against its extraction record to find one
@@ -175,10 +179,12 @@ rows are the event history, queryable after the stream is trimmed.
 | `document_type` | Core's table of valid document types (`DocumentType`) |
 | `artifact_status_change` | One row per change of an artifact's status (`ArtifactStatusChange`) |
 | `artifact_supersession` | One row per supersession link between artifacts (`ArtifactSupersession`) |
+| `library_credential` | One row per library credential: id, class, name, scopes, the token's SHA-256, issue and revocation times (`LibraryCredential`) |
 
 All are in the same Postgres instance as canonical work items, so the
 work-item side's "does this artifact id resolve" check is a local read
-(spec §4). Four of them are registered in the Django Admin Panel
+(spec §4). `library_credential` is not in the admin: the operator's commands
+issue and revoke credentials. Four of them are registered in the Django Admin Panel
 (`admin.py`): `artifact`, `artifact_access_log`, `document_type` and
 `artifact_supersession`. `artifact_status_change` is not; the admin shows
 only an artifact's current status, on its change view.
@@ -190,19 +196,34 @@ not a work-item id.
 ## Deployment
 
 `docker-compose.yml` mounts the named volume `artifact-data` at
-`/var/lib/aigang/artifacts` on the `api` service, which is the only
-service that **writes** artifact bytes — upload is the admin's, and the
-admin is `api` (PRD §7.1, "upload is the only way in"). Since the
-librarian merged, the `librarian` service mounts that same volume
-**read-only** at the same path and copies out of it
-(`librarian/delivery.py`); `librarian/README.md` states that side.
+`/var/lib/aigang/artifacts` on the `api` service, read-write: upload is the
+admin's, the admin is `api`, and `api` moves a registered file to its id
+path. Since the librarian merged, the `librarian` service mounts that same
+volume **read-only** at the same path and copies out of it
+(`librarian/delivery.py`); `librarian/README.md` states that side. Since
+v8.0 the PM Agents container (`pm-agents`) mounts it read-write; nothing
+else does. The library's git portion is two more volumes: `library-main`
+(`main`), mounted at the subpath `git/` of the artifact root, read-write in
+`api` and read-only in `librarian` and `pm-agents`; and `library-work` (the
+working tree), at `/var/lib/aigang/library-work`, read-write in `api` and
+`pm-agents`.
+
+`api` runs `python manage.py prepare_library_volumes` as it starts, before
+gunicorn: it creates `_incoming/` and gives the artifact volume's
+directories (but `git/`) and the working tree's root the group `LIBRARY_GID`
+(the PM Agents container's group) with mode `2775`, and its files that group
+and mode `0664`. New files inherit the group from the set-group-id bit, and
+`storage.py` writes them `0664` in `0775` directories, so the PM Agents
+container's non-root user can write and edit them.
 `docker-compose.test.yml` mounts nothing: the test suite runs on the host
 with `ARTIFACT_ROOT` pointed at a per-test temporary directory.
 
 ## Tests
 
 `tests/test_artifacts_*.py`, with shared helpers in
-`tests/artifacts_support.py`. They drive the real surfaces — the admin
+`tests/artifacts_support.py`; v8.0's agent access in
+`tests/test_library_access_*.py`, with shared helpers in
+`tests/test_library_access_support.py`. They drive the real surfaces — the admin
 add/change views through a logged-in Django test client, the retrieval URL
 through a plain GET, the event stream through XRANGE against the test
 Redis — rather than calling this app's own functions in place of them.
@@ -225,12 +246,19 @@ on a re-upload) and never changes the file.
 ### The call
 
 `POST /artifacts/<id>/metadata`, JSON body, every key optional:
-`{"type": "<name>" | null, "status": "<one of the six>", "supersedes": ["<artifact id>", ...]}`.
-It authenticates as the admin does: a Django session login with the
-`artifacts.change_artifact` permission (401 if not logged in, 403 without the
-permission), and the CSRF token like any admin POST. The actor recorded is the
-logged-in username; no `X-Actor` header is honoured. The whole call is one
-transaction. Responds with the artifact record.
+`{"type": "<name>" | null, "status": "<one of the six>", "supersedes": ["<artifact id>", ...], "sessionId": "<id>", "actor": <ignored>}`.
+It authenticates one of two ways (v8.0 Agent Document Access REQ-12):
+
+- An agent's bearer token (`Authorization: Bearer <token>`) with the `status`
+  scope. `sessionId` is required; the actor recorded is
+  `<agentId>:<sessionId>`. No CSRF token: the call carries no cookie.
+- Otherwise, as the admin does: a Django session login with the
+  `artifacts.change_artifact` permission (403 without it), and the CSRF
+  token like any admin POST. The actor recorded is the logged-in username.
+
+With neither, 401. An `actor` key and an `X-Actor` header are ignored. The
+whole call is one transaction, the type set before the status. Responds with
+the artifact record.
 
 ### Reads
 
@@ -246,3 +274,37 @@ On `aigang:artifacts:events`, written to the outbox in the same transaction:
 now stand, links added, actor, time) and `document_type.changed` (a row added,
 edited or removed, with its action). A consumer that handles only
 `artifact.uploaded` skips both.
+
+## Agent access (v8.0, Agent Document Access REQ-01 – REQ-08, REQ-12)
+
+| Item | Where | Notes |
+| --- | --- | --- |
+| Credential | table `library_credential` | Class `agent` only, named for an id in the agents catalog (`AGENTS_CATALOG_PATH`, read at issue and at every use). Scopes `register`, `status`, `merge`, stored on the row; every call is authorized by them. Only the token's SHA-256 is stored (`ck_library_credential_token_hash`). |
+| Issue | `python manage.py issue_library_credential --class agent --name <agent id>` | Prints the token alone on standard output, once; the id and scopes go to standard error. |
+| Revoke | `python manage.py revoke_library_credential <id>` | The credential is refused (401) from its next call. |
+| The token in the container | `services/pm-agents/credentials/<agent id>`, mounted read-only at `/run/secrets/library/<agent id>` | Never committed, never in the image. |
+| Source | `artifact.source` | `upload`, `agent` or `git` (`ck_artifact_source`), database default `upload`. |
+
+### Registration
+
+An agent writes its file under `_incoming/<agentId>/` on the artifact volume,
+then calls `POST /artifacts/register` with
+`{"incomingPath": "_incoming/<agentId>/<file>", "originalFilename": "<name>", "sessionId": "<id>", "documentType": "<type>"}`
+(`documentType` optional, one of the valid types; any other is 400 and
+creates nothing). In one step Core assigns the id, renames the file to its
+id path, creates the record (`source` `agent`, `uploadedBy`
+`<agentId>:<sessionId>`) and writes `artifact.uploaded` (`created`) to the
+outbox. Responds `201 {"id", "path", "uploadedBy"}`.
+
+Refused with 400: a path outside the credential's own `_incoming/<agentId>/`
+once normalized (another agent's directory is named as such), one that
+resolves through a symbolic link, a directory, or anything but a regular
+file. A path naming no file, as a replay does, is 404
+`incoming file not found`. No valid token is 401; a credential without
+`register` is 403.
+
+### A git-portion record
+
+A record whose `source` is `git` reads `main`'s bytes in the library's git
+portion. The admin refuses to re-upload one, naming the working tree; the
+document changes by a save to the working tree and a merge.
