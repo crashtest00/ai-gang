@@ -34,8 +34,16 @@
 #     host are fixed, Memory's own, and name nothing of the core service's.
 #     The same three values are also written as POSTGRES_USER/POSTGRES_PASSWORD/
 #     POSTGRES_DB, which memory-postgres reads through its env_file: its
-#     compose file interpolates nothing from the caller's environment, which
-#     at platform startup holds the core service's PGPASSWORD.
+#     compose file interpolates none of its credentials from the caller's
+#     environment, which at platform startup holds the core service's
+#     PGPASSWORD.
+#
+#     It also carries MEMORY_INDEXER_CPUS and MEMORY_INDEXER_EMBED_THREADS,
+#     the memory-indexer's CPU limit and embedding threads, which Memory's
+#     docker-compose.yml interpolates from this file (default 2 and 2, for
+#     a small host). Like WEBHOOK_SECRET, each is copied only when the
+#     platform .env sets it, so an install that sets neither gets the same
+#     file as before.
 #
 #   services/scrummaster/.env — updated in place, never rewritten, so a
 #     value already set directly in that file by hand, or by its own
@@ -98,6 +106,16 @@ JIRA_FIELD_ID_VARS=(
   JIRA_CANDIDATE_SHA_FIELD_ID
   JIRA_BUILD_IDENTIFIER_FIELD_ID
   JIRA_PREVIEW_URL_FIELD_ID
+)
+
+# The memory-indexer's resource caps (services/memory/docker-compose.yml
+# interpolates both, defaulting each to 2). Optional and copied through into
+# services/memory/.env only when set, on JIRA_FIELD_ID_VARS' pattern. Named
+# apart from MEMORY_EMBED_THREADS, which every Memory service reads through
+# its env_file, so raising the indexer's threads leaves memory-api uncapped.
+MEMORY_INDEXER_VARS=(
+  MEMORY_INDEXER_CPUS
+  MEMORY_INDEXER_EMBED_THREADS
 )
 
 # Sets one KEY=value in a file, replacing an existing assignment or
@@ -199,6 +217,11 @@ MEMORY_TMP="$(mktemp)"
   echo "POSTGRES_DB=memory"
   echo "DJANGO_SECRET_KEY=$(env_value MEMORY_DJANGO_SECRET_KEY)"
   echo "ASSERTION_RELAY_SECRET=$(env_value ASSERTION_RELAY_SECRET)"
+  for memory_indexer_var in "${MEMORY_INDEXER_VARS[@]}"; do
+    if memory_indexer_value="$(env_file_get "$AIGANG_ENV_FILE" "$memory_indexer_var")" && [[ -n "$memory_indexer_value" ]]; then
+      printf '%s=%s\n' "$memory_indexer_var" "$memory_indexer_value"
+    fi
+  done
 } > "$MEMORY_TMP"
 chmod 600 "$MEMORY_TMP"
 mv "$MEMORY_TMP" "$MEMORY_ENV"

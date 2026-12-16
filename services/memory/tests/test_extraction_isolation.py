@@ -8,8 +8,12 @@ file per format and the reachability check from a client network. Those
 run live on the disposable test environment (the build brief, §2).
 """
 
+import json
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -94,12 +98,53 @@ def test_compose_runs_the_dispatcher_from_memorys_image_sharing_only_the_spool()
 
 
 def test_compose_caps_the_indexer_at_two_threads_and_two_cpus_and_leaves_the_api_uncapped():
+    # Both caps are interpolated from MEMORY_INDEXER_EMBED_THREADS and
+    # MEMORY_INDEXER_CPUS (services/memory/.env, which derive-env.sh fills
+    # from the platform .env), and each defaults to 2 when unset or empty.
     indexer = _service('memory-indexer')
-    assert re.search(r'^      - MEMORY_EMBED_THREADS=2$', indexer, re.M)
-    assert re.search(r'^    cpus: "2"$', indexer, re.M)
+    assert re.search(r'^      - MEMORY_EMBED_THREADS=\$\{MEMORY_INDEXER_EMBED_THREADS:-2\}$', indexer, re.M)
+    assert re.search(r'^    cpus: "\$\{MEMORY_INDEXER_CPUS:-2\}"$', indexer, re.M)
     api = _service('memory-api')
     assert 'MEMORY_EMBED_THREADS' not in api
+    assert 'MEMORY_INDEXER' not in api
     assert 'cpus:' not in api
+
+
+def _resolved_indexer(env_lines):
+    """memory-indexer as `docker compose config` resolves it, with
+    services/memory/.env holding env_lines and nothing from the caller."""
+    compose = shutil.which('docker')
+    if compose is None:
+        pytest.skip('docker is not installed')
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copy(MEMORY_DIR / 'docker-compose.yml', Path(tmp) / 'docker-compose.yml')
+        (Path(tmp) / '.env').write_text(''.join(f'{line}\n' for line in env_lines))
+        env = {k: v for k, v in os.environ.items() if not k.startswith('MEMORY_INDEXER_')}
+        out = subprocess.run(
+            [compose, 'compose', '--project-directory', tmp, '-f', str(Path(tmp) / 'docker-compose.yml'),
+             'config', '--format', 'json'],
+            capture_output=True, text=True, env=env, timeout=60,
+        )
+        if out.returncode != 0 and 'compose' in out.stderr and 'is not a docker command' in out.stderr:
+            pytest.skip('docker compose is not installed')
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)['services']
+
+
+def test_compose_resolves_the_indexer_caps_to_two_when_the_env_file_sets_neither():
+    services = _resolved_indexer(['PGPASSWORD=x'])
+    indexer = services['memory-indexer']
+    assert float(indexer['cpus']) == 2
+    assert indexer['environment']['MEMORY_EMBED_THREADS'] == '2'
+    assert 'cpus' not in services['memory-api']
+
+
+def test_compose_resolves_the_indexer_caps_from_the_env_file_when_set():
+    services = _resolved_indexer(['PGPASSWORD=x', 'MEMORY_INDEXER_CPUS=4', 'MEMORY_INDEXER_EMBED_THREADS=4'])
+    indexer = services['memory-indexer']
+    assert float(indexer['cpus']) == 4
+    assert indexer['environment']['MEMORY_EMBED_THREADS'] == '4'
+    assert 'cpus' not in services['memory-api']
 
 
 def test_the_extractor_image_carries_its_parser_and_nothing_that_reaches_out():
