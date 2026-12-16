@@ -163,3 +163,110 @@ def test_a_directory_replaced_by_a_link_is_refused_by_the_merge(lib):
     _refused_and_unchanged(lib, response, ['strategy/sub'], [(record, events, main_before)])
     assert head(lib) == main_before
     assert (lib.main / 'strategy' / 'sub' / 'c.md').read_bytes() == C
+
+
+# ------------------------------------------------------------------ row 16
+
+def test_get_artifact_refuses_a_stored_file_swapped_for_a_link(lib):
+    artifact = upload(admin_client(), content=MARKDOWN_BYTES, filename='spec.md')
+    stored = stored_path(lib, artifact)
+    secret = lib.tmp / 'secret.txt'
+    secret.write_bytes(SECRET)
+    assert b''.join(Client().get(f'/artifacts/{artifact.id}').streaming_content) == MARKDOWN_BYTES
+
+    stored.unlink()
+    stored.symlink_to(secret)
+    response = Client().get(f'/artifacts/{artifact.id}')
+
+    assert response.status_code == 404
+    assert SECRET not in response.content
+
+
+def test_get_artifact_refuses_a_shard_directory_swapped_for_a_link(lib):
+    artifact = upload(admin_client(), content=MARKDOWN_BYTES, filename='spec.md')
+    stored = stored_path(lib, artifact)
+    outside = _outside_with(lib, stored.name, SECRET)
+    os.rename(stored.parent, lib.tmp / 'shard-moved')
+    stored.parent.symlink_to(outside, target_is_directory=True)
+
+    response = Client().get(f'/artifacts/{artifact.id}')
+
+    assert response.status_code == 404
+    assert SECRET not in response.content
+
+
+def test_the_librarian_does_not_deliver_a_stored_file_swapped_for_a_link(librarian_env):
+    from librarian.failures import COPY_FAILED
+
+    artifact = seed_artifact(b'-a mockup-')
+    repo = make_repo(librarian_env, 'hello-web')
+    secret = librarian_env.artifact_root.parent / 'secret.txt'
+    secret.write_bytes(SECRET)
+    stored = librarian_env.artifact_root / str(artifact.id)[:2] / str(artifact.id)
+    stored.unlink()
+    stored.symlink_to(secret)
+    before = files_in(repo)
+
+    response = request_delivery(librarian_env, artifact_id=artifact.id, destination_repo='hello-web',
+                                requested_path='mockup.png')
+
+    assert response['payload']['reason'] == COPY_FAILED, response['payload']
+    assert files_in(repo) == before
+
+
+def _prepare(monkeypatch, work_root):
+    monkeypatch.setenv('LIBRARY_GID', str(os.getgid()))
+    monkeypatch.setenv('LIBRARY_WORK_ROOT', str(work_root))
+    call_command('prepare_library_volumes', stdout=io.StringIO())
+
+
+def _mode(path) -> int:
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+def test_prepare_library_volumes_never_changes_a_links_target(lib, monkeypatch):
+    outside_file = lib.tmp / 'outside-file'
+    outside_file.write_bytes(SECRET)
+    outside_file.chmod(0o600)
+    outside_dir = lib.tmp / 'outside-dir'
+    outside_dir.mkdir()
+    outside_dir.chmod(0o700)
+    shard = lib.root / 'ab'
+    shard.mkdir()
+    (shard / 'file-link').symlink_to(outside_file)
+    (shard / 'dir-link').symlink_to(outside_dir, target_is_directory=True)
+    (lib.root / 'cd').symlink_to(outside_dir, target_is_directory=True)
+
+    _prepare(monkeypatch, lib.work)
+
+    assert _mode(outside_file) == 0o600 and _mode(outside_dir) == 0o700
+    assert _mode(shard) == 0o2775
+
+
+def test_prepare_library_volumes_never_changes_the_target_of_a_link_swapped_in_mid_walk(lib, monkeypatch):
+    """The race ``lstat`` then ``chmod`` loses: the entry is a regular file
+    when the walk lists it and a link by the time it is opened."""
+    outside_file = lib.tmp / 'outside-file'
+    outside_file.write_bytes(SECRET)
+    outside_file.chmod(0o600)
+    shard = lib.root / 'ef'
+    shard.mkdir()
+    victim = shard / 'ef000000-0000-0000-0000-000000000000'
+    victim.write_bytes(b'stored')
+    victim.chmod(0o644)
+    real_open = os.open
+    swapped = []
+
+    def open_after_swap(path, flags, mode=0o777, *, dir_fd=None):
+        if dir_fd is not None and path == victim.name and not swapped:
+            victim.unlink()
+            victim.symlink_to(outside_file)
+            swapped.append(path)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(prepare_library_volumes.os, 'open', open_after_swap)
+    _prepare(monkeypatch, lib.work)
+
+    assert swapped
+    assert _mode(outside_file) == 0o600
+    assert os.path.islink(victim)

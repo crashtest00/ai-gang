@@ -51,10 +51,15 @@ def digest_file(path: Path) -> str:
     """The artifact's digest, over the file's *current* bytes. An artifact
     edited in place on the volume (ingress REQ-02) therefore matches what
     it now holds, not what it held when it was uploaded."""
-    digest = hashlib.new(DIGEST_NAME)
     with open(path, 'rb') as handle:
-        for chunk in iter(lambda: handle.read(_CHUNK), b''):
-            digest.update(chunk)
+        return digest_handle(handle)
+
+
+def digest_handle(handle) -> str:
+    """The digest of what an open binary handle reads from its position."""
+    digest = hashlib.new(DIGEST_NAME)
+    for chunk in iter(lambda: handle.read(_CHUNK), b''):
+        digest.update(chunk)
     return digest.hexdigest()
 
 

@@ -44,6 +44,7 @@ from django.conf import settings
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
+from artifacts import storage
 from artifacts.models import Artifact
 
 from . import content, failures, paths, responses
@@ -186,7 +187,7 @@ def _test_only_hold_delay() -> None:
 # --- REQ-03's five steps -------------------------------------------------
 
 def _resolve(request: DeliveryRequest, artifact, repository: paths.Repository, requested: str,
-             source: Path) -> dict[str, Any]:
+             source: StoredSource) -> dict[str, Any]:
     # Every path below — the record's, the search's and the copy's — is
     # relative to the repository's working tree, which is the requesting
     # agent's /workspace (paths.py).
@@ -200,9 +201,9 @@ def _resolve(request: DeliveryRequest, artifact, repository: paths.Repository, r
     # Step 4. The filesystem is authoritative (REQ-05), so what it says is
     # in the repository outranks what the record said.
     try:
-        found = content.find_by_content(
-            repository_dir, size=source.stat().st_size, digest=content.digest_file(source),
-        )
+        with source.open() as handle:
+            size, digest = os.fstat(handle.fileno()).st_size, content.digest_handle(handle)
+        found = content.find_by_content(repository_dir, size=size, digest=digest)
     except OSError as err:
         raise DeliveryFailure(failures.COPY_FAILED,
                               f'artifact {artifact.id} could not be read from the artifact volume: {err}') from err
@@ -215,7 +216,7 @@ def _resolve(request: DeliveryRequest, artifact, repository: paths.Repository, r
     return _confirmation(delivered, ACTION_COPIED, _record(request, artifact, repository.name, delivered))
 
 
-def _copy_into(source: Path, repository_dir: Path, requested: str) -> str:
+def _copy_into(source: StoredSource, repository_dir: Path, requested: str) -> str:
     """Copy the artifact in and return the repository-relative path it
     actually occupies — read back from the file this created, never echoed
     from the request (REQ-04)."""
@@ -246,13 +247,13 @@ def _copy_into(source: Path, repository_dir: Path, requested: str) -> str:
         # REQ-04's read-back: the answer is what is on disk now.
         try:
             written = destination.stat().st_size
+            expected = source.size()
         except OSError as err:
             raise DeliveryFailure(failures.COPY_FAILED,
                                   f'copy to {candidate!r} left nothing readable: {err}') from err
-        if written != source.stat().st_size:
+        if written != expected:
             raise DeliveryFailure(failures.COPY_FAILED,
-                                  f'copy to {candidate!r} is {written} bytes, the artifact is '
-                                  f'{source.stat().st_size}')
+                                  f'copy to {candidate!r} is {written} bytes, the artifact is {expected}')
         try:
             _refuse_a_file_that_left_the_repository(repository_dir, destination, candidate)
         except DeliveryFailure:
@@ -372,7 +373,7 @@ def _split_extension(name: str) -> tuple[str, str]:
     return name[:dot], name[dot:]
 
 
-def _create_atomically(source: Path, destination: Path) -> None:
+def _create_atomically(source: StoredSource, destination: Path) -> None:
     """REQ-07's "MUST create the destination file atomically".
 
     The bytes are written to a temporary name in the **same directory**
@@ -390,7 +391,7 @@ def _create_atomically(source: Path, destination: Path) -> None:
     """
     temporary = destination.parent / f'.{destination.name}.librarian-{uuid.uuid4().hex}.tmp'
     try:
-        with open(source, 'rb') as reader, open(temporary, 'wb') as writer:
+        with source.open() as reader, open(temporary, 'wb') as writer:
             shutil.copyfileobj(reader, writer)
             writer.flush()
             os.fsync(writer.fileno())
@@ -446,14 +447,39 @@ def _artifact_or_failure(artifact_id: str) -> Artifact:
     return artifact
 
 
-def _source_file(artifact: Artifact) -> Path:
-    """The artifact's file on the mounted volume. Its absence is a copy
-    that failed rather than an unknown artifact: the id resolved, and it is
-    the bytes that are missing."""
-    source = Path(artifact.file.path)
-    if not source.is_file():
+class StoredSource:
+    """The artifact's file on the mounted volume, opened afresh for each use
+    with ``artifacts.storage.open_stored_file``: a symbolic link, at the
+    file or any directory above it under the artifact root, is never
+    followed. The volume is shared with the PM Agents container's group,
+    so a stored file can be swapped for a link (Agent Document Access §4
+    Security, row 16's decision)."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def open(self):
+        return os.fdopen(storage.open_stored_file(self.name), 'rb')
+
+    def size(self) -> int:
+        with self.open() as handle:
+            return os.fstat(handle.fileno()).st_size
+
+
+def _source_file(artifact: Artifact) -> StoredSource:
+    """The artifact's file on the mounted volume. Its absence, or a link in
+    its place, is a copy that failed rather than an unknown artifact: the id
+    resolved, and it is the bytes that are missing."""
+    source = StoredSource(artifact.file.name)
+    try:
+        source.size()
+    except FileNotFoundError:
         raise DeliveryFailure(failures.COPY_FAILED,
-                              f'artifact {artifact.id} has no file on the artifact volume at {artifact.path}')
+                              f'artifact {artifact.id} has no file on the artifact volume at {artifact.path}') from None
+    except OSError as err:
+        raise DeliveryFailure(failures.COPY_FAILED,
+                              f'artifact {artifact.id} has no regular file on the artifact volume at '
+                              f'{artifact.path}: {err}') from None
     return source
 
 

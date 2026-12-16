@@ -31,6 +31,12 @@ made under them inherits that group, and this storage writes files
 group-writable (``FILE_MODE``) in group-writable directories
 (``DIRECTORY_MODE``).
 
+**Links** (Agent Document Access §4 Security; row 16's decision). The
+volume is shared with the PM Agents container's group, so any file or
+directory on it can be swapped for a symbolic link. Core opens a stored file
+only through ``open_beneath``/``open_stored_file``: no link is followed,
+at the file or at any directory between the root and it.
+
 **Not here.** ``INCOMING_DIR`` (``_incoming/``) is where an agent writes a
 file before registering it (REQ-05); ``GIT_DIR`` (``git/``) is the mount
 point of the library's git portion (REQ-02). Neither is an id path, and no
@@ -40,6 +46,7 @@ id path can collide with them: a shard is two hex digits.
 from __future__ import annotations
 
 import os
+import stat
 import uuid
 
 from django.conf import settings
@@ -56,6 +63,57 @@ DIRECTORY_MODE = 0o775
 
 INCOMING_DIR = '_incoming'
 GIT_DIR = 'git'
+
+
+class NotAStoredFile(OSError):
+    """The path is not a regular file reached without a symbolic link."""
+
+
+def open_beneath(root: str, relative: str, flags: int, mode: int = 0o666) -> int:
+    """A descriptor for ``root/relative``, opened following no symbolic link
+    below ``root``: each directory is opened with ``O_NOFOLLOW`` from the one
+    before it (``openat``), and the last component with ``flags`` and
+    ``O_NOFOLLOW``. A link anywhere on the way raises ``OSError`` (``ELOOP``
+    or ``ENOTDIR``), so a directory swapped for a link after a caller's
+    checks is still not followed. ``root`` is trusted as it is; callers pass
+    its real path. ``relative`` is ``a/b/c``: no empty, ``.`` or ``..``
+    component."""
+    parts = relative.split('/')
+    if not relative or relative.startswith('/') or any(p in ('', '.', '..') for p in parts):
+        raise NotAStoredFile(f'{relative!r} is not a normalized relative path')
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for part in parts[:-1]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        return os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def open_stored_file(name: str) -> int:
+    """A read-only descriptor for the stored file ``name`` (a record's
+    ``path``) under ``ARTIFACT_ROOT``. Refused with ``NotAStoredFile`` when
+    the path resolves through a symbolic link (a real-path check, then
+    ``open_beneath``, which closes the race between the two) or is not a
+    regular file; ``FileNotFoundError`` when nothing is there."""
+    root = os.path.realpath(settings.ARTIFACT_ROOT)
+    full = os.path.join(root, name)
+    if not os.path.lexists(full):
+        raise FileNotFoundError(full)
+    if os.path.realpath(full) != os.path.normpath(full):
+        raise NotAStoredFile(f'{name!r} resolves through a symbolic link')
+    try:
+        fd = open_beneath(root, name, os.O_RDONLY | os.O_NONBLOCK)
+    except FileNotFoundError:
+        raise
+    except OSError as err:
+        raise NotAStoredFile(f'{name!r} is not a regular file reached without a link: {err}') from err
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise NotAStoredFile(f'{name!r} is not a regular file')
+    return fd
 
 
 def _validated_artifact_id(value) -> str:
