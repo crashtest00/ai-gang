@@ -204,7 +204,7 @@ volume **read-only** at the same path and copies out of it
 v8.0 the PM Agents container (`pm-agents`) mounts it read-write; nothing
 else does. The library's git portion is two more volumes: `library-main`
 (`main`), mounted at the subpath `git/` of the artifact root, read-write in
-`api` and read-only in `librarian` and `pm-agents`; and `library-work` (the
+`api` and read-only in `librarian`, `pm-agents` and `library-reconcile`; and `library-work` (the
 working tree), at `/var/lib/aigang/library-work`, read-write in `api` and
 `pm-agents`.
 

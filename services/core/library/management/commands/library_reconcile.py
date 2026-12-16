@@ -9,7 +9,7 @@ every ``LIBRARY_RECONCILE_SECONDS``, one pass, under the library's git lock:
 for each registered git document (``source`` ``git``), in Core's database,
 ``git log -1 --format=%H main -- <path>``; where that differs from the
 recorded latest commit, REQ-18's announcement (``updated_at``, the commit,
-an ``artifact.uploaded`` event ``replaced``) with actor ``library:reconcile``.
+an ``artifact.uploaded`` event ``replaced``); its log lines are labelled ``library:reconcile``.
 A document whose file is gone from ``main`` is left as it is. It registers
 no file: a file with no record stays without one.
 

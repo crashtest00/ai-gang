@@ -118,7 +118,8 @@ Insert immediately before the block's closing `-->` line:
 
 The blank line is added in every case, even when the previous message's body already ends
 in a blank line. Give the header and every body line the same indent as the block's
-opening `<!--` line. The timestamp is an ISO 8601 date-time with a numeric UTC offset,
+opening `<!--` line. Blank lines (the separator line and any blank body line) are written
+empty, with no indent. The timestamp is an ISO 8601 date-time with a numeric UTC offset,
 taken when you write, for example `2026-09-10T14:31:05+02:00`.
 
 Change nothing else: not other threads, earlier messages, the status, markers, unknown

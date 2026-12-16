@@ -9,7 +9,7 @@ unchanged:
   GET  /work-items/<uuid>[?full=true]  — work-items.md REQ-01/REQ-02/REQ-05:
     both the specification link and the ordered artifact links appear on
     this read, bare or full.
-  GET  /work-items?project=&status=&assigneeAgentId=&parentId=
+  GET  /work-items?project=&status=&assigneeAgentId=&assigneeUser=&parentId=
        [&specArtifactId=&requirementId=]  — the trailing pair is
     work-items.md REQ-06's forward query: every work item recording that
     (artifact id, requirement id) specification link, each with its own
