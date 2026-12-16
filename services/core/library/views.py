@@ -14,16 +14,21 @@ REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
 ``<ref>`` is an artifact id or ``git/<repo>/<path>``. Every call needs a
 person's session (``library.auth``) except the merge, which an agent token
 with ``merge`` may also make. Who is calling is in ``library.auth``.
+
+**Authentication comes first** (REQ-11). ``library_view`` authenticates
+before it looks at the method, and every other path under ``/api`` reaches
+``unknown``, which authenticates before it answers 404: a request with
+neither a session nor a token gets 401 whatever its method or path.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 
 from django.http import HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_http_methods
 
 from artifacts import readstore
 from artifacts.models import SCOPE_MERGE, Artifact, MetadataRefused, apply_metadata
@@ -49,32 +54,50 @@ def _error(err) -> JsonResponse:
     return JsonResponse(err.body, status=err.status)
 
 
+def library_view(methods: list[str], *, agent_scope: str | None = None):
+    """A library API view: authenticated first (``auth.authenticate``), then
+    held to ``methods`` (405 otherwise). The view takes the caller after the
+    request. CSRF is checked in ``auth.authenticate`` (see there)."""
+    def decorate(view):
+        @csrf_exempt
+        @functools.wraps(view)
+        def wrapped(request, *args, **kwargs):
+            caller, refusal = auth.authenticate(request, agent_scope=agent_scope)
+            if refusal is not None:
+                return refusal
+            if request.method not in methods:
+                response = JsonResponse({'error': f'method {request.method} not allowed'}, status=405)
+                response['Allow'] = ', '.join(methods)
+                return response
+            return view(request, caller, *args, **kwargs)
+        return wrapped
+    return decorate
+
+
 @csrf_exempt
-@require_http_methods(['GET'])
-def me(request):
-    """REQ-23: the username Core's session names, and the session's CSRF
-    token (masked afresh on each read; its secret stays for the session)."""
-    caller, refusal = auth.authenticate(request)
+def unknown(request):
+    """Every other path under ``/api``: 401 without a session or token
+    (REQ-11), 404 with one."""
+    _caller, refusal = auth.authenticate(request)
     if refusal is not None:
         return refusal
+    return JsonResponse({'error': 'not found'}, status=404)
+
+
+@library_view(['GET'])
+def me(request, caller):
+    """REQ-23: the username Core's session names, and the session's CSRF
+    token (masked afresh on each read; its secret stays for the session)."""
     return JsonResponse({'username': caller.username, 'csrfToken': get_token(request)})
 
 
-@csrf_exempt
-@require_http_methods(['GET'])
-def list_documents(request):
-    _caller, refusal = auth.authenticate(request)
-    if refusal is not None:
-        return refusal
+@library_view(['GET'])
+def list_documents(request, caller):
     return JsonResponse(documents.listing())
 
 
-@csrf_exempt
-@require_http_methods(['GET', 'PUT'])
-def document(request, ref):
-    _caller, refusal = auth.authenticate(request)
-    if refusal is not None:
-        return refusal
+@library_view(['GET', 'PUT'])
+def document(request, caller, ref):
     try:
         doc = documents.resolve(ref)
         if request.method == 'PUT':
@@ -99,14 +122,10 @@ def _status_body(artifact_id) -> dict:
             'statusHistory': metadata['statusHistory']}
 
 
-@csrf_exempt
-@require_http_methods(['GET', 'POST'])
-def document_status(request, artifact_id):
+@library_view(['GET', 'POST'])
+def document_status(request, caller, artifact_id):
     """REQ-24. The set is Core's status call made in-process, with the
     session's person as the actor; Core's refusal is returned as it is."""
-    caller, refusal = auth.authenticate(request)
-    if refusal is not None:
-        return refusal
     if not Artifact.objects.filter(pk=artifact_id).exists():
         return JsonResponse({'error': 'not found'}, status=404)
     if request.method == 'POST':
@@ -126,16 +145,12 @@ def document_status(request, artifact_id):
     return JsonResponse(_status_body(artifact_id))
 
 
-@csrf_exempt
-@require_http_methods(['POST'])
-def merge(request):
+@library_view(['POST'], agent_scope=SCOPE_MERGE)
+def merge(request, caller):
     """REQ-16. Body: ``repo`` (optional when the library has one
     repository), ``documentTypes`` (optional ``{path: type}`` for files the
     merge adds), ``sessionId`` (an agent's session, required with an agent
     token), ``actor`` (ignored)."""
-    caller, refusal = auth.authenticate(request, agent_scope=SCOPE_MERGE)
-    if refusal is not None:
-        return refusal
     try:
         body = _json_object(request)
     except ValueError as err:

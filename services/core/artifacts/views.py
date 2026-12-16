@@ -28,6 +28,7 @@ by ``CsrfViewMiddleware`` here, in the view, as the middleware would have.
 from __future__ import annotations
 
 import json
+import os
 import uuid
 
 from django.http import FileResponse, JsonResponse
@@ -35,7 +36,7 @@ from django.middleware.csrf import CsrfViewMiddleware
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
-from . import credentials, readstore
+from . import credentials, readstore, storage
 from .models import SCOPE_REGISTER, SCOPE_STATUS, Artifact, MetadataRefused, UNSET, apply_metadata
 from .registration import RegistrationRefused, register_incoming
 
@@ -80,13 +81,20 @@ def get_artifact(request, artifact_id):
         return JsonResponse(_serialize(artifact))
 
     try:
-        handle = artifact.file.storage.open(artifact.file.name, 'rb')
+        fd = storage.open_stored_file(artifact.file.name)
     except FileNotFoundError:
         # The record says where the file is; the filesystem says whether it
         # is still there, and the filesystem wins (PRD §8).
         return JsonResponse({'error': 'artifact file missing', 'path': artifact.path}, status=404)
+    except storage.NotAStoredFile:
+        # The volume is shared with the PM Agents container's group, so a
+        # stored file can be swapped for a link; none is followed (Agent
+        # Document Access §4 Security).
+        return JsonResponse({'error': 'artifact file is not a regular file reached without a link',
+                             'path': artifact.path}, status=404)
 
-    return FileResponse(handle, content_type=ARTIFACT_CONTENT_TYPE)
+    return FileResponse(os.fdopen(fd, 'rb'), content_type=ARTIFACT_CONTENT_TYPE,
+                        filename=os.path.basename(artifact.file.name))
 
 
 MAX_LISTING_PAGE = 1000

@@ -18,9 +18,17 @@ and write the working tree (REQ-02). So this command:
   group-writable (``0664``, what ``artifacts/storage.py`` writes).
 
 It leaves ``git/``, the git portion's ``main`` (``library-main``), alone:
-nothing but Core's library app writes ``main`` (REQ-02). It follows no
-symbolic link. Without ``LIBRARY_GID`` it creates ``_incoming/`` and sets
-the modes, and changes no group.
+nothing but Core's library app writes ``main`` (REQ-02). Without
+``LIBRARY_GID`` it creates ``_incoming/`` and sets the modes, and changes no
+group.
+
+**It follows no symbolic link** (row 16's decision). The volume is the PM
+Agents container's to write, so any entry can be swapped for a link while
+this runs as root. The walk opens every directory and file with
+``O_NOFOLLOW`` relative to its parent's descriptor (``openat``), and sets
+the group and mode on that descriptor (``fchown``, ``fchmod``): a link is
+never opened, so its target's mode and group are never changed, whenever
+the swap happens.
 """
 
 from __future__ import annotations
@@ -45,16 +53,51 @@ def _group(gid):
         raise CommandError(f'LIBRARY_GID must be a numeric group id, not {gid!r}') from err
 
 
-def _share(path: str, mode: int, gid, st: os.stat_result) -> bool:
+def _share(fd: int, mode: int, gid) -> bool:
+    """Give the open file or directory ``fd`` the group and mode."""
+    st = os.fstat(fd)
     changed = False
     if gid is not None and st.st_gid != gid:
-        os.chown(path, -1, gid, follow_symlinks=False)
+        os.fchown(fd, -1, gid)
         changed = True
     # A chown clears the set-group-id bit, so the mode is set after it.
     if changed or stat.S_IMODE(st.st_mode) != mode:
-        os.chmod(path, mode)
+        os.fchmod(fd, mode)
         changed = True
     return changed
+
+
+_OPEN_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+
+
+def _share_tree(directory: int, gid, *, skip: tuple[str, ...] = ()) -> int:
+    """Share the open directory ``directory`` and everything under it,
+    opening each entry relative to it with ``O_NOFOLLOW``; a link (``ELOOP``)
+    or an entry that vanished is skipped. Returns how many paths changed."""
+    changed = _share(directory, SHARED_DIRECTORY_MODE, gid)
+    for name in sorted(os.listdir(directory)):
+        if name in skip:
+            continue
+        try:
+            fd = os.open(name, _OPEN_FLAGS, dir_fd=directory)
+        except OSError:
+            continue  # a link, or gone since the listing
+        try:
+            mode = os.fstat(fd).st_mode
+            if stat.S_ISDIR(mode):
+                changed += _share_tree(fd, gid)
+            elif stat.S_ISREG(mode):
+                changed += _share(fd, storage.FILE_MODE, gid)
+        finally:
+            os.close(fd)
+    return changed
+
+
+def _open_root(path: str) -> int:
+    """A volume's root, by the real path the operator's setting names: the
+    mount point itself is not on the volume, so it is not the agents' to
+    swap."""
+    return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
 
 
 class Command(BaseCommand):
@@ -67,22 +110,21 @@ class Command(BaseCommand):
             raise CommandError(f'ARTIFACT_ROOT {root} is not a directory')
         os.makedirs(os.path.join(root, storage.INCOMING_DIR), exist_ok=True)
 
-        changed = 0
-        for dirpath, dirnames, filenames in os.walk(root):
-            if dirpath == root and storage.GIT_DIR in dirnames:
-                dirnames.remove(storage.GIT_DIR)
-            changed += _share(dirpath, SHARED_DIRECTORY_MODE, gid, os.lstat(dirpath))
-            for name in filenames:
-                path = os.path.join(dirpath, name)
-                st = os.lstat(path)
-                if stat.S_ISREG(st.st_mode):
-                    changed += _share(path, storage.FILE_MODE, gid, st)
+        fd = _open_root(root)
+        try:
+            changed = _share_tree(fd, gid, skip=(storage.GIT_DIR,))
+        finally:
+            os.close(fd)
 
         work_root = os.environ.get('LIBRARY_WORK_ROOT')
         if work_root:
             if not os.path.isdir(work_root):
                 raise CommandError(f'LIBRARY_WORK_ROOT {work_root} is not a directory')
-            changed += _share(work_root, SHARED_DIRECTORY_MODE, gid, os.lstat(work_root))
+            fd = _open_root(os.path.realpath(work_root))
+            try:
+                changed += _share(fd, SHARED_DIRECTORY_MODE, gid)
+            finally:
+                os.close(fd)
 
         self.stdout.write(f'[library] {root} shared with group {gid if gid is not None else "(unchanged)"}; '
                           f'{changed} path(s) changed')
