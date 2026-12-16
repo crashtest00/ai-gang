@@ -61,7 +61,7 @@ from django.utils import timezone
 
 from . import store, write_gate
 from .models import (
-    AccessLog, OutboxEvent, ProjectConfig, ProjectStatusConfig, WebhookFailure, WorkItem, WorkItemArtifact,
+    AccessLog, DecisionOption, DecisionPremise, DecisionRecord, DecisionWorkItem, OutboxEvent, ProjectConfig, ProjectStatusConfig, WebhookFailure, WorkItem, WorkItemArtifact,
     WorkItemArtifactLink, WorkItemComment, WorkItemHistory, WorkItemLink, WorkItemReleaseDetail,
     WorkItemSpecificationLink, WorkItemStoryDetail,
 )
@@ -686,6 +686,63 @@ class WorkItemHistoryAdmin(admin.ModelAdmin):
     list_display = ('work_item', 'field', 'old_value', 'new_value', 'actor', 'occurred_at')
     list_filter = ('field',)
     search_fields = ('=work_item__id', 'actor')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+class _ReadOnlyDecisionInline(admin.TabularInline):
+    """decision-records.md REQ-12: a row of a decision record, shown on the
+    record's page and never offered for add, change or delete."""
+
+    extra = 0
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+class DecisionPremiseInline(_ReadOnlyDecisionInline):
+    model = DecisionPremise
+    fields = ('position', 'kind', 'statement', 'binding')
+
+
+class DecisionOptionInline(_ReadOnlyDecisionInline):
+    model = DecisionOption
+    fields = ('number', 'what_happens', 'example', 'cost')
+
+
+class DecisionWorkItemInline(_ReadOnlyDecisionInline):
+    model = DecisionWorkItem
+    fields = ('work_item',)
+
+
+@admin.register(DecisionRecord)
+class DecisionRecordAdmin(admin.ModelAdmin):
+    """decision-records.md REQ-12: where a person sees what was decided and
+    against what. A plain ModelAdmin with add, change and delete all false,
+    as WorkItemHistoryAdmin: a record is written only by the `recordDecision`
+    command (REQ-07) and never changed (REQ-08). With view permission Django
+    still serves a read-only page at `/change/`; there is no form on it."""
+
+    list_display = ('id', 'project', 'question', 'menu_pick_number', 'chosen_option_number', 'decided_by',
+                    'decided_at', 'recorded_at')
+    list_filter = ('project',)
+    search_fields = ('=id', 'question', 'decided_by')
+    ordering = ('-decided_at',)
+    inlines = (DecisionPremiseInline, DecisionOptionInline, DecisionWorkItemInline)
 
     def has_add_permission(self, request):
         return False
