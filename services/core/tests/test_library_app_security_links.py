@@ -8,6 +8,7 @@ registration through ``POST /artifacts/register`` with an agent credential,
 and the re-upload through Core's admin change view. A race is played at a
 seam, a wrapper that swaps the link in just after Core's last check by path.
 
+- The import writes through no link under ``main`` (REQ-14, REQ-17; doc-vs-code audit row 34).
 - Registration follows no link at the shard or the destination (REQ-05,
   REQ-06; doc-vs-code audit row 35).
 - The admin's re-upload writes through no link at the file or its shard
@@ -16,6 +17,7 @@ seam, a wrapper that swaps the link in just after Core's last check by path.
 
 from __future__ import annotations
 
+import io
 import itertools
 import json
 import os
@@ -23,15 +25,18 @@ import stat
 import uuid
 
 import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
 
 from artifacts import admin as artifact_admin
 from artifacts import registration
 from artifacts.models import Artifact
+from library.management.commands import library_import
 from tests.artifacts_support import (
     MARKDOWN_BYTES, admin_client, change_url, files_under, post_upload, stored_path, upload,
 )
 from tests.test_library_access_support import AGENT, issue, register, write_incoming
-from tests.test_library_app_support import lib, outbox_events
+from tests.test_library_app_support import head, import_folder, lib, outbox_events, record_for
 
 __all__ = ['lib']
 
@@ -43,6 +48,78 @@ def _outside_dir(env, name: str = 'outside'):
     outside = env.tmp / name
     outside.mkdir()
     return outside
+
+
+# ------------------------------------------------------------------ row 34
+
+A = b'# A\n'
+
+
+def _import(env, folder: str, files: dict[str, bytes]):
+    source = env.tmp / 'second-source'
+    for relative, content in files.items():
+        (source / relative).parent.mkdir(parents=True, exist_ok=True)
+        (source / relative).write_bytes(content)
+    call_command('library_import', '--folder', folder, '--from', str(source), stdout=io.StringIO())
+
+
+@pytest.mark.parametrize('link, folder, files', [
+    ('evil', 'evil/', {'planted.md': b'ROOT-WROTE-THIS\n'}),
+    ('strategy/deep', 'strategy/', {'deep/planted.md': b'ROOT-WROTE-THIS\n', 'top.md': b'top\n'}),
+], ids=['folder', 'parent'])
+def test_the_import_writes_nothing_through_a_directory_link_on_main(lib, link, folder, files):
+    """A link on ``main``, as an added link merges there, then an operator's
+    import through it."""
+    import_folder(lib, {'a.md': A})
+    outside = _outside_dir(lib)
+    (lib.main / link).symlink_to(outside, target_is_directory=True)
+    main_before = head(lib)
+
+    with pytest.raises(CommandError, match='symbolic link'):
+        _import(lib, folder, files)
+
+    assert os.listdir(outside) == []
+    assert head(lib) == main_before
+    assert all(record_for(f'{folder}{relative}') is None for relative in files)
+    assert not (lib.main / 'strategy' / 'top.md').exists()
+
+
+def test_a_directory_swapped_for_a_link_after_the_imports_first_pass_is_not_written_through(lib, monkeypatch):
+    import_folder(lib, {'a.md': A})
+    outside = _outside_dir(lib)
+    real_write = library_import._write_beneath
+    swapped = []
+
+    def swap_then_write(main_dir, path, source_file):
+        if not swapped:
+            os.rename(lib.main / 'evil', lib.tmp / 'evil-aside')
+            (lib.main / 'evil').symlink_to(outside, target_is_directory=True)
+            swapped.append(path)
+        return real_write(main_dir, path, source_file)
+
+    monkeypatch.setattr(library_import, '_write_beneath', swap_then_write)
+    with pytest.raises(CommandError, match='symbolic link'):
+        _import(lib, 'evil/', {'planted.md': b'ROOT-WROTE-THIS\n'})
+
+    assert swapped
+    assert os.listdir(outside) == []
+
+
+def test_the_import_still_replaces_a_link_at_a_files_own_name(lib):
+    """The behaviour the import had: a link where an imported file goes is
+    removed, and the file written in its place; the link's target is not
+    written."""
+    import_folder(lib, {'a.md': A})
+    precious = lib.tmp / 'precious'
+    precious.write_bytes(SECRET)
+    (lib.main / 'strategy' / 'a.md').unlink()
+    (lib.main / 'strategy' / 'a.md').symlink_to(precious)
+
+    _import(lib, 'strategy/', {'a.md': A + b'again\n'})
+
+    assert precious.read_bytes() == SECRET
+    assert not os.path.islink(lib.main / 'strategy' / 'a.md')
+    assert (lib.main / 'strategy' / 'a.md').read_bytes() == A + b'again\n'
 
 
 # ------------------------------------------------------------------ row 35
