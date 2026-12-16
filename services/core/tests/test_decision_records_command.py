@@ -103,7 +103,7 @@ def test_req07_each_validation_failure_is_dead_lettered_once_without_retry_and_s
     assert {json.loads(fields['data'])['attempts'] for _id, fields in entries} == {1}, 'dead-lettered at once'
 
 
-def test_req07_the_command_is_not_routed_by_the_write_gate_in_a_jira_mode_project(decision_db, monkeypatch):
+def test_req07_the_command_never_consults_the_write_gate(decision_db, monkeypatch):
     """A decision record exists only in Core, so no project mode decides
     whether it is written: the write gate is never asked."""
     from workitems import write_gate
