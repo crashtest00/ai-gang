@@ -213,6 +213,79 @@ def test_the_import_still_replaces_a_link_at_a_files_own_name(lib):
     assert (lib.main / 'strategy' / 'a.md').read_bytes() == A + b'again\n'
 
 
+# ------------------------------------------------------------------ row 40
+
+def _no_secret_in_main(env) -> bool:
+    for dirpath, dirnames, filenames in os.walk(env.main):
+        dirnames[:] = [d for d in dirnames if d != '.git']
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            if not os.path.islink(full) and SECRET in open(full, 'rb').read():
+                return False
+    return True
+
+
+@pytest.mark.parametrize('swapped', ['race.md', 'sub'], ids=['file', 'directory-above'])
+def test_a_source_file_swapped_for_a_link_after_the_listing_is_refused(lib, monkeypatch, swapped):
+    """Row 40: the operator's ``--from`` folder is one an agent can write; a
+    listed file, or a directory above it, swapped for a link to an outside
+    file after the listing is not read through."""
+    import_folder(lib, {'a.md': A})
+    outside_file = lib.tmp / 'outside-secret'
+    outside_file.write_bytes(SECRET)
+    outside_dir = _outside_dir(lib)
+    (outside_dir / 'deep.md').write_bytes(SECRET)
+    source = lib.tmp / 'raced-source'
+    (source / 'sub').mkdir(parents=True)
+    (source / 'race.md').write_bytes(b'# innocent\n')
+    (source / 'sub' / 'deep.md').write_bytes(b'# innocent too\n')
+    main_before = head(lib)
+    real_listing = library_import._source_files
+    listed = []
+
+    def list_then_swap(root):
+        listed.extend(real_listing(root))
+        target = source / swapped
+        os.rename(target, lib.tmp / 'aside')
+        target.symlink_to(outside_file if swapped == 'race.md' else outside_dir,
+                          target_is_directory=swapped == 'sub')
+        return list(listed)
+
+    monkeypatch.setattr(library_import, '_source_files', list_then_swap)
+    refused = 'strategy/race.md' if swapped == 'race.md' else 'strategy/sub/deep.md'
+    with pytest.raises(CommandError, match=f'{refused}: not imported: its source file is a symbolic link'):
+        call_command('library_import', '--folder', 'strategy/', '--from', str(source), stdout=io.StringIO())
+
+    assert listed == ['race.md', 'sub/deep.md']
+    assert head(lib) == main_before
+    assert _no_secret_in_main(lib)
+    assert record_for(refused) is None
+    assert not Artifact.objects.filter(file__startswith='git/').exclude(file__endswith='/strategy/a.md').exists()
+
+
+def test_a_link_planted_in_the_source_is_still_skipped(lib):
+    """The behaviour the import had: a link inside ``--from`` (not raced) is
+    not listed, copied or registered; the regular files beside it are."""
+    outside_file = lib.tmp / 'outside-secret'
+    outside_file.write_bytes(SECRET)
+    source = lib.tmp / 'planted-source'
+    source.mkdir()
+    (source / 'real.md').write_bytes(A)
+    (source / 'link.md').symlink_to(outside_file)
+    (source / 'linkdir').symlink_to(_outside_dir(lib), target_is_directory=True)
+    (lib.tmp / 'outside' / 'inside.md').write_bytes(SECRET)
+
+    call_command('library_import', '--folder', 'strategy/', '--from', str(source), stdout=io.StringIO())
+
+    assert record_for('strategy/real.md') is not None
+    assert (lib.main / 'strategy' / 'real.md').read_bytes() == A
+    assert record_for('strategy/link.md') is None
+    assert record_for('strategy/linkdir/inside.md') is None
+    assert not os.path.lexists(lib.main / 'strategy' / 'link.md')
+    assert not os.path.lexists(lib.main / 'strategy' / 'linkdir')
+    assert _no_secret_in_main(lib)
+
+
 # ------------------------------------------------------------------ row 35
 
 def _mode(path) -> int:
