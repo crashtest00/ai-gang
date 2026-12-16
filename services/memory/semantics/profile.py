@@ -21,7 +21,7 @@ The profile is loaded whole or not at all. ``load`` raises
 - imports anything but one of its own files (REQ-10). An import is never
   fetched; an IRI no file of the profile declares as its ontology is
   refused;
-- breaks one of the lifecycle rules R1 to R6 (Lifecycle Profile REQ-05;
+- breaks one of the lifecycle rules R1 to R7 (Lifecycle Profile REQ-05;
   ``_Checker._check_lifecycle``), each named with the file, line and reason.
 
 Each problem names the construct, the file, the line and the reason. A
@@ -257,7 +257,7 @@ class _Checker:
             self._check_positions(t)
         self._check_lifecycle()
 
-    # --- the lifecycle rules R1 to R6 (Lifecycle Profile REQ-05) ---------------
+    # --- the lifecycle rules R1 to R7 (Lifecycle Profile REQ-05) ---------------
 
     def _lifecycle_refuse(self, triple, focus, rule, reason):
         self.refuse(triple, focus, f'{rule} {short(triple.predicate)}', reason)
@@ -296,6 +296,10 @@ class _Checker:
 
     def _check_step(self, step, seen_orders):
         type_triple = next(t for t in self.by_subject[step] if t.predicate == RDF_TYPE and t.object == LIFECYCLE_STEP)
+        # R7: a step is named by an IRI; its IRI is its stable identity (Lifecycle Profile REQ-03).
+        if isinstance(step, BlankNode):
+            self.refuse(type_triple, 'o', 'R7 a', 'a step is a blank node; an aig:LifecycleStep is named by an IRI, '
+                        'because its IRI is its stable identity')
         # R1: the order.
         orders = self.values(step, LIFECYCLE_ORDER)
         if not orders:

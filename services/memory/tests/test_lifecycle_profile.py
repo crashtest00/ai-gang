@@ -70,7 +70,7 @@ def test_the_six_checks_are_each_declared_once_at_their_steps():
     assert declared.count('vendor-terms') == 2 and len(declared) == 7
 
 
-def test_ai_gangs_profile_loads_with_none_of_r1_to_r6_firing():
+def test_ai_gangs_profile_loads_with_none_of_r1_to_r7_firing():
     loaded = profile.load(profile.BUILT_IN)
     assert loaded.files == ('ontology.ttl', 'recognition.ttl', 'shapes.ttl', 'standard-terms.ttl')
 
@@ -134,6 +134,7 @@ REFUSED = [
     ('r4_check_without_mechanical_work', 'R4', 'no aig:MechanicalCheckWork'),
     ('r5_empty_model', 'R5', 'empty string'),
     ('r6_invocation_on_step', 'R6', 'not of a step'),
+    ('r7_blank_step', 'R7', 'blank node'),
 ]
 
 
