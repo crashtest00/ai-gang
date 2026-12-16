@@ -82,6 +82,13 @@ def test_req11_a_malformed_work_item_filter_is_a_client_error(decision_db):
     assert response.json()['error'] == 'VALIDATION_ERROR'
 
 
+def test_req11_a_refused_list_read_is_still_recorded_in_decision_access_log(decision_db):
+    before = DecisionAccessLog.objects.count()
+    assert _get('/decision-records', actor='dave', workItemId='not-a-uuid').status_code == 400
+    rows = list(DecisionAccessLog.objects.order_by('occurred_at'))[before:]
+    assert [(r.operation, r.decision_id, r.actor) for r in rows] == [('listDecisionRecords', None, 'dave')]
+
+
 def test_req11_an_unknown_id_is_404(decision_db):
     assert _get(f'/decision-records/{uuid.uuid4()}').status_code == 404
     assert _get('/decision-records/not-a-uuid').status_code == 404
@@ -176,9 +183,9 @@ def test_req12_a_direct_post_to_each_is_refused_and_changes_nothing(decision_db)
     assert client.post('/django-admin/workitems/decisionrecord/add/', {'question': 'x'}).status_code == 403
     assert client.post(f'/django-admin/workitems/decisionrecord/{rid}/change/', {'reason': 'tampered'}).status_code == 403
     assert client.post(f'/django-admin/workitems/decisionrecord/{rid}/delete/', {'post': 'yes'}).status_code == 403
-    assert client.post('/django-admin/workitems/decisionrecord/',
-                       {'action': 'delete_selected', '_selected_action': [rid], 'post': 'yes'}).status_code in (
-        200, 302, 403)
+    bulk = client.post('/django-admin/workitems/decisionrecord/',
+                       {'action': 'delete_selected', '_selected_action': [rid], 'post': 'yes'})
+    assert bulk.status_code == 200, "the changelist re-renders: delete_selected is not an available action, so nothing runs"
     assert DecisionRecord.objects.filter(id=rid).exists()
     assert DecisionRecord.objects.get(id=rid).reason == 'no reason given'
     assert (DecisionPremise.objects.count(), DecisionOption.objects.count(),
