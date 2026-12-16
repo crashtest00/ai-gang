@@ -63,7 +63,7 @@ class Command(BaseCommand):
     def handle(self, *args, folder, source, repo, **options):
         try:
             repo = gitrepo.Repo(repo)
-            folder = gitrepo.clean_relative_path(folder.strip('/'))
+            folder = gitrepo.clean_relative_path(folder.rstrip('/'))
         except gitrepo.BadPath as err:
             raise CommandError(str(err)) from err
         source = os.path.realpath(source)

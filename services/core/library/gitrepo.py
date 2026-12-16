@@ -65,6 +65,12 @@ LOCK_KEY = int.from_bytes(b'aglibgit', 'big')
 COMMITTER_NAME = 'Core library'
 COMMITTER_EMAIL = 'library@core.invalid'
 
+# Variables that would point git at another repository, index or tree.
+_REPOSITORY_VARIABLES = {
+    'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+}
+
 _REPO_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 
 
@@ -157,7 +163,7 @@ class Repo:
             '-c', f'user.name={COMMITTER_NAME}', '-c', f'user.email={COMMITTER_EMAIL}',
             '-c', 'core.quotePath=false', *args,
         ]
-        environment = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        environment = {k: v for k, v in os.environ.items() if k not in _REPOSITORY_VARIABLES}
         environment.update({'LC_ALL': 'C', 'GIT_TERMINAL_PROMPT': '0'})
         environment.update(env or {})
         result = subprocess.run(command, cwd=cwd or self.main_dir, capture_output=True, env=environment,
