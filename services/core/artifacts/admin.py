@@ -25,17 +25,25 @@ the record and its bytes are left as they were.
 
 from __future__ import annotations
 
+import os
+
 from django import forms
 from django.contrib import admin
 from django.db import models, transaction
 from django.utils import timezone
 
-from . import events
+from . import events, storage
 from .models import SOURCE_GIT, Artifact, ArtifactAccessLog, ArtifactSupersession, DocumentType, apply_metadata
 
 GIT_REUPLOAD_REFUSAL = (
     "This document is in the library's git portion: Core serves the bytes on main. Change it in the "
     "library's working tree and merge it to main; a re-upload here is refused."
+)
+
+
+STORED_FILE_LINK_REFUSAL = (
+    'The stored file, or its directory, is a symbolic link or not a regular file; a re-upload would write '
+    'through it, so it is refused. Restore the stored file first.'
 )
 
 
@@ -46,13 +54,33 @@ def _actor(request) -> str:
 
 class ArtifactAdminForm(forms.ModelForm):
     """Refuses a re-upload of a ``source`` ``git`` record before anything
-    is written (I-1)."""
+    is written (I-1), and a re-upload over a stored file that resolves
+    through a symbolic link (§4 Security; row 36). The second check names
+    the refusal; the write itself (``ArtifactFileStorage._save``) follows no
+    link whatever happens after it."""
 
     def clean(self):
         cleaned = super().clean()
-        if self.instance.pk and self.instance.source == SOURCE_GIT and 'file' in self.changed_data:
-            self.add_error('file', GIT_REUPLOAD_REFUSAL)
+        if self.instance.pk and 'file' in self.changed_data:
+            if self.instance.source == SOURCE_GIT:
+                self.add_error('file', GIT_REUPLOAD_REFUSAL)
+            else:
+                reason = _stored_file_refusal(self.instance.pk)
+                if reason is not None:
+                    self.add_error('file', reason)
         return cleaned
+
+
+def _stored_file_refusal(artifact_id) -> str | None:
+    """Why a re-upload may not write the artifact's stored file, or None. A
+    missing file may be written again."""
+    try:
+        os.close(storage.open_stored_file(storage.artifact_relative_path(artifact_id)))
+    except FileNotFoundError:
+        return None
+    except storage.NotAStoredFile:
+        return STORED_FILE_LINK_REFUSAL
+    return None
 
 
 @admin.register(Artifact)

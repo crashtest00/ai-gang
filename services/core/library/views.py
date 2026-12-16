@@ -176,4 +176,6 @@ def merge(request, caller):
         return JsonResponse({'error': str(err)}, status=400)
     except MergeRefused as err:
         return _error(err)
+    except gitrepo.WorkTreeRefused as err:
+        return JsonResponse({'error': err.stderr}, status=409)
     return JsonResponse(result)

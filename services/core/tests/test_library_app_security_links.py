@@ -1,0 +1,396 @@
+"""
+v8.0 Agent Document Access, §4 Security: the paths on which Core, running as
+root, writes or moves a file where the PM Agents container can put a
+symbolic link. Each test plays the agent's part on the filesystem, plants or
+swaps in the link, and drives Core through its real path: the merge through
+``POST /api/merge``, the import through ``manage.py library_import``,
+registration through ``POST /artifacts/register`` with an agent credential,
+and the re-upload through Core's admin change view. A race is played at a
+seam, a wrapper that swaps the link in just after Core's last check by path.
+
+- The merge refuses a working tree whose directory is a link, and the work
+  root is not the agents' to rename entries in (REQ-02, REQ-16; doc-vs-code
+  audit row 33).
+- The import writes through no link under ``main`` (REQ-14, REQ-17; doc-vs-code audit row 34).
+- Registration follows no link at the shard or the destination (REQ-05,
+  REQ-06; doc-vs-code audit row 35).
+- The admin's re-upload writes through no link at the file or its shard
+  (REQ-13; V7 artifact upload REQ-04; doc-vs-code audit row 36).
+"""
+
+from __future__ import annotations
+
+import io
+import itertools
+import json
+import os
+import stat
+import uuid
+
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+
+from artifacts import admin as artifact_admin
+from artifacts import registration, storage
+from artifacts.models import Artifact
+from library import gitrepo
+from library.management.commands import library_import
+from tests.artifacts_support import (
+    MARKDOWN_BYTES, admin_client, change_url, files_under, post_upload, stored_path, upload,
+)
+from tests.test_library_access_support import AGENT, issue, register, write_incoming
+from tests.test_library_app_support import (
+    csrf, git, head, import_folder, lib, merge, outbox_events, person, record_for,
+)
+
+__all__ = ['lib']
+
+SECRET = b'SECRET-outside-the-library\n'
+NEW_BYTES = b'# Re-uploaded\n'
+
+
+def _outside_dir(env, name: str = 'outside'):
+    outside = env.tmp / name
+    outside.mkdir()
+    return outside
+
+
+def _merge_as(client):
+    return merge(client, token=csrf(client))
+
+
+# ------------------------------------------------------------------ row 33
+
+A = b'# A\n'
+B = b'# B\n'
+
+
+def _main_tree(env) -> list[str]:
+    return git(env.main, 'ls-tree', '-r', '--name-only', 'main').split()
+
+
+def _work_index(env) -> list[str]:
+    """The working tree's index, read from ``main``'s side as Core reads it."""
+    worktrees = env.main / '.git' / 'worktrees'
+    (admin,) = list(worktrees.iterdir())
+    return git(env.main, '--git-dir', str(admin), 'ls-files', '--cached').split()
+
+
+def test_the_merge_refuses_a_working_tree_directory_swapped_for_a_link(lib):
+    import_folder(lib, {'a.md': A, 'b.md': B})
+    (lib.tree / 'strategy' / 'a.md').write_bytes(A + b'edited\n')
+    outside = _outside_dir(lib)
+    (outside / 'secret.txt').write_bytes(SECRET)
+    main_before, tree_before = head(lib), _main_tree(lib)
+    os.rename(lib.tree, lib.work / 'library-aside')
+    lib.tree.symlink_to(outside, target_is_directory=True)
+
+    response = _merge_as(person())
+
+    assert response.status_code == 409, response.content
+    assert 'symbolic link' in response.json()['error']
+    assert head(lib) == main_before and _main_tree(lib) == tree_before
+    assert 'secret.txt' not in _work_index(lib)
+    assert sorted(os.listdir(outside)) == ['secret.txt']
+    assert (outside / 'secret.txt').read_bytes() == SECRET
+
+
+def test_a_working_tree_swapped_for_a_link_after_cores_check_is_not_followed(lib, monkeypatch):
+    """The seam is the working tree's open for the merge's ``git add``: the
+    check passes on the real directory, then the agent renames it aside and
+    puts a link in its place, before git starts. That git works in the
+    directory Core opened, and the merge's next call on the working tree is
+    refused: nothing reaches ``main`` and nothing is read or written
+    outside."""
+    import_folder(lib, {'a.md': A, 'b.md': B})
+    (lib.tree / 'strategy' / 'a.md').write_bytes(A + b'edited\n')
+    outside = _outside_dir(lib)
+    (outside / 'secret.txt').write_bytes(SECRET)
+    main_before, tree_before = head(lib), _main_tree(lib)
+    real_open = storage.open_directory_beneath
+    swapped = []
+
+    def open_then_swap(root, relative, **kwargs):
+        fd = real_open(root, relative, **kwargs)
+        if root == gitrepo.work_root() and relative == 'library' and not swapped:
+            os.rename(lib.tree, lib.work / 'library-aside')
+            lib.tree.symlink_to(outside, target_is_directory=True)
+            swapped.append(relative)
+        return fd
+
+    monkeypatch.setattr(gitrepo.storage, 'open_directory_beneath', open_then_swap)
+    response = _merge_as(person())
+    monkeypatch.undo()
+
+    assert swapped
+    assert response.status_code == 409, response.content
+    assert head(lib) == main_before and _main_tree(lib) == tree_before
+    assert 'secret.txt' not in _work_index(lib)
+    assert sorted(os.listdir(outside)) == ['secret.txt']
+    assert (lib.work / 'library-aside' / 'strategy' / 'a.md').read_bytes() == A + b'edited\n'
+
+
+def test_prepare_leaves_the_work_root_closed_to_the_group_and_the_working_tree_open(lib, monkeypatch):
+    import_folder(lib, {'a.md': A})
+    monkeypatch.setenv('LIBRARY_GID', str(os.getgid()))
+    call_command('prepare_library_volumes', stdout=io.StringIO())
+
+    assert stat.S_IMODE(os.stat(lib.work).st_mode) == 0o2755
+    assert stat.S_IMODE(os.stat(lib.tree).st_mode) & 0o775 == 0o775
+    assert stat.S_IMODE(os.stat(lib.tree / 'strategy').st_mode) & 0o775 == 0o775
+
+
+# ------------------------------------------------------------------ row 34
+
+def _import(env, folder: str, files: dict[str, bytes]):
+    source = env.tmp / 'second-source'
+    for relative, content in files.items():
+        (source / relative).parent.mkdir(parents=True, exist_ok=True)
+        (source / relative).write_bytes(content)
+    call_command('library_import', '--folder', folder, '--from', str(source), stdout=io.StringIO())
+
+
+@pytest.mark.parametrize('link, folder, files', [
+    ('evil', 'evil/', {'planted.md': b'ROOT-WROTE-THIS\n'}),
+    ('strategy/deep', 'strategy/', {'deep/planted.md': b'ROOT-WROTE-THIS\n', 'top.md': b'top\n'}),
+], ids=['folder', 'parent'])
+def test_the_import_writes_nothing_through_a_directory_link_on_main(lib, link, folder, files):
+    """A link on ``main``, as an added link merges there, then an operator's
+    import through it."""
+    import_folder(lib, {'a.md': A})
+    outside = _outside_dir(lib)
+    (lib.main / link).symlink_to(outside, target_is_directory=True)
+    main_before = head(lib)
+
+    with pytest.raises(CommandError, match='symbolic link'):
+        _import(lib, folder, files)
+
+    assert os.listdir(outside) == []
+    assert head(lib) == main_before
+    assert all(record_for(f'{folder}{relative}') is None for relative in files)
+    assert not (lib.main / 'strategy' / 'top.md').exists()
+
+
+def test_a_directory_swapped_for_a_link_after_the_imports_first_pass_is_not_written_through(lib, monkeypatch):
+    import_folder(lib, {'a.md': A})
+    outside = _outside_dir(lib)
+    real_write = library_import._write_beneath
+    swapped = []
+
+    def swap_then_write(main_dir, path, source_file):
+        if not swapped:
+            os.rename(lib.main / 'evil', lib.tmp / 'evil-aside')
+            (lib.main / 'evil').symlink_to(outside, target_is_directory=True)
+            swapped.append(path)
+        return real_write(main_dir, path, source_file)
+
+    monkeypatch.setattr(library_import, '_write_beneath', swap_then_write)
+    with pytest.raises(CommandError, match='symbolic link'):
+        _import(lib, 'evil/', {'planted.md': b'ROOT-WROTE-THIS\n'})
+
+    assert swapped
+    assert os.listdir(outside) == []
+
+
+def test_the_import_still_replaces_a_link_at_a_files_own_name(lib):
+    """The behaviour the import had: a link where an imported file goes is
+    removed, and the file written in its place; the link's target is not
+    written."""
+    import_folder(lib, {'a.md': A})
+    precious = lib.tmp / 'precious'
+    precious.write_bytes(SECRET)
+    (lib.main / 'strategy' / 'a.md').unlink()
+    (lib.main / 'strategy' / 'a.md').symlink_to(precious)
+
+    _import(lib, 'strategy/', {'a.md': A + b'again\n'})
+
+    assert precious.read_bytes() == SECRET
+    assert not os.path.islink(lib.main / 'strategy' / 'a.md')
+    assert (lib.main / 'strategy' / 'a.md').read_bytes() == A + b'again\n'
+
+
+# ------------------------------------------------------------------ row 35
+
+def _mode(path) -> int:
+    return stat.S_IMODE(os.lstat(path).st_mode)
+
+
+def test_registration_follows_no_link_planted_at_the_shard_name(lib):
+    """The id is random, so the agent plants a link at every shard name."""
+    issued = issue(AGENT)
+    path = write_incoming(lib, AGENT, 'x.md', b'# agent file\n')
+    outside = _outside_dir(lib)
+    for pair in itertools.product('0123456789abcdef', repeat=2):
+        (lib.root / ''.join(pair)).symlink_to(outside, target_is_directory=True)
+
+    response = register(issued.token, path)
+
+    assert response.status_code == 409, response.content
+    assert 'symbolic link' in json.loads(response.content)['error']
+    assert os.listdir(outside) == []
+    assert (lib.root / path).read_bytes() == b'# agent file\n'
+    assert Artifact.objects.count() == 0
+    assert outbox_events() == []
+
+
+def _is_id(name: str) -> bool:
+    try:
+        return str(uuid.UUID(name)) == name
+    except ValueError:
+        return False
+
+
+def test_registration_does_not_chmod_a_destination_swapped_for_a_link_after_the_inode_check(lib, monkeypatch):
+    """The seam is the inode check itself: as soon as Core has looked at the
+    renamed file (``stat``/``lstat`` of the id path), the agent moves it
+    aside and puts a link to a file of root's in its place."""
+    issued = issue(AGENT)
+    path = write_incoming(lib, AGENT, 'x.md', b'# agent file\n')
+    (lib.root / path).chmod(0o600)
+    precious = lib.tmp / 'precious'
+    precious.write_bytes(SECRET)
+    precious.chmod(0o600)
+    real_lstat, real_stat = os.lstat, os.stat
+    swapped = []
+
+    def look_then_swap(real):
+        def wrapper(target, *args, **kwargs):
+            result = real(target, *args, **kwargs)
+            name = os.path.basename(os.fsdecode(target))
+            if not swapped and _is_id(name):
+                destination = lib.root / name[:2] / name
+                if stat.S_ISREG(real_lstat(destination).st_mode):
+                    os.rename(destination, lib.tmp / 'moved-aside')
+                    destination.symlink_to(precious)
+                    swapped.append(destination)
+            return result
+        return wrapper
+
+    monkeypatch.setattr(registration.os, 'lstat', look_then_swap(real_lstat))
+    monkeypatch.setattr(registration.os, 'stat', look_then_swap(real_stat))
+    response = register(issued.token, path)
+    monkeypatch.undo()
+
+    assert swapped, 'the seam never ran'
+    assert response.status_code == 201, response.content
+    assert _mode(precious) == 0o600
+    assert precious.read_bytes() == SECRET
+    assert _mode(lib.tmp / 'moved-aside') == 0o664  # the agent's own file took the mode
+
+
+def test_registration_still_makes_a_group_writable_shard_and_file(lib):
+    issued = issue(AGENT)
+    old_umask = os.umask(0o077)
+    try:
+        response = register(issued.token, write_incoming(lib, AGENT, 'x.md'))
+    finally:
+        os.umask(old_umask)
+    stored = lib.root / json.loads(response.content)['path']
+    assert response.status_code == 201
+    assert _mode(stored) == 0o664 and _mode(stored.parent) & 0o775 == 0o775
+
+
+# ------------------------------------------------------------------ row 36
+
+def _unchanged(artifact, events):
+    after = Artifact.objects.get(pk=artifact.pk)
+    assert (after.path, after.uploaded_by, after.updated_at) == (artifact.path, artifact.uploaded_by,
+                                                                 artifact.updated_at)
+    assert outbox_events(artifact.id) == events
+
+
+@pytest.mark.parametrize('spooled', [False, True], ids=['in-memory', 'spooled'])
+def test_a_reupload_over_a_stored_file_swapped_for_a_link_is_refused(lib, settings, spooled):
+    if spooled:
+        settings.FILE_UPLOAD_MAX_MEMORY_SIZE = 0
+    client = admin_client()
+    artifact = upload(client, content=MARKDOWN_BYTES, filename='spec.md')
+    events = outbox_events(artifact.id)
+    stored = stored_path(lib, artifact)
+    secret = lib.tmp / 'secret.txt'
+    secret.write_bytes(SECRET)
+    stored.unlink()
+    stored.symlink_to(secret)
+
+    response = post_upload(client, content=NEW_BYTES, filename='spec.md', url=change_url(artifact.id))
+
+    assert response.status_code == 200  # the change form again, with the refusal
+    assert artifact_admin.STORED_FILE_LINK_REFUSAL in response.content.decode()
+    assert secret.read_bytes() == SECRET
+    assert os.path.islink(stored)
+    _unchanged(artifact, events)
+
+
+def test_a_reupload_over_a_shard_swapped_for_a_link_is_refused(lib):
+    client = admin_client()
+    artifact = upload(client, content=MARKDOWN_BYTES, filename='spec.md')
+    events = outbox_events(artifact.id)
+    stored = stored_path(lib, artifact)
+    outside = _outside_dir(lib)
+    (outside / stored.name).write_bytes(SECRET)
+    os.rename(stored.parent, lib.tmp / 'shard-moved')
+    stored.parent.symlink_to(outside, target_is_directory=True)
+
+    response = post_upload(client, content=NEW_BYTES, filename='spec.md', url=change_url(artifact.id))
+
+    assert response.status_code == 200
+    assert artifact_admin.STORED_FILE_LINK_REFUSAL in response.content.decode()
+    assert (outside / stored.name).read_bytes() == SECRET
+    _unchanged(artifact, events)
+
+
+def _swap_after_the_forms_check(monkeypatch, swap):
+    """The seam between the admin form's check by path and the write: the
+    check passes, then the agent swaps the link in."""
+    real_check = artifact_admin._stored_file_refusal
+
+    def check_then_swap(artifact_id):
+        reason = real_check(artifact_id)
+        swap()
+        return reason
+
+    monkeypatch.setattr(artifact_admin, '_stored_file_refusal', check_then_swap)
+
+
+@pytest.mark.parametrize('spooled', [False, True], ids=['in-memory', 'spooled'])
+@pytest.mark.parametrize('where', ['file', 'shard'])
+def test_a_link_swapped_in_after_the_forms_check_is_not_written_through(lib, settings, monkeypatch, where, spooled):
+    if spooled:
+        settings.FILE_UPLOAD_MAX_MEMORY_SIZE = 0
+    client = admin_client()
+    artifact = upload(client, content=MARKDOWN_BYTES, filename='spec.md')
+    events = outbox_events(artifact.id)
+    stored = stored_path(lib, artifact)
+    outside = _outside_dir(lib)
+    target = outside / stored.name
+    target.write_bytes(SECRET)
+
+    def swap():
+        if where == 'file':
+            stored.unlink()
+            stored.symlink_to(target)
+        else:
+            os.rename(stored.parent, lib.tmp / 'shard-moved')
+            stored.parent.symlink_to(outside, target_is_directory=True)
+
+    _swap_after_the_forms_check(monkeypatch, swap)
+    from artifacts.storage import NotAStoredFile
+
+    with pytest.raises(NotAStoredFile):
+        post_upload(client, content=NEW_BYTES, filename='spec.md', url=change_url(artifact.id))
+
+    assert target.read_bytes() == SECRET
+    assert sorted(os.listdir(outside)) == [stored.name]
+    _unchanged(artifact, events)
+
+
+def test_a_reupload_over_a_regular_stored_file_still_overwrites_in_place(lib):
+    client = admin_client()
+    artifact = upload(client, content=MARKDOWN_BYTES, filename='spec.md')
+
+    response = post_upload(client, content=NEW_BYTES, filename='spec.md', url=change_url(artifact.id))
+
+    assert response.status_code == 302
+    assert stored_path(lib, artifact).read_bytes() == NEW_BYTES
+    assert files_under(lib.root) == [artifact.path]

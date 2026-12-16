@@ -210,9 +210,11 @@ working tree), at `/var/lib/aigang/library-work`, read-write in `api` and
 
 `api` runs `python manage.py prepare_library_volumes` as it starts, before
 gunicorn: it creates `_incoming/` and gives the artifact volume's
-directories (but `git/`) and the working tree's root the group `LIBRARY_GID`
-(the PM Agents container's group) with mode `2775`, and its files that group
-and mode `0664`. New files inherit the group from the set-group-id bit, and
+directories (but `git/`) the group `LIBRARY_GID` (the PM Agents container's
+group) with mode `2775`, and its files that group and mode `0664`. The
+working tree's root gets that group with mode `2755`: the agents cannot
+rename or replace a repository's working tree there, and the working trees
+under it, which Core's git makes, are `2775` for them to write. New files inherit the group from the set-group-id bit, and
 `storage.py` writes them `0664` in `0775` directories, so the PM Agents
 container's non-root user can write and edit them.
 `docker-compose.test.yml` mounts nothing: the test suite runs on the host

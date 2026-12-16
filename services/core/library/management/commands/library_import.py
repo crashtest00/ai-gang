@@ -10,9 +10,11 @@ Run in Core's ``api`` container with the source folder mounted there. It:
    ``git/<repo>/<folder>/<file>``, before anything is written; a path longer
    than the record's 255 characters stops the import here;
 2. creates the repository if it is absent (``main``, REQ-13);
-3. copies the files into ``main``'s checkout at ``<folder>/`` and commits
-   them as one commit with the trailer ``Actor: library-import``; nothing
-   changed means no commit;
+3. copies the files into ``main``'s checkout at ``<folder>/``, following no
+   symbolic link under ``main`` (a link where a directory should be stops the
+   import, naming the path, before anything is committed), and commits them
+   as one commit with the trailer ``Actor: library-import``; nothing changed
+   means no commit;
 4. makes the working tree (``work``) if there is none;
 5. registers each listed file that has no record, as a merge does
    (REQ-17), with creator ``library-import`` and the file's latest commit
@@ -25,8 +27,11 @@ folder makes no commit and no record.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
 import shutil
+import stat
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
@@ -50,6 +55,39 @@ def _source_files(source: str) -> list[str]:
             if os.path.isfile(full) and not os.path.islink(full):
                 found.append(os.path.relpath(full, source).replace(os.sep, '/'))
     return found
+
+
+def _write_beneath(main_dir: str, path: str, source_file: str) -> None:
+    """Copy ``source_file`` to ``main_dir/path`` following no link under
+    ``main`` (§4 Security; row 34): each directory is opened, or made, with
+    ``O_NOFOLLOW`` from the one before it, a link at the file's own name is
+    removed (``unlinkat``, which follows nothing), and the file is opened
+    ``O_NOFOLLOW`` in its directory and set to ``0664`` by descriptor. A
+    directory on the way that is a link raises ``OSError``."""
+    directory, name = os.path.split(path)
+    dir_fd = storage.open_directory_beneath(main_dir, directory, create=True)
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            if stat.S_ISLNK(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode):
+                os.unlink(name, dir_fd=dir_fd)
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                     storage.FILE_MODE, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    with open(fd, 'wb') as out, open(source_file, 'rb') as src:
+        if not stat.S_ISREG(os.fstat(out.fileno()).st_mode):
+            raise OSError(errno.EINVAL, 'not a regular file')
+        os.fchmod(out.fileno(), storage.FILE_MODE)
+        shutil.copyfileobj(src, out)
+
+
+@contextlib.contextmanager
+def _named_refusal(repo: gitrepo.Repo, path: str):
+    try:
+        yield
+    except OSError as err:
+        raise CommandError(f'{repo.record_path(path)}: not written: a directory on its path in main is a symbolic '
+                           f'link or not a directory ({err.strerror}); nothing was committed') from err
 
 
 class Command(BaseCommand):
@@ -85,13 +123,15 @@ class Command(BaseCommand):
             if not repo.exists():
                 repo.create()
                 self.stdout.write(f'[library_import] created repository {repo.main_dir}')
+            # Every directory first, so a link on the way stops the import
+            # before any file is written; the writes then follow no link
+            # whatever has changed since.
             for path in files:
-                target = os.path.join(repo.main_dir, path)
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                if os.path.islink(target):
-                    os.unlink(target)
-                shutil.copyfile(os.path.join(source, path[len(folder) + 1:]), target, follow_symlinks=False)
-                os.chmod(target, storage.FILE_MODE)
+                with _named_refusal(repo, path):
+                    os.close(storage.open_directory_beneath(repo.main_dir, os.path.dirname(path), create=True))
+            for path in files:
+                with _named_refusal(repo, path):
+                    _write_beneath(repo.main_dir, path, os.path.join(source, path[len(folder) + 1:]))
             repo.git('add', '--pathspec-from-file=-', '--pathspec-file-nul',
                      stdin=b''.join(p.encode('utf-8') + b'\x00' for p in files))
             has_head = repo.git('rev-parse', '--verify', '--quiet', 'HEAD', check=False).returncode == 0
