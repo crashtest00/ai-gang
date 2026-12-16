@@ -16,6 +16,10 @@ seam, a wrapper that swaps the link in just after Core's last check by path.
   REQ-06; doc-vs-code audit row 35).
 - The admin's re-upload writes through no link at the file or its shard
   (REQ-13; V7 artifact upload REQ-04; doc-vs-code audit row 36).
+- A refused import leaves ``main``'s checkout as it found it (REQ-14, I-2;
+  doc-vs-code audit row 45).
+- The import holds its ``--from`` folder by descriptor, so the folder
+  swapped for a link is not followed (§4 Security; doc-vs-code audit row 46).
 - A person's list (``GET /api/documents``) names nothing under a
   subdirectory of the working tree swapped for a link after the walk sees
   it as a directory (REQ-09, §4 Security; doc-vs-code audit row 39).
@@ -71,6 +75,12 @@ B = b'# B\n'
 
 def _main_tree(env) -> list[str]:
     return git(env.main, 'ls-tree', '-r', '--name-only', 'main').split()
+
+
+def _porcelain(env) -> str:
+    """``git status --porcelain`` in ``main``'s checkout: empty when an
+    import left it as it found it (row 45)."""
+    return git(env.main, 'status', '--porcelain', '--untracked-files=all')
 
 
 def _work_index(env) -> list[str]:
@@ -173,6 +183,7 @@ def test_the_import_writes_nothing_through_a_directory_link_on_main(lib, link, f
     assert head(lib) == main_before
     assert all(record_for(f'{folder}{relative}') is None for relative in files)
     assert not (lib.main / 'strategy' / 'top.md').exists()
+    assert _porcelain(lib) == f'?? {link}'  # the planted link alone
 
 
 def test_a_directory_swapped_for_a_link_after_the_imports_first_pass_is_not_written_through(lib, monkeypatch):
@@ -259,8 +270,129 @@ def test_a_source_file_swapped_for_a_link_after_the_listing_is_refused(lib, monk
     assert listed == ['race.md', 'sub/deep.md']
     assert head(lib) == main_before
     assert _no_secret_in_main(lib)
+    assert _porcelain(lib) == ''
     assert record_for(refused) is None
     assert not Artifact.objects.filter(file__startswith='git/').exclude(file__endswith='/strategy/a.md').exists()
+
+
+# ------------------------------------------------------------------ row 45
+
+def test_a_source_refused_after_earlier_files_leaves_main_as_it_was(lib, monkeypatch):
+    """Row 45: the files listed before a refused one (a tracked file
+    changed, a new file) are not left in ``main``'s checkout, where a later
+    merge's ``--ff-only`` would trip on them and a re-run would commit them."""
+    import_folder(lib, {'a.md': A})
+    outside_dir = _outside_dir(lib)
+    (outside_dir / 'deep.md').write_bytes(SECRET)
+    source = lib.tmp / 'later-source'
+    (source / 'sub').mkdir(parents=True)
+    (source / 'a.md').write_bytes(A + b'changed\n')
+    (source / 'b-new.md').write_bytes(b'# new\n')
+    (source / 'sub' / 'deep.md').write_bytes(b'# innocent\n')
+    main_before = head(lib)
+    real_listing = library_import._source_files
+
+    def list_then_swap(root):
+        listed = real_listing(root)
+        os.rename(source / 'sub', lib.tmp / 'aside')
+        (source / 'sub').symlink_to(outside_dir, target_is_directory=True)
+        return listed
+
+    monkeypatch.setattr(library_import, '_source_files', list_then_swap)
+    with pytest.raises(CommandError, match='strategy/sub/deep.md: not imported: its source file'):
+        call_command('library_import', '--folder', 'strategy/', '--from', str(source), stdout=io.StringIO())
+
+    assert _porcelain(lib) == ''
+    assert (lib.main / 'strategy' / 'a.md').read_bytes() == A
+    assert not os.path.lexists(lib.main / 'strategy' / 'b-new.md')
+    assert head(lib) == main_before
+    assert _no_secret_in_main(lib)
+    assert record_for('strategy/b-new.md') is None and record_for('strategy/sub/deep.md') is None
+
+
+def test_a_write_refused_after_earlier_files_puts_main_back(lib, monkeypatch):
+    """Row 45: a write into ``main`` that fails after earlier files are
+    written (here a directory under ``main`` swapped for a link between the
+    directory pass and its file's write) puts those files back: the tracked
+    one as ``HEAD`` has it, the new one removed."""
+    import_folder(lib, {'a.md': A})
+    outside = _outside_dir(lib)
+    source = lib.tmp / 'write-source'
+    (source / 'sub').mkdir(parents=True)
+    (source / 'a.md').write_bytes(A + b'changed\n')
+    (source / 'b-new.md').write_bytes(b'# new\n')
+    (source / 'sub' / 'planted.md').write_bytes(b'ROOT-WROTE-THIS\n')
+    main_before = head(lib)
+    real_write = library_import._write_beneath
+    swapped = []
+
+    def swap_then_write(main_dir, path, source_file):
+        if path == 'strategy/sub/planted.md':
+            os.rename(lib.main / 'strategy' / 'sub', lib.tmp / 'sub-aside')
+            (lib.main / 'strategy' / 'sub').symlink_to(outside, target_is_directory=True)
+            swapped.append(path)
+        return real_write(main_dir, path, source_file)
+
+    monkeypatch.setattr(library_import, '_write_beneath', swap_then_write)
+    with pytest.raises(CommandError, match='strategy/sub/planted.md: not written'):
+        call_command('library_import', '--folder', 'strategy/', '--from', str(source), stdout=io.StringIO())
+    monkeypatch.undo()
+    (lib.main / 'strategy' / 'sub').unlink()  # the agent's link; not the import's
+
+    assert swapped
+    assert os.listdir(outside) == []
+    assert _porcelain(lib) == ''
+    assert (lib.main / 'strategy' / 'a.md').read_bytes() == A
+    assert not os.path.lexists(lib.main / 'strategy' / 'b-new.md')
+    assert head(lib) == main_before
+    assert record_for('strategy/b-new.md') is None
+
+
+# ------------------------------------------------------------------ row 46
+
+@pytest.mark.parametrize('when', ['after-listing', 'before-listing'])
+def test_the_from_folder_swapped_for_a_link_is_not_followed(lib, monkeypatch, when):
+    """Row 46: an agent that can write the parent of ``--from`` swaps the
+    folder itself for a link to an outside folder holding a file of the
+    same name (and one of its own) once the command has opened it, after or
+    before the listing. Neither the outside bytes nor the outside name
+    reach ``main``, a record or the operator's listing: the import reads the
+    folder it opened."""
+    outside = _outside_dir(lib)
+    (outside / 'a.md').write_bytes(SECRET)
+    (outside / 'OUTSIDE-NAME.md').write_bytes(SECRET)
+    source = lib.tmp / 'swapped-root'
+    source.mkdir()
+    (source / 'a.md').write_bytes(A)
+    real_listing = library_import._source_files
+    swapped = []
+
+    def swap():
+        os.rename(source, lib.tmp / 'root-aside')
+        source.symlink_to(outside, target_is_directory=True)
+        swapped.append(when)
+
+    def listing_with_swap(root):
+        if when == 'before-listing':
+            swap()
+        listed = real_listing(root)
+        if when == 'after-listing':
+            swap()
+        return listed
+
+    monkeypatch.setattr(library_import, '_source_files', listing_with_swap)
+    out = io.StringIO()
+    call_command('library_import', '--folder', 'strategy/', '--from', str(source), stdout=out)
+
+    assert swapped == [when]
+    assert 'OUTSIDE-NAME' not in out.getvalue()
+    assert _no_secret_in_main(lib)
+    assert (lib.main / 'strategy' / 'a.md').read_bytes() == A
+    assert not os.path.lexists(lib.main / 'strategy' / 'OUTSIDE-NAME.md')
+    assert record_for('strategy/OUTSIDE-NAME.md') is None
+    assert record_for('strategy/a.md') is not None
+    assert git(lib.main, 'show', 'main:strategy/a.md').encode() + b'\n' == A
+    assert _porcelain(lib) == ''
 
 
 def test_a_link_planted_in_the_source_is_still_skipped(lib):

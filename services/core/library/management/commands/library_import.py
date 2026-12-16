@@ -5,8 +5,9 @@ REQ-14, E-5).
 
 Run in Core's ``api`` container with the source folder mounted there. It:
 
-1. lists the regular files under ``--from`` (no symbolic link, nothing under
-   a ``.git`` directory) and prints the record path each will have,
+1. opens ``--from`` once, following no link, and lists the regular files
+   under it through that descriptor (no symbolic link, nothing under a
+   ``.git`` directory) and prints the record path each will have,
    ``git/<repo>/<folder>/<file>``, before anything is written; a path longer
    than the record's 255 characters stops the import here;
 2. creates the repository if it is absent (``main``, REQ-13);
@@ -14,11 +15,15 @@ Run in Core's ``api`` container with the source folder mounted there. It:
    symbolic link under ``main`` (a link where a directory should be stops the
    import, naming the path, before anything is committed) and reading each
    from ``--from`` by descriptor, following no symbolic link there either (a
-   listed file that has become a link, is reached through one, or is not a
-   regular file stops the import, naming it, before anything is committed),
+   listed file that has become a link, is reached through one, is not a
+   regular file, or is gone stops the import, naming it),
    and commits them
    as one commit with the trailer ``Actor: library-import``; nothing changed
-   means no commit;
+   means no commit. Every source file is opened before the first write, so
+   a refused one stops the import with ``main`` untouched; if a write then
+   fails, the files written so far are put back as ``HEAD`` has them (or
+   removed, if new), so a stopped import leaves ``main``'s checkout as it
+   found it;
 4. makes the working tree (``work``) if there is none;
 5. registers each listed file that has no record, as a merge does
    (REQ-17), with creator ``library-import`` and the file's latest commit
@@ -48,33 +53,74 @@ ACTOR = 'library-import'
 DEFAULT_REPO = 'library'
 
 
-def _source_files(source: str) -> list[str]:
-    """Regular files under ``source``, relative, sorted; links not
-    followed."""
+# A source directory that is gone, is a link, or is no longer a directory
+# when it is opened: the listing skips it.
+_NOT_A_DIRECTORY = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
+_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _source_files(source_fd: int) -> list[str]:
+    """Regular files under the ``--from`` directory ``source_fd`` holds,
+    relative, sorted (see ``_walk``)."""
+    return _walk(source_fd, '')
+
+
+def _walk(source_fd: int, relative: str) -> list[str]:
+    """Regular files under the directory ``source_fd`` holds, relative,
+    sorted; nothing under ``.git``. The walk is by descriptor: each
+    subdirectory is opened ``O_NOFOLLOW`` from its parent's descriptor and
+    listed through it, so no link is followed and a directory swapped for
+    one during the walk is skipped (§4 Security; row 46)."""
     found = []
-    for dirpath, dirnames, filenames in os.walk(source):
-        dirnames[:] = sorted(d for d in dirnames if d != '.git' and not os.path.islink(os.path.join(dirpath, d)))
-        for name in sorted(filenames):
-            full = os.path.join(dirpath, name)
-            if os.path.isfile(full) and not os.path.islink(full):
-                found.append(os.path.relpath(full, source).replace(os.sep, '/'))
+    with os.scandir(source_fd) as scan:
+        entries = sorted(scan, key=lambda e: e.name)
+    for entry in entries:
+        path = f'{relative}/{entry.name}' if relative else entry.name
+        if entry.is_dir(follow_symlinks=False):
+            if entry.name == '.git':
+                continue
+            try:
+                child_fd = os.open(entry.name, _DIRECTORY_FLAGS, dir_fd=source_fd)
+            except OSError as err:
+                if err.errno in _NOT_A_DIRECTORY:
+                    continue
+                raise
+            try:
+                found.extend(_walk(child_fd, path))
+            finally:
+                os.close(child_fd)
+        elif entry.is_file(follow_symlinks=False):
+            found.append(path)
     return found
 
 
 class SourceRefused(OSError):
     """A listed source file that cannot be read without following a link,
-    or is not a regular file."""
+    is not a regular file, or is gone."""
 
 
-def _open_source(source: str, relative: str) -> int:
-    """A read-only descriptor for the listed file ``source/relative``,
-    opened following no symbolic link beneath ``source`` (§4 Security;
-    row 40): a file, or a directory above it, swapped for a link after the
-    listing raises ``SourceRefused``, as does anything not a regular file."""
+def _open_source(source_fd: int, relative: str) -> int:
+    """A read-only descriptor for the listed file ``relative`` under the
+    ``--from`` directory ``source_fd`` holds, each component opened
+    ``O_NOFOLLOW`` from the one before it (§4 Security; rows 40, 46): a
+    file, or a directory above it, swapped for a link after the listing
+    raises ``SourceRefused``, as does anything not a regular file. The
+    ``--from`` folder itself is this descriptor, not its path, so a link
+    swapped in for it is not followed either."""
+    parts = relative.split('/')
+    directory = source_fd
     try:
-        fd = storage.open_beneath(source, relative, os.O_RDONLY | os.O_NONBLOCK)
+        for part in parts[:-1]:
+            child = os.open(part, _DIRECTORY_FLAGS, dir_fd=directory)
+            if directory != source_fd:
+                os.close(directory)
+            directory = child
+        fd = os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
     except OSError as err:
         raise SourceRefused(err.errno, err.strerror) from err
+    finally:
+        if directory != source_fd:
+            os.close(directory)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise SourceRefused(errno.EINVAL, 'not a regular file')
@@ -117,10 +163,44 @@ def _named_refusal(repo: gitrepo.Repo, path: str):
         yield
     except SourceRefused as err:
         raise CommandError(f'{repo.record_path(path)}: not imported: its source file is a symbolic link, is reached '
-                           f'through one, or is not a regular file ({err.strerror}); nothing was committed') from err
+                           f'through one, is not a regular file, or is gone ({err.strerror}); nothing was written to '
+                           f'main') from err
     except OSError as err:
         raise CommandError(f'{repo.record_path(path)}: not written: a directory on its path in main is a symbolic '
-                           f'link or not a directory ({err.strerror}); nothing was committed') from err
+                           f'link or not a directory ({err.strerror}); nothing was committed, and main\'s checkout '
+                           f'is restored') from err
+
+
+def _restore(repo: gitrepo.Repo, written: list[str]) -> None:
+    """Put back the files a failed import wrote, or began to write, in
+    ``main``'s checkout, so the import leaves it as it found it (row 45).
+    Each path's directory is opened following no link under ``main``; one
+    not reached that way was not written and is left. A path ``HEAD``
+    tracks is then checked out from ``HEAD``; any other is removed
+    (``unlinkat`` in that directory, which follows nothing)."""
+    has_head = repo.git('rev-parse', '--verify', '--quiet', 'HEAD', check=False).returncode == 0
+    tracked = set(repo.git('ls-tree', '-r', '-z', '--name-only', 'HEAD').stdout.decode('utf-8').split('\x00')
+                  if has_head else ())
+    checkout = []
+    for path in written:
+        directory, name = os.path.split(path)
+        try:
+            dir_fd = storage.open_directory_beneath(repo.main_dir, directory)
+        except OSError as err:
+            if err.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+                continue
+            raise
+        try:
+            if path in tracked:
+                checkout.append(path)
+            else:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(name, dir_fd=dir_fd)
+        finally:
+            os.close(dir_fd)
+    if checkout:
+        repo.git('checkout', 'HEAD', '--pathspec-from-file=-', '--pathspec-file-nul',
+                 stdin=b''.join(p.encode('utf-8') + b'\x00' for p in checkout))
 
 
 class Command(BaseCommand):
@@ -137,10 +217,21 @@ class Command(BaseCommand):
             folder = gitrepo.clean_relative_path(folder.rstrip('/'))
         except gitrepo.BadPath as err:
             raise CommandError(str(err)) from err
+        # ``--from`` is opened once, and every file listed and read relative
+        # to that descriptor, so a link swapped in for the folder after this
+        # open is not followed (§4 Security; row 46).
         source = os.path.realpath(source)
-        if not os.path.isdir(source):
-            raise CommandError(f'--from {source} is not a directory')
-        files = [f'{folder}/{relative}' for relative in _source_files(source)]
+        try:
+            source_fd = os.open(source, _DIRECTORY_FLAGS)
+        except OSError as err:
+            raise CommandError(f'--from {source} is not a directory') from err
+        try:
+            self._import(repo, folder, source, source_fd)
+        finally:
+            os.close(source_fd)
+
+    def _import(self, repo: gitrepo.Repo, folder: str, source: str, source_fd: int) -> None:
+        files = [f'{folder}/{relative}' for relative in _source_files(source_fd)]
         if not files:
             raise CommandError(f'--from {source} holds no file to import')
         too_long = [p for p in files if len(repo.record_path(p)) > gitrepo.MAX_RECORD_PATH]
@@ -152,42 +243,61 @@ class Command(BaseCommand):
         for path in files:
             self.stdout.write(f'  {repo.record_path(path)}')
 
-        with gitrepo.git_lock():
-            if not repo.exists():
-                repo.create()
-                self.stdout.write(f'[library_import] created repository {repo.main_dir}')
-            # Every directory first, so a link on the way stops the import
-            # before any file is written; the writes then follow no link
-            # whatever has changed since.
+        # Every source file is opened before anything is written, so a
+        # refused one stops the import with ``main`` untouched (row 45).
+        opened: dict[str, int] = {}
+        try:
             for path in files:
                 with _named_refusal(repo, path):
-                    os.close(storage.open_directory_beneath(repo.main_dir, os.path.dirname(path), create=True))
-            for path in files:
-                with _named_refusal(repo, path):
-                    _write_beneath(repo.main_dir, path, _open_source(source, path[len(folder) + 1:]))
-            repo.git('add', '--pathspec-from-file=-', '--pathspec-file-nul',
-                     stdin=b''.join(p.encode('utf-8') + b'\x00' for p in files))
-            has_head = repo.git('rev-parse', '--verify', '--quiet', 'HEAD', check=False).returncode == 0
-            staged = repo.git('diff', '--cached', '--quiet', check=False).returncode != 0 if has_head else True
-            if staged:
-                repo.git('commit', '--quiet', '-m', gitrepo.commit_message(f'Import {folder}/', ACTOR))
-                self.stdout.write(f'[library_import] committed {repo.rev(gitrepo.MAIN_BRANCH)} to main')
-            else:
-                self.stdout.write('[library_import] nothing changed; no commit')
-            repo.ensure_work_tree()
+                    opened[path] = _open_source(source_fd, path[len(folder) + 1:])
+            with gitrepo.git_lock():
+                self._write_and_register(repo, folder, files, opened)
+        finally:
+            for fd in opened.values():
+                os.close(fd)
 
-            registered = announced = 0
-            with transaction.atomic():
-                existing = announce.records_by_path(repo.record_path(p) for p in files)
-                for path in files:
-                    commit = repo.latest_commit(path)
-                    record = existing.get(repo.record_path(path))
-                    if record is None:
-                        artifact = announce.register_git_file(repo.record_path(path), commit=commit, actor=ACTOR)
-                        self.stdout.write(f'  registered {artifact.id} {artifact.path}')
-                        registered += 1
-                    elif record.latest_commit != commit:
-                        announce.announce_change(record, commit=commit)
-                        announced += 1
+    def _write_and_register(self, repo: gitrepo.Repo, folder: str, files: list[str], opened: dict[str, int]) -> None:
+        if not repo.exists():
+            repo.create()
+            self.stdout.write(f'[library_import] created repository {repo.main_dir}')
+        # Every directory first, so a link on the way stops the import
+        # before any file is written; the writes then follow no link
+        # whatever has changed since.
+        for path in files:
+            with _named_refusal(repo, path):
+                os.close(storage.open_directory_beneath(repo.main_dir, os.path.dirname(path), create=True))
+        written: list[str] = []
+        try:
+            for path in files:
+                written.append(path)
+                with _named_refusal(repo, path):
+                    _write_beneath(repo.main_dir, path, opened.pop(path))
+        except BaseException:
+            _restore(repo, written)
+            raise
+        repo.git('add', '--pathspec-from-file=-', '--pathspec-file-nul',
+                 stdin=b''.join(p.encode('utf-8') + b'\x00' for p in files))
+        has_head = repo.git('rev-parse', '--verify', '--quiet', 'HEAD', check=False).returncode == 0
+        staged = repo.git('diff', '--cached', '--quiet', check=False).returncode != 0 if has_head else True
+        if staged:
+            repo.git('commit', '--quiet', '-m', gitrepo.commit_message(f'Import {folder}/', ACTOR))
+            self.stdout.write(f'[library_import] committed {repo.rev(gitrepo.MAIN_BRANCH)} to main')
+        else:
+            self.stdout.write('[library_import] nothing changed; no commit')
+        repo.ensure_work_tree()
+
+        registered = announced = 0
+        with transaction.atomic():
+            existing = announce.records_by_path(repo.record_path(p) for p in files)
+            for path in files:
+                commit = repo.latest_commit(path)
+                record = existing.get(repo.record_path(path))
+                if record is None:
+                    artifact = announce.register_git_file(repo.record_path(path), commit=commit, actor=ACTOR)
+                    self.stdout.write(f'  registered {artifact.id} {artifact.path}')
+                    registered += 1
+                elif record.latest_commit != commit:
+                    announce.announce_change(record, commit=commit)
+                    announced += 1
         self.stdout.write(f'[library_import] {registered} registered, {announced} announced, '
                           f'{len(files) - registered - announced} unchanged')
