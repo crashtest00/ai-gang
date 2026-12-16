@@ -983,6 +983,33 @@ test("core's pipeline_retry for a work item with no assignee dispatches nobody a
   assert.match(errors[0], new RegExp(WORK_ITEM_ID), 'the workItemId is named');
 });
 
+// human-work-items.md REQ-05 — a person's task: the retry dispatches nobody
+// and writes one person's-task line, in place of the unresolved error, which
+// stays for an item with neither assignee (the test above).
+test("core's pipeline_retry for a person's task dispatches nobody and logs one person's-task line", async (t) => {
+  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'acquireOnce', async () => true);
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
+    id: WORK_ITEM_ID, project: PROJECT_NAME, status: 'in-review', assignee_agent_id: null, assignee_user: 'pat',
+  }));
+  let dispatched = false;
+  t.mock.method(handlers, 'dispatchTask', async () => { dispatched = true; });
+  const errors = [];
+  const logs = [];
+  t.mock.method(console, 'error', (...args) => errors.push(args.join(' ')));
+  t.mock.method(console, 'log', (...args) => logs.push(args.join(' ')));
+
+  const msg = { type: 'pipeline_retry', workItemId: WORK_ITEM_ID, build_number: 18 };
+  await handlePipelineRetry(msg, retryEnvelope(msg), PROJECT_NAME);
+
+  assert.equal(dispatched, false);
+  assert.deepEqual(errors, [], 'a person\'s task is not an unresolved retry');
+  const lines = logs.filter(line => /a person's task/.test(line));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], new RegExp(WORK_ITEM_ID));
+  assert.match(lines[0], /"pat"/);
+});
+
 test("core's pipeline_retry naming an agent the registry does not know dispatches nobody", async (t) => {
   t.mock.method(redis, 'getClient', () => ({}));
   t.mock.method(redis, 'acquireOnce', async () => true);
@@ -1240,7 +1267,10 @@ test('reassign publishes an assign command for a catalog-valid agent', async (t)
   assert.deepEqual(calls[0].payload, { command: 'assign', actor: 'Backend Agent', workItemId: WORK_ITEM_ID, agentId: 'frontend-agent' });
 });
 
-test('reassign to an unknown agent reports a visible failure instead of publishing assign', async (t) => {
+// human-work-items.md REQ-12 — core is the only assignment validator, so the
+// gateway forwards an agent it would once have refused, and core's one
+// rejection comment reports it (services/core/tests/test_human_work_items*.py).
+test('reassign to an unknown agent is forwarded to core unchecked, with no comment and no status move', async (t) => {
   const calls = mockCanonicalWrites(t);
   const { contextId, messageId } = registerTask();
 
@@ -1252,11 +1282,19 @@ test('reassign to an unknown agent reports a visible failure instead of publishi
     PROJECT_NAME
   );
 
-  assert.ok(!calls.some(c => c.payload.command === 'assign'), 'no assign command must be published');
-  const transition = calls.find(c => c.payload.command === 'transitionStatus');
-  const comment = calls.find(c => c.payload.command === 'appendComment');
-  assert.equal(transition.payload.status, 'needs-clarification');
-  assert.match(comment.payload.body, /catalog validation/);
+  assert.deepEqual(calls.map(c => c.payload), [
+    { command: 'assign', actor: 'Backend Agent', workItemId: WORK_ITEM_ID, agentId: 'nonexistent-agent' },
+  ]);
+  assert.equal(calls.verdicts.at(-1).payload.outcome, 'succeeded',
+    'a forwarded request reads succeeded; core\'s rejection comment is the record of a refusal');
+});
+
+test('the gateway module holds no assignment check and no rejection report of its own', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'gateway.js'), 'utf8');
+  assert.doesNotMatch(source, /validateAssignment/);
+  assert.doesNotMatch(source, /reportAssignmentFailure/);
+  assert.doesNotMatch(source, /require\('\.\/assignment'\)/);
+  assert.equal(fs.existsSync(path.join(__dirname, 'assignment.js')), false);
 });
 
 test('create_subtask publishes a single-subtask materializeDecomposition command and does not dispatch directly', async (t) => {
@@ -1464,8 +1502,11 @@ test('create_subtask with a malformed artifactLinks rejects the whole request an
   assert.match(comment.payload.body, /artifactLinks/);
 });
 
-test('create_subtask with an invalid agent reports a visible failure and publishes nothing', async (t) => {
+test('create_subtask with an invalid agent is forwarded to core unchecked, its actor the requesting agent', async (t) => {
   const calls = mockCanonicalWrites(t);
+  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(idempotency, 'getOutcome', async () => undefined);
+  t.mock.method(idempotency, 'recordOutcome', async () => {});
 
   const { contextId, messageId } = registerTask({ agentId: 'refinement-agent' });
 
@@ -1480,9 +1521,10 @@ test('create_subtask with an invalid agent reports a visible failure and publish
     PROJECT_NAME
   );
 
-  assert.ok(!calls.some(c => c.payload.command === 'materializeDecomposition'));
-  const transition = calls.find(c => c.payload.command === 'transitionStatus');
-  assert.equal(transition.payload.status, 'needs-clarification');
+  assert.equal(calls.length, 1, 'one command, and no comment or status move of the gateway\'s own');
+  assert.equal(calls[0].payload.command, 'materializeDecomposition');
+  assert.equal(calls[0].payload.actor, 'refinement-agent', 'the requesting agent is the actor (REQ-12)');
+  assert.equal(calls[0].payload.message.subtasks[0].agent, 'nonexistent-agent');
 });
 
 // A request naming an operation the gateway has no handler for used to be
