@@ -64,6 +64,15 @@ def test_req07_a_valid_command_on_the_stream_stores_a_record_readable_through_th
     assert _dead_letters(redis_client) == 0
 
 
+def _options(number_one=1, what_happens_one='Rows in Core', cost_one='One migration'):
+    return [
+        {'number': number_one, 'whatHappens': what_happens_one, 'example': 'decision_option', 'cost': cost_one},
+        {'number': 2, 'whatHappens': 'A JSON blob', 'example': 'options column', 'cost': 'Options not addressable'},
+        {'number': 3, 'whatHappens': 'A file per record', 'cost': 'A second store'},
+        {'number': 4, 'whatHappens': 'Need more info'},
+    ]
+
+
 _FAILURES = [
     ('a blank question', {'question': ' '}),
     ('a blank background', {'background': ''}),
@@ -81,6 +90,12 @@ _FAILURES = [
     ('picking Need more info', {'menuPick': 4}),
     ('a chosen number no option has', {'chosen': 9}),
     ('an absent pick', {'menuPick': None}),
+    ('an option numbered 0', {'options': _options(number_one=0)}),
+    ('an option with a blank whatHappens', {'options': _options(what_happens_one=' ')}),
+    ('an option with a blank cost', {'options': _options(cost_one='  ')}),
+    ('a premise with a blank statement', {'premises': [{'statement': ' ', 'kind': 'choice'}]}),
+    ('a source that is not a string', {'sources': ['strategy/v8.0/PRD.md', 7]}),
+    ('a work item linked twice', lambda: {'workItemIds': [(item := new_work_item()), item]}),
     ('a link to no work item', {'workItemIds': [str(uuid.uuid4())]}),
     ('a pointer to no record', {'supersedes': str(uuid.uuid4())}),
 ]
@@ -90,6 +105,8 @@ def test_req07_each_validation_failure_is_dead_lettered_once_without_retry_and_s
         consumer, redis_client):
     assert 'VALIDATION_ERROR' in PERMANENT_REJECTION_CODES
     for count, (label, overrides) in enumerate(_FAILURES, start=1):
+        if callable(overrides):  # a failure that needs rows written first (a real work item)
+            overrides = overrides()
         payload = decision_payload(**overrides)
         if overrides.get('menuPick', 1) is None:
             payload.pop('menuPick')
