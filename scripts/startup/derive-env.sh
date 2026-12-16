@@ -110,7 +110,7 @@ JIRA_FIELD_ID_VARS=(
 
 # The memory-indexer's resource caps (services/memory/docker-compose.yml
 # interpolates both, defaulting each to 2). Optional and copied through into
-# services/memory/.env only when set, on JIRA_FIELD_ID_VARS' pattern. Named
+# services/memory/.env only when set, as WEBHOOK_SECRET is. Named
 # apart from MEMORY_EMBED_THREADS, which every Memory service reads through
 # its env_file, so raising the indexer's threads leaves memory-api uncapped.
 MEMORY_INDEXER_VARS=(
