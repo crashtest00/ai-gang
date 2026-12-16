@@ -75,7 +75,14 @@ and no self-declared actor header is honoured.
 
 Re-uploading is editing the existing artifact in the admin and choosing a
 new file: same id, same path, new bytes (REQ-04). Prior versions are not
-retained (PRD §9).
+retained (PRD §9). A re-upload whose stored file, or its shard directory, is
+a symbolic link or not a regular file is refused and nothing is written: the
+change form shows the refusal ("The stored file, or its directory, is a
+symbolic link or not a regular file; ... Restore the stored file first."),
+and one swapped in after that check is refused at the write
+(`ArtifactFileStorage._save` raises `NotAStoredFile`, which the admin does
+not catch, so the request ends in a 500), with the link's target, the record
+and the outbox unchanged.
 
 **Any file is accepted.** No extension check, no MIME check, no content
 check, no field validator.
@@ -127,6 +134,10 @@ library does not write one row per file. Pass the previous page's
 - A record whose file is gone from the volume is also `404` — the record
   says where a copy was put, the filesystem says whether it is still there,
   and the filesystem wins (PRD §8).
+- A record whose stored file, or a directory above it, is a symbolic link,
+  or is not a regular file, is also `404`
+  `{"error": "artifact file is not a regular file reached without a link", "path"}`:
+  no link is followed (`storage.open_stored_file` raises `NotAStoredFile`).
 - The content type is never guessed from the bytes or from the original
   filename: V4 does not interpret content.
 - `X-Actor` on a read names the reader in the access log, the same
@@ -302,7 +313,9 @@ Refused with 400: a path outside the credential's own `_incoming/<agentId>/`
 once normalized (another agent's directory is named as such), one that
 resolves through a symbolic link, a directory, or anything but a regular
 file. A path naming no file, as a replay does, is 404
-`incoming file not found`. No valid token is 401; a credential without
+`incoming file not found`. Refused with 409 when the id path's shard
+directory (`<first two characters of the id>/`) is a symbolic link or not a
+directory: nothing is registered and the file stays in `_incoming/`. No valid token is 401; a credential without
 `register` is 403.
 
 ### A git-portion record
