@@ -30,6 +30,17 @@ call also sets ``core.fsmonitor=false``, which overrides any repository's
 config, so no fsmonitor program runs, including one named by a repository an
 agent nests in the working tree.
 
+**Links** (REQ-02, REQ-16; §4 Security; row 33). Core runs git as root on a
+working tree the PM Agents container writes. Two things keep a link at
+``<LIBRARY_WORK_ROOT>/<repo>`` from sending git outside it. The work root is
+not group-writable (``prepare_library_volumes`` makes it ``2755``), so the
+agents cannot rename a repository's working tree or put anything in its
+place; the working tree itself stays ``2775``, theirs to write. And every
+call on the working tree opens its directory with ``O_NOFOLLOW`` from the
+work root, refusing a link (``WorkTreeRefused``), and starts git in that
+descriptor's directory (``/proc/<pid>/fd/<n>``) with ``--work-tree .``, so
+git takes the work tree from the directory it opened, not from the path.
+
 **Ownership** (git's ``safe.directory``). Every git call names ``main``'s
 path, and only that, with ``-c safe.directory=<path>``, so git works in a
 repository another user owns without a system-wide exception in Core's image.
@@ -93,6 +104,10 @@ class GitError(RuntimeError):
         super().__init__(f'git {" ".join(args)} exited {returncode}: {stderr.strip()}')
         self.returncode = returncode
         self.stderr = stderr
+
+
+class WorkTreeRefused(GitError):
+    """The working tree's directory is a symbolic link or not a directory."""
 
 
 class BadPath(ValueError):
@@ -192,15 +207,26 @@ class Repo:
         (``main``'s, or with ``work_tree`` the working tree's), with ``main``
         as ``safe.directory``, umask 002, and no inherited repository
         variables. See the module docstring."""
-        if work_tree:
-            git_dir = self.work_git_dir()
-            if git_dir is None:
-                raise GitError(args, 128, f'no working tree for {self.name!r}')
-            location, cwd = ['--git-dir', git_dir, '--work-tree', self.work_dir], self.work_dir
-        else:
-            location, cwd = ['--git-dir', os.path.join(self.main_dir, '.git'), '--work-tree', self.main_dir], \
-                self.main_dir
-        return self._run([*location, *args], cwd=cwd, check=check, env=env, stdin=stdin)
+        if not work_tree:
+            location = ['--git-dir', os.path.join(self.main_dir, '.git'), '--work-tree', self.main_dir]
+            return self._run([*location, *args], cwd=self.main_dir, check=check, env=env, stdin=stdin)
+        git_dir = self.work_git_dir()
+        if git_dir is None:
+            raise GitError(args, 128, f'no working tree for {self.name!r}')
+        try:
+            work_fd = storage.open_directory_beneath(work_root(), self.name)
+        except OSError as err:
+            raise WorkTreeRefused(args, 128, f'the working tree {self.work_dir} is a symbolic link or not a '
+                                             f'directory ({err.strerror}); Core refuses it') from err
+        try:
+            # git starts in the directory the descriptor holds and takes the
+            # work tree from there, so a link swapped in at the path after the
+            # open is not followed. See "Links" in the module docstring.
+            pinned = f'/proc/{os.getpid()}/fd/{work_fd}'
+            return self._run(['--git-dir', git_dir, '--work-tree', '.', *args], cwd=pinned, check=check, env=env,
+                             stdin=stdin)
+        finally:
+            os.close(work_fd)
 
     def _run(self, args: list[str], *, cwd: str, check: bool = True, env: dict | None = None,
              stdin: bytes | None = None) -> subprocess.CompletedProcess:

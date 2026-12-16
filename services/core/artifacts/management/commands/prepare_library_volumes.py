@@ -10,10 +10,16 @@ user whose group is ``LIBRARY_GID``. That user has to create files under
 and write the working tree (REQ-02). So this command:
 
 - creates ``_incoming/`` under ``ARTIFACT_ROOT``;
-- gives every directory on the artifact volume, and the working tree's root
-  ``LIBRARY_WORK_ROOT``, the group ``LIBRARY_GID`` and mode ``2775``: the
-  set-group-id bit makes every file and directory created under them,
-  by Core or by an agent, take that group;
+- gives every directory on the artifact volume the group ``LIBRARY_GID``
+  and mode ``2775``: the set-group-id bit makes every file and directory
+  created under them, by Core or by an agent, take that group;
+- gives the working tree's root ``LIBRARY_WORK_ROOT`` the group
+  ``LIBRARY_GID`` and mode ``2755``: not group-writable, so an agent cannot
+  rename a repository's working tree ``<LIBRARY_WORK_ROOT>/<repo>`` aside and
+  put a link in its place for Core's git to follow as root (§4 Security;
+  doc-vs-code audit row 33). The working trees under it are made by Core's
+  git with umask ``002`` and take the set-group-id bit, so they are
+  ``2775`` and the agents write in them (REQ-02);
 - gives every regular file on the artifact volume that group and makes it
   group-writable (``0664``, what ``artifacts/storage.py`` writes).
 
@@ -42,6 +48,8 @@ from django.core.management.base import BaseCommand, CommandError
 from artifacts import storage
 
 SHARED_DIRECTORY_MODE = 0o2775
+# The working trees' root: its entries are Core's alone (row 33).
+WORK_ROOT_MODE = 0o2755
 
 
 def _group(gid):
@@ -122,7 +130,7 @@ class Command(BaseCommand):
                 raise CommandError(f'LIBRARY_WORK_ROOT {work_root} is not a directory')
             fd = _open_root(os.path.realpath(work_root))
             try:
-                changed += _share(fd, SHARED_DIRECTORY_MODE, gid)
+                changed += _share(fd, WORK_ROOT_MODE, gid)
             finally:
                 os.close(fd)
 

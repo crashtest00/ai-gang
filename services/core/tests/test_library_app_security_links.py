@@ -8,6 +8,9 @@ registration through ``POST /artifacts/register`` with an agent credential,
 and the re-upload through Core's admin change view. A race is played at a
 seam, a wrapper that swaps the link in just after Core's last check by path.
 
+- The merge refuses a working tree whose directory is a link, and the work
+  root is not the agents' to rename entries in (REQ-02, REQ-16; doc-vs-code
+  audit row 33).
 - The import writes through no link under ``main`` (REQ-14, REQ-17; doc-vs-code audit row 34).
 - Registration follows no link at the shard or the destination (REQ-05,
   REQ-06; doc-vs-code audit row 35).
@@ -29,14 +32,17 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 
 from artifacts import admin as artifact_admin
-from artifacts import registration
+from artifacts import registration, storage
 from artifacts.models import Artifact
+from library import gitrepo
 from library.management.commands import library_import
 from tests.artifacts_support import (
     MARKDOWN_BYTES, admin_client, change_url, files_under, post_upload, stored_path, upload,
 )
 from tests.test_library_access_support import AGENT, issue, register, write_incoming
-from tests.test_library_app_support import head, import_folder, lib, outbox_events, record_for
+from tests.test_library_app_support import (
+    csrf, git, head, import_folder, lib, merge, outbox_events, person, record_for,
+)
 
 __all__ = ['lib']
 
@@ -50,10 +56,92 @@ def _outside_dir(env, name: str = 'outside'):
     return outside
 
 
-# ------------------------------------------------------------------ row 34
+def _merge_as(client):
+    return merge(client, token=csrf(client))
+
+
+# ------------------------------------------------------------------ row 33
 
 A = b'# A\n'
+B = b'# B\n'
 
+
+def _main_tree(env) -> list[str]:
+    return git(env.main, 'ls-tree', '-r', '--name-only', 'main').split()
+
+
+def _work_index(env) -> list[str]:
+    """The working tree's index, read from ``main``'s side as Core reads it."""
+    worktrees = env.main / '.git' / 'worktrees'
+    (admin,) = list(worktrees.iterdir())
+    return git(env.main, '--git-dir', str(admin), 'ls-files', '--cached').split()
+
+
+def test_the_merge_refuses_a_working_tree_directory_swapped_for_a_link(lib):
+    import_folder(lib, {'a.md': A, 'b.md': B})
+    (lib.tree / 'strategy' / 'a.md').write_bytes(A + b'edited\n')
+    outside = _outside_dir(lib)
+    (outside / 'secret.txt').write_bytes(SECRET)
+    main_before, tree_before = head(lib), _main_tree(lib)
+    os.rename(lib.tree, lib.work / 'library-aside')
+    lib.tree.symlink_to(outside, target_is_directory=True)
+
+    response = _merge_as(person())
+
+    assert response.status_code == 409, response.content
+    assert 'symbolic link' in response.json()['error']
+    assert head(lib) == main_before and _main_tree(lib) == tree_before
+    assert 'secret.txt' not in _work_index(lib)
+    assert sorted(os.listdir(outside)) == ['secret.txt']
+    assert (outside / 'secret.txt').read_bytes() == SECRET
+
+
+def test_a_working_tree_swapped_for_a_link_after_cores_check_is_not_followed(lib, monkeypatch):
+    """The seam is the working tree's open for the merge's ``git add``: the
+    check passes on the real directory, then the agent renames it aside and
+    puts a link in its place, before git starts. That git works in the
+    directory Core opened, and the merge's next call on the working tree is
+    refused: nothing reaches ``main`` and nothing is read or written
+    outside."""
+    import_folder(lib, {'a.md': A, 'b.md': B})
+    (lib.tree / 'strategy' / 'a.md').write_bytes(A + b'edited\n')
+    outside = _outside_dir(lib)
+    (outside / 'secret.txt').write_bytes(SECRET)
+    main_before, tree_before = head(lib), _main_tree(lib)
+    real_open = storage.open_directory_beneath
+    swapped = []
+
+    def open_then_swap(root, relative, **kwargs):
+        fd = real_open(root, relative, **kwargs)
+        if root == gitrepo.work_root() and relative == 'library' and not swapped:
+            os.rename(lib.tree, lib.work / 'library-aside')
+            lib.tree.symlink_to(outside, target_is_directory=True)
+            swapped.append(relative)
+        return fd
+
+    monkeypatch.setattr(gitrepo.storage, 'open_directory_beneath', open_then_swap)
+    response = _merge_as(person())
+    monkeypatch.undo()
+
+    assert swapped
+    assert response.status_code == 409, response.content
+    assert head(lib) == main_before and _main_tree(lib) == tree_before
+    assert 'secret.txt' not in _work_index(lib)
+    assert sorted(os.listdir(outside)) == ['secret.txt']
+    assert (lib.work / 'library-aside' / 'strategy' / 'a.md').read_bytes() == A + b'edited\n'
+
+
+def test_prepare_leaves_the_work_root_closed_to_the_group_and_the_working_tree_open(lib, monkeypatch):
+    import_folder(lib, {'a.md': A})
+    monkeypatch.setenv('LIBRARY_GID', str(os.getgid()))
+    call_command('prepare_library_volumes', stdout=io.StringIO())
+
+    assert stat.S_IMODE(os.stat(lib.work).st_mode) == 0o2755
+    assert stat.S_IMODE(os.stat(lib.tree).st_mode) & 0o775 == 0o775
+    assert stat.S_IMODE(os.stat(lib.tree / 'strategy').st_mode) & 0o775 == 0o775
+
+
+# ------------------------------------------------------------------ row 34
 
 def _import(env, folder: str, files: dict[str, bytes]):
     source = env.tmp / 'second-source'

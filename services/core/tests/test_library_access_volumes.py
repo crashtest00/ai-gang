@@ -55,9 +55,11 @@ def test_prepare_creates_incoming_and_shares_every_directory_and_file(library_en
     output = _prepare(monkeypatch, work)
 
     gid = os.getgid()
-    for directory in (root, root / '_incoming', shard, work):
+    for directory in (root, root / '_incoming', shard):
         assert _mode(directory) == 0o2775, directory
         assert os.lstat(directory).st_gid == gid
+    # The work root is not group-writable: its entries, the working trees, are Core's (row 33).
+    assert _mode(work) == 0o2755 and os.lstat(work).st_gid == gid
     assert _mode(stored) == 0o664 and os.lstat(stored).st_gid == gid
     # `main` is written only by Core's library app: the git portion is left alone.
     assert _mode(root / 'git') == 0o755 and _mode(main_file) == 0o644

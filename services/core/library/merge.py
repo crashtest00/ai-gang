@@ -40,6 +40,7 @@ One merge, under ``gitrepo.git_lock``:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import stat
@@ -113,7 +114,11 @@ def _catch_up(repo: gitrepo.Repo, *, work_before: str, snapshot: str, target: st
         repo.git('update-ref', f'refs/heads/{gitrepo.WORK_BRANCH}', snapshot, work_before)
     if target == snapshot:
         return True
-    result = repo.git('reset', '--quiet', '--keep', target, work_tree=True, check=False)
+    try:
+        result = repo.git('reset', '--quiet', '--keep', target, work_tree=True, check=False)
+    except gitrepo.WorkTreeRefused as err:
+        logger.error('library merge: work could not be moved to %s: %s', target, err)
+        return False
     if result.returncode != 0:
         logger.error('library merge: work could not be moved to %s: %s', target,
                      result.stderr.decode('utf-8', 'replace').strip())
@@ -222,7 +227,8 @@ def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str]) -> 
                         'paths': too_long})
         except BaseException:
             # The index goes back to work's commit; the files are untouched.
-            repo.git('reset', '--quiet', work_tree=True, check=False)
+            with contextlib.suppress(gitrepo.WorkTreeRefused):
+                repo.git('reset', '--quiet', work_tree=True, check=False)
             raise
 
         if nothing:
