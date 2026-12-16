@@ -40,11 +40,13 @@ themselves with origin ROLLUP rather than going through `transition_status`.
 created in Jira, so it refuses every origin but JIRA_WEBHOOK, `push`
 included.
 
-Catalog-backed assignment validation is reused via workitems/assignment.py
-— a Python reimplementation of services/scrummaster/src/assignment.js reading the
-SAME on-disk catalog, not a require() (impossible cross-language) and not
-a runtime HTTP call — see assignment.py/registry.py's own module comments
-for the full tradeoff.
+Assignment validation is workitems/assignment.py, the platform's only
+assignment validator (human-work-items.md REQ-03, REQ-12): every write here
+that sets either assignee — `create_work_item` and `assign_work_item` — calls
+it, for an agent (the catalog, read from the same on-disk files ScrumMaster's
+registry reads, not a runtime HTTP call) and for a User Assignee (the
+platform's user accounts). See assignment.py/registry.py's own module
+comments for the full tradeoff.
 """
 
 from __future__ import annotations
@@ -268,6 +270,8 @@ def _add_artifact_link(item: WorkItem, artifact_id) -> tuple[WorkItemArtifactLin
 def create_work_item(input: dict, *, actor: Optional[str] = None, origin: str = write_gate.Origins.DIRECT) -> WorkItem:
     """input: { id (REQUIRED), project, type, displayName, description,
     status, priority, parentId, writesFiles, writesServices,
+    assigneeAgentId, assigneeUser (a username — human-work-items.md
+    REQ-04; both validated before any row is written, REQ-03),
     storyDetail: {...} (required if type === 'story' and status is leaving
     'proposed'), specificationLink: {artifactId, requirementId} (optional,
     work-items.md REQ-01 — "a Refinement Agent records them when it
@@ -301,6 +305,15 @@ def create_work_item(input: dict, *, actor: Optional[str] = None, origin: str = 
     if input.get('type') == 'story' and validity['baseline'] != 'proposed':
         _assert_story_fields_present(input.get('storyDetail'))
 
+    # human-work-items.md REQ-03: creation validates its assignees like
+    # every other assignment write, before any row is written.
+    agent_id = input.get('assigneeAgentId') or None
+    username = input.get('assigneeUser') or None
+    assignee_user = None
+    if agent_id or username:
+        verdict = _assert_assignment_valid(input['project'], input['id'], agent_id, username=username)
+        assignee_user = verdict.get('user')
+
     item = WorkItem.objects.create(
         id=input['id'],
         external_key=input.get('externalKey'),
@@ -309,6 +322,7 @@ def create_work_item(input: dict, *, actor: Optional[str] = None, origin: str = 
         description=input.get('description'),
         status=status,
         assignee_agent_id=input.get('assigneeAgentId'),
+        assignee_user=assignee_user,
         priority=input.get('priority') if input.get('priority') is not None else 0,
         writes_files=input.get('writesFiles'),
         writes_services=input.get('writesServices'),
@@ -341,6 +355,8 @@ def create_work_item(input: dict, *, actor: Optional[str] = None, origin: str = 
     _append_history(item.id, 'status', None, status, actor or 'system')
     if input.get('assigneeAgentId'):
         _append_history(item.id, 'assignee_agent_id', None, input['assigneeAgentId'], actor or 'system')
+    if assignee_user is not None:
+        _append_history(item.id, 'assignee_user', None, assignee_user.get_username(), actor or 'system')
 
     _write_outbox_event(
         project=input['project'], event_type='work_item.created', work_item_id=item.id,
@@ -354,15 +370,31 @@ def create_work_item(input: dict, *, actor: Optional[str] = None, origin: str = 
 # Canonical assignment authority
 # ---------------------------------------------------------------------------
 
-def _assert_assignment_valid(item: WorkItem, agent_id: str, work_item_id) -> None:
-    result = assignment.validate_assignment(item.project, agent_id)
+# `assign_work_item`'s `user` when the command leaves the User Assignee as it is.
+UNCHANGED = object()
+
+
+def _assert_assignment_valid(project: str, work_item_id, agent_id: Optional[str] = None, *,
+                             username: Optional[str] = None) -> dict:
+    """The one assignment check every write here makes (REQ-03): raises
+    AssignmentRejectedError carrying `assignment.validate_assignment`'s
+    refusal, or returns its verdict."""
+    result = assignment.validate_assignment(project, agent_id, username=username)
     if not result['ok']:
+        requested = (f'user "{result["requestedUser"]}"' if 'requestedUser' in result
+                     else f'"{result["requestedAgent"]}"')
         raise AssignmentRejectedError(
-            f'assignment of "{agent_id}" to {work_item_id} rejected: {result["code"]}', result,
+            f'assignment of {requested} to {work_item_id} rejected: {result["code"]}', result,
         )
+    return result
 
 
-def assign_work_item(work_item_id, agent_id: str, *, actor: Optional[str] = None,
+def _username(user) -> Optional[str]:
+    return user.get_username() if user is not None else None
+
+
+def assign_work_item(work_item_id, agent_id: Optional[str] = None, *, user: Any = UNCHANGED,
+                      actor: Optional[str] = None,
                       origin: str = write_gate.Origins.DIRECT,
                       completion_key: Optional[str] = None):
     """REQ-09's assignment handler. The `route` call moved out of the
@@ -370,7 +402,19 @@ def assign_work_item(work_item_id, agent_id: str, *, actor: Optional[str] = None
     `transition_status` already had over `_transition_status_core` — because
     a handler must ask the router before it opens a transaction or takes a
     lock, and because the Jira call a `push` makes must not run inside
-    one."""
+    one.
+
+    Either assignee may be written without changing the other
+    (human-work-items.md REQ-04): `agent_id` sets the Agent Assignee, or is
+    None to leave it; `user` is a username that sets the User Assignee, None
+    (or '') to clear it, or `UNCHANGED` to leave it.
+
+    A User Assignee is set or cleared only where `route` answers RECORD. On
+    PUSH the write is refused with the gate's refusal and nothing is pushed,
+    an exception to INV-06 that human-work-items.md REQ-04 holds."""
+    if agent_id is None and user is UNCHANGED:
+        raise ValidationError('assignWorkItem requires an agent id or a User Assignee to set or clear')
+
     item = get_work_item(work_item_id)
     if not item:
         raise ValidationError(f'assignWorkItem: no work item {work_item_id}')
@@ -379,30 +423,57 @@ def assign_work_item(work_item_id, agent_id: str, *, actor: Optional[str] = None
     if verdict == write_gate.REFUSE:
         write_gate.refuse(origin, 'changing a work item\'s assignment')
     if verdict == write_gate.PUSH:
+        if user is not UNCHANGED:
+            write_gate.refuse(origin, 'setting or clearing a work item\'s User Assignee')
         # Every validation local mode runs apart from the gate, with no row
         # locked and nothing written, and then the Jira write.
-        _assert_assignment_valid(item, agent_id, work_item_id)
+        _assert_assignment_valid(item.project, work_item_id, agent_id)
         return jira_writer.push_assignment(item, agent_id, completion_key=completion_key)
 
-    return _assign_work_item_core(work_item_id, agent_id, actor=actor)
+    return _assign_work_item_core(work_item_id, agent_id, user=user, actor=actor)
 
 
 @transaction.atomic
-def _assign_work_item_core(work_item_id, agent_id: str, *, actor: Optional[str] = None) -> WorkItem:
+def _assign_work_item_core(work_item_id, agent_id: Optional[str] = None, *, user: Any = UNCHANGED,
+                            actor: Optional[str] = None) -> WorkItem:
     item = WorkItem.objects.select_for_update().filter(id=work_item_id).first()
     if not item:
         raise ValidationError(f'assignWorkItem: no work item {work_item_id}')
 
-    _assert_assignment_valid(item, agent_id, work_item_id)
+    username = user if user is not UNCHANGED and user else None
+    verdict = {}
+    if agent_id is not None or username is not None:
+        verdict = _assert_assignment_valid(item.project, work_item_id, agent_id, username=username)
 
-    old_value = item.assignee_agent_id
-    item.assignee_agent_id = agent_id
+    update_fields = []
+    old_agent = item.assignee_agent_id
+    if agent_id is not None:
+        item.assignee_agent_id = agent_id
+        update_fields.append('assignee_agent_id')
+
+    old_user = _username(item.assignee_user)
+    new_user_row = verdict.get('user')
+    user_changed = user is not UNCHANGED and (new_user_row.pk if new_user_row else None) != item.assignee_user_id
+    if user_changed:
+        item.assignee_user = new_user_row
+        update_fields.append('assignee_user')
+    new_user = _username(item.assignee_user)
+
+    if not update_fields:
+        # Only a User Assignee write naming the one already held: no change,
+        # so no history row and no event (REQ-04, "Each change").
+        return get_work_item(work_item_id)
+
     item.updated_at = timezone.now()
-    item.save(update_fields=['assignee_agent_id', 'updated_at'])
-    _append_history(work_item_id, 'assignee_agent_id', old_value, agent_id, actor or 'system')
+    item.save(update_fields=update_fields + ['updated_at'])
+    if agent_id is not None:
+        _append_history(work_item_id, 'assignee_agent_id', old_agent, agent_id, actor or 'system')
+    if user_changed:
+        _append_history(work_item_id, 'assignee_user', old_user, new_user, actor or 'system')
     _write_outbox_event(
         project=item.project, event_type='work_item.assigned', work_item_id=work_item_id,
-        payload={'id': str(work_item_id), 'assigneeAgentId': agent_id, 'previous': old_value},
+        payload={'id': str(work_item_id), 'assigneeAgentId': item.assignee_agent_id, 'previous': old_agent,
+                 'assigneeUser': new_user, 'previousUser': old_user},
     )
 
     return get_work_item(work_item_id)

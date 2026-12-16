@@ -17,7 +17,7 @@ import logging
 import os
 from typing import Any
 
-from . import beta_deployment, store, write_gate
+from . import assignment, beta_deployment, store, write_gate
 from .materialize import materialize_decomposition
 from .stream_topology import COMMAND_GROUP, command_stream_name
 from .streams import create_consumer
@@ -74,7 +74,12 @@ def handle_command(envelope: dict[str, Any]) -> Any:
     if command == 'create':
         return store.create_work_item(payload['input'], actor=actor, origin=write_gate.Origins.DIRECT)
     if command == 'assign':
-        return store.assign_work_item(payload['workItemId'], payload['agentId'], actor=actor,
+        # human-work-items.md REQ-04: `agentId` sets the Agent Assignee;
+        # `assigneeUser` — a username, or null to clear — sets or clears the
+        # User Assignee. A key left out leaves that assignee as it is, and
+        # the command must carry at least one of the two.
+        user = payload['assigneeUser'] if 'assigneeUser' in payload else store.UNCHANGED
+        return store.assign_work_item(payload['workItemId'], payload.get('agentId'), user=user, actor=actor,
                                        origin=write_gate.Origins.DIRECT, completion_key=message_id)
     if command == 'transitionStatus':
         return store.transition_status(payload['workItemId'], payload['status'], actor=actor,
@@ -142,12 +147,54 @@ def handle_command(envelope: dict[str, Any]) -> Any:
 # Rejections, in every mode (canonical-delivery-state.md REQ-09)
 # ---------------------------------------------------------------------------
 
+# human-work-items.md REQ-13 — the "Reason:" sentence a rejected assignment's
+# comment carries, chosen by its code and naming the requested value.
+_ASSIGNMENT_REASONS = {
+    assignment.UNKNOWN_AGENT: '"{0}" is not a registered agent id in the catalog',
+    assignment.AGENT_NOT_AVAILABLE: '"{0}" is a registered agent but is not enabled for this project',
+    assignment.UNKNOWN_PROJECT: 'this project has no available-agent configuration, so "{0}" cannot be assigned',
+    assignment.UNKNOWN_USER: 'no user account is named "{0}"',
+    assignment.USER_INACTIVE: 'user "{0}" is deactivated',
+    assignment.USER_NOT_ASSIGNABLE: f'user "{{0}}" is not a member of the "{assignment.ASSIGNABLE_USERS_GROUP}" group',
+}
+
+_AGENT_RECOVERY = ('Recovery: retry with one of the permitted agents above; if none is configured, '
+                   'add this project\'s agents to its project configuration first.')
+# Names the group and lists no users: every agent can read this comment
+# (REQ-13; the specification's Escalation 3).
+_USER_RECOVERY = (f'Recovery: assign an active member of the "{assignment.ASSIGNABLE_USERS_GROUP}" group; '
+                  'an administrator grants membership, or reactivates an account, in the admin.')
+
+
+def _reason(code, requested) -> str:
+    template = _ASSIGNMENT_REASONS.get(code)
+    if template is None:
+        return f'"{requested}" was refused ({code})'
+    return template.format(requested)
+
+
+def _decomposition_entry_reason(entry: dict) -> str:
+    """One rejected subtask's reason. An entry with no code names the entry
+    and its requested agent instead."""
+    name = f'subtask {entry.get("subtaskId")} ("{entry.get("displayName")}")'
+    if entry.get('code'):
+        return f'{name}: {_reason(entry["code"], entry.get("requestedAgent"))}'
+    return f'{name} requested agent "{entry.get("requestedAgent")}", which is not permitted for this project'
+
+
 def _rejection_detail(err: Exception) -> list[str]:
     """The detail each rejection carries, as REQ-09 lists it: rejected
     subtasks and permitted agents; an assignment's permitted agents; the
     dependency gate's incomplete blockers; unresolved subtasks and their
-    blockers."""
+    blockers. A rejected assignment or decomposition also carries a
+    "Reason:" sentence and a "Recovery:" line, and a rejected user no
+    permitted-agents line (human-work-items.md REQ-13)."""
     lines: list[str] = []
+    recovery = None
+
+    result = getattr(err, 'result', None)
+    if not isinstance(result, dict):
+        result = None
 
     rejected = getattr(err, 'rejected', None)
     if rejected:
@@ -157,14 +204,23 @@ def _rejection_detail(err: Exception) -> list[str]:
             if isinstance(r, dict) else str(r)
             for r in rejected
         ))
+        lines.append('Reason: ' + '; '.join(
+            _decomposition_entry_reason(r) if isinstance(r, dict) else str(r) for r in rejected
+        ) + '.')
+        recovery = _AGENT_RECOVERY
+    elif result is not None and result.get('code'):
+        requested = result.get('requestedUser') if 'requestedUser' in result else result.get('requestedAgent')
+        lines.append(f'Reason: {_reason(result["code"], requested)}.')
+        recovery = _USER_RECOVERY if result['code'] in assignment.USER_CODES else _AGENT_RECOVERY
 
     permitted = getattr(err, 'permitted_agents', None)
-    if permitted is None:
-        result = getattr(err, 'result', None)
-        if isinstance(result, dict):
-            permitted = result.get('permittedAgents')
+    if permitted is None and result is not None:
+        permitted = result.get('permittedAgents')
     if permitted is not None:
         lines.append('Permitted agents for this project: ' + (', '.join(permitted) or '(none configured)'))
+
+    if recovery:
+        lines.append(recovery)
 
     blockers = getattr(err, 'blockers', None)
     if blockers:

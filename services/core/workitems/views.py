@@ -340,6 +340,7 @@ def list_work_items(request):
         project=request.GET.get('project'),
         status=request.GET.get('status'),
         assignee_agent_id=request.GET.get('assigneeAgentId'),
+        assignee_user=request.GET.get('assigneeUser'),
         parent_id=request.GET.get('parentId'),
         spec_artifact_id=spec_artifact_id,
         requirement_id=requirement_id,

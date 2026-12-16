@@ -8,7 +8,7 @@ const idempotency = require('./idempotency');
 const dependencies = require('./dependencies');
 const canonicalWorkItems = require('./canonicalWorkItems');
 const dispatchContext = require('./dispatchContext');
-const assignment = require('./assignment');
+const { deriveAgentFromSummary } = require('./summaryAgent');
 const taskStore = require('./a2a/taskStore');
 const schema = require('./a2a/schema');
 const { buildEnvelope, KIND, fromStreamFields } = require('./envelope');
@@ -400,6 +400,9 @@ async function handlePipelineRetry(msg, envelope, projectName) {
 // `redispatchImplementationOwner`, which read the owner off a live tracker
 // issue fetch, does not return.
 //
+// A person's task — a User Assignee and no agent — dispatches no one and is
+// logged once as a person's task (human-work-items.md REQ-05).
+//
 // A work item with no assignee, or an assignee the registry does not know, is
 // logged at error level as unresolved, naming the workItemId and the message,
 // and dispatches no one — the same shape an unresolved reference takes in
@@ -409,6 +412,15 @@ async function redispatchImplementationOwner(workItemId, evidence) {
   if (!full) {
     console.error(
       `[gateway] Unresolved pipeline_retry for ${workItemId} — no canonical work item by that id, ` +
+      `so no agent was redispatched (evidence: ${JSON.stringify(evidence)})`
+    );
+    return null;
+  }
+  if (!full.assignee_agent_id && full.assignee_user) {
+    // A person's task (human-work-items.md REQ-05): nobody is dispatched, and
+    // this is its one log line for the retry, in place of the unresolved one.
+    console.log(
+      `[gateway] pipeline_retry for ${workItemId} — a person's task (User Assignee "${full.assignee_user}"), ` +
       `so no agent was redispatched (evidence: ${JSON.stringify(evidence)})`
     );
     return null;
@@ -852,33 +864,6 @@ async function flagForAttention(ticketKey, actor, ctx) {
   });
 }
 
-// Report a rejected agentFieldValue assignment back to the requester — a
-// rejected assignment must stay visible on the work item. This is the only
-// wording, in every mode: it transitions to 'needs-clarification' like
-// handleInterrupted above.
-async function reportAssignmentFailure(ticketKey, requestedAgent, result, ctx) {
-  const reason = result.code === assignment.ERROR_CODES.UNKNOWN_AGENT
-    ? `"${requestedAgent}" is not a registered agent id in the catalog.`
-    : result.code === assignment.ERROR_CODES.UNKNOWN_PROJECT
-      ? `This project has no available-agent configuration.`
-      : `"${requestedAgent}" is a registered agent but is not enabled for this project.`;
-
-  const permitted = result.permittedAgents.length > 0
-    ? result.permittedAgents.join(', ')
-    : '(none configured for this project)';
-
-  const comment =
-    `[system] Cannot assign this work item — its requested agent ("${requestedAgent}") failed catalog validation.\n\n` +
-    `Reason: ${reason}\n` +
-    `Permitted agents for this project: ${permitted}\n\n` +
-    `Recovery: retry with one of the permitted values above.\n` +
-    `Ticket: ${ticketKey}`;
-
-  await flagForAttention(ticketKey, 'system', ctx);
-  await postComment(ticketKey, ctx, 'system', comment, null);
-  console.error(`[gateway] ${ticketKey} assignment rejected — requested "${requestedAgent}" (${result.code})`);
-}
-
 // Report an operation request that cannot be acted on because required data
 // was missing, mode-aware. A dropped request used to leave the parent work
 // item with no subtask/no reassignment, no comment, and no status change —
@@ -896,13 +881,16 @@ async function reportAssignmentFailure(ticketKey, requestedAgent, result, ctx) {
 // dispatch of this ticket, which taskStore.js's controlled-reopen path also
 // clears the stale failure for.
 //
-// The work item is moved to the same needs-a-human state a rejected
-// assignment moves it to (flagForAttention above). A dropped request leaves
+// The work item is moved to the same needs-a-human state an unsupported
+// operation moves it to (flagForAttention above). A dropped request leaves
 // the parent with no subtask and no reassignment, and the comment is a row
 // in a thread nobody is watching; without the state change the parent still
 // reads as ready to work on, which is the one thing it is not. Both
 // refusals are the same event — a request the gateway would not act on —
-// and they must not leave the work item in two different states.
+// and they must not leave the work item in two different states. An agent
+// the gateway forwards and core refuses is not one of them: core's one
+// rejection comment reports it, and the item keeps its status
+// (human-work-items.md REQ-12, Escalation 1).
 async function reportMissingFields(ticketKey, operation, missingFields, detailLines, ctx) {
   const comment =
     `[system] Cannot ${operation} — the request is missing ${missingFields.join(' and ')}.\n\n` +
@@ -994,9 +982,10 @@ async function reportSubtaskRejection(parentTicketKey, summary, missingFields, c
   await reportMissingFields(parentTicketKey, 'create_subtask', missingFields, detailLines, ctx);
 }
 
-// Change a work item's recorded implementation owner. Every path that creates
-// or changes agent responsibility must go through the same catalog-backed
-// validator.
+// Change a work item's recorded implementation owner. The gateway checks
+// nothing about the requested agent and forwards it: core is the only
+// assignment validator (human-work-items.md REQ-12), and an agent it refuses
+// leaves core's one rejection comment on the work item.
 async function handleReassign(record, agentFieldValue, agentName, ctx) {
   const ticketKey = record.id;
   if (!agentFieldValue) {
@@ -1005,12 +994,6 @@ async function handleReassign(record, agentFieldValue, agentName, ctx) {
       ? project.agents.join(', ')
       : '(none configured for this project)';
     await reportMissingFields(ticketKey, 'reassign', ['agentFieldValue'], [`Permitted agents for this project: ${permitted}`], ctx);
-    return false;
-  }
-
-  const result = assignment.validateAssignment(ctx.projectName, agentFieldValue);
-  if (!result.ok) {
-    await reportAssignmentFailure(ticketKey, agentFieldValue, result, ctx);
     return false;
   }
 
@@ -1051,7 +1034,7 @@ async function handleCreateSubtask(record, data, ctx) {
   // never dropped in silence.
   let agentFieldValue = data.agentFieldValue;
   if (!agentFieldValue && summary) {
-    const derived = assignment.deriveAgentFromSummary(ctx.projectName, summary, {
+    const derived = deriveAgentFromSummary(ctx.projectName, summary, {
       excludeAgentId: record.metadata.agentId,
     });
     if (derived) {
@@ -1073,13 +1056,9 @@ async function handleCreateSubtask(record, data, ctx) {
     return null;
   }
 
-  const result = assignment.validateAssignment(ctx.projectName, agentFieldValue);
-  if (!result.ok) {
-    await reportAssignmentFailure(parentTicketKey, agentFieldValue, result, ctx);
-    return null;
-  }
-  const agent = result.agent;
-
+  // The agent is forwarded unchecked: core's materializer validates the
+  // whole batch before any write and rejects it with one comment on the
+  // parent (human-work-items.md REQ-12).
   const client = redis.getClient();
   const messageId = ctx.messageId;
 
@@ -1098,7 +1077,9 @@ async function handleCreateSubtask(record, data, ctx) {
     if (artifactLinks) subtaskEntry.artifactLinks = artifactLinks;
     await canonicalWorkItems.publishCommand(ctx.projectName, {
       command: 'materializeDecomposition',
-      actor: agent.id,
+      // The requesting agent: no validated catalog entry exists here to
+      // name the subtask's agent as the actor (REQ-12).
+      actor: record.metadata.agentId,
       message: {
         parentWorkItemId: parentTicketKey,
         subtasks: [subtaskEntry],

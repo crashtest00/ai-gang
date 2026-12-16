@@ -152,10 +152,27 @@ async function claimArrival(arrivalId, envelope) {
   return (await client.get(key)) === claimant;
 }
 
+// A person's task: a work item with a User Assignee and no Agent Assignee
+// (human-work-items.md REQ-05). Nothing dispatches it on any path; each event
+// that reaches it writes this one line instead of skipping in silence. The
+// record of the task is the item's own User Assignee and its history row.
+// Written by maybeDispatch for a created or status-changed event — so a
+// status change, which also runs maybeRedispatchForRework, still writes one
+// line — and by handleBlockedClearedSideEffect for a cleared block. The
+// pipeline retry's line is gateway.js's.
+function logPersonsTask(full, trigger) {
+  if (full.assignee_agent_id || !full.assignee_user) return;
+  console.log(
+    `[dispatch] ${full.id} is a person's task (User Assignee "${full.assignee_user}") — ` +
+    `${trigger} dispatches no agent`
+  );
+}
+
 async function maybeDispatch(workItemId, envelope) {
   if (!workItemId) return;
   const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
   if (!full) return;
+  logPersonsTask(full, 'this event');
   if (!full.assignee_agent_id) return;
   if (full.status !== 'ready') return;
 
@@ -261,6 +278,7 @@ async function maybeRedispatchForRework(workItemId, envelope) {
 async function handleBlockedClearedSideEffect(workItemId, envelope) {
   if (!workItemId) return;
   const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
+  if (full) logPersonsTask(full, 'the cleared block');
   if (!full || !full.assignee_agent_id) return;
 
   const agent = registry.getAgent(full.assignee_agent_id);
