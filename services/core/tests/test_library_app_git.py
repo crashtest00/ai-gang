@@ -240,7 +240,7 @@ def test_a_merge_types_an_added_file_and_refuses_an_invalid_type_before_committi
 
 def test_a_file_whose_record_path_is_too_long_is_refused_before_the_commit(lib):
     _three(lib)
-    long_name = 'x' * (255 - len('git/library/strategy/') - 3) + '.md'  # one character over
+    long_name = 'x' * (255 - len('git/library/strategy/') - 2) + '.md'  # one character over
     assert len(f'git/library/strategy/{long_name}') == 256
     (lib.tree / 'strategy' / long_name).write_bytes(b'long\n')
     main_before = head(lib)
@@ -248,6 +248,10 @@ def test_a_file_whose_record_path_is_too_long_is_refused_before_the_commit(lib):
     assert response.status_code == 400
     assert response.json()['paths'] == [f'strategy/{long_name}']
     assert head(lib) == main_before
+
+    (lib.tree / 'strategy' / long_name).rename(lib.tree / 'strategy' / long_name[1:])  # exactly 255
+    assert _merge_as(person('frank')).json()['result'] == 'merged'
+    assert record_for(f'strategy/{long_name[1:]}') is not None
 
 
 def test_a_merged_link_is_not_registered_and_the_merge_names_the_failure(lib):
