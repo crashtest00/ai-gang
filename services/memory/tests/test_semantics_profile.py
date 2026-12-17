@@ -302,7 +302,9 @@ def test_ai_gangs_profile_holds_conventions_not_documents():
         text = path.read_text()
         # No document's identifier, and nothing of a management corpus.
         assert not re.search(r'\b(FEATURE|PRD|BRIEF)-[A-Z0-9-]+\b', text), path.name
-        assert 'strategy/' not in text, path.name
+        # Lifecycle Profile REQ-06: a check's command, an aig:invocation string, is data that names a tool
+        # of the project; nothing else of a management corpus is.
+        assert 'strategy/' not in re.sub(r'aig:invocation\s+"[^"\n]*"', '', text), path.name
 
 
 # --- REQ-10: standard vocabularies, and nothing fetched -------------------------

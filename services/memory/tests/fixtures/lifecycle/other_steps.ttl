@@ -1,0 +1,11 @@
+# A second lifecycle, differing from orders_4_2_7 only in its declarations.
+
+@prefix aig: <urn:aigang:ontology:> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+aig:only a aig:LifecycleStep ;
+    rdfs:label "Only step" ;
+    aig:order 1 ;
+    aig:storiesPer aig:Version ;
+    aig:work aig:DraftWork .

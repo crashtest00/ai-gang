@@ -101,6 +101,25 @@ EVIDENCE_CHANGED = aig('evidenceChanged')
 PROMOTED_BY = aig('promotedBy')
 PROMOTED_AT = aig('promotedAt')
 
+# The lifecycle vocabulary (Lifecycle Profile REQ-02): the terms a profile's
+# lifecycle declarations are written in, interpreted by the fixed readers
+# (profile.py's R1-R7, lifecycle/steps.py), never by code a profile holds.
+LIFECYCLE_STEP = aig('LifecycleStep')
+LIFECYCLE_ORDER = aig('order')
+LIFECYCLE_PRODUCES = aig('produces')
+LIFECYCLE_STORIES_PER = aig('storiesPer')
+LIFECYCLE_REQUIRED_SECTION = aig('requiredSection')
+LIFECYCLE_WORK = aig('work')
+LIFECYCLE_CHECK = aig('check')
+LIFECYCLE_MODEL = aig('model')
+LIFECYCLE_INVOCATION = aig('invocation')
+LIFECYCLE_VERSION = aig('Version')
+LIFECYCLE_DOCUMENT = aig('Document')
+LIFECYCLE_MECHANICAL_CHECK_WORK = aig('MechanicalCheckWork')
+# The five kinds of PM Agent task a story of a step may hold.
+LIFECYCLE_WORK_KINDS = (aig('DraftWork'), aig('AdjudicateWork'), aig('ClaimCheckWork'), aig('MechanicalCheckWork'),
+                        aig('AuditPassWork'))
+
 # The store's own names. Statements live in named graphs, one per source
 # reference (or per inferred statement's justification, or per diagnostic);
 # each graph's metadata (category, source references, rule, premises) is in

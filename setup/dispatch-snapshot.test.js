@@ -112,6 +112,19 @@ test('the snapshot is a full copy of the commons, tools and skills alike', () =>
   assert.strictEqual(snapshot.toolsDir, path.join(snapshot.commonsDir, 'tools'));
 });
 
+test('the comment-threads skill is in the snapshot with the same bytes and a name that parses', () => {
+  const skill = fs.readFileSync(path.join(__dirname, 'commons/skills/comment-threads/SKILL.md'), 'utf8');
+  const source = makeMount({ 'commons/skills/comment-threads/SKILL.md': skill });
+  const snapshot = createSnapshot({ source, root: makeRoot() });
+
+  const copied = path.join(snapshot.commonsDir, 'skills/comment-threads/SKILL.md');
+  assert.strictEqual(fs.readFileSync(copied, 'utf8'), skill);
+  const frontMatter = /^---\n([\s\S]*?)\n---\n/.exec(skill);
+  assert.ok(frontMatter, 'the skill opens with front matter');
+  assert.strictEqual(/^name: (.+)$/m.exec(frontMatter[1])[1], 'comment-threads');
+  assert.ok(/^description: .+$/m.test(frontMatter[1]));
+});
+
 test('the snapshot directory is outside the project working tree', () => {
   const source = makeMount();
   // Default root, which is the value the subscriber uses in the container.
@@ -662,6 +675,7 @@ function treeOf(dir) {
 const REAL_COMMONS_TREE = {
   files: [
     'skills/a2a-submit/SKILL.md',
+    'skills/comment-threads/SKILL.md',
     'tools/a2a-schema.js',
     'tools/a2a-submit.js',
     'tools/a2a-submit.test.js',
@@ -675,7 +689,7 @@ const REAL_COMMONS_TREE = {
     'tools/streams.test.js',
     'tools/test.sh',
   ],
-  directories: ['skills', 'skills/a2a-submit', 'tools'],
+  directories: ['skills', 'skills/a2a-submit', 'skills/comment-threads', 'tools'],
 };
 
 test('the real commons/ is classified to its full depth, not just as a top-level entry', () => {

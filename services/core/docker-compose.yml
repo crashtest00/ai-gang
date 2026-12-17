@@ -1,8 +1,8 @@
 # AI Gang Core Service — deployment stack, distinct from
 # docker-compose.test.yml's ephemeral pytest fixtures.
 #
-# Six services, five of them from one image (see Dockerfile); the sixth,
-# core-postgres, is stock postgres:16-alpine:
+# Eight services: six from one image (see Dockerfile), core-postgres from
+# stock postgres:16-alpine, and pm-agents from its own image (../pm-agents):
 #   - core-postgres — persistent datastore (named volume, not tmpfs)
 #   - migrate       — one-shot `manage.py migrate`; others wait on its
 #                     clean exit
@@ -19,6 +19,22 @@
 #   - librarian     — artifact-delivery subscriber, its own container
 #                     because it is the only one that mounts the project
 #                     repositories (strategy/v4.0/features/librarian.md §4)
+#   - pm-agents     — the PM Agents container (v8.0 Agent Document Access
+#                     REQ-01), from its own image (../pm-agents), the only
+#                     container outside Core that mounts the library
+#   - library-reconcile — `manage.py library_reconcile` (Agent Document
+#                     Access REQ-19): records a commit that reached the
+#                     library's `main` without Core's merge
+#
+# The library (Agent Document Access REQ-01, REQ-02) is three volumes:
+#   - artifact-data — every artifact's file; `api` and `pm-agents` read-write,
+#                     `librarian` read-only, and nothing else
+#   - library-main  — the git portion's `main` checkout, seen at the fixed
+#                     subpath `git/` of the artifact root; `api` read-write,
+#                     `librarian`, `pm-agents` and `library-reconcile`
+#                     read-only
+#   - library-work  — the git portion's single working tree; `api` and
+#                     `pm-agents` read-write
 services:
   core-postgres:
     image: postgres:16-alpine
@@ -55,6 +71,11 @@ services:
     build: .
     container_name: core-api
     env_file: .env
+    # Before gunicorn, as root: create `_incoming/` and share the library
+    # volumes with the PM Agents container's group (Agent Document Access
+    # REQ-05, REQ-07; artifacts/management/commands/prepare_library_volumes.py).
+    # Core's image sets no ENTRYPOINT, so this one runs the command below.
+    entrypoint: ["sh", "-c", "python manage.py prepare_library_volumes && exec \"$$@\"", "sh"]
     # Threaded workers and a 3600 s timeout (v7.1 I-63): a relayed proposal
     # run on CPU can take half an hour (gate G0's longest passing run took
     # 1781.5 s), and Core must answer other requests meanwhile. Keep --timeout
@@ -66,16 +87,30 @@ services:
       # rather than left implicit so the mount below and the setting can
       # be checked against each other in one place.
       - ARTIFACT_ROOT=/var/lib/aigang/artifacts
+      # The git portion's working tree (Agent Document Access REQ-02), at
+      # the mount below.
+      - LIBRARY_WORK_ROOT=/var/lib/aigang/library-work
+      # The PM Agents container's group: the library's files and
+      # directories are shared with it (prepare_library_volumes). The same
+      # variable the pm-agents service below runs as.
+      - LIBRARY_GID=${AIGANG_PROJECTS_GID:?run scripts/startup/derive-env.sh}
     ports:
       - "127.0.0.1:9100:9100"
     volumes:
       - ../scrummaster/config:/app/config:ro
       # Artifact ingress (strategy/v4.0/features/artifact-ingress.md
-      # REQ-02). Only `api` mounts it: `api` is the one service that
-      # uploads (the Django admin) and reads artifact bytes. Not read-only
-      # — an upload writes here — and a named volume rather than a bind
-      # mount so the bytes survive container recreation.
+      # REQ-02). Not read-only — an upload and an agent's registration
+      # write here — and a named volume rather than a bind mount so the
+      # bytes survive container recreation.
       - artifact-data:/var/lib/aigang/artifacts
+      # The library's git portion (Agent Document Access REQ-02): `main`
+      # at the fixed subpath `git/`, so ARTIFACT_ROOT sees a git document
+      # as any other file, and the working tree. Both read-write: Core's
+      # library app is the only writer of `main`. Mounting `main` here is
+      # also what makes the `git/` mount point on artifact-data, which the
+      # librarian's read-only mount needs before it starts.
+      - library-main:/var/lib/aigang/artifacts/git
+      - library-work:/var/lib/aigang/library-work
     networks:
       ai-gang:
         # `core` is the address every dependent resolves this API at
@@ -148,6 +183,12 @@ services:
       # the only way in"). `:ro` is what makes that a property of the
       # deployment rather than of this app's good behaviour.
       - artifact-data:/var/lib/aigang/artifacts:ro
+      # The git portion's `main`, read-only at the same subpath `api` sees
+      # it (Agent Document Access REQ-02), so a git document is delivered
+      # as any other artifact. Its mount point on the read-only volume
+      # above is made by `api`'s read-write mount, which is why this
+      # service starts after `api`.
+      - library-main:/var/lib/aigang/artifacts/git:ro
       # The projects root, read-write: delivery writes into a
       # repository's working tree. One bind mount of the directory that
       # holds every project repository, not a volume per repository —
@@ -165,6 +206,80 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      api:
+        condition: service_started
+
+  library-reconcile:
+    # Core learns a commit that reached the library's `main` without its
+    # merge (v8.0 Agent Document Access REQ-19): at start and every
+    # LIBRARY_RECONCILE_SECONDS, `git log` per registered git document,
+    # announced in Core where it differs from the recorded commit. Its own
+    # container from Core's image, as `relay` is.
+    build: .
+    container_name: core-library-reconcile
+    env_file: .env
+    command: python manage.py library_reconcile
+    environment:
+      # `main` is read at ARTIFACT_ROOT/git, the subpath `api` sees it at.
+      - ARTIFACT_ROOT=/var/lib/aigang/artifacts
+    volumes:
+      # The git portion's `main`, READ-ONLY: this container only reads it
+      # (REQ-02). It mounts nothing else of the library.
+      - library-main:/var/lib/aigang/artifacts/git:ro
+    networks:
+      - ai-gang
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  pm-agents:
+    # The PM Agents container (v8.0 Agent Document Access REQ-01): agents
+    # that read, edit and create the library's documents. Its image is
+    # built as a project container's image is (../pm-agents/Dockerfile,
+    # from `Docker Templates/Dockerfile-node.template`), and starts no
+    # subscriber in v8.0.
+    build:
+      context: ../pm-agents
+      # The image's agent user is created with these, as a project image's
+      # is; the container runs as the same pair (`user:` below).
+      args:
+        AIGANG_UID: "${AIGANG_PROJECTS_UID:?run scripts/startup/derive-env.sh}"
+        AIGANG_GID: "${AIGANG_PROJECTS_GID:?run scripts/startup/derive-env.sh}"
+    container_name: pm-agents
+    # The owner of the host's `projects/` directory, as the librarian runs
+    # (scripts/startup/derive-env.sh writes both into this stack's .env).
+    # Its group is the one `api` shares the library with (LIBRARY_GID,
+    # prepare_library_volumes), which is how this non-root user creates
+    # files under `_incoming/<agentId>/` and edits stored files in place.
+    user: "${AIGANG_PROJECTS_UID:?run scripts/startup/derive-env.sh}:${AIGANG_PROJECTS_GID:?run scripts/startup/derive-env.sh}"
+    # No env_file: this stack's .env holds Core's database credentials,
+    # which an agent has no use for. An agent reaches Core at
+    # http://core:9100 on the ai-gang network.
+    volumes:
+      # Shared agent definitions, read-only, as every agent container
+      # mounts them (INV-03).
+      - ../../setup:/agent-docs:ro
+      # The library, read-write: an agent writes under
+      # `_incoming/<agentId>/` and registers the file (REQ-05), and edits a
+      # stored file in place (REQ-07).
+      - artifact-data:/var/lib/aigang/artifacts
+      # The git portion's `main`, read-only (REQ-02), at the subpath `api`
+      # sees it, and the working tree, read-write.
+      - library-main:/var/lib/aigang/artifacts/git:ro
+      - library-work:/var/lib/aigang/library-work
+      # Each agent's library credential (REQ-03): one file per agent id,
+      # named for the id, holding the token issue_library_credential
+      # printed. Read-only, from a directory on the host that is never in
+      # an image or a work item (../pm-agents/credentials/.gitignore).
+      - ../pm-agents/credentials:/run/secrets/library:ro
+    command: tail -f /dev/null
+    networks:
+      - ai-gang
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_started
 
 networks:
   ai-gang:
@@ -180,3 +295,7 @@ volumes:
   # stored artifact in place (REQ-02); see artifacts/README.md for the
   # layout under it.
   artifact-data:
+  # The library's git portion (Agent Document Access REQ-02, REQ-13): the
+  # `main` checkout and the single working tree.
+  library-main:
+  library-work:

@@ -1,0 +1,181 @@
+"""
+The library API — Agent Document Access REQ-09, REQ-11, REQ-12, REQ-16,
+REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
+
+  GET  /api/me                        the session's person and CSRF token (REQ-23)
+  GET  /api/documents                 the git portion as a tree, the other
+                                      artifacts by original filename (REQ-09)
+  GET  /api/documents/<ref>           a document's bytes, with its ETag (REQ-09)
+  PUT  /api/documents/<ref>           save; If-Match required (REQ-09, REQ-15)
+  GET  /api/documents/<id>/status     status, history and type (REQ-24)
+  POST /api/documents/<id>/status     set a status as the session's person (REQ-24)
+  POST /api/merge                     Merge to main (REQ-16, REQ-17)
+
+``<ref>`` is an artifact id or ``git/<repo>/<path>``. Every call needs a
+person's session (``library.auth``) except the merge, which an agent token
+with ``merge`` may also make. Who is calling is in ``library.auth``.
+
+**Authentication comes first** (REQ-11). ``library_view`` authenticates
+before it looks at the method, and every other path under ``/api`` reaches
+``unknown``, which authenticates before it answers 404: a request with
+neither a session nor a token gets 401 whatever its method or path.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+
+from django.http import HttpResponse, JsonResponse
+from django.middleware.csrf import get_token
+from django.views.decorators.csrf import csrf_exempt
+
+from artifacts import readstore
+from artifacts.models import SCOPE_MERGE, Artifact, MetadataRefused, apply_metadata
+
+from . import auth, documents, gitrepo
+from .merge import MergeRefused, merge as merge_working_tree, validate_document_types
+
+# REQ-12: a body may name an actor; it is never read.
+IGNORED_ACTOR_KEY = 'actor'
+MERGE_KEYS = {'repo', 'documentTypes', 'sessionId', IGNORED_ACTOR_KEY}
+STATUS_KEYS = {'status', IGNORED_ACTOR_KEY}
+CONTENT_TYPE = 'application/octet-stream'
+
+
+def _json_object(request) -> dict:
+    body = json.loads(request.body or b'{}')
+    if not isinstance(body, dict):
+        raise ValueError('body must be a JSON object')
+    return body
+
+
+def _error(err) -> JsonResponse:
+    return JsonResponse(err.body, status=err.status)
+
+
+def library_view(methods: list[str], *, agent_scope: str | None = None):
+    """A library API view: authenticated first (``auth.authenticate``), then
+    held to ``methods`` (405 otherwise). The view takes the caller after the
+    request. CSRF is checked in ``auth.authenticate`` (see there)."""
+    def decorate(view):
+        @csrf_exempt
+        @functools.wraps(view)
+        def wrapped(request, *args, **kwargs):
+            caller, refusal = auth.authenticate(request, agent_scope=agent_scope)
+            if refusal is not None:
+                return refusal
+            if request.method not in methods:
+                response = JsonResponse({'error': f'method {request.method} not allowed'}, status=405)
+                response['Allow'] = ', '.join(methods)
+                return response
+            return view(request, caller, *args, **kwargs)
+        return wrapped
+    return decorate
+
+
+@csrf_exempt
+def unknown(request):
+    """Every other path under ``/api``: 401 without a session or token
+    (REQ-11), 404 with one."""
+    _caller, refusal = auth.authenticate(request)
+    if refusal is not None:
+        return refusal
+    return JsonResponse({'error': 'not found'}, status=404)
+
+
+@library_view(['GET'])
+def me(request, caller):
+    """REQ-23: the username Core's session names, and the session's CSRF
+    token (masked afresh on each read; its secret stays for the session)."""
+    return JsonResponse({'username': caller.username, 'csrfToken': get_token(request)})
+
+
+@library_view(['GET'])
+def list_documents(request, caller):
+    return JsonResponse(documents.listing())
+
+
+@library_view(['GET', 'PUT'])
+def document(request, caller, ref):
+    try:
+        doc = documents.resolve(ref)
+        if request.method == 'PUT':
+            body = documents.save(doc, request.body, request.headers.get('If-Match'))
+            response = JsonResponse(body)
+            response['ETag'] = body['etag']
+            return response
+    except documents.DocumentError as err:
+        return _error(err)
+    content = documents.read_bytes(doc)
+    if content is None:
+        return JsonResponse({'error': 'document file missing', 'ref': doc.ref}, status=404)
+    response = HttpResponse(content, content_type=CONTENT_TYPE)
+    response['ETag'] = documents.etag_of(content)
+    return response
+
+
+def _status_body(artifact_id) -> dict:
+    artifact = Artifact.objects.get(pk=artifact_id)
+    metadata = readstore.artifact_metadata(artifact)
+    return {'id': str(artifact.id), 'documentType': metadata['documentType'], 'status': metadata['status'],
+            'statusHistory': metadata['statusHistory']}
+
+
+@library_view(['GET', 'POST'])
+def document_status(request, caller, artifact_id):
+    """REQ-24. The set is Core's status call made in-process, with the
+    session's person as the actor; Core's refusal is returned as it is."""
+    if not Artifact.objects.filter(pk=artifact_id).exists():
+        return JsonResponse({'error': 'not found'}, status=404)
+    if request.method == 'POST':
+        try:
+            body = _json_object(request)
+        except ValueError as err:
+            return JsonResponse({'error': str(err)}, status=400)
+        unknown = set(body) - STATUS_KEYS
+        if unknown:
+            return JsonResponse({'error': f'unknown keys: {sorted(unknown)}'}, status=400)
+        if not isinstance(body.get('status'), str):
+            return JsonResponse({'error': 'status (a string) is required'}, status=400)
+        try:
+            apply_metadata(artifact_id, actor=caller.actor(), status=body['status'])
+        except MetadataRefused as err:
+            return JsonResponse({'error': str(err)}, status=400)
+    return JsonResponse(_status_body(artifact_id))
+
+
+@library_view(['POST'], agent_scope=SCOPE_MERGE)
+def merge(request, caller):
+    """REQ-16. Body: ``repo`` (optional when the library has one
+    repository), ``documentTypes`` (optional ``{path: type}`` for files the
+    merge adds), ``sessionId`` (an agent's session, required with an agent
+    token), ``actor`` (ignored)."""
+    try:
+        body = _json_object(request)
+    except ValueError as err:
+        return JsonResponse({'error': str(err)}, status=400)
+    unknown = set(body) - MERGE_KEYS
+    if unknown:
+        return JsonResponse({'error': f'unknown keys: {sorted(unknown)}'}, status=400)
+    session_id = body.get('sessionId')
+    if caller.credential is not None and not (isinstance(session_id, str) and session_id.strip()):
+        return JsonResponse({'error': 'sessionId (a non-empty string) is required with an agent token'},
+                            status=400)
+    name = body.get('repo')
+    if name is None:
+        repos = gitrepo.list_repos()
+        if len(repos) != 1:
+            return JsonResponse({'error': 'name the repository to merge in repo', 'repos': repos}, status=400)
+        name = repos[0]
+    try:
+        repo = gitrepo.Repo(name)
+        document_types = validate_document_types(body.get('documentTypes'))
+        result = merge_working_tree(repo, actor=caller.actor(session_id), document_types=document_types)
+    except gitrepo.BadPath as err:
+        return JsonResponse({'error': str(err)}, status=400)
+    except MergeRefused as err:
+        return _error(err)
+    except gitrepo.WorkTreeRefused as err:
+        return JsonResponse({'error': err.stderr}, status=409)
+    return JsonResponse(result)

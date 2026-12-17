@@ -245,6 +245,17 @@ whose status is `ready` and which has an assigned agent (`dispatchConsumer.js`'s
 4. Durably dispatch prompt to `aigang:agent:{project}:{suffix}`
 5. Log event
 
+**A person's task.** A work item with a User Assignee (`assignee_user`, a
+person's username) and no assigned agent is a person's task: nothing
+dispatches it, on this handler or any other. Each event that reaches one —
+created, status-changed (including the in-review → in-progress rework
+trigger), a cleared block, or a pipeline retry — writes exactly one log line
+naming the work item and the person's username, in place of a silent skip.
+The record of the task is the item's own User Assignee and its
+`assignee_user` history row in `core`. An item with both an agent and a User
+Assignee dispatches to the agent as any other item does; the person is
+accountable for it and finds it in their own view.
+
 ### Handler 2: Blocked side effect cleared
 
 Fired on a `work_item.jira_side_effect` of kind `blocked_cleared` — `core`'s
@@ -309,17 +320,24 @@ reason. There is no Blocked-field command and no Jira field write: the block
 is a canonical status plus a canonical comment.
 
 **Reassign** — A2A operation `reassign`.
-Publishes an `assign` command carrying the requested agent id, once
-`src/assignment.js` has validated it against the agent catalog and the
-project's permitted set. Used by the Refinement Agent to put subtasks with dev
-agents. A request that fails validation publishes no `assign` command — it is
-reported as a comment naming the requested agent, the reason and the ids
-permitted for that project.
+Publishes an `assign` command carrying the requested agent id, unchecked:
+`core` is the only assignment validator (see Agent Catalog and Assignment
+Validation). Used by the Refinement Agent to put subtasks with dev agents. An
+agent `core` refuses leaves `core`'s one rejection comment on the work item,
+naming the reason, the agents permitted for that project and a recovery line;
+the work item keeps its status. Because the request is forwarded, its A2A
+outcome reads `succeeded` either way, and the rejection comment is the record
+of the refusal. A request with no `data.agentFieldValue` at all is refused
+here, as a missing field (below).
 
 **Create Subtask** — A2A operation `create_subtask`.
 Publishes a `materializeDecomposition` command carrying the parent's canonical
 id and a one-subtask list, the same command a full Refinement Agent
-decomposition sends. Used by the Refinement Agent to decompose stories. The
+decomposition sends, with the requested agent unchecked and the requesting
+agent's id as the command's `actor`. `core` validates the whole batch before
+any write; an agent it refuses creates nothing and leaves one rejection
+comment on the parent, listing the rejected subtask, the reason, the permitted
+agents and a recovery line. Used by the Refinement Agent to decompose stories. The
 subtask is created under the requesting Task's own work item, so it is in that
 item's project by construction; the new subtask's id is recorded against the
 submission's `messageId`, so a redelivery reuses it rather than creating a
@@ -467,8 +485,8 @@ what to do:
 | `state` | `data.operation` | Behavior |
 | --- | --- | --- |
 | `working` | `comment` | Post comment |
-| `working` | `reassign` (`data.agentFieldValue`) | Set Agent field (validated against the agent roster) |
-| `working` | `create_subtask` (`data.summary`, `data.description`, `data.agentFieldValue` — required; `data.specificationLink`, `data.artifactLinks` — optional, forwarded onto the created subtask's own record unchanged) | Create subtask under the sending Task's own ticket (agent value validated against the roster), then dispatch it |
+| `working` | `reassign` (`data.agentFieldValue`) | Set Agent field (forwarded to `core`, which validates it against the agent roster) |
+| `working` | `create_subtask` (`data.summary`, `data.description`, `data.agentFieldValue` — required; `data.specificationLink`, `data.artifactLinks` — optional, forwarded onto the created subtask's own record unchanged) | Create subtask under the sending Task's own ticket (agent value forwarded to `core`, which validates it against the roster), then dispatch it |
 | `working` | *(none)* | Plain progress comment (the text Part is posted as-is) |
 | `working` | any other value | Refused: a comment naming the unsupported operation and the ones that are supported, and the ticket is left Blocked |
 | `input-required` / `auth-required` | *(none — state carries the meaning)* | Set Blocked field + comment |
@@ -490,9 +508,8 @@ straight back to the agent that asked for it. If it cannot, nothing is created a
 the parent ticket receives a comment naming the missing field, the requested
 summary, and the project's permitted agent ids.
 
-Every request ScrumMaster refuses to act on — a missing field, an agent that
-failed catalog validation, an operation it has no handler for — also leaves
-the ticket Blocked (canonically, `needs-clarification`). A refused request
+Every request ScrumMaster refuses to act on — a missing field or an operation
+it has no handler for — also leaves the ticket Blocked (canonically, `needs-clarification`). A refused request
 leaves the parent with no subtask and no reassignment, so it must not go on
 reading as ready to work on, and the refusal must not leave the ticket in a
 different state depending on which refusal it was. Either way the outcome is
@@ -652,15 +669,40 @@ see `services/scrummaster/src/a2a/agentCard.js`. Registry load
 fails fast if any entry cannot produce a valid AgentCard, or if the catalog or
 project configuration itself is malformed.
 
-`src/assignment.js` is the sole catalog-backed validator: every path that
-creates or changes agent responsibility (initial refinement dispatch, ready
-dispatch, blocked-clear redispatch, and the Refinement Agent's
-decomposition tool, plus the gateway's `reassign` and `create_subtask` A2A
-operations) calls it rather than writing a literal agent id onto a work item or
-dispatching an agent directly. An invalid assignment is never silently
-dropped — ScrumMaster publishes an `appendComment` command to `core` naming the
-requested agent, the failure reason, and the permitted ids for that project,
-and leaves the work item blocked rather than reporting it as dispatched.
+`core` is the only assignment validator (`services/core/workitems/assignment.py`,
+reading these same two files). Every write that sets an assignee — the `assign`
+command, item creation, a decomposition's subtasks and the admin's save — is
+checked there, so ScrumMaster checks nothing: the gateway's `reassign` and
+`create_subtask` forward the requested agent as they received it. ScrumMaster
+still reads the catalog to route a dispatch, and `src/summaryAgent.js` infers
+an omitted `create_subtask` agent from the summary's `<Role>: ...` prefix,
+which is inference, not validation. An invalid assignment is never silently
+dropped: `core` refuses the command and leaves exactly one rejection comment
+(keyed `<messageId>:rejection`, so a redelivery adds none) carrying a
+`Reason:` sentence that names the requested value, `Permitted agents for this
+project:` with the project's agents or `(none configured)`, and a `Recovery:`
+line.
+
+**The User Assignee.** A work item also has a second, independent assignee: a
+person, `assignee_user`, read as their username or null. Only an active
+member of the `assignable-users` group may be chosen; a service account is not
+in that group. On `core`'s command channel:
+
+- `assign` carries `agentId` (an agent id), `assigneeUser` (a username; `null`
+  clears the User Assignee), or both. A key left out leaves that assignee as it
+  is.
+- `create`'s `input` carries `assigneeUser` beside `assigneeAgentId`.
+- A user is refused with one of three codes: `UNKNOWN_USER` (no account by
+  that username), `USER_INACTIVE` (the account is deactivated) or
+  `USER_NOT_ASSIGNABLE` (active, but not in `assignable-users`). Its rejection
+  comment names the group and lists no users, because every agent can read it.
+- A User Assignee is set or cleared only in a project in local mode; in a
+  project whose work is held in an external tracker, an `assign` naming
+  `assigneeUser` is refused by the write gate and pushes nothing.
+
+`work_item.assigned` carries `assigneeUser` and `previousUser` beside
+`assigneeAgentId` and `previous`; ScrumMaster ignores that event. `GET
+/work-items?assigneeUser=<username>` lists a person's items.
 
 When a new agent type is added to the system, add an entry to `agents.json`
 (including its `agentCard`), a definition file in `setup/`, and (if

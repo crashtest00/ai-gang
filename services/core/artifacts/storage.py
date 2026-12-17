@@ -20,11 +20,33 @@ filesystem at all (REQ-05), so there is nothing to take an extension
 from, and nothing on the volume that a tool could dispatch on by name.
 This is the same "custody without interpretation" line the PRD draws
 (§8) expressed in the layout.
+
+**Modes** (Agent Document Access REQ-05, REQ-07). Core's ``api`` runs as
+root, while the PM Agents container runs as a non-root user that has to
+create files under ``_incoming/<agentId>/`` and edit stored artifacts in
+place. The library is shared through its group: ``prepare_library_volumes``
+(run as ``api`` starts) gives the volume's directories the PM Agents
+container's group with the set-group-id bit, so every file and directory
+made under them inherits that group, and this storage writes files
+group-writable (``FILE_MODE``) in group-writable directories
+(``DIRECTORY_MODE``).
+
+**Links** (Agent Document Access §4 Security; row 16's decision). The
+volume is shared with the PM Agents container's group, so any file or
+directory on it can be swapped for a symbolic link. Core opens a stored file
+only through ``open_beneath``/``open_stored_file``: no link is followed,
+at the file or at any directory between the root and it.
+
+**Not here.** ``INCOMING_DIR`` (``_incoming/``) is where an agent writes a
+file before registering it (REQ-05); ``GIT_DIR`` (``git/``) is the mount
+point of the library's git portion (REQ-02). Neither is an id path, and no
+id path can collide with them: a shard is two hex digits.
 """
 
 from __future__ import annotations
 
 import os
+import stat
 import uuid
 
 from django.conf import settings
@@ -33,6 +55,97 @@ from django.core.files.storage import FileSystemStorage
 
 # Characters of the canonical id used as the shard directory name.
 SHARD_LENGTH = 2
+
+# Group-writable, so the PM Agents container's user, in the library's
+# group, can edit a stored file in place (REQ-07). See "Modes" above.
+FILE_MODE = 0o664
+DIRECTORY_MODE = 0o775
+
+INCOMING_DIR = '_incoming'
+GIT_DIR = 'git'
+
+
+class NotAStoredFile(OSError):
+    """The path is not a regular file reached without a symbolic link."""
+
+
+def _components(relative: str) -> list[str]:
+    parts = relative.split('/')
+    if not relative or relative.startswith('/') or any(p in ('', '.', '..') for p in parts):
+        raise NotAStoredFile(f'{relative!r} is not a normalized relative path')
+    return parts
+
+
+def open_directory_beneath(root: str, relative: str, *, create: bool = False) -> int:
+    """A descriptor for the directory ``root/relative`` (``''`` for ``root``
+    itself), each component opened with ``O_NOFOLLOW`` from the one before it,
+    as ``open_beneath`` does. With ``create``, a missing component is made
+    with ``mkdir`` relative to its parent's descriptor (``mkdirat``, which
+    follows no link either) and given ``DIRECTORY_MODE``, keeping the
+    set-group-id bit it inherits, whatever the process umask. A link or a
+    non-directory on the way raises ``OSError`` (``ELOOP`` or ``ENOTDIR``)."""
+    parts = _components(relative) if relative else []
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for part in parts:
+            made = False
+            if create:
+                try:
+                    os.mkdir(part, DIRECTORY_MODE, dir_fd=directory)
+                    made = True
+                except FileExistsError:
+                    pass
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+            os.close(directory)
+            directory = child
+            if made:
+                os.fchmod(directory, (os.fstat(directory).st_mode & stat.S_ISGID) | DIRECTORY_MODE)
+    except BaseException:
+        os.close(directory)
+        raise
+    return directory
+
+
+def open_beneath(root: str, relative: str, flags: int, mode: int = 0o666, *, create_parents: bool = False) -> int:
+    """A descriptor for ``root/relative``, opened following no symbolic link
+    below ``root``: each directory is opened with ``O_NOFOLLOW`` from the one
+    before it (``openat``), and the last component with ``flags`` and
+    ``O_NOFOLLOW``. A link anywhere on the way raises ``OSError`` (``ELOOP``
+    or ``ENOTDIR``), so a directory swapped for a link after a caller's
+    checks is still not followed. ``root`` is trusted as it is; callers pass
+    its real path. ``relative`` is ``a/b/c``: no empty, ``.`` or ``..``
+    component. With ``create_parents``, missing directories are made as
+    ``open_directory_beneath`` makes them."""
+    parts = _components(relative)
+    directory = open_directory_beneath(root, '/'.join(parts[:-1]), create=create_parents)
+    try:
+        return os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def open_stored_file(name: str) -> int:
+    """A read-only descriptor for the stored file ``name`` (a record's
+    ``path``) under ``ARTIFACT_ROOT``. Refused with ``NotAStoredFile`` when
+    the path resolves through a symbolic link (a real-path check, then
+    ``open_beneath``, which closes the race between the two) or is not a
+    regular file; ``FileNotFoundError`` when nothing is there."""
+    root = os.path.realpath(settings.ARTIFACT_ROOT)
+    full = os.path.join(root, name)
+    if not os.path.lexists(full):
+        raise FileNotFoundError(full)
+    if os.path.realpath(full) != os.path.normpath(full):
+        raise NotAStoredFile(f'{name!r} resolves through a symbolic link')
+    try:
+        fd = open_beneath(root, name, os.O_RDONLY | os.O_NONBLOCK)
+    except FileNotFoundError:
+        raise
+    except OSError as err:
+        raise NotAStoredFile(f'{name!r} is not a regular file reached without a link: {err}') from err
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise NotAStoredFile(f'{name!r} is not a regular file')
+    return fd
 
 
 def _validated_artifact_id(value) -> str:
@@ -108,24 +221,46 @@ class ArtifactFileStorage(FileSystemStorage):
     def location(self):
         return os.path.abspath(self.base_location)
 
+    @property
+    def file_permissions_mode(self):
+        return FILE_MODE
+
+    @property
+    def directory_permissions_mode(self):
+        return DIRECTORY_MODE
+
     def get_available_name(self, name, max_length=None):
         return name
 
     def _save(self, name, content):
-        """An upload larger than ``FILE_UPLOAD_MAX_MEMORY_SIZE`` is spooled
-        to a temp file, and ``FileSystemStorage._save`` then moves it with
-        ``file_move_safe(..., allow_overwrite=False)``, which raises
-        ``FileExistsError`` — whereupon ``_save``'s retry loop asks
-        ``get_available_name`` for a different name, gets the same one
-        back, and spins forever. Unlinking first is what keeps the large
-        upload path on the same overwrite-in-place contract the small one
-        gets from ``O_TRUNC``.
+        """Writes the upload through ``open_beneath`` (Agent Document Access
+        §4 Security; row 36): the shard is opened, or made, with no link
+        followed, and the file is opened ``O_WRONLY|O_CREAT|O_TRUNC`` with
+        ``O_NOFOLLOW`` relative to it and set to ``FILE_MODE`` by
+        descriptor. A stored file or shard an agent swapped for a link
+        raises ``NotAStoredFile`` and nothing is written, so the link's
+        target is never written as root.
+
+        The same descriptor serves a spooled large upload: its temp file is
+        copied in, not moved, so the overwrite-in-place contract (REQ-04)
+        holds for it as for a small one, and Django's ``file_move_safe``,
+        which follows links, is never used.
         """
-        if hasattr(content, 'temporary_file_path'):
-            full_path = self.path(name)
-            if os.path.exists(full_path):
-                os.remove(full_path)
-        return super()._save(name, content)
+        root = os.path.realpath(self.location)
+        try:
+            fd = open_beneath(root, name, self.OS_OPEN_FLAGS | os.O_NONBLOCK, FILE_MODE, create_parents=True)
+        except OSError as err:
+            raise NotAStoredFile(f'{name!r} cannot be written without following a symbolic link: {err}') from err
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise NotAStoredFile(f'{name!r} is not a regular file')
+            os.fchmod(fd, FILE_MODE)
+            with os.fdopen(fd, 'wb', closefd=False) as out:
+                for chunk in content.chunks():
+                    out.write(chunk)
+        finally:
+            os.close(fd)
+        return name
 
 
 def artifact_storage() -> ArtifactFileStorage:

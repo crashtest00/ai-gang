@@ -1,0 +1,11 @@
+# R6: aig:invocation is given on a step, which the vocabulary does not list it for.
+
+@prefix aig: <urn:aigang:ontology:> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+aig:stepA a aig:LifecycleStep ;
+    rdfs:label "A step with a command" ;
+    aig:order 1 ;
+    aig:storiesPer aig:Version ;
+    aig:invocation "run-check" .

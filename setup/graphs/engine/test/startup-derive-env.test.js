@@ -182,6 +182,28 @@ test('a Jira credential set in the platform .env is carried into the core servic
   }
 });
 
+// The memory-indexer's CPU limit and embedding threads: services/memory/
+// docker-compose.yml interpolates both from services/memory/.env, defaulting
+// each to 2. Set in the platform .env, they are carried through; unset, the
+// derived file carries neither, so it is the same file as before they existed.
+test('the memory-indexer caps set in the platform .env reach the memory .env, and unset ones are left out entirely', () => {
+  const withCaps = makeRoot({ platformEnv: PLATFORM_ENV + 'MEMORY_INDEXER_CPUS=4\nMEMORY_INDEXER_EMBED_THREADS=4\n' });
+  assert.equal(run(withCaps).status, 0);
+  const derived = parseEnvFile(path.join(withCaps, 'services', 'memory', '.env'));
+  assert.equal(derived.MEMORY_INDEXER_CPUS, '4');
+  assert.equal(derived.MEMORY_INDEXER_EMBED_THREADS, '4');
+  // Never under MEMORY_EMBED_THREADS: every Memory service reads this file
+  // as its env_file, and memory-api's query embedding stays uncapped.
+  assert.equal('MEMORY_EMBED_THREADS' in derived, false);
+  assert.equal('MEMORY_INDEXER_CPUS' in parseEnvFile(path.join(withCaps, 'services', 'core', '.env')), false);
+
+  const withoutCaps = makeRoot({ platformEnv: PLATFORM_ENV + 'MEMORY_INDEXER_CPUS=\n' });
+  assert.equal(run(withoutCaps).status, 0);
+  const derivedWithout = parseEnvFile(path.join(withoutCaps, 'services', 'memory', '.env'));
+  assert.equal('MEMORY_INDEXER_CPUS' in derivedWithout, false, 'a blank MEMORY_INDEXER_CPUS should not appear');
+  assert.equal('MEMORY_INDEXER_EMBED_THREADS' in derivedWithout, false, 'an unset MEMORY_INDEXER_EMBED_THREADS should not appear');
+});
+
 test("ScrumMaster's environment file gets AI_GANG_HOME set to the checkout's own path", () => {
   const root = makeRoot();
   assert.equal(run(root).status, 0);

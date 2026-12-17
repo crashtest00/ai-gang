@@ -273,6 +273,36 @@ def get_a2a_task(request, task_id: str):
 
 
 @require_http_methods(['GET'])
+def get_decision_record(request, decision_id: str):
+    """decision-records.md REQ-11: one decision record, with its premises,
+    options, sources, linked work item ids and both supersession directions.
+    A direct read, recorded in `decision_access_log` (a missing id too, with
+    a null `decision_id`), not in Streams. Reads only: a record is written by
+    the `recordDecision` command and nowhere else (REQ-07)."""
+    actor = request.headers.get('X-Actor', 'http-client')
+    record = store.get_decision_record(decision_id, actor=actor)
+    if record is None:
+        return JsonResponse({'error': 'not found'}, status=404)
+    return JsonResponse(record)
+
+
+@require_http_methods(['GET'])
+def list_decision_records(request):
+    """decision-records.md REQ-11: every matching record in `decided_at`
+    order, filtered by `?project=` and `?workItemId=` when given; not paged.
+    Recorded in `decision_access_log` with a null `decision_id`."""
+    actor = request.headers.get('X-Actor', 'http-client')
+    try:
+        records = store.list_decision_records(
+            project=request.GET.get('project') or None, work_item_id=request.GET.get('workItemId') or None,
+            actor=actor,
+        )
+    except store.ValidationError as err:
+        return _error_response(err)
+    return JsonResponse({'decisionRecords': records})
+
+
+@require_http_methods(['GET'])
 def list_a2a_tasks(request):
     """durable-a2a-message-record.md REQ-11: the paged, changed-since
     enumeration of A2A Tasks, each with its full record. ``?cursor=`` is the
@@ -340,6 +370,7 @@ def list_work_items(request):
         project=request.GET.get('project'),
         status=request.GET.get('status'),
         assignee_agent_id=request.GET.get('assigneeAgentId'),
+        assignee_user=request.GET.get('assigneeUser'),
         parent_id=request.GET.get('parentId'),
         spec_artifact_id=spec_artifact_id,
         requirement_id=requirement_id,

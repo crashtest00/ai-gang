@@ -1,0 +1,8 @@
+# A valid profile with no lifecycle declarations: its lifecycle is empty.
+
+@prefix aig: <urn:aigang:ontology:> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+aig:Note a owl:Class ;
+    rdfs:label "note" .
