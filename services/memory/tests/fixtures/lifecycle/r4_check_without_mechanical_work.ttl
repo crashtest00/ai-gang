@@ -1,0 +1,15 @@
+# R4: aig:check values and no aig:MechanicalCheckWork.
+
+@prefix aig: <urn:aigang:ontology:> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+aig:stepA a aig:LifecycleStep ;
+    rdfs:label "Checked" ;
+    aig:order 1 ;
+    aig:storiesPer aig:Version ;
+    aig:work aig:DraftWork ;
+    aig:check aig:checkA .
+
+aig:checkA rdfs:label "a check" ;
+    aig:invocation "run-check" .

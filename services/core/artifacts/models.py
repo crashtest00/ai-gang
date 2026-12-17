@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import uuid
 
+from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -39,6 +40,15 @@ STATUS_CHOICES = [
     ('Delivered', 'Delivered'),
 ]
 STATUS_VALUES = [value for value, _label in STATUS_CHOICES]
+
+# Where a record's file came from (Agent Document Access §4, "Compatibility"):
+# an upload through the admin, an agent's registration (REQ-05), or a merge to
+# the library's git portion (REQ-17). Enforced by ck_artifact_source.
+SOURCE_UPLOAD = 'upload'
+SOURCE_AGENT = 'agent'
+SOURCE_GIT = 'git'
+SOURCE_CHOICES = [(SOURCE_UPLOAD, 'upload'), (SOURCE_AGENT, 'agent'), (SOURCE_GIT, 'git')]
+SOURCE_VALUES = [value for value, _label in SOURCE_CHOICES]
 
 
 class DocumentType(models.Model):
@@ -94,8 +104,9 @@ class Artifact(models.Model):
     # empty.
     original_filename = models.TextField(blank=True)
 
-    # The authenticated admin user who uploaded. Artifacts are uploaded by
-    # humans, never by agents (PRD §3).
+    # Who brought the file in: the authenticated admin user for an upload,
+    # ``<agentId>:<sessionId>`` for an agent's registration (Agent Document
+    # Access REQ-05), the merge's actor for a merged file (REQ-17).
     uploaded_by = models.TextField()
 
     created_at = models.DateTimeField(default=timezone.now)
@@ -117,6 +128,10 @@ class Artifact(models.Model):
     # platform component that commits a change to the document; no v7.0
     # component does, so it stays empty.
     latest_commit = models.TextField(null=True, blank=True)
+    # Agent Document Access §4: ``upload``, ``agent`` or ``git``. The database
+    # default (``db_default``) is what keeps an insert that names no source,
+    # such as a row written before this column existed, an ``upload``.
+    source = models.TextField(choices=SOURCE_CHOICES, default=SOURCE_UPLOAD, db_default=SOURCE_UPLOAD)
 
     class Meta:
         db_table = 'artifact'
@@ -127,6 +142,7 @@ class Artifact(models.Model):
             models.CheckConstraint(
                 check=Q(status__isnull=True) | Q(status__in=STATUS_VALUES), name='ck_artifact_status',
             ),
+            models.CheckConstraint(check=Q(source__in=SOURCE_VALUES), name='ck_artifact_source'),
         ]
 
     @property
@@ -205,6 +221,53 @@ class ArtifactSupersession(models.Model):
 
     def __str__(self) -> str:
         return f'{self.superseding_id} supersedes {self.superseded_id}'
+
+
+# Agent Document Access REQ-03, REQ-04: the library credential classes and
+# the scopes each class carries. ``service`` and the scopes ``content``,
+# ``list`` and ``person`` were removed by V8 decision 21; no class names a
+# person.
+CREDENTIAL_CLASS_AGENT = 'agent'
+SCOPE_REGISTER = 'register'
+SCOPE_STATUS = 'status'
+SCOPE_MERGE = 'merge'
+CLASS_SCOPES = {CREDENTIAL_CLASS_AGENT: [SCOPE_REGISTER, SCOPE_STATUS, SCOPE_MERGE]}
+ALL_SCOPES = sorted({scope for scopes in CLASS_SCOPES.values() for scope in scopes})
+
+
+class LibraryCredential(models.Model):
+    """One caller's credential for the library's calls (REQ-03).
+
+    Only the SHA-256 of the token is kept: ``ck_library_credential_token_hash``
+    makes the database refuse any ``token_hash`` that is not 64 lowercase hex
+    digits, so a token itself cannot be stored here. The scope list is the
+    row's own, filled from the class when issued; every call is authorized by
+    it (REQ-04). ``ck_library_credential_scopes`` keeps it inside the known
+    scopes, and ``ck_library_credential_class`` the class inside the classes.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    credential_class = models.TextField(db_column='class')
+    # For class ``agent``: an id in the agents catalog, checked when issued
+    # and again at every use.
+    name = models.TextField()
+    scopes = ArrayField(models.TextField())
+    token_hash = models.TextField(unique=True)
+    issued_at = models.DateTimeField(default=timezone.now)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'library_credential'
+        constraints = [
+            models.CheckConstraint(check=Q(credential_class__in=list(CLASS_SCOPES)),
+                                   name='ck_library_credential_class'),
+            models.CheckConstraint(check=Q(scopes__contained_by=ALL_SCOPES), name='ck_library_credential_scopes'),
+            models.CheckConstraint(check=Q(token_hash__regex=r'^[0-9a-f]{64}$'),
+                                   name='ck_library_credential_token_hash'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.credential_class} {self.name} ({self.id})'
 
 
 class MetadataRefused(ValueError):

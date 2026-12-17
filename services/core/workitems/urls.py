@@ -9,7 +9,7 @@ unchanged:
   GET  /work-items/<uuid>[?full=true]  — work-items.md REQ-01/REQ-02/REQ-05:
     both the specification link and the ordered artifact links appear on
     this read, bare or full.
-  GET  /work-items?project=&status=&assigneeAgentId=&parentId=
+  GET  /work-items?project=&status=&assigneeAgentId=&assigneeUser=&parentId=
        [&specArtifactId=&requirementId=]  — the trailing pair is
     work-items.md REQ-06's forward query: every work item recording that
     (artifact id, requirement id) specification link, each with its own
@@ -40,6 +40,14 @@ unchanged:
     access-logged. Both are reads only: the record is written by the
     `core-a2a-archive` group and the `recordA2AVerdict` command, never here
     (REQ-05).
+
+  GET  /decision-records[?project=&workItemId=]  — decision-records.md
+    REQ-11: every matching decision record in `decided_at` order, not paged.
+  GET  /decision-records/<id>  — REQ-11: one record with its premises,
+    options, sources, linked work item ids and both supersession directions;
+    404 when none. Both are access-logged in `decision_access_log` and are
+    reads only: a record is written by the `recordDecision` command and
+    nowhere else (REQ-07).
 
   POST /webhooks/jira  — amended
     2026-09-09: the Jira webhook endpoint, moved here from
@@ -73,4 +81,6 @@ urlpatterns = [
     path('webhooks/jira', views.jira_webhook),
     path('a2a/tasks', views.list_a2a_tasks),
     path('a2a/tasks/<str:task_id>', views.get_a2a_task),
+    path('decision-records', views.list_decision_records),
+    path('decision-records/<str:decision_id>', views.get_decision_record),
 ]
