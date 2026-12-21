@@ -37,7 +37,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from . import credentials, readstore, storage
-from .models import SCOPE_REGISTER, SCOPE_STATUS, Artifact, MetadataRefused, UNSET, apply_metadata
+from .models import (CALLER_AGENT, CALLER_PERSON, SCOPE_REGISTER, SCOPE_STATUS, Artifact, MetadataRefused, UNSET,
+                     apply_metadata)
 from .registration import RegistrationRefused, register_incoming
 
 # REQ-12: a body may name an actor; it is never read.
@@ -148,6 +149,14 @@ def _session_id(body: dict):
     return session_id
 
 
+def refusal_response(err: MetadataRefused) -> JsonResponse:
+    """The answer to a refused metadata call: a coded refusal's ``error`` is
+    its code (REQ-09, REQ-10); any other keeps its reason as ``error``."""
+    if err.code is None:
+        return JsonResponse({'error': str(err)}, status=err.http_status)
+    return JsonResponse({'error': err.code, 'message': str(err)}, status=err.http_status)
+
+
 @csrf_exempt
 @require_http_methods(['POST'])
 def set_metadata(request, artifact_id):
@@ -174,6 +183,12 @@ def set_metadata(request, artifact_id):
     ``sessionId`` (an agent's session), ``actor`` (ignored). A type and a
     status in one call are set in one transaction, the type first. Responds
     with the record.
+
+    The caller class (Definition Work Tracking REQ-10) is the credential's:
+    an agent with ``status``, or a person's admin session. A refusal that
+    has a code (``status-not-on-ladder``, ``no-statuses-for-type``: 400;
+    ``status-not-settable-by-caller``: 403) answers with the code as
+    ``error`` and the reason as ``message``.
     """
     credential = credentials.authenticate(request)
     if credential is None:
@@ -204,7 +219,9 @@ def set_metadata(request, artifact_id):
                                 status=400)
     if credential is None:
         actor = request.user.get_username()
+        caller = CALLER_PERSON
     else:
+        caller = CALLER_AGENT
         session_id = _session_id(body)
         if session_id is None:
             return JsonResponse({'error': 'sessionId (a non-empty string) is required with an agent token'},
@@ -214,13 +231,13 @@ def set_metadata(request, artifact_id):
         return JsonResponse({'error': 'not found'}, status=404)
     try:
         apply_metadata(
-            artifact_id, actor=actor,
+            artifact_id, actor=actor, caller=caller,
             document_type=body['type'] if 'type' in body else UNSET,
             status=body['status'] if 'status' in body else UNSET,
             supersedes=supersedes,
         )
     except MetadataRefused as err:
-        return JsonResponse({'error': str(err)}, status=400)
+        return refusal_response(err)
     return JsonResponse(_serialize(Artifact.objects.get(pk=artifact_id)))
 
 

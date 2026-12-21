@@ -229,6 +229,11 @@ LOGGING = {
 # Memory's semantic layer, where the assertion routes are served
 # (memory-semantics, alias `semantics` on the ai-gang network, port 9300).
 MEMORY_SEMANTICS_URL = os.environ.get('MEMORY_SEMANTICS_URL', 'http://semantics:9300')
+# memory-api (alias `memory` on the ai-gang network, port 9200), whose
+# `GET /lifecycle` Core reads on each content-hint read (Definition Work
+# Tracking REQ-13): the step that produces a document's type and its required
+# sections. Nothing is kept from an earlier answer.
+MEMORY_API_URL = os.environ.get('MEMORY_API_URL', 'http://memory:9200')
 # The secret Core sends with every relayed call (header
 # X-Assertion-Relay-Secret). Platform startup derives it from the platform
 # .env's variable of the same name into this service's .env. Empty, the relay

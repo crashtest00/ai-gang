@@ -7,7 +7,7 @@ REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
                                       artifacts by original filename (REQ-09)
   GET  /api/documents/<ref>           a document's bytes, with its ETag (REQ-09)
   PUT  /api/documents/<ref>           save; If-Match required (REQ-09, REQ-15)
-  GET  /api/documents/<id>/status     status, history and type (REQ-24)
+  GET  /api/documents/<id>/status     status, history, type and content hint (REQ-24)
   POST /api/documents/<id>/status     set a status as the session's person (REQ-24)
   POST /api/merge                     Merge to main (REQ-16, REQ-17)
 
@@ -31,9 +31,10 @@ from django.middleware.csrf import get_token
 from django.views.decorators.csrf import csrf_exempt
 
 from artifacts import readstore
-from artifacts.models import SCOPE_MERGE, Artifact, MetadataRefused, apply_metadata
+from artifacts.models import CALLER_PERSON, SCOPE_MERGE, Artifact, MetadataRefused, apply_metadata
+from artifacts.views import refusal_response
 
-from . import auth, documents, gitrepo
+from . import auth, content_hints, documents, gitrepo
 from .merge import MergeRefused, merge as merge_working_tree, validate_document_types
 
 # REQ-12: a body may name an actor; it is never read.
@@ -115,17 +116,27 @@ def document(request, caller, ref):
     return response
 
 
-def _status_body(artifact_id) -> dict:
+def _status_body(artifact_id, *, with_hint: bool = False) -> dict:
     artifact = Artifact.objects.get(pk=artifact_id)
     metadata = readstore.artifact_metadata(artifact)
-    return {'id': str(artifact.id), 'documentType': metadata['documentType'], 'status': metadata['status'],
+    body = {'id': str(artifact.id), 'documentType': metadata['documentType'], 'status': metadata['status'],
             'statusHistory': metadata['statusHistory']}
+    if with_hint:
+        body['contentHint'] = content_hints.content_hint(artifact)
+    return body
 
 
 @library_view(['GET', 'POST'])
 def document_status(request, caller, artifact_id):
     """REQ-24. The set is Core's status call made in-process, with the
-    session's person as the actor; Core's refusal is returned as it is."""
+    session's person as the actor and the caller class a person's (Definition
+    Work Tracking REQ-10); Core's refusal is returned as it is, a coded
+    refusal's ``error`` being its code (REQ-09, REQ-10).
+
+    The read's body carries ``contentHint`` (REQ-13; the set's does not):
+    ``null`` when there is nothing to show, else the status the content suggests with its reasons, or that
+    the suggestion is unavailable. It is computed on this read and never
+    stored."""
     if not Artifact.objects.filter(pk=artifact_id).exists():
         return JsonResponse({'error': 'not found'}, status=404)
     if request.method == 'POST':
@@ -139,10 +150,10 @@ def document_status(request, caller, artifact_id):
         if not isinstance(body.get('status'), str):
             return JsonResponse({'error': 'status (a string) is required'}, status=400)
         try:
-            apply_metadata(artifact_id, actor=caller.actor(), status=body['status'])
+            apply_metadata(artifact_id, actor=caller.actor(), caller=CALLER_PERSON, status=body['status'])
         except MetadataRefused as err:
-            return JsonResponse({'error': str(err)}, status=400)
-    return JsonResponse(_status_body(artifact_id))
+            return refusal_response(err)
+    return JsonResponse(_status_body(artifact_id, with_hint=request.method == 'GET'))
 
 
 @library_view(['POST'], agent_scope=SCOPE_MERGE)

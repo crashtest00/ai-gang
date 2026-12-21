@@ -34,7 +34,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from . import events, storage
+from . import events, in_progress, storage
 from .models import SOURCE_AGENT, Artifact, DocumentType
 
 
@@ -153,6 +153,7 @@ def register_incoming(*, agent_id: str, session_id: str, incoming_path: str, ori
                     document_type=type_row, source=SOURCE_AGENT,
                 )
                 events.record_upload(artifact, created=True)
+                in_progress.trigger(artifact)
         except BaseException:
             put_back()
             raise

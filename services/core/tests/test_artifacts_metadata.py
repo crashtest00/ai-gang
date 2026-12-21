@@ -173,8 +173,11 @@ def test_set_a_status_and_read_it_back_with_actor_time_and_previous_value(env):
     assert rec['latestCommit'] is None
 
 
-@pytest.mark.parametrize('status', ['Draft', 'WIP', 'Ready for Audit', 'Audited', 'In Progress', 'Delivered'])
-def test_each_of_the_six_statuses_is_accepted(env, status):
+@pytest.mark.parametrize('status', ['Draft', 'WIP', 'Ready for Audit'])
+def test_each_status_a_person_may_set_is_accepted(env, status):
+    # Definition Work Tracking REQ-10 narrowed this from all six: a person's
+    # admin session sets only these three; Audited, In Progress and Delivered
+    # are refused 403 (test_definition_work_tracking_status.py).
     client = admin_client()
     artifact = new_artifact(client)
     call(client, artifact, type='Major-version PRD')
@@ -220,7 +223,7 @@ def test_a_status_is_refused_on_a_build_brief_and_on_an_untyped_document(env):
 def test_a_retype_to_a_type_without_a_status_clears_it_with_history(env):
     client = admin_client('curator')
     artifact = new_artifact(client)
-    call(client, artifact, type='Feature Specification', status='Audited')
+    call(client, artifact, type='Feature Specification', status='Ready for Audit')
 
     assert call(client, artifact, type='Build Brief').status_code == 200
 
@@ -228,7 +231,7 @@ def test_a_retype_to_a_type_without_a_status_clears_it_with_history(env):
     assert rec['documentType'] == 'Build Brief'
     assert rec['status'] is None
     last = rec['statusHistory'][-1]
-    assert (last['previousStatus'], last['newStatus'], last['actor']) == ('Audited', None, 'curator')
+    assert (last['previousStatus'], last['newStatus'], last['actor']) == ('Ready for Audit', None, 'curator')
 
 
 def test_removing_the_type_clears_the_status_with_history(env):
