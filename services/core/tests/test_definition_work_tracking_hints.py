@@ -222,7 +222,7 @@ def test_a_numbered_heading_at_any_level_counts_and_a_fenced_heading_does_not(li
     text = ('# A PRD\n\n### 1.1 Product Contract\n\nx\n\n#### 2 Problem\n\ny\n\n'
             '```\n## Goals\n\nnot a heading\n```\n').encode()
     prd = new_prd(text)
-    set_status(alice, prd, 'Draft')
+    set_status(alice, prd, 'Ready for Audit')
     assert read_status(alice, prd)['contentHint']['message'] == 'Draft suggested: section Goals is missing'
 
 

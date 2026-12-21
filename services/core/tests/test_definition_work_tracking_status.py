@@ -23,7 +23,7 @@ from django.urls import get_resolver
 
 from artifacts.models import Artifact, ArtifactStatusChange, LibraryCredential, apply_metadata
 from tests.artifacts_support import MARKDOWN_BYTES, admin_client, change_url, post_upload, upload
-from tests.test_library_access_support import AGENT, bearer, issue, record, status_call
+from tests.test_library_access_support import AGENT, issue, library_env, record, status_call  # noqa: F401
 from tests.test_library_app_support import (  # noqa: F401 - lib is a fixture
     csrf, git_ref, import_folder, lib, merge, person, read, reconcile, record_for, save,
 )
