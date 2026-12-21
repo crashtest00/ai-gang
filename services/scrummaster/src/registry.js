@@ -64,6 +64,9 @@ function parseCatalog(raw, path) {
     if (!agentCard || typeof agentCard !== 'object' || !agentCard.name || !agentCard.description) {
       errors.push(`${where}.agentCard.{name,description} are required (id: ${id || '?'})`);
     }
+    if (entry.assignableByRefinement !== undefined && typeof entry.assignableByRefinement !== 'boolean') {
+      errors.push(`${where}.assignableByRefinement must be true or false when present (id: ${id || '?'})`);
+    }
 
     if (id && typeof id === 'string' && displayName && definitionPath && routing?.channelSuffix) {
       byId.set(id, entry);
@@ -189,6 +192,27 @@ function getEffectiveAgents(projectName) {
     .filter(Boolean);
 }
 
+// The set the Refinement Agent is offered (PM Agents REQ-03): the project's
+// effective set less every catalog entry marked `"assignableByRefinement":
+// false`. An entry without the marker stays assignable, so the five
+// implementation roles need none. Only the Refinement Agent's `## ALLOWED
+// AGENTS` block reads this; every other caller keeps getEffectiveAgents, the
+// whole set. It is an offer, not a check: Core's materializer is the one
+// validator that refuses a Refinement Agent batch naming a PM Agent.
+function getRefinementAssignableAgents(projectName) {
+  return getEffectiveAgents(projectName).filter(agent => agent.assignableByRefinement !== false);
+}
+
+// The PM Agents (PM Agents REQ-01). The gateway and dispatch recognise a PM
+// Agent task by its work item's current `assignee_agent_id` being one of these
+// ids (REQ-19, REQ-24), never by an A2A Task's `metadata.agentId`, which keeps
+// the first agent a reopened Task was registered for.
+const PM_AGENT_IDS = Object.freeze(['pm-drafting-agent', 'pm-adjudicating-agent']);
+
+function isPmAgent(agentId) {
+  return PM_AGENT_IDS.includes(agentId);
+}
+
 // Stream topology. Logical
 // names are stable configuration, never accepted from an untrusted payload —
 // every caller must derive `project` from the configured destination it is
@@ -237,6 +261,8 @@ module.exports = {
   getProjectNames,
   getProject,
   getEffectiveAgents,
+  getRefinementAssignableAgents,
+  isPmAgent,
   normalizeProjectName,
   agentStreamName,
   agentGroupName,
