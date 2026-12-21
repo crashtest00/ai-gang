@@ -345,7 +345,11 @@ test('REQ-22: a lifecycle answer that is not a step list is reported as unavaila
 });
 
 test('REQ-22: a redelivered event for a refused task sends the same comment key, which Core posts once', async (t) => {
-  const out = harness(t, { view: null });
+  // The status-history row that moved the task to ready names the arrival,
+  // so every event reporting that arrival shares one claim (BF-053).
+  const items = world();
+  items['draft-1'].history = [{ id: 'h-1', field: 'status', old_value: 'proposed', new_value: 'ready' }];
+  const out = harness(t, { view: null, items });
   await maybeDispatch('draft-1', ready('draft-1'));
   await maybeDispatch('draft-1', ready('draft-1'));
   assert.equal(out.dispatched.length, 0);
@@ -354,9 +358,9 @@ test('REQ-22: a redelivered event for a refused task sends the same comment key,
   const keys = out.commands.map(c => [c.payload.command, c.payload.sourceMessageId]);
   assert.equal(keys.length, 2);
   assert.deepEqual(keys[1], keys[0]);
-  assert.equal(keys[0][1], 'event:env-draft-1:pm-not-dispatched');
+  assert.equal(keys[0][1], 'ready:draft-1:h-1:pm-not-dispatched');
 
-  // A different event for the same arrival loses the claim and sends nothing.
+  // A different event reporting the same arrival loses the claim and sends nothing.
   await maybeDispatch('draft-1', { messageId: 'env-other', payload: {} });
   assert.equal(out.commands.length, 2);
 });
