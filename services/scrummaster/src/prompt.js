@@ -75,10 +75,11 @@ function buildTaskPrompt(issue, agent, context = {}) {
     lines.push('');
   }
 
+  lines.push(...buildPmSections(issue, { withDescription: true }));
   lines.push(...buildWorkItemReferences(issue));
   lines.push(...buildRetrievedSection(context.retrieved));
 
-  return lines.join('\n');
+  return withDispatchHeader(issue, lines.join('\n'));
 }
 
 // Build the Claude Code prompt for an unblocked (continuation) A2A dispatch.
@@ -120,10 +121,12 @@ function buildUnblockPrompt(issue, agent, task, message, blockedMarker, retrieve
   lines.push('Continue from this point using the clarification provided above.');
   lines.push('');
 
+  // The description is already above, under TICKET CONTEXT.
+  lines.push(...buildPmSections(issue, { withDescription: false }));
   lines.push(...buildWorkItemReferences(issue));
   lines.push(...buildRetrievedSection(retrieved));
 
-  return lines.join('\n');
+  return withDispatchHeader(issue, lines.join('\n'));
 }
 
 // Build the Claude Code prompt for redispatching the recorded implementation
@@ -172,10 +175,86 @@ function buildRetryPrompt(issue, agent, evidence, task, message, retrieved) {
     lines.push('');
   }
 
+  lines.push(...buildPmSections(issue, { withDescription: true }));
   lines.push(...buildWorkItemReferences(issue));
   lines.push(...buildRetrievedSection(retrieved));
 
-  return lines.join('\n');
+  return withDispatchHeader(issue, lines.join('\n'));
+}
+
+// ---------------------------------------------------------------------------
+// PM Agent tasks (PM Agents REQ-17, REQ-20 to REQ-22, REQ-25). Present only
+// when dispatchConsumer.js's preparePmDispatch set `issue.pm`, so every other
+// agent's prompt is exactly what it was.
+// ---------------------------------------------------------------------------
+
+// The leading `## DISPATCH` block: the session's agent id and, when its step
+// names one, its model. It is the prompt's very first line, before anything
+// taken from a work item, and it ends at the first blank line, so text from a
+// description or a comment can never be read as part of it. The subscriber
+// (setup/subscriber.js) reads it, removes it from the prompt, and gives the
+// session the agent id as AIGANG_AGENT_ID and the model as the harness's
+// model argument (REQ-20, REQ-21).
+const DISPATCH_HEADING = '## DISPATCH';
+
+function withDispatchHeader(issue, prompt) {
+  if (!issue.pm) return prompt;
+  const header = [DISPATCH_HEADING, `Agent id: ${issue.pm.agentId}`];
+  if (issue.pm.model) header.push(`Model: ${issue.pm.model}`);
+  return `${header.join('\n')}\n\n${prompt}`;
+}
+
+function renderComments(comments) {
+  return comments.map(c => `[${c.timestamp}] ${c.author}: ${c.body}`);
+}
+
+function buildPmSections(issue, { withDescription }) {
+  const pm = issue.pm;
+  if (!pm) return [];
+  const lines = [];
+
+  if (withDescription) {
+    lines.push('## TASK DESCRIPTION');
+    lines.push(issue.description || '(no description provided)');
+    lines.push('');
+  }
+
+  if (pm.lifecycle) {
+    lines.push('## LIFECYCLE ENTRY');
+    if (pm.lifecycle.openTask) {
+      lines.push(`This is an "${pm.lifecycle.openTask}" task. The lifecycle's step list, read by dispatch for this task:`);
+      lines.push('```json');
+      lines.push(JSON.stringify(pm.lifecycle.steps, null, 2));
+    } else {
+      lines.push(`This task's step, read by dispatch for this task: its produced type, required sections and model.`);
+      lines.push('```json');
+      lines.push(JSON.stringify(pm.lifecycle.step, null, 2));
+    }
+    lines.push('```');
+    lines.push('');
+  }
+
+  if (pm.openDecision) {
+    const decision = pm.openDecision;
+    lines.push('## OPEN DECISION THIS TASK RECORDS');
+    if (decision.missing) {
+      lines.push(`Open decision ${decision.id}: Core has no work item by that id.`);
+      lines.push('');
+      return lines;
+    }
+    lines.push(`Open decision: ${decision.id} — ${decision.summary}`);
+    lines.push(`Status: ${decision.status}`);
+    lines.push(`User Assignee: ${decision.assigneeUser || '(none)'}`);
+    lines.push('Description:');
+    lines.push(decision.description || '(no description provided)');
+    lines.push('');
+    lines.push('Comments (most recent last):');
+    if (decision.comments.length > 0) lines.push(...renderComments(decision.comments));
+    else lines.push('(none)');
+    lines.push('');
+  }
+
+  return lines;
 }
 
 // The work item's references, in every dispatch, continuation and retry
