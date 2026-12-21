@@ -425,6 +425,9 @@ class ProjectConfig(models.Model):
     project = models.TextField(primary_key=True)
     mode = models.TextField(choices=MODE_CHOICES, default=LOCAL)
     jira_project_key = models.TextField(null=True, blank=True)
+    # automatic-collaboration.md REQ-03: the per-project opt-in. Off until a
+    # person turns it on in the admin; a project with no row is off.
+    automatic_collaboration = models.BooleanField(default=False)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(default=timezone.now)
 

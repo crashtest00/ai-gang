@@ -842,7 +842,9 @@ class ProjectConfigAdmin(admin.ModelAdmin):
     project's first row always was — and the row's own project name and
     timestamps are all this admin still writes."""
 
-    list_display = ('project', 'mode', 'jira_project_key', 'updated_at')
+    # `automatic_collaboration` (automatic-collaboration.md REQ-03) is the one
+    # field here a person edits: it is not in `_ALWAYS_READONLY`.
+    list_display = ('project', 'mode', 'jira_project_key', 'automatic_collaboration', 'updated_at')
     _ALWAYS_READONLY = ('mode', 'jira_project_key', 'created_at', 'updated_at')
     readonly_fields = _ALWAYS_READONLY
 
