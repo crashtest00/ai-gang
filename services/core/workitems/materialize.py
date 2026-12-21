@@ -154,6 +154,39 @@ def _assert_proposal_artifacts_resolve(proposal: dict) -> None:
         raise MaterializationUnresolvedArtifactError(proposal['id'], str(err)) from err
 
 
+# PM Agents REQ-03: the agents a Refinement Agent decomposition may not name.
+PM_AGENT_IDS = ('pm-drafting-agent', 'pm-adjudicating-agent')
+REFINEMENT_AGENT_ID = 'refinement-agent'
+REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT = 'REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT'
+
+
+def _reject_pm_agents_from_refinement(project: str, subtasks: list, validation: dict,
+                                      actor: Optional[str]) -> dict:
+    """PM Agents REQ-03: a batch whose actor's agent id (the part before any
+    `:`) is `refinement-agent` and any of whose subtasks names a PM Agent is
+    rejected whole, through the same error the assignment check raises. A
+    batch from any other actor, or naming no PM Agent, is returned as it came.
+    A subtask the assignment check already rejected keeps its own reason."""
+    agent_id = (actor or REFINEMENT_AGENT_ID).split(':', 1)[0]
+    if agent_id != REFINEMENT_AGENT_ID:
+        return validation
+    already = {r.get('subtaskId') for r in validation.get('rejected', [])}
+    extra = [
+        {'subtaskId': s.get('id'), 'displayName': s.get('displayName'), 'requestedAgent': s.get('agent'),
+         'code': REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT}
+        for s in subtasks or [] if s.get('agent') in PM_AGENT_IDS and s.get('id') not in already
+    ]
+    if not extra:
+        return validation
+    rejected = [*validation.get('rejected', []), *extra]
+    permitted = validation.get('permittedAgents')
+    if permitted is None:
+        found = assignment.registry.get_project(project)
+        permitted = list(found['agents']) if found else []
+    return {'ok': False, 'errorCode': 'INVALID_AGENT_ASSIGNMENT', 'rejected': rejected,
+            'permittedAgents': permitted}
+
+
 def materialize_decomposition(message: dict, project: str, *, actor: str = 'refinement-agent',
                                origin: str = write_gate.Origins.DIRECT,
                                completion_key: Optional[str] = None) -> dict:
@@ -210,6 +243,7 @@ def materialize_decomposition(message: dict, project: str, *, actor: str = 'refi
     # any invalid owner — nothing is written for a rejected decomposition,
     # in either mode.
     validation = assignment.validate_decomposition(project, subtasks)
+    validation = _reject_pm_agents_from_refinement(project, subtasks, validation, actor)
     if not validation['ok']:
         raise MaterializationValidationError(validation['rejected'], validation['permittedAgents'])
 

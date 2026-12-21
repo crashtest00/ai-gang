@@ -1466,7 +1466,47 @@ def _append_comment_core(work_item_id, author: str, body: str, *, reference_file
         project=item.project, event_type='work_item.comment_added', work_item_id=work_item_id,
         payload={'id': str(comment.id), 'workItemId': str(work_item_id), 'author': author, 'body': body},
     )
+    _ready_record_tasks_on_answer(item, author)
     return _row_to_comment(comment)
+
+
+# PM Agents REQ-17: the link type from a record task to the open decision it
+# records. `link_type` is free text (`WorkItemLink.link_type`), so it needs no
+# migration. It is not a dependency: `_unblock_dependents` reads `blocks` only.
+RECORDS_LINK_TYPE = 'records'
+
+
+def _ready_record_tasks_on_answer(item: WorkItem, author: str) -> None:
+    """PM Agents REQ-17: when the open decision's User Assignee comments,
+    move each `proposed` record task linked to it by `records` (the link runs
+    from the record task to the open decision) to `ready`, the way
+    `_unblock_dependents` readies a dependent. Only the comment's author being
+    the item's User Assignee's username counts; anyone else's comment, or no
+    linked `proposed` task, moves nothing. The author is the one Core records,
+    so this is attribution, not authorization."""
+    assignee = _username(item.assignee_user)
+    if not assignee or author != assignee:
+        return
+    task_ids = list(WorkItemLink.objects.filter(
+        to_work_item_id=item.id, link_type=RECORDS_LINK_TYPE,
+    ).values_list('from_work_item_id', flat=True))
+    for task_id in task_ids:
+        task = WorkItem.objects.filter(id=task_id).first()
+        if not task:
+            continue
+        verdict = write_gate.route(task.project, write_gate.Origins.ROLLUP)
+        if verdict == write_gate.RECORD:
+            task = WorkItem.objects.select_for_update().filter(id=task_id).first()
+            if not task:
+                continue
+        if task.status != 'proposed':
+            continue
+        if verdict == write_gate.PUSH:
+            jira_writer.register_derived_status_push(task, 'ready')
+            continue
+        changed = _apply_status_change(task, 'ready', 'system:answer', write_gate.Origins.ROLLUP)
+        if changed and task.parent_id:
+            _recompute_parent_rollup(task.parent_id, author)
 
 
 # ---------------------------------------------------------------------------
