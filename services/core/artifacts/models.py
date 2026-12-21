@@ -270,27 +270,71 @@ class LibraryCredential(models.Model):
         return f'{self.credential_class} {self.name} ({self.id})'
 
 
+# Definition Work Tracking REQ-10: who is calling the status call. The class
+# is passed in by each caller; ``apply_metadata`` never infers it from the
+# actor string. A person is Core's session (the library API, or the admin
+# login on Core's status call); an agent is a credential with the ``status``
+# scope; Core is Core's own reconciler.
+CALLER_PERSON = 'person'
+CALLER_AGENT = 'agent'
+CALLER_CORE = 'core'
+
+# REQ-10's table: the statuses each caller class may set. No class is in
+# Delivered's row in v8.1 (no Delivered task exists until v8.2's REQ-16), so
+# Delivered is refused from every caller; Audited is v8.2's REQ-15, which adds
+# it to Core's row. The set of values is the ladder, ``STATUS_VALUES``.
+SETTABLE_BY_CALLER = {
+    CALLER_PERSON: frozenset({'Draft', 'WIP', 'Ready for Audit'}),
+    CALLER_AGENT: frozenset({'Draft', 'WIP', 'Ready for Audit'}),
+    CALLER_CORE: frozenset({'In Progress'}),
+}
+
+# REQ-09 and REQ-10's refusal codes: the ``error`` value of the response.
+ERROR_STATUS_NOT_ON_LADDER = 'status-not-on-ladder'
+ERROR_NO_STATUSES_FOR_TYPE = 'no-statuses-for-type'
+ERROR_STATUS_NOT_SETTABLE_BY_CALLER = 'status-not-settable-by-caller'
+
+
 class MetadataRefused(ValueError):
-    """The metadata call refused the request; nothing was written."""
+    """The metadata call refused the request; nothing was written.
+
+    ``code`` is one of REQ-09's and REQ-10's refusal codes when the refusal
+    is one of theirs (the response's ``error`` is then the code), else
+    ``None``. ``http_status`` is the status the caller answers with."""
+
+    def __init__(self, message: str, *, code: str | None = None, http_status: int = 400):
+        super().__init__(message)
+        self.code = code
+        self.http_status = http_status
 
 
 UNSET = object()
 
 
-def apply_metadata(artifact_id, *, actor: str, document_type=UNSET, status=UNSET, supersedes=()) -> bool:
+def apply_metadata(artifact_id, *, actor: str, caller: str = CALLER_PERSON, document_type=UNSET, status=UNSET,
+                   supersedes=()) -> bool:
     """Core's metadata write — the one path that sets a document's type,
     status and supersession links (REQ-04, REQ-05, REQ-08). Both the
     authenticated HTTP call (``views.set_metadata``) and the admin's type
-    choice go through it.
+    choice go through it, and so does the library API's status set and Core's
+    In Progress reconciler.
 
-    ``document_type`` is a type name or ``None`` (remove the type); ``status``
-    is one of the six values; ``supersedes`` is artifact ids this artifact
-    supersedes. An argument left at ``UNSET`` is not touched. The whole call
-    is one transaction: it either commits every change with its history and
-    its announcement, or raises ``MetadataRefused`` and writes nothing.
+    ``caller`` is the class of who is calling (``CALLER_PERSON``,
+    ``CALLER_AGENT`` or ``CALLER_CORE``), given by the call's own view and
+    never read from ``actor``; a status outside the class's row is refused
+    (Definition Work Tracking REQ-10). It defaults to a person only for the
+    admin's retype (``artifacts/admin.py``), which sets no status and is a
+    person's call; every route that sets a status passes it. ``document_type`` is a type name or ``None`` (remove the type);
+    ``status`` is one of the six values; ``supersedes`` is artifact ids this
+    artifact supersedes. An argument left at ``UNSET`` is not touched. The
+    whole call is one transaction: it either commits every change with its
+    history and its announcement, or raises ``MetadataRefused`` and writes
+    nothing.
 
-    - A status is refused for a document whose resulting type is not a
-      specification type, and for an untyped one.
+    - A status off the ladder is refused ``status-not-on-ladder`` (400); one
+      outside the caller's row ``status-not-settable-by-caller`` (403); one
+      for a document whose resulting type is not a specification type, or an
+      untyped one, ``no-statuses-for-type`` (400). Checked in that order.
     - A retype to a type without a status, or removing the type, clears the
       status, with that change in the status history.
     - ``updated_at`` is never touched.
@@ -298,6 +342,9 @@ def apply_metadata(artifact_id, *, actor: str, document_type=UNSET, status=UNSET
     Returns whether anything changed (an unchanged call announces nothing).
     """
     from . import events
+
+    if caller not in SETTABLE_BY_CALLER:
+        raise ValueError(f'unknown caller class {caller!r}')
 
     with transaction.atomic():
         artifact = Artifact.objects.select_for_update(of=('self',)).select_related('document_type').filter(pk=artifact_id).first()
@@ -320,11 +367,16 @@ def apply_metadata(artifact_id, *, actor: str, document_type=UNSET, status=UNSET
         new_status = artifact.status
         if status is not UNSET:
             if status not in STATUS_VALUES:
-                raise MetadataRefused(f'{status!r} is not a valid status')
+                raise MetadataRefused(f'{status!r} is not a status on the ladder',
+                                      code=ERROR_STATUS_NOT_ON_LADDER)
+            if status not in SETTABLE_BY_CALLER[caller]:
+                raise MetadataRefused(f'{status!r} is not a status a {caller} may set',
+                                      code=ERROR_STATUS_NOT_SETTABLE_BY_CALLER, http_status=403)
             if not has_status:
                 raise MetadataRefused(
                     'a status is held only on a document of a specification type '
-                    f'(this document is {artifact.document_type_id or "untyped"})')
+                    f'(this document is {artifact.document_type_id or "untyped"})',
+                    code=ERROR_NO_STATUSES_FOR_TYPE)
             new_status = status
         elif not has_status:
             new_status = None
