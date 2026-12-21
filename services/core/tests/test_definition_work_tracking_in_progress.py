@@ -23,7 +23,7 @@ import pytest
 from django.core.management import call_command
 
 from artifacts import in_progress
-from artifacts.definition_steps import STEP_NAMESPACE, is_step_type, step_items
+from artifacts.definition_steps import STEP_NAMESPACE, step_items
 from artifacts.models import Artifact, ArtifactSupersession
 from library.management.commands import library_reconcile
 from tests.artifacts_support import admin_client
@@ -95,8 +95,7 @@ def last(artifact) -> dict:
 def test_the_step_namespace_is_a_constant_and_matches_only_step_items(world):
     assert STEP_NAMESPACE == 'urn:aigang:ontology:'
     for work_type in ('version', 'task', 'story', 'spike'):
-        assert not is_step_type(work_type)
-    assert is_step_type(STEP7) and not is_step_type(None)
+        assert not work_type.startswith(STEP_NAMESPACE)
     step = make_item(STEP7, [])
     for work_type in ('version', 'task', 'spike'):
         make_item(work_type, [])

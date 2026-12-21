@@ -23,7 +23,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import Client
 
-from artifacts.definition_steps import STEP_NAMESPACE, is_step_type
+from artifacts.definition_steps import STEP_NAMESPACE, step_items
 from tests.artifacts_support import admin_client
 from tests.test_library_access_support import library_env, record, status_call  # noqa: F401 - fixture
 from tests.test_definition_work_tracking_hints import new_prd  # noqa: F401
@@ -123,16 +123,17 @@ def test_a_version_s_step_items_have_the_version_as_parent_their_step_iri_as_typ
     make(STEP6, '6. Run the Shovel Ready audit until it passes', parent=version)
     store.add_artifact_link(step2, prd.id, actor='tester')
 
-    found = [c for c in children_of(version) if is_step_type(c['type'])]
+    found = [c for c in children_of(version) if c['type'].startswith(STEP_NAMESPACE)]
 
     assert sorted(c['type'] for c in found) == [STEP2, STEP4, STEP6]
     assert {c['status'] for c in found} == {'proposed'}
     assert all(c['parent_id'] == str(version) for c in found)
     assert read(step2)['display_name'].startswith('2. ')
     assert [a['artifact_id'] for a in read(step2)['artifact_links']] == [str(prd.id)]
+    assert sorted(i.type for i in step_items()) == [STEP2, STEP4, STEP6]
     # no other work item's type is in the namespace
-    assert [c['type'] for c in children_of(version) if not is_step_type(c['type'])] == ['task']
-    assert all(i.type.startswith(STEP_NAMESPACE) for i in WorkItem.objects.exclude(type__in=['version', 'task']))
+    assert [c['type'] for c in children_of(version) if not c['type'].startswith(STEP_NAMESPACE)] == ['task']
+    assert all(i.type.startswith(STEP_NAMESPACE) for i in WorkItem.objects.exclude(type__in=['version', 'task'])) 
     # I-3: a definition item carries no specification link
     assert not WorkItemSpecificationLink.objects.exists()
 

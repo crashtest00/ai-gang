@@ -16,10 +16,6 @@ from __future__ import annotations
 STEP_NAMESPACE = 'urn:aigang:ontology:'
 
 
-def is_step_type(work_item_type: str | None) -> bool:
-    return bool(work_item_type) and work_item_type.startswith(STEP_NAMESPACE)
-
-
 def step_items():
     """Every step item, as a ``WorkItem`` queryset."""
     from workitems.models import WorkItem
