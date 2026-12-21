@@ -40,6 +40,10 @@
  *                            (defaults to PROJECT_NAME).
  *   AGENT_MAX_ATTEMPTS     — must match ScrumMaster's per-stream maxAttempts
  *                            default (default 3).
+ *   AIGANG_SESSION_LAUNCHER — set only in the PM Agents container
+ *                            (services/pm-agents/entrypoint): each session runs
+ *                            as its agent's own user, through this launcher
+ *                            (sessionCommand below; PM Agents REQ-23).
  *
  * Tasks are processed serially across all consumed streams — if a message
  * arrives while Claude is running, it waits until the current session
@@ -65,6 +69,8 @@
  * validate the message.
  */
 
+const fs = require('fs');
+const path = require('path');
 const { createClient } = require('redis');
 const { execFile } = require('child_process');
 const { buildEnvelope, KIND } = require('./commons/tools/envelope');
@@ -156,6 +162,50 @@ function sessionLaunch(prompt) {
   };
 }
 
+// PM Agents REQ-23. In the PM Agents container every agent has a user of its
+// own, named for its id, and only that user can read the agent's library
+// credential. A session there runs as its agent's user, through the launcher
+// this variable names (services/pm-agents/session), by sudo; this process's
+// own user, which may run the launcher as each agent, never runs a session,
+// so a dispatch that names no agent is not launched. Without the variable, as
+// in every project container, the harness starts directly, as before.
+const SESSION_LAUNCHER = process.env.AIGANG_SESSION_LAUNCHER || '';
+
+// The command that starts the session for a launch (sessionLaunch above).
+// Throws when this container runs sessions as their agents and the dispatch
+// names none.
+function sessionCommand(launch) {
+  if (!SESSION_LAUNCHER) return { file: 'claude', args: launch.args };
+  if (!launch.agentId) {
+    throw new Error('this container runs each session as its agent\'s own user, and the dispatch names no agent');
+  }
+  return { file: 'sudo', args: ['-n', '-u', launch.agentId, '--', SESSION_LAUNCHER, 'claude', ...launch.args] };
+}
+
+// A session run as its agent's user reads the dispatch's snapshot through
+// the group it shares with this process: every directory is opened to the
+// group for reading, every file for reading (and running, where its owner
+// may run it), and `state/`, where the submit tool keeps the session's
+// chain, for writing. Nothing else in the snapshot is writable by the
+// session. Its content is unchanged, so its version stamp still holds.
+function shareSnapshotWithSession(snapshot) {
+  const open = (target, isDir) => {
+    const mode = fs.statSync(target).mode & 0o7777;
+    const group = isDir || mode & 0o100 ? 0o050 : 0o040;
+    fs.chmodSync(target, mode | group);
+  };
+  const walk = dir => {
+    open(dir, true);
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const target = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(target);
+      else if (entry.isFile()) open(target, false);
+    }
+  };
+  walk(snapshot.dispatchDir);
+  fs.chmodSync(snapshot.stateDir, (fs.statSync(snapshot.stateDir).mode & 0o7777) | 0o070);
+}
+
 function suffixList() {
   if (process.env.AGENT_CHANNEL_SUFFIX) return [process.env.AGENT_CHANNEL_SUFFIX];
   if (process.env.AGENT_CHANNEL_SUFFIXES) {
@@ -207,8 +257,10 @@ function runClaude(envelope) {
     }
 
     let launch;
+    let command;
     try {
       launch = sessionLaunch(dispatchPrompt);
+      command = sessionCommand(launch);
     } catch (launchErr) {
       console.error(`[subscriber] Dispatch block unusable for ${envelope.taskId}: ${launchErr.message}`);
       resolve({ success: false, reason: 'invalid_message', diagnostic: launchErr.message });
@@ -224,6 +276,7 @@ function runClaude(envelope) {
     try {
       snapshot = createSnapshot();
       installSkills(snapshot);
+      if (SESSION_LAUNCHER) shareSnapshotWithSession(snapshot);
     } catch (snapshotErr) {
       if (snapshot) {
         try { removeSnapshot(snapshot); } catch { /* best effort */ }
@@ -244,7 +297,8 @@ function runClaude(envelope) {
 
     console.log(
       `[subscriber] Starting Claude for ticket ${envelope.taskId}` +
-      (launch.agentId ? ` as ${launch.agentId}, model ${launch.model || 'the deployment default'}` : '')
+      (launch.agentId ? ` as ${launch.agentId}, model ${launch.model || 'the deployment default'}` : '') +
+      (SESSION_LAUNCHER ? `, as that agent's own user through ${SESSION_LAUNCHER}` : '')
     );
     console.log(`[subscriber] Commons snapshot ${snapshot.commonsDir} version ${snapshot.version} for ${envelope.taskId}`);
     console.log(
@@ -258,8 +312,8 @@ function runClaude(envelope) {
     // a value this process inherited is never passed on to another session.
     const { AIGANG_AGENT_ID: _inherited, ...inheritedEnv } = process.env;
     const child = execFile(
-      'claude',
-      launch.args,
+      command.file,
+      command.args,
       {
         env: {
           ...inheritedEnv,
