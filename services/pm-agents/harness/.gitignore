@@ -1,0 +1,10 @@
+# The harness's credential for the PM Agents' sessions (PM Agents REQ-02):
+# one file, named for the variable the harness reads for the platform's
+# authentication method (scripts/startup/env-contract.sh,
+# REQUIRED_IN_METHOD), holding its value. Core's docker-compose.yml mounts
+# this directory read-only under /run/pm-agents-source, which only root in the
+# container can enter; the entrypoint copies the file where the sessions read
+# it. Write it readable only by the owner of projects/. Never committed, and
+# never copied into the image (../.dockerignore).
+*
+!.gitignore
