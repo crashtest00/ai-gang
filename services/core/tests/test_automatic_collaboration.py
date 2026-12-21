@@ -85,7 +85,7 @@ class Repo:
         self.env, self.name = env, name
         self.main = env.root / 'git' / name
         self.tree = env.work / name
-        self.client = person('alice')
+        self.client = person(f'alice-{name}')
         self.token = csrf(self.client)
 
     def import_files(self, files: dict[str, bytes]):
@@ -408,7 +408,7 @@ def test_the_task_is_ready_assigned_to_the_agent_created_after_the_commit_by_the
     assert task.project == PROJECT and task.status == 'ready' and task.assignee_agent_id == AGENT
     committed_at = int(git(acme.main, 'show', '-s', '--format=%ct', commit))
     assert task.created_at.timestamp() >= committed_at
-    first = WorkItemHistory.objects.filter(work_item=task).order_by('created_at')
+    first = WorkItemHistory.objects.filter(work_item=task).order_by('occurred_at')
     assert {h.actor for h in first} == {'platform:core'}
     assert any(h.field == 'status' and h.new_value == 'ready' for h in first)
 
