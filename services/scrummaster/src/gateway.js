@@ -443,7 +443,12 @@ async function redispatchImplementationOwner(workItemId, evidence) {
   }
 
   const { handlers, dispatchConsumer, buildRetryPrompt } = dispatchModules();
+  // A PM Agent task gets its identity, model and lifecycle entry here as on
+  // every dispatch path (PM Agents REQ-20 to REQ-22), or is not redispatched.
+  const pm = await dispatchConsumer.preparePmDispatch(full, `pipeline-retry:${workItemId}:${evidence?.build_number ?? ''}`);
+  if (pm === null) return null;
   const issueLike = await dispatchConsumer.issueLikeFor(full);
+  if (pm) issueLike.pm = pm;
   const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
   await handlers.dispatchTask(issueLike, agent, {
     promptFactory: (task, message) => buildRetryPrompt(issueLike, agent, evidence, task, message, retrieved),
@@ -525,6 +530,29 @@ async function handleA2ASubmission(envelope, projectName) {
     return null;
   }
 
+  // PM Agents REQ-19, REQ-24: who the work item is assigned to NOW decides
+  // whether this is a PM Agent task, and so whose name every write below
+  // carries. Read once, before anything is applied, from the work item's own
+  // record — never from `record.metadata.agentId`, which a reopened Task keeps
+  // from its first dispatch (handlers.js's dispatchTask).
+  const current = await readCurrentAssignment(record);
+  let pmActor = null;
+  if (current && registry.isPmAgent(current.agentId)) {
+    const sessionId = message.metadata?.sessionId;
+    if (!isNameableSessionId(sessionId)) {
+      // REQ-19: "A write that cannot name a session MUST fail, not fall back
+      // to an unnamed actor." Refused before it is applied, so nothing at all
+      // is written for it.
+      console.warn(
+        `[gateway] Task ${taskId} is a ${current.agentId} task and message ${message.messageId} carries no usable ` +
+        `metadata.sessionId — refused, nothing written`
+      );
+      await refuse('invalid');
+      return null;
+    }
+    pmActor = `${current.agentId}:${sessionId}`;
+  }
+
   const acceptedMessageIds = await findAcceptedPredecessor(record, message, projectName);
   const stateBeforeApplying = record.state;
   try {
@@ -568,7 +596,10 @@ async function handleA2ASubmission(envelope, projectName) {
   try {
     const ctx = { projectName, messageId: envelope.messageId };
 
-    const agentName = deriveAgentDisplayName(record);
+    // A PM Agent task's writes name `<agentId>:<sessionId>` as actor and
+    // author (PM Agents REQ-19); every other agent's keep the catalog's
+    // display name, as before.
+    const agentName = pmActor || deriveAgentDisplayName(record);
     const textPart = message.parts.find(p => p.kind === 'text');
     const dataPart = message.parts.find(p => p.kind === 'data');
     const body = textPart?.text;
@@ -579,7 +610,8 @@ async function handleA2ASubmission(envelope, projectName) {
       await handleInterrupted(workItemId, agentName, msg.state, body, reference, ctx);
       outcome = { ticket_key: workItemId };
     } else if (msg.state === 'completed') {
-      await handleCompleted(workItemId, agentName, body, msg.artifacts, ctx);
+      const closedByPr = await handleCompleted(workItemId, agentName, body, msg.artifacts, ctx);
+      if (pmActor && !closedByPr) await closeCompletedPmTask(workItemId, pmActor, ctx);
       outcome = { ticket_key: workItemId };
     } else if (msg.state === 'failed' || msg.state === 'canceled' || msg.state === 'rejected') {
       await handleTerminalFailure(workItemId, agentName, msg.state, body, ctx);
@@ -598,7 +630,24 @@ async function handleA2ASubmission(envelope, projectName) {
             : null;
           break;
         case 'create_subtask':
-          outcome = await handleCreateSubtask(record, dataPart.data, ctx);
+          outcome = await handleCreateSubtask(record, dataPart.data, ctx, { current, pmActor });
+          break;
+        case 'create_work_item':
+        case 'add_artifact_link':
+        case 'create_person_task':
+        case 'record_decision':
+        case 'update_open_decision':
+          // PM Agents REQ-25 (and REQ-12, REQ-14, REQ-15, REQ-17): accepted
+          // only from a PM Agent task, as REQ-24 recognises one. From any other
+          // agent each is reported exactly as an unsupported operation is.
+          if (!pmActor) {
+            await reportUnsupportedOperation(workItemId, operation, ctx);
+            outcome = null;
+          } else {
+            outcome = await handlePmOperation(operation, dataPart.data, body, {
+              workItemId, project: current.project || projectName, pmActor, ctx,
+            });
+          }
           break;
         case undefined:
           // A working-state message with no data part is a plain progress note.
@@ -845,13 +894,14 @@ async function handleCompleted(ticketKey, agentName, body, artifacts, ctx) {
       `[gateway] PR opened for ${ticketKey} — comment posted, no transition made here; ` +
       (status ? `${ticketKey} is "${status}"` : `${ticketKey}'s status could not be read`)
     );
-    return;
+    return true;
   }
 
   if (body) {
     await postComment(ticketKey, ctx, agentName, `[${agentName}] ${body}\nTicket: ${ticketKey}`, null);
   }
   console.log(`[gateway] Task completed for ${ticketKey}`);
+  return false;
 }
 
 // Move a work item into the state that means "a human has to look at this":
@@ -863,6 +913,17 @@ async function flagForAttention(ticketKey, actor, ctx) {
     command: 'transitionStatus', actor, workItemId: ticketKey, status: 'needs-clarification',
   });
 }
+
+// Every operation the gateway carries out, as the unsupported-operation
+// comment lists them (PM Agents REQ-25). The last five are accepted from a PM
+// Agent task only.
+const SUPPORTED_OPERATIONS = [
+  'comment', 'reassign', 'create_subtask',
+  'create_work_item', 'add_artifact_link', 'create_person_task', 'record_decision', 'update_open_decision',
+];
+const SUPPORTED_OPERATIONS_TEXT =
+  `${SUPPORTED_OPERATIONS.slice(0, -1).join(', ')} and ${SUPPORTED_OPERATIONS[SUPPORTED_OPERATIONS.length - 1]}` +
+  ' (the last five from a PM Agent task only)';
 
 // Report an operation request that cannot be acted on because required data
 // was missing, mode-aware. A dropped request used to leave the parent work
@@ -913,7 +974,7 @@ async function reportMissingFields(ticketKey, operation, missingFields, detailLi
 async function reportUnsupportedOperation(ticketKey, operation, ctx) {
   const comment =
     `[system] Cannot carry out the requested operation "${operation}" — this gateway has no handler for it.\n\n` +
-    `Supported operations are comment, reassign and create_subtask.\n\n` +
+    `Supported operations are ${SUPPORTED_OPERATIONS_TEXT}.\n\n` +
     `This cannot be fixed by resending: the agent that made this request cannot see this comment, ` +
     `and a resend referencing the same rejected request would be refused for the same reason. A human ` +
     `must correct the request and trigger a fresh dispatch of this ticket.\n` +
@@ -1021,7 +1082,7 @@ async function handleReassign(record, agentFieldValue, agentName, ctx) {
 // guarded by the getOutcome/recordOutcome idempotency pattern, so a
 // from-scratch retry reuses the same id instead of materializing a second
 // work item.
-async function handleCreateSubtask(record, data, ctx) {
+async function handleCreateSubtask(record, data, ctx, { current = null, pmActor = null } = {}) {
   const { summary, description, specificationLink, artifactLinks } = data;
   const parentTicketKey = record.id;
 
@@ -1075,22 +1136,313 @@ async function handleCreateSubtask(record, data, ctx) {
     const subtaskEntry = { id: subtaskId, displayName: summary, description: description || '', agent: agentFieldValue };
     if (specificationLink) subtaskEntry.specificationLink = specificationLink;
     if (artifactLinks) subtaskEntry.artifactLinks = artifactLinks;
-    await canonicalWorkItems.publishCommand(ctx.projectName, {
+    // The requesting agent is the actor (human-work-items.md REQ-12): the
+    // work item's CURRENT agent assignee, read from its own record, so a
+    // reassigned item's request is not attributed to the agent it was first
+    // dispatched to (PM Agents REQ-03), and a PM Agent task's is
+    // `<agentId>:<sessionId>` (REQ-19). Core's materializer rejects a
+    // Refinement Agent batch naming a PM Agent by that actor's agent id. When
+    // the work item could not be read, or names no agent assignee, no
+    // `actor` is sent and Core's command consumer applies its own default.
+    const command = {
       command: 'materializeDecomposition',
-      // The requesting agent: no validated catalog entry exists here to
-      // name the subtask's agent as the actor (REQ-12).
-      actor: record.metadata.agentId,
       message: {
         parentWorkItemId: parentTicketKey,
         subtasks: [subtaskEntry],
       },
-    });
+    };
+    const actor = pmActor || (current && current.agentId) || null;
+    if (actor) command.actor = actor;
+    else console.warn(`[gateway] create_subtask under ${parentTicketKey}: no current agent assignee was read, so no actor is sent`);
+    await canonicalWorkItems.publishCommand(ctx.projectName, command);
+    // REQ-24: a PM Agent task's `completed` makes no transition while a child
+    // a create_subtask of its own published is not yet in Core's list, so the
+    // ids are kept per work item — the idempotency record above is keyed by
+    // message and cannot be listed by task.
+    if (pmActor) await recordPublishedSubtask(client, parentTicketKey, subtaskId);
     await idempotency.recordOutcome(client, 'subtask-create', messageId, subtaskId);
     console.log(`[gateway] Materialized subtask ${subtaskId} under ${parentTicketKey} — dispatch follows from its own ready event`);
   } else {
     console.log(`[gateway] Reusing already-materialized subtask ${subtaskId} for messageId ${messageId}`);
   }
   return { subtaskId };
+}
+
+// ---------------------------------------------------------------------------
+// PM Agent tasks (PM Agents REQ-03, REQ-12, REQ-14, REQ-15, REQ-17, REQ-19,
+// REQ-24, REQ-25)
+// ---------------------------------------------------------------------------
+
+// The work item's current agent assignee and project, read once per
+// submission through Core's own read (`getWorkItem`). Returns null when the
+// read failed: the gateway then cannot tell a PM Agent task from any other,
+// logs the failed read, and goes on exactly as before this feature — unless
+// the Task was first dispatched to a PM Agent, when it raises instead, so the
+// entry is redelivered rather than written under a name REQ-19 forbids. A
+// work item Core does not have reads as one with no agent assignee.
+async function readCurrentAssignment(record) {
+  try {
+    const item = await canonicalWorkItems.getWorkItem(record.id);
+    return { agentId: (item && item.assignee_agent_id) || null, project: (item && item.project) || null };
+  } catch (err) {
+    console.error(`[gateway] Could not read work item ${record.id} to learn its current agent assignee: ${err.message}`);
+    if (registry.isPmAgent(record.metadata.agentId)) throw err;
+    return null;
+  }
+}
+
+// The session part of `<agentId>:<sessionId>` (REQ-19): the harness's own
+// session id, which the submit tool puts in every message's
+// `metadata.sessionId`. A value that is empty, or that could not be read back
+// out of the actor and the comment-thread header it also appears in, names
+// no session.
+function isNameableSessionId(sessionId) {
+  return typeof sessionId === 'string' && /^[^\s:|\]]+$/.test(sessionId);
+}
+
+// The ids of the subtasks a PM Agent task's own create_subtask requests
+// published, per work item, kept as long as the idempotency records are.
+function publishedSubtasksKey(workItemId) {
+  return `aigang:gateway:task-subtasks:${workItemId}`;
+}
+
+async function recordPublishedSubtask(client, workItemId, subtaskId) {
+  const key = publishedSubtasksKey(workItemId);
+  await client.sAdd(key, String(subtaskId));
+  await client.expire(key, idempotency.DEFAULT_TTL_SECONDS);
+}
+
+// PM Agents REQ-24: a PM Agent task whose session reports `completed` (with no
+// pull request) is moved to `done`, with `<agentId>:<sessionId>` as actor —
+// unless a child of it, in Core's list by parentId, is not `done`, or a
+// subtask one of its own create_subtask requests published is not in that
+// list yet. Then nothing moves: Core's parent rollup closes it when its last
+// child is done, so it never closes ahead of work it has delegated. A failed
+// list read raises, so the entry is redelivered; the comment already posted
+// is not posted twice (its sourceMessageId).
+async function closeCompletedPmTask(workItemId, pmActor, ctx) {
+  const children = await canonicalWorkItems.listChildren(workItemId);
+  const listed = new Set(children.map(child => String(child.id)));
+  const open = children.filter(child => child.status !== 'done').map(child => `${child.id} (${child.status})`);
+  const published = await redis.getClient().sMembers(publishedSubtasksKey(workItemId));
+  const unseen = published.filter(id => !listed.has(id));
+  if (open.length > 0 || unseen.length > 0) {
+    console.log(
+      `[gateway] ${workItemId} reported completed but is not moved to done: ` +
+      [open.length ? `children not done: ${open.join(', ')}` : null,
+        unseen.length ? `requested subtasks not yet created: ${unseen.join(', ')}` : null].filter(Boolean).join('; ')
+    );
+    return false;
+  }
+  await canonicalWorkItems.publishCommand(ctx.projectName, {
+    command: 'transitionStatus', actor: pmActor, workItemId, status: 'done',
+  }, { dedupeKey: `${ctx.messageId}:pm-completed-done` });
+  console.log(`[gateway] ${workItemId} reported completed by ${pmActor} — moved to done`);
+  return true;
+}
+
+function nonEmpty(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+// One id per message and name, minted the first time and reused on every
+// redelivery, so a retried request creates the same work item rather than a
+// second one. Recorded before the command that uses it is published.
+async function mintIdsOnce(client, namespace, messageId, names) {
+  const stored = await idempotency.getOutcome(client, namespace, messageId);
+  if (stored && typeof stored === 'object') return stored;
+  const ids = Object.fromEntries(names.map(name => [name, crypto.randomUUID()]));
+  await idempotency.recordOutcome(client, namespace, messageId, ids);
+  return ids;
+}
+
+async function handlePmOperation(operation, data, body, op) {
+  switch (operation) {
+    case 'create_work_item': return handleCreateWorkItem(data, op);
+    case 'add_artifact_link': return handleAddArtifactLink(data, op);
+    case 'create_person_task': return handleCreatePersonTask(data, op);
+    case 'record_decision': return handleRecordDecision(data, op);
+    case 'update_open_decision': return handleUpdateOpenDecision(data, body, op);
+    default: throw new Error(`handlePmOperation has no handler for "${operation}"`);
+  }
+}
+
+// PM Agents REQ-25: Core's `create` command, for a step item (no assignee) or
+// a task (`agentFieldValue`). The assignee is forwarded unchecked: Core
+// validates it, as on every assignment write.
+async function handleCreateWorkItem(data, { workItemId, project, pmActor, ctx }) {
+  const missing = [];
+  for (const field of ['type', 'parentId', 'displayName']) {
+    if (!nonEmpty(data[field])) missing.push(field);
+  }
+  if (data.status !== 'proposed' && data.status !== 'ready') missing.push('a status of "proposed" or "ready"');
+  if (data.agentFieldValue !== undefined && !nonEmpty(data.agentFieldValue)) missing.push('a non-empty agentFieldValue');
+  if (missing.length > 0) {
+    await reportMissingFields(workItemId, 'create_work_item', missing, [], ctx);
+    return null;
+  }
+  const client = redis.getClient();
+  const { id } = await mintIdsOnce(client, 'pm-create-work-item', ctx.messageId, ['id']);
+  const input = {
+    id,
+    project,
+    type: data.type,
+    parentId: data.parentId,
+    displayName: data.displayName,
+    description: typeof data.description === 'string' ? data.description : '',
+    status: data.status,
+  };
+  if (data.agentFieldValue !== undefined) input.assigneeAgentId = data.agentFieldValue;
+  await canonicalWorkItems.publishCommand(ctx.projectName, { command: 'create', actor: pmActor, input },
+    { dedupeKey: `${ctx.messageId}:create` });
+  console.log(`[gateway] create_work_item from ${workItemId}: published ${id} (${data.type}) under ${data.parentId}`);
+  return { workItemId: id };
+}
+
+// PM Agents REQ-25: Core's `addArtifactLink`, which Core applies once per
+// work item and artifact.
+async function handleAddArtifactLink(data, { workItemId, pmActor, ctx }) {
+  const missing = ['workItemId', 'artifactId'].filter(field => !nonEmpty(data[field]));
+  if (missing.length > 0) {
+    await reportMissingFields(workItemId, 'add_artifact_link', missing, [], ctx);
+    return null;
+  }
+  await canonicalWorkItems.publishCommand(ctx.projectName, {
+    command: 'addArtifactLink', actor: pmActor, workItemId: data.workItemId, artifactId: data.artifactId,
+  }, { dedupeKey: `${ctx.messageId}:add-artifact-link` });
+  console.log(`[gateway] add_artifact_link from ${workItemId}: ${data.artifactId} on ${data.workItemId}`);
+  return { workItemId: data.workItemId, artifactId: data.artifactId };
+}
+
+// The record task's display name, built from the open decision's.
+function recordTaskDisplayName(displayName) {
+  return `Record the answer: ${displayName}`;
+}
+
+// PM Agents REQ-12 and REQ-14: a person-assigned work item (an open decision,
+// or a person's task asking for a fact), created `ready` with the person as
+// User Assignee and no agent, so it is never dispatched. With
+// `recordTaskDescription` (an open decision, REQ-17) the same request also
+// creates its record task — assigned to pm-adjudicating-agent, `proposed`,
+// under the same parent — and a `records` link from the record task to the
+// open decision. Core validates the person, as on every assignment write.
+async function handleCreatePersonTask(data, { workItemId, project, pmActor, ctx }) {
+  const missing = ['assigneeUser', 'parentId', 'displayName', 'description'].filter(field => !nonEmpty(data[field]));
+  if (data.artifactId !== undefined && !nonEmpty(data.artifactId)) missing.push('a non-empty artifactId');
+  if (data.recordTaskDescription !== undefined && !nonEmpty(data.recordTaskDescription)) {
+    missing.push('a non-empty recordTaskDescription');
+  }
+  if (missing.length > 0) {
+    await reportMissingFields(workItemId, 'create_person_task', missing, [], ctx);
+    return null;
+  }
+  const withRecordTask = data.recordTaskDescription !== undefined;
+  const client = redis.getClient();
+  const ids = await mintIdsOnce(client, 'pm-create-person-task', ctx.messageId,
+    withRecordTask ? ['personTaskId', 'recordTaskId'] : ['personTaskId']);
+
+  const personTask = {
+    id: ids.personTaskId,
+    project,
+    type: 'task',
+    parentId: data.parentId,
+    displayName: data.displayName,
+    description: data.description,
+    status: 'ready',
+    assigneeUser: data.assigneeUser,
+  };
+  if (data.artifactId !== undefined) personTask.artifactLinks = [data.artifactId];
+  await canonicalWorkItems.publishCommand(ctx.projectName, { command: 'create', actor: pmActor, input: personTask },
+    { dedupeKey: `${ctx.messageId}:create-person-task` });
+
+  if (withRecordTask) {
+    await canonicalWorkItems.publishCommand(ctx.projectName, {
+      command: 'create',
+      actor: pmActor,
+      input: {
+        id: ids.recordTaskId,
+        project,
+        type: 'task',
+        parentId: data.parentId,
+        displayName: recordTaskDisplayName(data.displayName),
+        description: data.recordTaskDescription,
+        status: 'proposed',
+        assigneeAgentId: 'pm-adjudicating-agent',
+      },
+    }, { dedupeKey: `${ctx.messageId}:create-record-task` });
+    await canonicalWorkItems.publishCommand(ctx.projectName, {
+      command: 'createLink',
+      actor: pmActor,
+      fromWorkItemId: ids.recordTaskId,
+      toWorkItemId: ids.personTaskId,
+      linkType: 'records',
+    }, { dedupeKey: `${ctx.messageId}:records-link` });
+  }
+  console.log(
+    `[gateway] create_person_task from ${workItemId}: ${ids.personTaskId} for "${data.assigneeUser}"` +
+    (withRecordTask ? `, record task ${ids.recordTaskId} linked to it by "records"` : '')
+  );
+  return ids;
+}
+
+// The fields of Core's `recordDecision` command (decision-records.md REQ-07).
+// Only these are forwarded from the agent's record, so neither `command` nor
+// `actor` can be set by the agent.
+const DECISION_RECORD_FIELDS = [
+  'id', 'question', 'background', 'premises', 'options', 'menuPick', 'chosen', 'reason',
+  'decidedBy', 'decidedAt', 'sources', 'supersedes', 'workItemIds',
+];
+
+// PM Agents REQ-15: the agent's decision record reaches Core as the
+// `recordDecision` command, with `<agentId>:<sessionId>` as actor. Core
+// validates the record and is idempotent on its caller-supplied id; a
+// malformed one is dead-lettered by Core.
+async function handleRecordDecision(data, { workItemId, pmActor, ctx }) {
+  const record = data.record;
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    await reportMissingFields(workItemId, 'record_decision', ['a record object'], [], ctx);
+    return null;
+  }
+  const command = { command: 'recordDecision', actor: pmActor };
+  for (const field of DECISION_RECORD_FIELDS) {
+    if (record[field] !== undefined) command[field] = record[field];
+  }
+  await canonicalWorkItems.publishCommand(ctx.projectName, command, { dedupeKey: `${ctx.messageId}:record-decision` });
+  console.log(`[gateway] record_decision from ${workItemId}: published record ${record.id}`);
+  return { decisionRecordId: record.id === undefined ? null : record.id };
+}
+
+// The open decision a record task acts on: the target of the `records` link
+// from the calling work item, read from its own full record.
+async function recordsLinkTarget(workItemId) {
+  const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
+  const link = ((full && full.links) || []).find(l =>
+    l.link_type === 'records' && String(l.from_work_item_id) === String(workItemId));
+  return link ? String(link.to_work_item_id) : null;
+}
+
+// PM Agents REQ-17: a comment on the open decision this record task's
+// `records` link names, and, with `close`, its move to `done`, both with
+// `<agentId>:<sessionId>` as actor. A failed read raises, so the entry is
+// redelivered.
+async function handleUpdateOpenDecision(data, body, { workItemId, pmActor, ctx }) {
+  const missing = [];
+  if (!nonEmpty(body)) missing.push('the comment text');
+  if (data.close !== undefined && typeof data.close !== 'boolean') missing.push('a close flag of true or false');
+  const target = missing.length > 0 ? null : await recordsLinkTarget(workItemId);
+  if (missing.length === 0 && !target) missing.push('a "records" link from this task to an open decision');
+  if (missing.length > 0) {
+    await reportMissingFields(workItemId, 'update_open_decision', missing, [], ctx);
+    return null;
+  }
+  await postComment(target, ctx, pmActor, `[${pmActor}] ${body}\nTicket: ${target}`, null);
+  if (data.close === true) {
+    await canonicalWorkItems.publishCommand(ctx.projectName, {
+      command: 'transitionStatus', actor: pmActor, workItemId: target, status: 'done',
+    }, { dedupeKey: `${ctx.messageId}:close-open-decision` });
+  }
+  console.log(`[gateway] update_open_decision from ${workItemId}: commented on ${target}${data.close === true ? ' and closed it' : ''}`);
+  return { openDecisionId: target, closed: data.close === true };
 }
 
 module.exports = {

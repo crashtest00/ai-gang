@@ -54,7 +54,9 @@
  * session's environment rather than only in its prompt — seven variables:
  * PROJECT_NAME, REDIS_HOST, A2A_TASK_ID, A2A_CONTEXT_ID, A2A_LAST_MESSAGE_ID,
  * AIGANG_COMMONS_DIR and AIGANG_COMMONS_VERSION — with the snapshot's `tools/`
- * first on PATH, so a tool is invoked by name.
+ * first on PATH, so a tool is invoked by name. A PM Agent dispatch adds an
+ * eighth, AIGANG_AGENT_ID, and may name the session's model (sessionLaunch
+ * below; PM Agents REQ-20, REQ-21).
  *
  * A kind=TASK envelope's `payload` is a canonical A2A Message ({ kind:
  * "message", messageId, taskId, contextId, role, parts, ... }). This
@@ -107,6 +109,53 @@ function extractPrompt(payload) {
   return text || null;
 }
 
+// A PM Agent dispatch (PM Agents REQ-20, REQ-21) opens with ScrumMaster's
+// `## DISPATCH` block (services/scrummaster/src/prompt.js): its first line is
+// exactly the heading, and it ends at the first blank line, so nothing taken
+// from a work item can be part of it. It carries the agent's catalog id and,
+// when the task's step names one, the model to run it on. Every other dispatch
+// has no such block and starts exactly as before.
+const DISPATCH_HEADING = '## DISPATCH';
+const DISPATCH_FIELDS = { 'Agent id': 'agentId', Model: 'model' };
+// A value goes into an environment variable and a command-line argument, so
+// it is one token that cannot be read as an option.
+const DISPATCH_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:\/@+-]*$/;
+
+// The session's launch, from the dispatch prompt: the prompt the session is
+// given (the block removed), the harness's arguments, and the environment the
+// block adds. The session's agent id is AIGANG_AGENT_ID; its session id is the
+// harness's own, which the harness exports to the commands a session runs
+// (CLAUDE_CODE_SESSION_ID, the value the submit tool already sends as
+// metadata.sessionId) — this subscriber neither mints nor chooses it. The
+// model argument is passed only when the block names a model; without one the
+// harness runs the deployment's default. Throws when the block is malformed.
+function sessionLaunch(prompt) {
+  const args = ['--print', '--dangerously-skip-permissions'];
+  const lines = prompt.split('\n');
+  if (lines[0] !== DISPATCH_HEADING) {
+    return { prompt, args: [...args, '-'], env: {}, agentId: null, model: null };
+  }
+  const fields = {};
+  let end = 1;
+  for (; end < lines.length && lines[end] !== ''; end += 1) {
+    const match = /^([^:]+): (.*)$/.exec(lines[end]);
+    const key = match && DISPATCH_FIELDS[match[1]];
+    if (!key || fields[key] !== undefined) throw new Error(`malformed ${DISPATCH_HEADING} line: "${lines[end]}"`);
+    if (!DISPATCH_VALUE.test(match[2])) throw new Error(`malformed ${DISPATCH_HEADING} value for "${match[1]}": "${match[2]}"`);
+    fields[key] = match[2];
+  }
+  if (end >= lines.length) throw new Error(`${DISPATCH_HEADING} block is not followed by a prompt`);
+  if (!fields.agentId) throw new Error(`${DISPATCH_HEADING} block names no agent id`);
+  const model = fields.model || null;
+  return {
+    prompt: lines.slice(end + 1).join('\n'),
+    args: [...args, ...(model ? ['--model', model] : []), '-'],
+    env: { AIGANG_AGENT_ID: fields.agentId },
+    agentId: fields.agentId,
+    model,
+  };
+}
+
 function suffixList() {
   if (process.env.AGENT_CHANNEL_SUFFIX) return [process.env.AGENT_CHANNEL_SUFFIX];
   if (process.env.AGENT_CHANNEL_SUFFIXES) {
@@ -150,12 +199,22 @@ async function publishTaskStatus(client, envelope, statusPayload) {
 // diagnostic } — never throws, so the caller decides retry/terminal-status
 // behavior explicitly rather than via exception flow.
 function runClaude(envelope) {
-  const prompt = extractPrompt(envelope.payload);
+  const dispatchPrompt = extractPrompt(envelope.payload);
   return new Promise(resolve => {
-    if (!prompt) {
+    if (!dispatchPrompt) {
       resolve({ success: false, reason: 'invalid_message', diagnostic: 'payload has no text Part' });
       return;
     }
+
+    let launch;
+    try {
+      launch = sessionLaunch(dispatchPrompt);
+    } catch (launchErr) {
+      console.error(`[subscriber] Dispatch block unusable for ${envelope.taskId}: ${launchErr.message}`);
+      resolve({ success: false, reason: 'invalid_message', diagnostic: launchErr.message });
+      return;
+    }
+    const prompt = launch.prompt;
 
     // Snapshot the mount for this dispatch before spawning the session, so a
     // `git pull` on the host cannot change a tool, a skill, a role definition
@@ -183,7 +242,10 @@ function runClaude(envelope) {
     // Amendment 1).
     const sessionPrompt = rewriteAgentPaths(prompt, snapshot);
 
-    console.log(`[subscriber] Starting Claude for ticket ${envelope.taskId}`);
+    console.log(
+      `[subscriber] Starting Claude for ticket ${envelope.taskId}` +
+      (launch.agentId ? ` as ${launch.agentId}, model ${launch.model || 'the deployment default'}` : '')
+    );
     console.log(`[subscriber] Commons snapshot ${snapshot.commonsDir} version ${snapshot.version} for ${envelope.taskId}`);
     console.log(
       `[subscriber] Snapshot ${snapshot.dispatchDir} carries ${snapshot.entries.join(', ')}; `
@@ -192,12 +254,16 @@ function runClaude(envelope) {
     );
 
     // Pass the prompt via stdin to avoid shell escaping issues with complex prompts
+    // Only a dispatch that names its agent gives the session AIGANG_AGENT_ID:
+    // a value this process inherited is never passed on to another session.
+    const { AIGANG_AGENT_ID: _inherited, ...inheritedEnv } = process.env;
     const child = execFile(
       'claude',
-      ['--print', '--dangerously-skip-permissions', '-'],
+      launch.args,
       {
         env: {
-          ...process.env,
+          ...inheritedEnv,
+          ...launch.env,
           PROJECT_NAME,
           REDIS_HOST,
           A2A_TASK_ID: envelope.taskId,
@@ -324,7 +390,13 @@ async function main() {
   process.on('SIGINT', shutdown);
 }
 
-main().catch(err => {
-  console.error('[subscriber] Fatal error:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(err => {
+    console.error('[subscriber] Fatal error:', err);
+    process.exit(1);
+  });
+}
+
+// For services/scrummaster/src/subscriberLaunch.test.js, which checks the
+// launch a dispatch prompt produces without starting a consumer.
+module.exports = { sessionLaunch };

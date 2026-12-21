@@ -256,6 +256,51 @@ The record of the task is the item's own User Assignee and its
 Assignee dispatches to the agent as any other item does; the person is
 accountable for it and finds it in their own view.
 
+**A PM Agent task.** A work item whose current agent assignee is
+`pm-drafting-agent` or `pm-adjudicating-agent` (PM Agents REQ-01) is
+dispatched on this handler, and on Handler 2, the rework redispatch and the
+pipeline retry, with four additions that no other agent's dispatch gets
+(`dispatchConsumer.js`'s `preparePmDispatch`, `prompt.js`):
+
+- **Its step.** A task named `Open version` or `Open feature` whose parent is a
+  `version` is an Open task (REQ-25). Any other task's step is the `type` of
+  the first item above it whose type is in the step namespace
+  (`urn:aigang:ontology:`). A task with no step item above it that is not an
+  Open task reads no lifecycle and runs on the deployment's default model.
+- **Its lifecycle entry** (REQ-22), read fresh from memory-api's
+  `GET {MEMORY_API_URL}/lifecycle` for this dispatch and kept nowhere after it:
+  an Open task gets the step list (each step's IRI, order, label, `storiesPer`
+  and produced type); any other task gets its own step's produced type,
+  required sections and model. It is a `## LIFECYCLE ENTRY` section of the
+  prompt, after a `## TASK DESCRIPTION` section carrying the item's
+  description.
+- **Its model** (REQ-21, Decision 1). A step that names a model runs on it
+  only when the model is listed in `RUNNABLE_MODELS`; no default is
+  substituted.
+- **Its open decision** (REQ-17). A task with a `records` link to another
+  work item gets that item's id, summary, status, User Assignee, description
+  and every comment, under `## OPEN DECISION THIS TASK RECORDS`.
+
+The session's identity rides in a leading block of the prompt, before
+anything taken from a work item and ended by the first blank line:
+
+```
+## DISPATCH
+Agent id: pm-drafting-agent
+Model: <model, only when the step names one>
+```
+
+The container's `subscriber.js` removes the block, gives the session its
+agent id as `AIGANG_AGENT_ID` and passes the harness's model argument only
+when a `Model:` line is present (REQ-20, REQ-21). The session id is the
+harness's own, which the submit tool sends as `message.metadata.sessionId`.
+
+A PM Agent task is not dispatched when the lifecycle view does not answer,
+when its step is not in the loaded lifecycle, or when its step names a model
+not in `RUNNABLE_MODELS`. It then gets one `[system] Not dispatched to <agent>:
+<reason>` comment, keyed on the dispatch so a redelivery posts it once, and
+its status is left as it is; nothing reaches an agent stream.
+
 ### Handler 2: Blocked side effect cleared
 
 Fired on a `work_item.jira_side_effect` of kind `blocked_cleared` — `core`'s
@@ -334,7 +379,11 @@ here, as a missing field (below).
 Publishes a `materializeDecomposition` command carrying the parent's canonical
 id and a one-subtask list, the same command a full Refinement Agent
 decomposition sends, with the requested agent unchecked and the requesting
-agent's id as the command's `actor`. `core` validates the whole batch before
+work item's current agent assignee, read from `core`, as the command's
+`actor` (`<agentId>:<sessionId>` for a PM Agent task; omitted when the work
+item cannot be read or names no agent assignee, so `core` applies its own
+default). `core` rejects a Refinement Agent batch naming a PM Agent by that
+actor (PM Agents REQ-03). `core` validates the whole batch before
 any write; an agent it refuses creates nothing and leaves one rejection
 comment on the parent, listing the rejected subtask, the reason, the permitted
 agents and a recovery line. Used by the Refinement Agent to decompose stories. The
@@ -343,6 +392,37 @@ item's project by construction; the new subtask's id is recorded against the
 submission's `messageId`, so a redelivery reuses it rather than creating a
 second subtask. ScrumMaster does not dispatch the subtask — that follows from
 its own `ready` event.
+
+**PM Agent tasks.** A submission on a Task whose work item's current agent
+assignee is a PM Agent must carry `message.metadata.sessionId`; one that does
+not is refused (`invalid`) and nothing is written. Every write it makes names
+`<agentId>:<sessionId>` as actor and as comment author (PM Agents REQ-19).
+Five more operations are carried out for such a Task only; from any other
+Task each is refused as an unsupported operation:
+
+- **Create Work Item** — `create_work_item` (`type`, `parentId`,
+  `displayName`, `status` of `proposed` or `ready`; optional `description`,
+  `agentFieldValue`). Publishes a `create` command; the new item's id is
+  minted once per gateway message, so a redelivery creates one item
+  (REQ-25).
+- **Add Artifact Link** — `add_artifact_link` (`workItemId`, `artifactId`).
+  Publishes an `addArtifactLink` command (REQ-25).
+- **Create Person Task** — `create_person_task` (`assigneeUser`, `parentId`,
+  `displayName`, `description`; optional `artifactId`,
+  `recordTaskDescription`). Creates a `ready` task for that person. With
+  `recordTaskDescription` it also creates a `proposed` record task for
+  `pm-adjudicating-agent`, named `Record the answer: <displayName>`, and a
+  `records` link from it to the person's task (REQ-12, REQ-14, REQ-17).
+- **Record Decision** — `record_decision` (`record`, the decision record).
+  Publishes one `recordDecision` command carrying the record's fields (REQ-15).
+- **Update Open Decision** — `update_open_decision` (the text Part is the
+  comment; optional `close`). Comments on the work item the Task's `records`
+  link names and, with `close: true`, moves it to `done` (REQ-15, REQ-17).
+
+A PM Agent task that reports `completed` without a `pull-request` artifact is
+moved to `done` once every child it has in `core` is `done` and every
+subtask its own `create_subtask` requested is among them; otherwise it keeps
+its status (REQ-24).
 
 Every operation above is carried as a canonical A2A envelope rather
 than a bare `{"type": ...}` message — see [Redis Message
@@ -423,8 +503,10 @@ continuation — ticket context, schema fields, comment thread, the Task's own
 `taskId`/`contextId`/`messageId` (for the agent to echo back in its replies),
 and instructions are all embedded in that prompt text. The container-side
 `subscriber.js` extracts the text Part(s) and pipes them to `claude --print
---dangerously-skip-permissions -` via stdin; it does not otherwise parse the
-message. On completion, `subscriber.js` durably publishes a terminal
+--dangerously-skip-permissions -` via stdin; it parses nothing else of the
+message but a PM Agent prompt's leading `## DISPATCH` block (see Handler 1),
+which it removes, adding `--model <model>` when the block names one and
+exporting the agent id as `AIGANG_AGENT_ID`. On completion, `subscriber.js` durably publishes a terminal
 `task_status` envelope (`completed` or, after retries are exhausted,
 `failed`) back on the gateway stream; this is a
 Streams-level execution-outcome signal, not agent-authored A2A content.
@@ -455,7 +537,7 @@ Envelope `kind: "gateway_operation"`. `payload` is one A2A submission:
     "metadata": { "sessionId": "<agent-session-id>" },
     "parts": [
       { "kind": "text", "text": "<human-readable content>" },
-      { "kind": "data", "data": { "operation": "comment | reassign | create_subtask" } }
+      { "kind": "data", "data": { "operation": "comment | reassign | create_subtask | create_work_item | add_artifact_link | create_person_task | record_decision | update_open_decision" } }
     ]
   },
   "artifacts": [
@@ -487,11 +569,16 @@ what to do:
 | `working` | `comment` | Post comment |
 | `working` | `reassign` (`data.agentFieldValue`) | Set Agent field (forwarded to `core`, which validates it against the agent roster) |
 | `working` | `create_subtask` (`data.summary`, `data.description`, `data.agentFieldValue` — required; `data.specificationLink`, `data.artifactLinks` — optional, forwarded onto the created subtask's own record unchanged) | Create subtask under the sending Task's own ticket (agent value forwarded to `core`, which validates it against the roster), then dispatch it |
+| `working` | `create_work_item` (`data.type`, `data.parentId`, `data.displayName`, `data.status` — required; `data.description`, `data.agentFieldValue` — optional) | PM Agent Task only: create the work item |
+| `working` | `add_artifact_link` (`data.workItemId`, `data.artifactId`) | PM Agent Task only: link the artifact to the work item |
+| `working` | `create_person_task` (`data.assigneeUser`, `data.parentId`, `data.displayName`, `data.description` — required; `data.artifactId`, `data.recordTaskDescription` — optional) | PM Agent Task only: create a person's task and, with `recordTaskDescription`, its record task and `records` link |
+| `working` | `record_decision` (`data.record`) | PM Agent Task only: publish the decision record |
+| `working` | `update_open_decision` (text Part — required; `data.close` — optional) | PM Agent Task only: comment on the open decision the Task records and, with `close: true`, move it to `done` |
 | `working` | *(none)* | Plain progress comment (the text Part is posted as-is) |
 | `working` | any other value | Refused: a comment naming the unsupported operation and the ones that are supported, and the ticket is left Blocked |
 | `input-required` / `auth-required` | *(none — state carries the meaning)* | Set Blocked field + comment |
 | `completed` with a `pull-request` artifact | — | Post PR-opened comment only — no transition is made here, and the log reports the status the ticket actually holds; Jenkins owns the In Review transition |
-| `completed` without an artifact | — | Post the closing comment, if any |
+| `completed` without an artifact | — | Post the closing comment, if any; a PM Agent task with every child `done` moves to `done` |
 | `failed` / `canceled` / `rejected` | — | Set Blocked field + comment identifying the terminal failure |
 
 An optional `data.reference: { "file": "...", "function": "..." }` sibling
@@ -599,7 +686,8 @@ Every prompt ScrumMaster constructs for Claude Code invocation must include the 
    - {agent id}: {agent card description}   (one line per permitted agent)
 
    Project data for delegation, rendered from the canonical catalog filtered
-   to what the project enables — not an instruction about messaging. The
+   to what the project enables, less every entry marked
+   `"assignableByRefinement": false` — not an instruction about messaging. The
    Refinement Agent names one of these ids as the agent a subtask is for.
 
 5. WORK ITEM REFERENCES
@@ -634,7 +722,12 @@ failing fast if either is malformed (`src/registry.js`):
   a stable `id`, `displayName`, `definitionPath`, `routing.channelSuffix`, and
   `agentCard` (name + description) per entry, plus an optional
   `retiredAgents` list for formally retired ids whose historical Jira values
-  must remain readable.
+  must remain readable. An entry may carry `"assignableByRefinement": false`
+  (true or false only); such an agent is left out of the Refinement Agent's
+  `ALLOWED AGENTS`, though it stays in the project's effective set for every
+  other purpose. The two PM Agents, `pm-drafting-agent` (stream suffix
+  `pm-drafting`) and `pm-adjudicating-agent` (suffix `pm-adjudicating`),
+  carry it (PM Agents REQ-01, REQ-03).
 - `config/projects.json` — each project's effective allowed-agent subset,
   referencing `agents.json` ids only; an unknown id fails startup validation.
 
@@ -757,6 +850,8 @@ REDIS_PORT           # Default 6379
 AGENTS_CATALOG_PATH   # Path to agents.json (canonical agent catalog)
 PROJECTS_CONFIG_PATH  # Path to projects.json (per-project allowed-agent set)
 PROJECTS_BASE_PATH    # Path to ~/ai-gang/projects/ for BLOCKED marker search
+RUNNABLE_MODELS       # Comma-separated models the agent harness can run; empty by default.
+                      # A PM Agent step naming a model not listed here is not dispatched.
 
 # Redis Streams tuning
 STREAM_RETENTION_DAYS      # Default 7 — acknowledged stream history retention
