@@ -65,7 +65,7 @@ export interface Range {
 const cache = new WeakMap<Text, Range[]>();
 
 /**
- * The comment blocks Gonq keeps hidden: every well-formed thread block and the agent note.
+ * The comment blocks the editor keeps hidden: every well-formed thread block and the agent note.
  * Malformed blocks are not thread blocks, so they stay visible.
  */
 export function threadBlockRanges(state: EditorState): Range[] {

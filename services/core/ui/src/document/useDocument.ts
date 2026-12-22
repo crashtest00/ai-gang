@@ -1,14 +1,18 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { OpenedDocument } from '../platform/files';
-import type { RemoteStat } from '../platform/remote';
 import { normalizeEol, toFileText } from './eol';
 
 export interface DocumentMeta {
   name: string;
-  /** Absolute path on disk; null for a new document or one opened in the browser. */
+  /** The document's ref in Core's library API (an artifact id or `git/<repo>/<path>`). */
   path: string | null;
-  /** ssh:// documents: the server's version at the last read or save, sent back as `expected` on save. */
-  remote?: RemoteStat;
+  /** The ETag of the version last read or saved, sent back in If-Match on save. */
+  etag?: string;
+}
+
+/** A document as read from the library, ready to open. */
+export interface OpenedDocument extends DocumentMeta {
+  /** The file's text exactly as read: the source of truth, never normalised. */
+  text: string;
 }
 
 /**
@@ -103,7 +107,7 @@ export function useDocument() {
     (doc: OpenedDocument) => {
       const existing = findByPath(doc.path);
       if (existing !== null) return activate(existing);
-      add({ name: doc.name, path: doc.path, remote: doc.remote }, doc.text);
+      add({ name: doc.name, path: doc.path, etag: doc.etag }, doc.text);
     },
     [findByPath, activate, add],
   );

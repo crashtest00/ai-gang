@@ -1,11 +1,11 @@
 import { outlineOf } from './outline';
 
 /** The markers that make an inserted table of contents findable again. The list between them is plain Markdown. */
-export const TOC_START = '<!-- toc -->';
-export const TOC_END = '<!-- /toc -->';
-export const TOC_EMPTY = '_No headings yet._';
+const TOC_START = '<!-- toc -->';
+const TOC_END = '<!-- /toc -->';
+const TOC_EMPTY = '_No headings yet._';
 
-export interface TocRange {
+interface TocRange {
   from: number;
   to: number;
 }
@@ -37,21 +37,4 @@ export function buildToc(text: string): string {
     return `${'  '.repeat(stack.length - 1)}- [${label}](#${slug(h.text, seen)})`;
   });
   return [TOC_START, ...(lines.length > 0 ? lines : [TOC_EMPTY]), TOC_END].join('\n');
-}
-
-/**
- * The change that inserts a table of contents at `caret`, or that refreshes the existing one in place
- * (a document holds one: inserting again rebuilds it rather than adding a second). Never runs on its own.
- */
-export function tocChange(text: string, caret: number): { from: number; to: number; insert: string; refreshed: boolean } {
-  const block = buildToc(text);
-  const own = findToc(text);
-  if (own) return { ...own, insert: block, refreshed: true };
-  // The block sits on lines of its own, set off by a blank line from what is around it.
-  const gap = (newlines: number) => '\n'.repeat(Math.max(0, 2 - newlines));
-  const trailing = /\n*$/.exec(text.slice(0, caret))![0].length;
-  const leading = /^\n*/.exec(text.slice(caret))![0].length;
-  const before = caret > 0 ? gap(trailing) : '';
-  const after = caret < text.length && leading < text.length - caret ? gap(leading) : '';
-  return { from: caret, to: caret, insert: `${before}${block}${after}`, refreshed: false };
 }

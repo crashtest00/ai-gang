@@ -13,8 +13,8 @@ import { protectThreadBlocks, separateThreadBlocks } from './threads';
 
 export const PLACEHOLDER = 'Click here to start writing.';
 
-/** CommonMark plus the GFM pieces Gonq supports: strikethrough, task lists and tables. */
-export const gonqMarkdown = () => markdown({ base: commonmarkLanguage, extensions: [Strikethrough, TaskList, Table] });
+/** CommonMark plus the GFM pieces the editor supports: strikethrough, task lists and tables. */
+export const libraryMarkdown = () => markdown({ base: commonmarkLanguage, extensions: [Strikethrough, TaskList, Table] });
 
 const LIVE: Extension = [livePreview(openLink), tocWidgets];
 /** Raw: the same editor and document with no live-preview styling, in the monospace face. */
@@ -56,7 +56,7 @@ export function editorExtensions(raw: boolean, extra: Extension = []): Extension
       ...historyKeymap,
     ]),
     search({ top: true }),
-    gonqMarkdown(),
+    libraryMarkdown(),
     EditorView.lineWrapping,
     placeholder(PLACEHOLDER),
     modeCompartment.of(modeExtension(raw)),

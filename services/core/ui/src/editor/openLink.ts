@@ -1,7 +1,14 @@
-import { openExternal, opensExternallyNatively } from '../platform/external';
+let handler: (href: string) => void = () => {};
 
-/** Ctrl/Cmd+click on a link: the default browser on desktop, a new tab on the web. */
+/** The document view decides what a Ctrl/Cmd+click on a link does; returns the unregister function. */
+export function setLinkHandler(next: (href: string) => void): () => void {
+  handler = next;
+  return () => {
+    if (handler === next) handler = () => {};
+  };
+}
+
+/** Ctrl/Cmd+click on a link. */
 export function openLink(href: string): void {
-  if (opensExternallyNatively()) void openExternal(href);
-  else window.open(href, '_blank', 'noopener,noreferrer');
+  handler(href);
 }

@@ -1,28 +1,15 @@
 import { memo, useCallback, useEffect, useState } from 'react';
-import { ChevronRight, File, Folder, Loader2, X } from 'lucide-react';
-import { ListDirectoryError, listDirectory, type FolderEntry } from '../platform/folders';
-import type { RecentDocument } from '../platform/recents';
-import { isSshPath, remoteAccount, remoteFileName } from '../platform/remote';
+import { ChevronRight, File, Folder, FolderOpen } from 'lucide-react';
+import type { Listing, TreeEntry } from '../platform/library';
 
-export function basename(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-}
+/** The folder the document view opens on, expanded and selected (UI Core Views REQ-09). */
+const START_FOLDER = 'strategy';
 
-/** "just now", "5 min ago", "3 h ago", "2 d ago", else the date. */
-export function relativeTime(then: number, now: number = Date.now()): string {
-  const s = Math.max(0, Math.round((now - then) / 1000));
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d ago`;
-  return new Date(then).toLocaleDateString();
-}
+/** Rows rendered per chunk; larger folders reveal the rest on request so they stay responsive. */
+const ROW_CHUNK = 200;
 
-/** The last segment of a remote folder; "/" for the root. */
-function remoteFolderName(uri: string): string {
-  const name = remoteFileName(uri);
-  return name === uri ? '/' : name;
-}
+/** A tree node's key: the repository and the folder's path inside it. */
+const keyOf = (repo: string, path: string) => `${repo}/${path}`;
 
 function SectionHeader({ label, open, onToggle }: { label: string; open: boolean; onToggle: () => void }) {
   return (
@@ -30,7 +17,7 @@ function SectionHeader({ label, open, onToggle }: { label: string; open: boolean
       type="button"
       aria-expanded={open}
       onClick={onToggle}
-      className="mb-1 flex w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left text-[12px] font-semibold uppercase tracking-[0.06em] text-muted-foreground"
+      className="score-label mb-1 flex w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left uppercase text-muted-foreground"
     >
       <ChevronRight size={9} aria-hidden className="shrink-0 transition-transform duration-[120ms]" style={{ transform: open ? 'rotate(90deg)' : 'none' }} />
       {label}
@@ -38,162 +25,72 @@ function SectionHeader({ label, open, onToggle }: { label: string; open: boolean
   );
 }
 
-/** Rows rendered per chunk; larger folders reveal the rest on request so they stay responsive. */
-export const ROW_CHUNK = 200;
+interface TreeState {
+  expanded: Set<string>;
+  selected: string | null;
+  currentRef: string | null;
+  toggle: (key: string) => void;
+  onOpenFile: (ref: string) => void;
+}
 
-/** A remote folder shows its spinner only after this long. */
-export const SPINNER_DELAY_MS = 150;
-
-const Row = memo(function Row({
-  entry,
-  depth,
-  expanded,
-  currentPath,
-  onToggle,
-  onOpenFile,
-  onLogin,
-}: {
-  entry: FolderEntry;
-  depth: number;
-  expanded: boolean;
-  currentPath: string | null;
-  onToggle: (path: string) => void;
-  onOpenFile: (path: string) => void;
-  onLogin?: (path: string) => Promise<boolean> | void;
-}) {
+const Row = memo(function Row({ repo, entry, path, depth, state }: { repo: string; entry: TreeEntry; path: string; depth: number; state: TreeState }) {
   const pad = { paddingLeft: depth * 14 };
-  const current = entry.path === currentPath;
-  return (
-    <li>
-      {entry.isDir ? (
-        <>
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => onToggle(entry.path)}
-            title={entry.path}
-            style={pad}
-            className="flex w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent py-1 text-left text-[13px] text-foreground hover:bg-surface"
-          >
-            <Folder size={12} aria-hidden className="shrink-0 fill-current" />
-            <span className="truncate">{entry.name}</span>
-          </button>
-          {expanded && <Tree path={entry.path} depth={depth + 1} currentPath={currentPath} onOpenFile={onOpenFile} onLogin={onLogin} />}
-        </>
-      ) : (
+  if (entry.type === 'directory') {
+    const key = keyOf(repo, path);
+    const open = state.expanded.has(key);
+    const selected = state.selected === key;
+    return (
+      <li>
         <button
           type="button"
-          aria-current={current ? 'true' : undefined}
-          onClick={() => onOpenFile(entry.path)}
-          title={entry.path}
+          aria-expanded={open}
+          aria-current={selected ? 'true' : undefined}
+          onClick={() => state.toggle(key)}
+          title={`${path}/`}
           style={pad}
-          className={`flex w-full cursor-pointer items-center gap-1.5 border-0 py-1 text-left text-[13px] text-foreground hover:bg-surface ${
-            current ? 'bg-surface font-semibold' : 'bg-transparent'
-          }`}
+          className={`flex w-full cursor-pointer items-center gap-1.5 border-0 py-1 text-left text-[13px] text-foreground hover:bg-surface ${selected ? 'bg-surface font-semibold' : 'bg-transparent'}`}
         >
-          <File size={12} aria-hidden className="shrink-0" />
-          <span className="truncate">{entry.name}</span>
+          {open ? <FolderOpen size={12} aria-hidden className="shrink-0" /> : <Folder size={12} aria-hidden className="shrink-0 fill-current" />}
+          <span className="truncate">{entry.name}/</span>
         </button>
-      )}
+        {open && <Entries repo={repo} entries={entry.children} parent={path} depth={depth + 1} state={state} />}
+      </li>
+    );
+  }
+  const current = entry.ref === state.currentRef;
+  return (
+    <li>
+      <button
+        type="button"
+        aria-current={current ? 'page' : undefined}
+        onClick={() => state.onOpenFile(entry.ref)}
+        title={path}
+        style={pad}
+        className={`flex w-full cursor-pointer items-center gap-1.5 border-0 py-1 text-left text-[13px] text-foreground hover:bg-surface ${current ? 'bg-surface font-semibold' : 'bg-transparent'}`}
+      >
+        <File size={12} aria-hidden className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+        {entry.id !== null && (
+          <span data-status className="score-label shrink-0 pr-1 text-[10px] uppercase text-muted-foreground">
+            {entry.status ?? 'No status'}
+          </span>
+        )}
+      </button>
     </li>
   );
 });
 
-function Tree({ path, depth, currentPath, onOpenFile, onLogin }: { path: string; depth: number; currentPath: string | null; onOpenFile: (path: string) => void; onLogin?: (path: string) => Promise<boolean> | void }) {
-  const [entries, setEntries] = useState<FolderEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+function Entries({ repo, entries, parent, depth, state }: { repo: string; entries: TreeEntry[]; parent: string; depth: number; state: TreeState }) {
   const [shown, setShown] = useState(ROW_CHUNK);
-  const [errorKind, setErrorKind] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  // A remote listing shows its spinner only once it has taken longer than 150 ms.
-  const [slow, setSlow] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    setEntries(null);
-    setErrorKind(null);
-    setError(null);
-    setShown(ROW_CHUNK);
-    listDirectory(path).then(
-      (rows) => live && setEntries(rows),
-      (e) => {
-        if (!live) return;
-        setErrorKind(e instanceof ListDirectoryError ? e.kind : null);
-        setError(e instanceof ListDirectoryError || e instanceof Error ? e.message : String(e));
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [path, attempt]);
-
-  useEffect(() => {
-    setSlow(false);
-    if (entries !== null || error !== null || !isSshPath(path)) return;
-    const timer = setTimeout(() => setSlow(true), SPINNER_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [path, attempt, entries, error]);
-
-  const toggle = useCallback((p: string) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(p)) next.add(p);
-      return next;
-    });
-  }, []);
-
   const pad = { paddingLeft: depth * 14 };
-  if (error !== null)
-    return (
-      <p role="alert" style={pad} className="m-0 py-1 text-[12.5px] text-destructive">
-        {error}
-        {errorKind === 'disconnected' && (
-          <>
-            {' '}
-            <button type="button" onClick={() => setAttempt((n) => n + 1)} className="cursor-pointer border-0 bg-transparent p-0 text-[12.5px] text-destructive underline">
-              Retry
-            </button>
-          </>
-        )}
-        {errorKind === 'auth_required' && onLogin && (
-          <>
-            {' '}
-            <button type="button" onClick={() => void Promise.resolve(onLogin(path)).then((ok) => ok === true && setAttempt((n) => n + 1))} className="cursor-pointer border-0 bg-transparent p-0 text-[12.5px] text-destructive underline">
-              Log in
-            </button>
-          </>
-        )}
-      </p>
-    );
-  if (entries === null) {
-    if (isSshPath(path)) {
-      return slow ? (
-        <p role="status" style={pad} className="m-0 flex items-center gap-1.5 py-1 text-[12.5px] text-muted-foreground">
-          <Loader2 size={12} aria-hidden className="animate-spin" />
-          Loading…
-        </p>
-      ) : null;
-    }
-    return <p style={pad} className="m-0 py-1 text-[12.5px] text-muted-foreground">Loading…</p>;
-  }
-  if (entries.length === 0) return <p style={pad} className="m-0 py-1 text-[12.5px] text-muted-foreground">{depth === 0 ? 'No Markdown files.' : 'Empty.'}</p>;
-
+  if (entries.length === 0) return <p style={pad} className="m-0 py-1 text-[12.5px] text-muted-foreground">Empty.</p>;
   const remaining = entries.length - shown;
   return (
     <ul className="m-0 list-none p-0">
-      {entries.slice(0, shown).map((entry) => (
-        <Row
-          key={entry.path}
-          entry={entry}
-          depth={depth}
-          expanded={expanded.has(entry.path)}
-          currentPath={currentPath}
-          onToggle={toggle}
-          onOpenFile={onOpenFile}
-          onLogin={onLogin}
-        />
-      ))}
+      {entries.slice(0, shown).map((entry) => {
+        const path = parent === '' ? entry.name : `${parent}/${entry.name}`;
+        return <Row key={path} repo={repo} entry={entry} path={path} depth={depth} state={state} />;
+      })}
       {remaining > 0 && (
         <li>
           <button
@@ -210,89 +107,92 @@ function Tree({ path, depth, currentPath, onOpenFile, onLogin }: { path: string;
   );
 }
 
-export function FolderSidebar({
-  folder,
-  recents,
-  currentPath,
-  onOpenFolder,
-  onOpenFile,
-  onLogin,
-  onOpenRecent,
-  onRemoveRecent,
-}: {
-  folder: string | null;
-  recents: RecentDocument[];
-  currentPath: string | null;
-  onOpenFolder: () => void;
-  onOpenFile: (path: string) => void;
-  /** Reopens the Connect dialog for a remote folder whose login ran out; no Log in button without it. */
-  onLogin?: (path: string) => Promise<boolean> | void;
-  onOpenRecent: (path: string) => void;
-  onRemoveRecent: (path: string) => void;
-}) {
-  const [projectOpen, setProjectOpen] = useState(true);
-  const [recentOpen, setRecentOpen] = useState(true);
+/** The folders to open with: each repository's `strategy/`, the first of them selected. */
+function startState(listing: Listing): { expanded: Set<string>; selected: string | null } {
+  const expanded = new Set<string>();
+  let selected: string | null = null;
+  for (const { repo, tree } of listing.git) {
+    if (tree.some((e) => e.type === 'directory' && e.name === START_FOLDER)) {
+      const key = keyOf(repo, START_FOLDER);
+      expanded.add(key);
+      selected ??= key;
+    }
+  }
+  return { expanded, selected };
+}
+
+/**
+ * Gonq's folder sidebar, reading Core's library listing: the git portion's folders per repository, opening on
+ * `strategy/` expanded and selected, and "Other documents", the non-git artifacts by original filename. Each
+ * registered document shows its recorded status (REQ-10).
+ */
+export function FolderSidebar({ listing, currentRef, onOpenFile }: { listing: Listing; currentRef: string | null; onOpenFile: (ref: string) => void }) {
+  const [start] = useState(() => startState(listing));
+  const [expanded, setExpanded] = useState<Set<string>>(start.expanded);
+  const [selected, setSelected] = useState<string | null>(start.selected);
+  const [closedRepos, setClosedRepos] = useState<Set<string>>(new Set());
+  const [othersOpen, setOthersOpen] = useState(false);
+
+  const toggle = useCallback((key: string) => {
+    setSelected(key);
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }, []);
+  // The open document's folders are expanded, so the tree always shows where it is.
+  useEffect(() => {
+    const m = currentRef === null ? null : /^git\/([^/]+)\/(.+)$/.exec(currentRef);
+    if (m === null) return;
+    const parts = m[2].split('/').slice(0, -1);
+    const keys = parts.map((_, i) => keyOf(m[1], parts.slice(0, i + 1).join('/')));
+    setExpanded((prev) => (keys.every((k) => prev.has(k)) ? prev : new Set([...prev, ...keys])));
+  }, [currentRef]);
+  const state: TreeState = { expanded, selected, currentRef, toggle, onOpenFile };
 
   return (
-    <aside aria-label="Folder navigator" className="flex w-[240px] shrink-0 overflow-hidden">
-      <nav className="min-w-0 flex-1 overflow-y-auto px-4 py-3">
-        <section className="mb-4">
-          <SectionHeader label="Project folder" open={projectOpen} onToggle={() => setProjectOpen((o) => !o)} />
-          {projectOpen &&
-            (folder !== null ? (
-              <>
-                <div title={folder} className="mb-1 min-w-0">
-                  <div className="truncate text-[12.5px] font-semibold text-foreground">{isSshPath(folder) ? remoteFolderName(folder) : basename(folder)}</div>
-                  {isSshPath(folder) && <div className="truncate text-[11px] text-muted-foreground">{remoteAccount(folder)}</div>}
-                </div>
-                <Tree key={folder} path={folder} depth={0} currentPath={currentPath} onOpenFile={onOpenFile} onLogin={onLogin} />
-              </>
-            ) : (
-              <>
-                <p className="m-0 mb-1 text-[13px] text-muted-foreground">No folder open</p>
-                <button type="button" onClick={onOpenFolder} className="cursor-pointer rounded-control border border-solid border-border bg-transparent px-2 py-1 text-[13px] text-foreground hover:bg-surface">
-                  Open Folder…
-                </button>
-              </>
-            ))}
+    <nav aria-label="Documents" className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+      {listing.git.map(({ repo, tree }) => (
+        <section key={repo} className="mb-4">
+          <SectionHeader
+            label={repo}
+            open={!closedRepos.has(repo)}
+            onToggle={() =>
+              setClosedRepos((prev) => {
+                const next = new Set(prev);
+                if (!next.delete(repo)) next.add(repo);
+                return next;
+              })
+            }
+          />
+          {!closedRepos.has(repo) && <Entries repo={repo} entries={tree} parent="" depth={0} state={state} />}
         </section>
-        <section>
-          <SectionHeader label="Recent documents" open={recentOpen} onToggle={() => setRecentOpen((o) => !o)} />
-          {recentOpen &&
-            (recents.length === 0 ? (
-              <p className="m-0 text-[13px] text-muted-foreground">No recent documents.</p>
-            ) : (
-              <ul className="m-0 list-none p-0">
-                {recents.map((r) => (
-                  <li key={r.path} className="group flex items-center hover:bg-surface">
-                    <button
-                      type="button"
-                      onClick={() => onOpenRecent(r.path)}
-                      title={r.path}
-                      className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent py-1 text-left"
-                    >
-                      <span className="block truncate text-[13px] text-foreground">
-                        {basename(r.path)}
-                        {isSshPath(r.path) && <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">{remoteAccount(r.path)}</span>}
-                      </span>
-                      <span className="block text-[11px] text-muted-foreground">{relativeTime(r.openedAt)}</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${basename(r.path)} from recent documents`}
-                      title="Remove from recent"
-                      onClick={() => onRemoveRecent(r.path)}
-                      className="hidden h-5 w-5 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-muted-foreground hover:text-foreground focus:flex group-hover:flex"
-                    >
-                      <X size={12} aria-hidden />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ))}
-        </section>
-      </nav>
-      <div className="w-px shrink-0" style={{ background: 'var(--brass-hairline-v)' }} />
-    </aside>
+      ))}
+      <section>
+        <SectionHeader label="Other documents" open={othersOpen} onToggle={() => setOthersOpen((o) => !o)} />
+        {othersOpen &&
+          (listing.artifacts.length === 0 ? (
+            <p className="m-0 text-[13px] text-muted-foreground">No other documents.</p>
+          ) : (
+            <ul className="m-0 list-none p-0">
+              {listing.artifacts.map((a) => (
+                <li key={a.id}>
+                  <button
+                    type="button"
+                    aria-current={a.id === currentRef ? 'page' : undefined}
+                    onClick={() => onOpenFile(a.id)}
+                    title={a.originalFilename}
+                    className={`flex w-full cursor-pointer items-center gap-1.5 border-0 py-1 text-left text-[13px] text-foreground hover:bg-surface ${a.id === currentRef ? 'bg-surface font-semibold' : 'bg-transparent'}`}
+                  >
+                    <File size={12} aria-hidden className="shrink-0" />
+                    <span className="truncate">{a.originalFilename}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ))}
+      </section>
+    </nav>
   );
 }
