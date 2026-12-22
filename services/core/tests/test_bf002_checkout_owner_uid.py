@@ -235,6 +235,15 @@ def run_derive_env(tmp_path, with_projects_dir=True, project_owners=None):
     for d in ('services/core', 'services/scrummaster', 'services/memory'):
         (root / d).mkdir(parents=True)
     (root / '.env').write_text(PLATFORM_ENV)
+    # derive-env.sh reads the authentication method through load_decisions,
+    # which runs the config validator out of $AIGANG_ROOT/setup (v8.1 L-6).
+    (root / 'ai-gang.config.json').write_text(json.dumps({
+        'schemaVersion': 2,
+        'authMethod': 'api-key',
+        'project': {'name': 'acceptance-project', 'type': 'web', 'stack': 'node-express'},
+        'repository': {'url': 'https://github.com/an-org/a-repo.git'},
+    }))
+    (root / 'setup').symlink_to(REPO_ROOT / 'setup')
     shutil.copy(REPO_ROOT / '.env.template', root / '.env.template')
     shutil.copy(REPO_ROOT / 'services' / 'scrummaster' / '.env.example',
                 root / 'services' / 'scrummaster' / '.env.example')

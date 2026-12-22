@@ -276,10 +276,11 @@ HARNESS_TMP="$(mktemp "$HARNESS_DIR/.$HARNESS_VAR.XXXXXX")"
 chmod 600 "$HARNESS_TMP"
 printf '%s' "$HARNESS_VALUE" > "$HARNESS_TMP"
 unset HARNESS_VALUE
+# Startup runs as the checkout's owner (entrypoint.sh step 1), who owns
+# projects/ in an ordinary install, so the file is already theirs. Only a
+# root-owned checkout runs this as root, and then it is handed over here.
 if [[ "$(id -u)" == "0" ]]; then
   chown "$PROJECTS_UID:$PROJECTS_GID" "$HARNESS_TMP"
-elif [[ "$(id -u)" != "$PROJECTS_UID" ]]; then
-  warn "WARNING: $HARNESS_FILE is owned by $(id -u), not by projects/'s owner $PROJECTS_UID; run platform startup as root or as that user"
 fi
 mv "$HARNESS_TMP" "$HARNESS_FILE"
 log "wrote $HARNESS_FILE"
