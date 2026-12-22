@@ -72,7 +72,7 @@ Agent definitions live in `~/vertair/setup/agents/` and are mounted read-only in
 
 **One container per project.** A project is one repository, the natural unit of context, dependencies, and deployment. The container is isolated: it sees only its own codebase and carries only the credentials it needs.
 
-By default, that one container consumes the work for every agent role (refinement, backend, frontend and devops), one stream after another. Setting `AGENT_CHANNEL_SUFFIX` to one role, or `AGENT_CHANNEL_SUFFIXES` to a comma-separated list, scopes a container to those roles' streams. `scripts/init-project.sh` sets neither.
+By default, that one container consumes the work for every agent in `agents.json` that is not marked `assignableByRefinement: false` (refinement, backend, frontend, devops and desktop), one stream after another. Setting `AGENT_CHANNEL_SUFFIX` to one role, or `AGENT_CHANNEL_SUFFIXES` to a comma-separated list, scopes a container to those roles' streams; a suffix no agent in `agents.json` owns makes the container exit at start with an error naming it. `scripts/init-project.sh` sets neither.
 
 ---
 
