@@ -63,7 +63,7 @@ from django.utils import timezone
 
 from artifacts.models import Artifact
 
-from . import assignment, jira_writer, project_config, status_vocabulary, write_gate
+from . import assignment, audit_story, delivery_check, jira_writer, project_config, status_vocabulary, write_gate
 from .envelope import validate_envelope
 from .models import (
     A2AArtifact, A2AConflict, A2AMessage, A2ATask, A2AVerdict,
@@ -307,6 +307,10 @@ def create_work_item(input: dict, *, actor: Optional[str] = None, origin: str = 
     if input.get('type') == 'story' and validity['baseline'] != 'proposed':
         _assert_story_fields_present(input.get('storyDetail'))
 
+    # Shovel Ready Audit Story REQ-07: no `audit-pass` task under an
+    # `audit-pass` task.
+    audit_story.refuse_nested_pass_task(input)
+
     # human-work-items.md REQ-03: creation validates its assignees like
     # every other assignment write, before any row is written.
     agent_id = input.get('assigneeAgentId') or None
@@ -364,6 +368,10 @@ def create_work_item(input: dict, *, actor: Optional[str] = None, origin: str = 
         project=input['project'], event_type='work_item.created', work_item_id=item.id,
         payload={'id': str(item.id), 'type': item.type, 'displayName': item.display_name, 'status': status, 'project': item.project},
     )
+
+    # Shovel Ready Audit Story REQ-01: an audit story is created with its
+    # `audit-scope` task, in this same transaction.
+    audit_story.create_scope_task(item)
 
     return get_work_item(item.id)
 
@@ -558,6 +566,12 @@ def _apply_status_change(item: WorkItem, new_status: str, actor: Optional[str],
         project=item.project, event_type='work_item.status_changed', work_item_id=item.id,
         payload={'id': str(item.id), 'status': new_status, 'previous': old_status, 'origin': origin},
     )
+    # Every recorded status change passes here, a caller's transition and
+    # Core's rollup and unblocking alike, so both v8.2 triggers sit here:
+    # Shovel Ready Audit Story REQ-14's `Abandoned` record and next pass
+    # task, and Definition Work Tracking REQ-16's Delivered task.
+    audit_story.after_status_change(item, new_status)
+    delivery_check.after_status_change(item, new_status)
     return {'id': item.id, 'status': new_status, 'previous': old_status}
 
 
@@ -598,6 +612,13 @@ def _recompute_parent_rollup(parent_id, actor: Optional[str]) -> None:
         target = 'done'
     elif any_terminal_not_done:
         target = None  # "the parent holds at its last non-terminal status" — no change.
+
+    # Shovel Ready Audit Story REQ-14 and REQ-15: the rollup does not pass
+    # through `_validate_transition`, so it asks the same `done` guard; an
+    # audit story without a recorded Pass, or an `audit-pass` task without a
+    # verdict, is left open.
+    if target == 'done' and audit_story.done_refusal(parent):
+        target = None
 
     if target and target != parent.status:
         if verdict == write_gate.PUSH:
@@ -821,6 +842,13 @@ def _validate_transition(item: WorkItem, new_status: str) -> dict:
             'edgeCases': detail.edge_cases,
             'outOfScope': detail.out_of_scope,
         })
+
+    # Shovel Ready Audit Story REQ-14 and REQ-15: an `audit-pass` task
+    # reaches `done` only with a verdict, an audit story only with a Pass.
+    if validity['baseline'] == 'done':
+        refusal = audit_story.done_refusal(item)
+        if refusal:
+            raise ValidationError(f'transitionStatus: {refusal}')
 
     # A dependent MUST NOT reach 'ready' until every declared
     # blocker has reached 'done'.

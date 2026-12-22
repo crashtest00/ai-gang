@@ -49,6 +49,16 @@ unchanged:
     reads only: a record is written by the `recordDecision` command and
     nowhere else (REQ-07).
 
+  POST /work-items/<uuid>/start-pass  — shovel-ready-audit-story.md REQ-06:
+    a PM Agent starts a pass on its `audit-pass` task, authenticated by its
+    library credential's bearer token and `status` scope (not `X-Actor`).
+  POST /work-items/<uuid>/record-pass  — REQ-13: the pass's verdict, `Pass`
+    or `Fail`, under the same credential.
+  GET  /work-items/<uuid>/pass-records  — REQ-10: every pass record of an
+    audit story, all outcomes.
+  GET  /document-authors/<uuid>[?upTo=<commit>]  — REQ-09: the authorship
+    rows of a library document. Reads only.
+
   POST /webhooks/jira  — amended
     2026-09-09: the Jira webhook endpoint, moved here from
     services/scrummaster/src/server.js's deleted `/webhook/jira` route now that
@@ -83,4 +93,8 @@ urlpatterns = [
     path('a2a/tasks/<str:task_id>', views.get_a2a_task),
     path('decision-records', views.list_decision_records),
     path('decision-records/<str:decision_id>', views.get_decision_record),
+    path('work-items/<uuid:work_item_id>/start-pass', views.start_pass),
+    path('work-items/<uuid:work_item_id>/record-pass', views.record_pass),
+    path('work-items/<uuid:work_item_id>/pass-records', views.list_pass_records),
+    path('document-authors/<uuid:artifact_id>', views.document_authors),
 ]

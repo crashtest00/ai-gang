@@ -18,12 +18,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
-from . import jira_client, project_config, readstore, registry, relay, store, write_gate
+from artifacts import credentials
+from artifacts.models import SCOPE_STATUS
+
+from . import authorship, jira_client, pass_records, project_config, readstore, registry, relay, store, write_gate
 from .models import ProjectConfig
 from .envelope import Kind, build_envelope
 from .serializers import (
@@ -500,3 +504,111 @@ def admin_add_comment(request, work_item_id):
         return JsonResponse(comment, status=201)
     except Exception as err:
         return _error_response(err)
+
+
+# ---------------------------------------------------------------------------
+# Shovel Ready Audit Story (v8.2): start-pass, record-pass and the two reads
+# ---------------------------------------------------------------------------
+
+UP_TO_PATTERN = re.compile(r'^[0-9a-f]{4,40}$')
+
+
+def _pass_caller(request):
+    """The calling agent's credential, authenticated as the status call
+    authenticates it (``credentials.authenticate`` and the existing ``status``
+    scope), or the refusal to answer with. The agent id is the credential's
+    name, never the body's (REQ-10)."""
+    credential = credentials.authenticate(request)
+    if credential is None:
+        return None, JsonResponse({'error': 'authentication required'}, status=401)
+    if SCOPE_STATUS not in credential.scopes:
+        return None, JsonResponse({'error': f'this credential lacks the {SCOPE_STATUS} scope'}, status=403)
+    return credential, None
+
+
+def _pass_body(request) -> dict:
+    body = json.loads(request.body or b'{}')
+    if not isinstance(body, dict):
+        raise ValueError('body must be an object')
+    return body
+
+
+def _pass_refusal(err: pass_records.PassRefused) -> JsonResponse:
+    return JsonResponse({'error': err.code, 'message': str(err), **err.detail}, status=err.http_status)
+
+
+@csrf_exempt
+@require_http_methods(['POST'])
+def start_pass(request, work_item_id):
+    """``POST /work-items/<task>/start-pass`` (REQ-06): a PM Agent's first
+    call on an ``audit-pass`` task. Body: ``sessionId``, ``kind`` (``full`` or
+    ``verification``), ``model``, and for a verification pass
+    ``previousCommit``; ``agentId`` and ``actor`` are ignored. Answers 201
+    with the open pass record (commit C and the snapshot), 409
+    ``session-authored-document`` with the evidence on REQ-08's refusal, or
+    the refusal's code."""
+    credential, refusal = _pass_caller(request)
+    if refusal is not None:
+        return refusal
+    try:
+        result = pass_records.start_pass(work_item_id, credential.name, _pass_body(request))
+    except ValueError as err:
+        return JsonResponse({'error': str(err)}, status=400)
+    except pass_records.PassRefused as err:
+        return _pass_refusal(err)
+    if isinstance(result, pass_records.Refusal):
+        return JsonResponse({
+            'error': 'session-authored-document',
+            'message': 'the calling session appears among the authors of an audited document',
+            'evidence': result.evidence, 'record': pass_records.serialize(result.record),
+            'nextTaskId': result.next_task_id,
+        }, status=409)
+    return JsonResponse(pass_records.serialize(result), status=201)
+
+
+@csrf_exempt
+@require_http_methods(['POST'])
+def record_pass(request, work_item_id):
+    """``POST /work-items/<task>/record-pass`` (REQ-13): the pass's verdict.
+    Body: ``sessionId`` and ``verdict`` (``Pass`` or ``Fail``). Idempotent on
+    the pass record; answers 200 with it, or the refusal's code."""
+    credential, refusal = _pass_caller(request)
+    if refusal is not None:
+        return refusal
+    try:
+        record = pass_records.record_pass(work_item_id, credential.name, _pass_body(request))
+    except ValueError as err:
+        return JsonResponse({'error': str(err)}, status=400)
+    except pass_records.PassRefused as err:
+        return _pass_refusal(err)
+    return JsonResponse(pass_records.serialize(record))
+
+
+@require_http_methods(['GET'])
+def list_pass_records(request, work_item_id):
+    """``GET /work-items/<story>/pass-records`` (REQ-10): every pass record
+    of the audit story, all outcomes, oldest first."""
+    return JsonResponse(pass_records.records_for_story(work_item_id), safe=False)
+
+
+@require_http_methods(['GET'])
+def document_authors(request, artifact_id):
+    """``GET /document-authors/<artifact>[?upTo=<commit>]`` (REQ-09): every
+    authorship row of a library document up to the commit (``main``'s head
+    when none is given)."""
+    from artifacts.models import Artifact
+    from library import gitrepo
+
+    artifact = Artifact.objects.filter(id=artifact_id).first()
+    if artifact is None:
+        return JsonResponse({'error': 'not found'}, status=404)
+    up_to = request.GET.get('upTo') or None
+    if up_to is not None and not UP_TO_PATTERN.match(up_to):
+        return JsonResponse({'error': 'upTo must be a commit id'}, status=400)
+    try:
+        rows = authorship.authors(artifact, up_to)
+    except authorship.NotAGitDocument as err:
+        return JsonResponse({'error': 'not-a-library-document', 'message': str(err)}, status=400)
+    except gitrepo.GitError:
+        return JsonResponse({'error': 'unknown-commit', 'message': f'{up_to or "main"} does not resolve'}, status=400)
+    return JsonResponse({'artifactId': str(artifact.id), 'upTo': up_to, 'authors': rows})
