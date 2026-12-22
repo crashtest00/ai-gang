@@ -677,6 +677,9 @@ const REAL_COMMONS_TREE = {
   files: [
     'skills/a2a-submit/SKILL.md',
     'skills/comment-threads/SKILL.md',
+    // Not executable: the story contract a Story Foundry task's description
+    // carries, read by pm-drafting-agent sessions at $AIGANG_COMMONS_DIR/story-contract.md.
+    'story-contract.md',
     'tools/a2a-schema.js',
     'tools/a2a-submit.js',
     'tools/a2a-submit.test.js',
