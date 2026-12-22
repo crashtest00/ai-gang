@@ -275,7 +275,13 @@ Set the highest of these the content supports:
   the text up to the next heading of the same or a higher level holds only whitespace and
   `Question key:` lines.
 - An open decision is a work item with a User Assignee and an artifact link to the
-  document whose status is not `done`, `cancelled` or `failed`. A linked spike is a
+  document whose status is not `done`, `cancelled` or `failed`. Core's list has no
+  artifact-link filter, so find them by the step item: an open decision raised during a
+  step has that step item as its `parent`. List the children of the nearest step item above
+  your task (`GET /work-items?parentId=<step item id>`), read each with `?full=true`, and
+  count one whose `artifact_links` hold your document's `artifact_id`, whose `assignee_user` is set and
+  whose status is not `done`, `cancelled` or `failed`. A task with no step item above it
+  has no open decisions to find. A linked spike is a
   document yours cites that a work item of type `spike` links, whose item is not `done`.
 - You MUST NOT set `Audited` or `In Progress`, and you set `Delivered` only on a Delivered
   task. A task on a document whose type is not a specification type (a Build Brief, say)

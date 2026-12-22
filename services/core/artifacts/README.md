@@ -259,7 +259,7 @@ on a re-upload) and never changes the file.
 ### The call
 
 `POST /artifacts/<id>/metadata`, JSON body, every key optional:
-`{"type": "<name>" | null, "status": "<one of the six>", "supersedes": ["<artifact id>", ...], "sessionId": "<id>", "actor": <ignored>}`.
+`{"type": "<name>" | null, "status": "<Draft | WIP | Ready for Audit>", "supersedes": ["<artifact id>", ...], "sessionId": "<id>", "actor": <ignored>}`.
 It authenticates one of two ways (v8.0 Agent Document Access REQ-12):
 
 - An agent's bearer token (`Authorization: Bearer <token>`) with the `status`
@@ -272,6 +272,21 @@ It authenticates one of two ways (v8.0 Agent Document Access REQ-12):
 With neither, 401. An `actor` key and an `X-Actor` header are ignored. The
 whole call is one transaction, the type set before the status. Responds with
 the artifact record.
+
+Which status each caller may set (Definition Work Tracking REQ-10):
+
+| Caller | May set |
+| --- | --- |
+| A person (admin login, `artifacts.change_artifact`) | Draft, WIP, Ready for Audit |
+| An agent (bearer token, `status` scope) | Draft, WIP, Ready for Audit |
+| Core itself (the In Progress pass and registration trigger) | In Progress |
+
+Audited and Delivered are set by no caller in v8.1. A status refusal answers
+`{"error": "<code>", "message": "<reason>"}`, the code being one of these,
+checked in this order: `status-not-on-ladder` (400, not one of the six values),
+`status-not-settable-by-caller` (403, a status outside the caller's row
+above), `no-statuses-for-type` (400, the document's type is not a
+specification type, or it has none).
 
 ### Reads
 
@@ -295,7 +310,7 @@ edited or removed, with its action). A consumer that handles only
 | Credential | table `library_credential` | Class `agent` only, named for an id in the agents catalog (`AGENTS_CATALOG_PATH`, read at issue and at every use). Scopes `register`, `status`, `merge`, stored on the row; every call is authorized by them. Only the token's SHA-256 is stored (`ck_library_credential_token_hash`). |
 | Issue | `python manage.py issue_library_credential --class agent --name <agent id>` | Prints the token alone on standard output, once; the id and scopes go to standard error. |
 | Revoke | `python manage.py revoke_library_credential <id>` | The credential is refused (401) from its next call. |
-| The token in the container | `services/pm-agents/credentials/<agent id>`, mounted read-only at `/run/secrets/library/<agent id>` | Never committed, never in the image. |
+| The token in the container | `services/pm-agents/credentials/<agent id>`, mounted read-only at `/run/pm-agents-source/library/<agent id>` (root only) and copied at every start to `/run/secrets/library/<agent id>`, owned by that agent's user and readable by it alone | Never committed, never in the image. The copy is made at start, so a reissued token takes a container restart. |
 | Source | `artifact.source` | `upload`, `agent` or `git` (`ck_artifact_source`), database default `upload`. |
 
 ### Registration

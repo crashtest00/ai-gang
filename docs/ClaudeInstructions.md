@@ -309,7 +309,7 @@ cd ~/ai-gang && ./scripts/create-jira-fields.sh && ./scripts/create-release-fiel
 ```
 
 This creates:
-- **Agent** (single-select: `refinement-agent`, `frontend-agent`, `backend-agent`, `devops-agent`, `desktop-agent`)
+- **Agent** (single-select: the seven agents of `services/scrummaster/config/agents.json`: `refinement-agent`, `frontend-agent`, `backend-agent`, `devops-agent`, `desktop-agent`, `pm-drafting-agent`, `pm-adjudicating-agent`)
 - **Blocked** (single-select: `Yes` / null)
 - 7 story schema fields (paragraph type): `Value Hypothesis`, `Test & Measurement`, `Behavior`, `Acceptance Criteria`, `Constraints`, `Edge Cases`, `Out of Scope`
 - The Release issue type's 5 fields (Target Project, Release Notes, Candidate SHA, Build Identifier, Preview URL) (Abandoned is a workflow status, created by `scripts/init-project.sh`, not by this script)

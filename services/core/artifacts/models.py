@@ -1,11 +1,12 @@
 """
 The artifact record — artifact-ingress.md REQ-01.
 
-Identity, plus the document metadata a person sets on it (v7.0 Document
-Declarations REQ-04, REQ-05, REQ-08): a type from ``DocumentType``, a status
-and its history, the latest-commit field, and supersession links. Nothing is
-derived from the file's content (PRD §8, "custody without interpretation");
-every metadata field is set by a person through ``apply_metadata``.
+Identity, plus the document metadata (v7.0 Document Declarations REQ-04,
+REQ-05, REQ-08): a type from ``DocumentType``, a status and its history, the
+latest-commit field, and supersession links. Nothing is derived from the
+file's content (PRD §8, "custody without interpretation"); every metadata
+field is set through ``apply_metadata``, by a person, an agent or Core
+itself, as the caller's class allows (Definition Work Tracking REQ-10).
 
 Tables live in the same Postgres instance as canonical work items so the
 work-item side's "does this artifact id resolve" check is a local read
@@ -324,7 +325,9 @@ def apply_metadata(artifact_id, *, actor: str, caller: str = CALLER_PERSON, docu
     never read from ``actor``; a status outside the class's row is refused
     (Definition Work Tracking REQ-10). It defaults to a person only for the
     admin's retype (``artifacts/admin.py``), which sets no status and is a
-    person's call; every route that sets a status passes it. ``document_type`` is a type name or ``None`` (remove the type);
+    person's call; every route that sets a status passes it.
+
+    ``document_type`` is a type name or ``None`` (remove the type);
     ``status`` is one of the six values; ``supersedes`` is artifact ids this
     artifact supersedes. An argument left at ``UNSET`` is not touched. The
     whole call is one transaction: it either commits every change with its
