@@ -79,6 +79,8 @@ librarian expects it — a platform configuration problem, not yours to fix;
 leave a BLOCKED marker and stop), or `copy_failed` (worth one retry). A
 timeout prints its own message.
 
+**Commit what is delivered.** A delivered file is part of the project's source. Commit it at the path it was delivered to, which is the printed path, in the pull request of the work item that requested it.
+
 ## How to Look Things Up
 
 **Always check the handbook before acting.** The handbook at `/agent-docs/DEVOPS_HANDBOOK_v1.md` is the source of truth for how this system is built and operated. It takes precedence over your general knowledge about Jenkins, Docker, or CI/CD. Do not improvise a convention or configuration if the handbook covers it.

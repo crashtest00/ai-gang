@@ -6,7 +6,7 @@
 
 ## Overview
 
-Vertair HQ is a cloud VM that hosts isolated Docker containers — one per repo. Each container has Claude Code installed and mounts the shared agent definitions from `~/vertair/setup/`. Agents run inside these containers and interact with GitHub on your behalf. They are never given a tracker: a work item reaches an agent through its prompt, and everything an agent reports goes back through ScrumMaster to the core service.
+Vertair HQ is a cloud VM that hosts isolated Docker containers — one for each project's repository. Each container has Claude Code installed and mounts the shared agent definitions from `~/vertair/setup/`. Agents run inside these containers and interact with GitHub on your behalf. They are never given a tracker: a work item reaches an agent through its prompt, and everything an agent reports goes back through ScrumMaster to the core service.
 
 Four shared services run alongside the project containers, and platform
 startup brings up all four: **Redis** (message broker), the **core
@@ -14,7 +14,8 @@ service** (the datastore and the Django admin panel you write stories in,
 at `http://127.0.0.1:9100/django-admin/`), **ScrumMaster** (work
 router), and **Memory** (keeps every agent session's record after its
 container is gone). **Jenkins** (CI/CD — auto-merges to `dev` on test pass, promotes
-to `beta` when a ticket moves to Done) is a later addition an operator
+`dev` to `beta` on every merge, and ships a release when its Release ticket moves to
+Done) is a later addition an operator
 sets up separately; so are Jira, Cloudflare and the Beta VM.
 
 Each project gets:
@@ -75,7 +76,7 @@ If the repository cannot be selected, check the documented fine-grained-token
 limitations for outside/repository collaborators; another collaborator grant
 alone will not resolve that limitation.
 
-The same token is used by FE/BE agents (push branches + open PRs) and by Jenkins (auto-merge to `dev` on test pass). Jenkins is the merge authority for `dev` — agents never merge directly. Branch protection on `dev`, `beta`, and `prod` with **"Do not allow bypassing the above settings"** enforces the full flow: agents push feature branches → Jenkins merges to `dev` on green tests → Jenkins promotes to `beta` when a ticket moves to Done → human opens a PR to `prod`. No code reaches `prod` without human sign-off.
+The same token is used by FE/BE agents (push branches + open PRs) and by Jenkins (auto-merge to `dev` on test pass). Jenkins is the merge authority for `dev` — agents never merge directly. Branch protection on `dev`, `beta`, and `prod` with **"Do not allow bypassing the above settings"** enforces the full flow: agents push feature branches → Jenkins merges to `dev` on green tests → Jenkins promotes `dev` to `beta` on every merge → a human requests a release, reviews its preview and moves the Release ticket to Done → Jenkins merges the frozen `release/<sha>` → `prod` PR. In local mode the Release is a work item in the core admin panel and Done is set there; in Jira mode it is a Jira ticket. No code reaches `prod` without that human sign-off, and a person never opens the `prod` PR by hand.
 
 ---
 
@@ -96,6 +97,19 @@ machine or on a server you have Docker on. One command does all of it.
   - `oauth-token` — a long-lived OAuth token for a Claude subscription. Run
     `claude setup-token` once, complete the browser login it opens, and
     paste the token it prints into `.env` as `CLAUDE_CODE_OAUTH_TOKEN`.
+- **`jq`**, the command-line JSON processor. The host scripts
+  (`scripts/init-project.sh`, `scripts/init-jenkins.sh` and others) refuse
+  to run, or fail partway, without it. `./scripts/install-docker.sh` does not
+  install it: use your package manager (for example `sudo apt-get install jq`).
+- **Disk space.** Plan for about **30 GB for a web project and 40 GB for a
+  desktop project**, plus the operating system. These are estimates, not
+  limits: they come from one desktop project's run (build cache 8.9 GB, images
+  11.4 GB, `src-tauri/target` 4.4 GB, Jenkins workspaces 7.6 GB at their
+  overnight peak, about 32 GB in all). The web figure drops the 4.4 GB target
+  directory and the desktop toolchain's image layers (about 3.5 GB), about
+  24 GB, and the disk sweep acts at 85% full
+  (`jenkins/scripts/lib/retention-policy.js`), so each figure leaves that
+  headroom. Projects of other sizes will differ.
 - **An empty GitHub repository** for the project you want built, and a
   fine-grained PAT for it (see "GitHub Fine-Grained PAT" above). Vertair
   does not create the repository; it pushes into the one you made.
@@ -232,10 +246,6 @@ The configuration is recorded the first time it succeeds, in
 touched — otherwise you would quietly get a second project rather than a
 renamed one. To build something else, start from a fresh checkout.
 
-Adding a second repository to a project you already have is a different
-thing, and is the "Adding a repo to an existing project" path in
-`ClaudeInstructions.md`.
-
 ### Upgrading
 
 Pulling a later version and running `docker compose up --exit-code-from
@@ -347,71 +357,6 @@ For quick debugging you can also run it directly:
 ```bash
 docker compose exec dev node /agent-docs/subscriber.js &
 ```
-
----
-
-## Multi-repo projects (FE + BE)
-
-When a project has separate frontend and backend repos, each repo gets its own container on the shared `vertair` network.
-
-### Directory layout
-
-```
-projects/myapp/
-  docker-compose.yml     ← two services: frontend + backend
-  frontend/              ← /workspace in FE container, cloned from myapp-frontend repo
-  backend/               ← /workspace in BE container, cloned from myapp-backend repo
-```
-
-### Per-container .env
-
-Each container needs its own `.env` with `AGENT_CHANNEL_SUFFIX` set to its role:
-
-```
-# frontend/.env
-PROJECT_NAME=myapp
-AGENT_CHANNEL_SUFFIX=frontend
-REDIS_HOST=vertair-redis
-ANTHROPIC_API_KEY=...   # or CLAUDE_CODE_OAUTH_TOKEN=..., per authMethod
-GH_TOKEN=...   # fine-grained PAT scoped to myapp-frontend only
-
-# backend/.env
-PROJECT_NAME=myapp
-AGENT_CHANNEL_SUFFIX=backend
-REDIS_HOST=vertair-redis
-ANTHROPIC_API_KEY=...   # or CLAUDE_CODE_OAUTH_TOKEN=..., per authMethod
-GH_TOKEN=...   # fine-grained PAT scoped to myapp-backend only
-```
-
-ScrumMaster routes `frontend-agent` tasks to `agent:myapp-frontend` and `backend-agent` tasks to `agent:myapp-backend`. Containers only receive work relevant to their repo.
-
-### Agent definition mounts
-
-Each container mounts the whole `setup/` directory read-only, the same way `init-project.sh` generates it for a single-repo project — not a per-file selection of just the definitions the role needs. `subscriber.js` requires `./commons/tools/envelope`, `./dispatch-snapshot` and the rest of the commons at startup, so a container mounting only its own role's `.md` files and `subscriber.js` cannot start the subscriber at all:
-
-```yaml
-frontend:
-  volumes:
-    - ./frontend:/workspace
-    - ../../setup:/agent-docs:ro
-
-backend:
-  volumes:
-    - ./backend:/workspace
-    - ../../setup:/agent-docs:ro
-```
-
-Routing to the right repo is ScrumMaster's job (`AGENT_CHANNEL_SUFFIX`, above), not a matter of which definitions are visible inside a container — every container sees every definition.
-
-### Integration testing
-
-Start the BE dev server under PM2 so the FE container can call it at `http://backend:PORT`:
-
-```bash
-docker compose exec backend pm2 start npm -- run dev
-```
-
-The FE container's tests hit a real running API — no mocks needed.
 
 ---
 

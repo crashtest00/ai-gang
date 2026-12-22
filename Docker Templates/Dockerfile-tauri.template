@@ -17,8 +17,11 @@ FROM node:22-bookworm
 
 # Create non-root user for security (Debian/Ubuntu family: useradd, not
 # Alpine's adduser/deluser — see Docker Templates/Dockerfile-python.template
-# for the same pattern).
-RUN useradd -m -u 1000 vertair
+# for the same pattern). The base image already ships a `node` user at
+# UID 1000, so useradd would exit on the duplicate UID; that user is removed
+# first, with its home directory, to free the UID.
+RUN userdel -r node \
+ && useradd -m -u 1000 vertair
 
 # System libraries `npm run tauri build`/`tauri dev` need to compile and
 # link the native shell (webkit2gtk, appindicator, rsvg) plus general build

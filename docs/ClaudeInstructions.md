@@ -30,9 +30,9 @@ git clone -b prod https://github.com/crashtest00/ai-gang.git ~/vertair   # or: -
 
 ## How to Use This Guide
 
-Read through Phase 0 first — it determines the project topology, which shapes every subsequent step. Phases 1 and 2 have skip conditions; always check them. Phase 3 repeats for each repo in the project. Phase 4 is written per-project based on Phase 0 output.
+Read through Phase 0 first — it determines the project topology, which shapes every subsequent step. Phases 1 and 2 have skip conditions; always check them. Phase 3 runs once, for the project's one repository. Phase 4 is written per-project based on Phase 0 output.
 
-**Before running any stretch of this unattended** (no human present to answer permission prompts): Claude Code's default (Manual) permission mode prompts on first use of each tool, which stalls with nobody there to approve it. Switch the session to an auto-approving permission mode first, or be prepared to approve prompts individually for the rest of the run. Which mode fits depends on how disposable the environment is — the per-repo container from Phase 3.2 is recreated per project, so `bypassPermissions` (`--dangerously-skip-permissions`) is a reasonable fit there; the Dev VM itself (Phase 2) is always-on and shared, not disposable, so prefer `auto` or `dontAsk` with a pre-approved allowlist (`--allowedTools`) instead. This is the operator's own call to make before starting — nothing in this guide or the graphs it links to generates, writes, or deletes any `.claude/settings*` file on your behalf.
+**Before running any stretch of this unattended** (no human present to answer permission prompts): Claude Code's default (Manual) permission mode prompts on first use of each tool, which stalls with nobody there to approve it. Switch the session to an auto-approving permission mode first, or be prepared to approve prompts individually for the rest of the run. Which mode fits depends on how disposable the environment is — the project container from Phase 3.2 is recreated per project, so `bypassPermissions` (`--dangerously-skip-permissions`) is a reasonable fit there; the Dev VM itself (Phase 2) is always-on and shared, not disposable, so prefer `auto` or `dontAsk` with a pre-approved allowlist (`--allowedTools`) instead. This is the operator's own call to make before starting — nothing in this guide or the graphs it links to generates, writes, or deletes any `.claude/settings*` file on your behalf.
 
 ---
 
@@ -43,7 +43,7 @@ it — Phases 0 to 4 — is how a customer project is set up on a running
 Vertair. Platform startup performs that project setup once, unattended, for
 the one project its configuration names.*
 
-An operator with Docker installed, a Claude credential (an Anthropic API
+An operator with Docker and `jq` installed, a Claude credential (an Anthropic API
 key for `authMethod` `api-key`, or an OAuth token from `claude setup-token`
 for `oauth-token`), and an empty GitHub repository already created for the project reaches a running
 Vertair in six steps and one command:
@@ -209,12 +209,9 @@ Before any setup begins, gather enough information to determine the container to
 ### Questions to ask the human
 
 1. **Project name** — lowercase letters, numbers, and hyphens (e.g. `hello-world`, `my-app`)
-2. **How many repos does this project have?**
-   - One repo: monorepo, single fullstack app (e.g. Next.js), single service, or MCP suite
-   - Two or more repos: separate frontend + backend, separate mobile + API, etc.
-   - Let the human know: **they can start with one repo and add more later** — see Continuing Support
-3. **For each repo**: what is the tech stack? (Node/React, Python/FastAPI, React Native/Expo, plain HTML, etc.)
-4. **For each repo**: what is the deployment target?
+2. **What is the project's repository?** A project is one repository: a monorepo, a single fullstack app (e.g. Next.js), a single service, or an MCP suite.
+3. **What is the repository's tech stack?** (Node/React, Python/FastAPI, React Native/Expo, plain HTML, etc.)
+4. **What is the deployment target?**
    - Web: static hosting, SSR, or container PaaS
    - Mobile: Expo/EAS (cloud build + OTA updates)
    - Desktop app: web frontend plus a native shell
@@ -229,16 +226,12 @@ Before any setup begins, gather enough information to determine the container to
 
 ### Derive the container topology
 
-Apply the one-container-per-repo principle:
+A project is one repository, worked by one container.
 
-- **One repo → one container.** The container subscribes to all agent channels for the project.
-- **N repos → N containers.** Each container subscribes only to its own agent channel.
+- **One container consumes every agent role's stream.** With no suffix set, the container reads the streams of all the roles in `services/scrummaster/config/agents.json` (refinement, backend, frontend and devops).
+- **A suffix narrows that.** `AGENT_CHANNEL_SUFFIX` (one role) or `AGENT_CHANNEL_SUFFIXES` (a comma-separated list) scopes a container to those roles. Every suffix must be a `routing.channelSuffix` entry in `agents.json`, the canonical agent catalog: `refinement`, `backend`, `frontend`, `devops`, `desktop`, `pm-drafting` or `pm-adjudicating`. `init-project.sh` sets neither, so a generated project's container consumes every role.
 
-Assign an `AGENT_CHANNEL_SUFFIX` to each container based on its role. Common values: `frontend`, `backend`, `mobile`, `api`, `web`. The suffix must match the agent's `routing.channelSuffix` entry in `agents.json` (the canonical agent catalog).
-
-Every container uses `AGENT_CHANNEL_SUFFIX` — there is no special handling for single-repo projects. A single-repo project sets one suffix (e.g. `AGENT_CHANNEL_SUFFIX=api`).
-
-**Novel project types**: If the project doesn't fit a familiar pattern, derive the topology from the principle. Explain your reasoning to the human before proceeding — e.g. "This is a monorepo with three packages; since it's one repo, it gets one container. The agent suffix will be `packages`." Get confirmation before continuing.
+**Novel project types**: If the project doesn't fit a familiar pattern, reason from this principle and explain your reasoning to the human before proceeding — e.g. "This is a monorepo with three packages; since it is one repository, it gets one container." Get confirmation before continuing.
 
 ### Record the topology
 
@@ -247,12 +240,10 @@ Write down before moving to Phase 1:
 ```
 Project name: <name>
 Jira key: <key>
-Repos:
-  - <repo-name>: <tech stack>, deploy target: <target>, suffix: <suffix>
-  - (repeat)
+Repository: <repo-name>: <tech stack>, deploy target: <target>
 ```
 
-This shapes Phase 3 (one pass per repo) and Phase 4 (E2E test scenario).
+This shapes Phase 3 and Phase 4 (E2E test scenario).
 
 ---
 
@@ -482,7 +473,7 @@ The rest of this phase assumes the own-VM path; the steps below are that path's,
 This creates the unprivileged `beta-deploy` account with rootless Docker, generates a dedicated Jenkins→beta-deploy SSH keypair and installs it in `authorized_keys` with the `command=` forced-command restriction (never an unrestricted shell), creates the `beta` Docker network Traefik's compose file expects to already exist, copies `beta-vm/deploy/*` and `beta-vm/traefik/` to the VM, writes `/opt/beta-deploy/env`, adds a firewall rule scoping Traefik's port to the Dev VM's IP, and starts Traefik.
 
 **Not covered by this script** (still separate steps):
-- The read-only GitHub deploy key for `beta-deploy` — per-project, done during Phase 3 for each repo, not part of this one-time bootstrap
+- The read-only GitHub deploy key for `beta-deploy` — per-project, done once during Phase 3, not part of this one-time bootstrap
 - Registering the generated private key (`~/.ssh/beta-deploy-jenkins` by default) as a Jenkins SSH credential — see `setup/JenkinsConfig.md`'s deploy-credentials TODO
 - A Prod equivalent — Prod's deploy path isn't fully specified yet. Once it is, Prod's topology choice will be three-way rather than Beta's two: its own dedicated VM, a container on the Dev VM, or — only reachable if Beta above was provisioned as its own VM — a container on the Beta VM. Until any of those paths has a script, repeat the manual `beta-vm/README.md` steps with `prod-deploy`/`PROD_VM_HOST` against whichever host you've chosen
 
@@ -722,9 +713,7 @@ sudo sysctl --system
 
 ---
 
-## Phase 3: Per-Repo Container Setup
-
-*Repeat this phase for each repo identified in Phase 0.*
+## Phase 3: Project Container Setup
 
 ### 3.0 Create Project Repo
 
@@ -820,10 +809,10 @@ docker ps  # verify running
 - `ANTHROPIC_API_KEY` — Claude Code auth when the platform's `authMethod` is `api-key`; `CLAUDE_CODE_OAUTH_TOKEN` instead when it is `oauth-token` (mint it once with `claude setup-token` and paste it into `.env`)
 - `PROJECT_NAME` — must match the project name used at 3.1 (and the Jira project name, if `--connect-jira` was used)
 - `REDIS_HOST=vertair-redis`
-- `AGENT_CHANNEL_SUFFIX=<role>` — e.g. `backend`, `frontend`, `mobile`, `api`
+- `AGENT_CHANNEL_SUFFIX=<role>` — optional; omit it and the container consumes every role's stream. Set it (e.g. `backend`) only to narrow the container to that role
 - `GH_TOKEN` — fine-grained PAT scoped to this repo only, needing Contents/Pull requests/Metadata read-write plus **Administration: Read and write** (the last one is only needed at Phase 3.1's branch-protection step, above — a token missing it still works for everything else)
 
-For multi-repo projects, each container also needs the `../../setup:/agent-docs:ro` mount in `docker-compose.yml` — the same whole-directory mount every container gets, not a per-file selection: `subscriber.js` requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the subscriber at all. Routing to the right repo is ScrumMaster's job (`AGENT_CHANNEL_SUFFIX`, above), not a matter of which definitions are mounted.
+The container needs the `../../setup:/agent-docs:ro` mount in `docker-compose.yml` — the whole-directory mount, not a per-file selection: `subscriber.js` requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the subscriber at all.
 
 ### 3.3 Project Map (CLAUDE.md)
 
@@ -1056,17 +1045,6 @@ since, and `docker ps` will say so.
 ---
 
 ## Continuing Support
-
-### Adding a repo to an existing project
-
-**TODO: Define this path fully.** Known steps:
-1. Create the new GitHub repo
-2. Run `init-project.sh` for the new repo (it can be run multiple times for the same project)
-3. Follow Phase 3 for the new container
-4. Add the new agent to `agents.json` and, if the project should be able to assign it, to its entry in `projects.json`
-5. `[HUMAN]` Update each existing container's `/workspace/CLAUDE.md` to add the new agent to the Available Agents list — existing agents need to know the new role exists
-
-Existing containers are unaffected; the new container is independent.
 
 ### Rotating secrets / updating tokens
 
