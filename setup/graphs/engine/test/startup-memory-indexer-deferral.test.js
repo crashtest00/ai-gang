@@ -183,7 +183,7 @@ test("step 6 pulls the image published for the checkout's proposer folder and do
   const { image } = commitProposer(env);
   const result = runStep('start-memory.sh', env);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  assert.deepEqual(proposerCalls(env), [`pull -q ${image}`, `tag ${image} aigang-memory-proposer`, `rmi ${image}`]);
+  assert.deepEqual(proposerCalls(env), [`pull -q ${image}`, `tag ${image} vertair-memory-proposer`, `rmi ${image}`]);
 });
 
 test('step 6 builds the image when the pull fails', () => {
