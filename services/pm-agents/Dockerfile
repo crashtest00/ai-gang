@@ -18,8 +18,14 @@
 #   agent user `aigang`, which no session runs as.
 # - No project checkout at /workspace: the working directory is the
 #   library's working tree, which Core's docker-compose.yml mounts.
+# - Read-only mirrors of the code repositories the documents pin, under
+#   /var/lib/pm-agents/code (Shovel Ready Audit Story REQ-05's
+#   precondition): `fetch-code`, run as root through sudo, fetches them with
+#   the operator's read credential, which no session can read; the sessions
+#   read them at a pin and cannot write them (`mirror-repositories`).
 # - Only the tools an agent editing documents uses; no remote-hosting CLI
-#   or SSH client, since the library has no remote.
+#   or SSH client: the library has no remote, and the code mirrors are
+#   fetched over https.
 #
 # Core's docker-compose.yml passes the build args and runs the container as
 # the same uid and gid (the owner of the host's `projects/` directory), and
@@ -55,8 +61,9 @@ RUN apk add --no-cache \
 ENV NODE_PATH=/usr/local/lib/node_modules
 
 # PM Agents REQ-02, REQ-23: the entrypoint, the session launcher, the
-# credential install, and the one list of the agents they serve.
-COPY agents enabled-projects.js entrypoint install-credentials copy-credentials session /usr/local/lib/pm-agents/
+# credential install, and the one list of the agents they serve. Shovel Ready
+# Audit Story REQ-05's precondition: the code mirrors' fetch.
+COPY agents enabled-projects.js entrypoint install-credentials copy-credentials session fetch-code mirror-repositories /usr/local/lib/pm-agents/
 
 # For each agent in the list: a system user named for its id, in the agent
 # user's group (the library's group, and the group a dispatch's snapshot is
@@ -64,12 +71,15 @@ COPY agents enabled-projects.js entrypoint install-credentials copy-credentials 
 # keeps its home and temporary directories. Then the sudo rules: the agent
 # user may run the credential install as root, with no argument, and
 # `session` as each agent's user, keeping its environment (the dispatch
-# context the subscriber gives the session). No agent's user has a rule.
+# context the subscriber gives the session). Each agent's user may run one
+# command, fetch-code, as root, with no argument (Shovel Ready Audit Story
+# REQ-05's precondition); no other rule names it.
 # /run/pm-agents-source holds the operator's credential directories, mounted
 # beneath it; only root can enter it.
 RUN set -eu \
  && lib=/usr/local/lib/pm-agents && state=/var/lib/pm-agents && rules=/etc/sudoers.d/pm-agents \
  && chmod 0755 "$lib" "$lib/entrypoint" "$lib/install-credentials" "$lib/copy-credentials" "$lib/session" \
+      "$lib/fetch-code" "$lib/mirror-repositories" \
  && chmod 0644 "$lib/agents" "$lib/enabled-projects.js" \
  && group="$(id -gn aigang)" \
  && mkdir -p "$state/sessions" "$state/subscribers" "$state/pm2" \
@@ -82,6 +92,7 @@ RUN set -eu \
       adduser -S -D -H -G "$group" -s /sbin/nologin "$agent"; \
       mkdir "$state/sessions/$agent" && chown "$agent" "$state/sessions/$agent" && chmod 0700 "$state/sessions/$agent"; \
       printf 'Defaults>%s !env_reset\naigang ALL=(%s) NOPASSWD: %s/session\n' "$agent" "$agent" "$lib" >> "$rules"; \
+      printf '%s ALL=(root) NOPASSWD: %s/fetch-code ""\n' "$agent" "$lib" >> "$rules"; \
     done < "$lib/agents" \
  && chmod 0440 "$rules" \
  && visudo -c -f "$rules"

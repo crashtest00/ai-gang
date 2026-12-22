@@ -1,4 +1,6 @@
-# The agents' tokens and the harness credential are mounted at run time,
-# never built into the image.
+# The agents' tokens, the harness credential and the code repositories'
+# list and read credential are mounted at run time, never built into the
+# image.
 credentials
 harness
+code
