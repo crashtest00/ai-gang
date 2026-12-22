@@ -27,6 +27,7 @@ from tests.test_v82_audit_story_support import (  # noqa: F401 - audit_env is a 
     audit_story, blockers_of, first_pass_task, host_commit, item, make, move, open_pass_task_count,
     pass_tasks, records, run_pass, start, started, verdict, write_iteration_row,
 )
+from workitems import audit_story as audit_story_rules
 from workitems.models import PassRecord, WorkItem, WorkItemComment
 
 
@@ -438,6 +439,40 @@ def test_req14_a_pass_task_that_fails_with_its_record_open_abandons_it(audit_env
     move(task, 'failed')
     assert PassRecord.objects.get(id=body['id']).outcome == 'Abandoned'
     assert len(pass_tasks(story)) == 2 and open_pass_task_count(story) == 1
+
+
+def test_req14_a_project_without_pm_drafting_agent_gets_no_next_pass_task_on_any_path(audit_env, monkeypatch):
+    # v8.2 Build Decision 2: where responsible_agent_for returns None, Core
+    # creates no next pass task after Fail, Refused or Abandoned; each
+    # outcome itself is still recorded.
+    story = audit_story(audit_env)
+    monkeypatch.setattr(audit_story_rules, 'responsible_agent_for', lambda project: None)
+
+    def by_hand(name):
+        task = make('task', name, parent=story, agent=DRAFTING, status='ready')
+        move(task, 'in-progress')
+        return task
+
+    # Fail.
+    first = first_pass_task(story)
+    _, response = run_pass(audit_env, first, 'p', 'Fail')
+    assert response.status_code == 200
+    assert [t.id for t in pass_tasks(story)] == [first]
+
+    # Refused: the session remediated an audited document.
+    _remediation_with_session(audit_env, story, audit_env.prd, 'remediator')
+    refused = by_hand('audit-pass: v9 stage 1 (refused)')
+    response = start(audit_env, refused, 'remediator')
+    assert response.status_code == 409 and error(response) == 'session-authored-document'
+    assert response.json()['nextTaskId'] is None
+    assert [t.id for t in pass_tasks(story)] == [first, refused]
+
+    # Abandoned: the task fails with its record open.
+    crashed = by_hand('audit-pass: v9 stage 1 (crashed)')
+    body = started(audit_env, crashed, 'crashed')
+    move(crashed, 'failed')
+    assert PassRecord.objects.get(id=body['id']).outcome == 'Abandoned'
+    assert [t.id for t in pass_tasks(story)] == [first, refused, crashed]
 
 
 # --------------------------------------------------------------------- INV-01
