@@ -14,7 +14,14 @@ write, REQ-08's independence refusal, returns a ``Refusal`` instead of
 raising, so its ``Refused`` record, the task's comment and cancellation and
 the next pass task commit together.
 
-The Audited call of REQ-16 on ``Pass`` is not made here yet.
+On ``Pass``, REQ-16: Core calls Definition Work Tracking REQ-15's Audited
+operation (``artifacts.audited.set_audited``) with each snapshot document's
+``auditedChangeCommit``, the commit that last changed it as of commit C. The
+operation decides each document on its own and refuses, without failing the
+others or the verdict, a document that is not of a specification type
+(``no-statuses-for-type``) or whose ``latest_commit`` is not that commit
+(``document-changed-since-pass``); such a document keeps its status, and the
+pass record's snapshot is its coverage.
 """
 
 from __future__ import annotations
@@ -25,6 +32,7 @@ from typing import Optional
 from django.db import transaction
 from django.utils import timezone
 
+from artifacts.audited import AuditedDocument, set_audited
 from artifacts.models import Artifact
 from library import gitrepo
 
@@ -366,6 +374,8 @@ def record_pass(task_id, agent_id: str, body: dict) -> PassRecord:
         # REQ-15: the story and the pass task reach done in this transaction.
         _transition_status_core(story.id, 'done', actor=audit_story.ACTOR)
         _transition_status_core(task.id, 'done', actor=audit_story.ACTOR)
+        # REQ-16: Audited follows the passing pass, in this transaction.
+        set_audited(AuditedDocument(d['artifactId'], d['commit']) for d in record.documents)
     else:
         audit_story.create_next_pass_task(story)
     return record
