@@ -14,7 +14,7 @@ routes call.
 from __future__ import annotations
 
 from tests.test_v82_audit_story_support import (  # noqa: F401 - audit_env is a fixture
-    BARE_PROJECT, DRAFTING, audit_env, item, make, move,
+    BARE_PROJECT, DRAFTING, HELLO_WORLD, audit_env, item, make, move, shipped_project,
 )
 from workitems.models import WorkItem, WorkItemArtifactLink, WorkItemLink
 
@@ -83,6 +83,14 @@ def test_req10_a_project_without_pm_drafting_agent_moves_the_story_and_creates_n
     assert item(story_id).status == 'done'
     assert delivered_tasks(story_id) == []
     assert not WorkItem.objects.filter(display_name__startswith='Delivered check: ').exists()
+
+
+def test_req10_hello_world_as_shipped_moves_the_story_and_creates_no_task(audit_env):
+    assert DRAFTING not in shipped_project(HELLO_WORLD)['agents']
+    story_id = story(audit_env, project=HELLO_WORLD)
+    move(story_id, 'in-progress', 'done')
+    assert item(story_id).status == 'done'
+    assert delivered_tasks(story_id) == []
 
 
 def test_req11_no_second_task_while_one_is_open_and_a_new_one_after_it_closed(audit_env):

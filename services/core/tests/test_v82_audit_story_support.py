@@ -12,7 +12,8 @@ each stream entry.
 
 The fixture catalog has no PM Agent entries, so ``audit_env`` works from a
 temporary catalog and project list that add stand-in entries under the PM
-Agents' ids: ``test-project`` names them, ``bare-project`` does not.
+Agents' ids: ``test-project`` names them, ``bare-project`` does not, and
+``hello-world`` is copied from ScrumMaster's shipped project list.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from __future__ import annotations
 import itertools
 import json
 import uuid
+from pathlib import Path
 
 import pytest
 from django.test import Client
@@ -41,7 +43,16 @@ RECORD_PATH = 'strategy/stage/AUDIT_RECORD.md'
 PRD_PATH = 'strategy/stage/PRD.md'
 FEATURE_PATH = 'strategy/stage/features/feature.md'
 
+HELLO_WORLD = 'hello-world'
+SHIPPED_PROJECTS = Path(__file__).resolve().parents[2] / 'scrummaster' / 'config' / 'projects.json'
+
 _entry_ms = itertools.count(1_800_000_000_000)
+
+
+def shipped_project(name):
+    """A project's entry as ScrumMaster's shipped project list has it."""
+    (entry,) = [p for p in json.loads(SHIPPED_PROJECTS.read_text())['projects'] if p['name'] == name]
+    return entry
 
 
 def _agent_entry(agent_id, suffix):
@@ -59,6 +70,7 @@ def configure_pm_agents(settings, tmp_path):
         {'name': PROJECT, 'jiraProjectKey': 'TP',
          'agents': ['refinement-agent', 'backend-agent', DRAFTING, ADJUDICATING]},
         {'name': BARE_PROJECT, 'jiraProjectKey': 'BP', 'agents': ['refinement-agent', 'backend-agent']},
+        shipped_project(HELLO_WORLD),
     ]}))
     original = settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH
     settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH = str(catalog_path), str(projects_path)
