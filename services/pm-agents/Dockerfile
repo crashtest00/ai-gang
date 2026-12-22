@@ -1,18 +1,21 @@
 # AI Gang - the PM Agents container's image (v8.0 Agent Document Access
-# REQ-01).
+# REQ-01; v8.1 PM Agents REQ-02, REQ-23).
 #
 # Built as a project container's image is, from
 # `Docker Templates/Dockerfile-node.template`: the same base, the same
 # non-root agent user created from the AIGANG_UID and AIGANG_GID build args,
-# and the same agent runtime, so an agent session runs here as it does in a
-# project container. Three departures from the template:
+# and the same agent runtime, subscriber packages and pm2, so an agent session
+# runs here as it does in a project container. Its departures from the
+# template:
 #
-# - No ENTRYPOINT that starts `/agent-docs/subscriber.js` under pm2: v8.0
-#   starts no subscriber in this container, so pm2 and the Redis client the
-#   subscriber needs are not installed. A session is started in the running
-#   container, and the commons' skills are installed for it from the
-#   `/agent-docs` mount the way a dispatch installs them
-#   (`setup/dispatch-snapshot.js`: `createSnapshot`, then `installSkills`).
+# - Its own ENTRYPOINT (`entrypoint`): it starts one subscriber for each
+#   project whose `agents` list names a PM Agent, each consuming that
+#   project's PM Agent streams with its own home and temporary directories
+#   (REQ-02), not one subscriber for the container's own project.
+# - One user per PM Agent (`agents`), and each session runs as its agent's
+#   user (`session`, through sudo), so a session can read its own library
+#   credential and no other agent's (REQ-23). The subscribers run as the
+#   agent user `aigang`, which no session runs as.
 # - No project checkout at /workspace: the working directory is the
 #   library's working tree, which Core's docker-compose.yml mounts.
 # - Only the tools an agent editing documents uses; no remote-hosting CLI
@@ -20,7 +23,8 @@
 #
 # Core's docker-compose.yml passes the build args and runs the container as
 # the same uid and gid (the owner of the host's `projects/` directory), and
-# shares the library's volumes with that group.
+# shares the library's volumes with that group, which every agent's user is
+# in.
 
 FROM node:22-alpine
 
@@ -35,8 +39,9 @@ RUN : "${AIGANG_UID:?build arg AIGANG_UID (the uid the PM Agents container runs 
  && if [ -z "$group" ]; then addgroup -g "$AIGANG_GID" aigang && group=aigang; fi \
  && adduser -D -u "$AIGANG_UID" -G "$group" aigang
 
-# The agent runtime, the global install the template makes for it.
-RUN npm install -g @anthropic-ai/claude-code
+# The agent runtime, the subscriber's Redis client and pm2, the global
+# install the template makes for them.
+RUN npm install -g @anthropic-ai/claude-code redis pm2
 
 RUN apk add --no-cache \
     git \
@@ -44,19 +49,52 @@ RUN apk add --no-cache \
     vim \
     nano \
     curl \
-    ripgrep
+    ripgrep \
+    sudo
 
 ENV NODE_PATH=/usr/local/lib/node_modules
+
+# PM Agents REQ-02, REQ-23: the entrypoint, the session launcher, the
+# credential install, and the one list of the agents they serve.
+COPY agents enabled-projects.js entrypoint install-credentials copy-credentials session /usr/local/lib/pm-agents/
+
+# For each agent in the list: a system user named for its id, in the agent
+# user's group (the library's group, and the group a dispatch's snapshot is
+# shared with), and a directory only it can enter, under which `session`
+# keeps its home and temporary directories. Then the sudo rules: the agent
+# user may run the credential install as root, with no argument, and
+# `session` as each agent's user, keeping its environment (the dispatch
+# context the subscriber gives the session). No agent's user has a rule.
+# /run/pm-agents-source holds the operator's credential directories, mounted
+# beneath it; only root can enter it.
+RUN set -eu \
+ && lib=/usr/local/lib/pm-agents && state=/var/lib/pm-agents && rules=/etc/sudoers.d/pm-agents \
+ && chmod 0755 "$lib" "$lib/entrypoint" "$lib/install-credentials" "$lib/copy-credentials" "$lib/session" \
+ && chmod 0644 "$lib/agents" "$lib/enabled-projects.js" \
+ && group="$(id -gn aigang)" \
+ && mkdir -p "$state/sessions" "$state/subscribers" "$state/pm2" \
+ && chmod 0755 "$state" "$state/sessions" \
+ && chown aigang "$state/subscribers" "$state/pm2" \
+ && mkdir -p /run/pm-agents-source && chmod 0700 /run/pm-agents-source \
+ && printf 'aigang ALL=(root) NOPASSWD: %s/install-credentials ""\n' "$lib" > "$rules" \
+ && while read -r agent suffix; do \
+      case "$agent" in '' | '#'*) continue ;; esac; \
+      adduser -S -D -H -G "$group" -s /sbin/nologin "$agent"; \
+      mkdir "$state/sessions/$agent" && chown "$agent" "$state/sessions/$agent" && chmod 0700 "$state/sessions/$agent"; \
+      printf 'Defaults>%s !env_reset\naigang ALL=(%s) NOPASSWD: %s/session\n' "$agent" "$agent" "$lib" >> "$rules"; \
+    done < "$lib/agents" \
+ && chmod 0440 "$rules" \
+ && visudo -c -f "$rules"
 
 WORKDIR /var/lib/aigang/library-work
 
 # Nothing is mounted under the agent user's home, so the agent runtime and
-# the skills install create their folders there themselves, as that user.
+# pm2 create their folders under the directories the entrypoint gives them.
 USER aigang
 
-# Replaces the template's ENTRYPOINT, which starts the subscriber under pm2,
-# and the base image's, which would run its own entrypoint script: the
-# container's command is its only process.
-ENTRYPOINT []
+# Replaces the template's ENTRYPOINT, which starts one subscriber for the
+# container's own project: this one starts one per enabled project, then
+# runs the container's command.
+ENTRYPOINT ["/usr/local/lib/pm-agents/entrypoint"]
 
 CMD ["tail", "-f", "/dev/null"]

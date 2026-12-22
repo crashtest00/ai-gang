@@ -1,0 +1,63 @@
+#!/bin/sh
+# PM Agents REQ-23: one dispatch's session, run as its agent's own user.
+#
+# setup/subscriber.js runs it, in this container only, as
+#   sudo -n -u <agent id> -- session <harness command and arguments>
+# (/etc/sudoers.d/pm-agents: the container's user may run this, and only
+# this, as each agent's user, with its environment kept). So the session's
+# processes are that agent's: they can read /run/secrets/library/<agent id>
+# and no other agent's credential, and no other agent's session can read
+# their memory, environment or files.
+#
+# Before the harness starts it:
+#   - gives the session a home and temporary directory of the agent's own,
+#     one per project, under the agent's directory (mode 0700, the image), so
+#     what the harness keeps there, a transcript holding the credential it
+#     read among it, is the agent's alone;
+#   - installs the dispatch snapshot's skills into that home, with the
+#     subscriber's own installSkills (setup/dispatch-snapshot.js);
+#   - puts the snapshot's tools first on PATH, in case sudo reset it;
+#   - exports the harness's credential from /run/secrets/harness.
+# umask 002 keeps what the session writes in the library group-writable, as
+# the library's other writers do (Agent Document Access REQ-05, REQ-07).
+#
+# PM_AGENTS_SESSION_ROOT, PM_AGENTS_HARNESS_DIR and PM_AGENTS_AGENT_DOCS
+# default to the image's paths; a test points them at a checkout.
+set -eu
+umask 002
+
+: "${PROJECT_NAME:?PROJECT_NAME is required}"
+: "${AIGANG_COMMONS_DIR:?AIGANG_COMMONS_DIR is required}"
+if [ "$#" -eq 0 ]; then
+  echo "usage: session <harness command> [argument ...]" >&2
+  exit 64
+fi
+
+session_root="${PM_AGENTS_SESSION_ROOT:-/var/lib/pm-agents/sessions}"
+harness_dir="${PM_AGENTS_HARNESS_DIR:-/run/secrets/harness}"
+agent_docs="${PM_AGENTS_AGENT_DOCS:-/agent-docs}"
+
+dir="$session_root/$(id -un)/$PROJECT_NAME"
+mkdir -p "$dir/home" "$dir/tmp"
+HOME="$dir/home"
+TMPDIR="$dir/tmp"
+export HOME TMPDIR
+
+node -e 'require(process.argv[1]).installSkills({ commonsDir: process.env.AIGANG_COMMONS_DIR })' \
+  "$agent_docs/dispatch-snapshot.js"
+
+case "$PATH" in
+  "$AIGANG_COMMONS_DIR/tools:"*) ;;
+  *) PATH="$AIGANG_COMMONS_DIR/tools:$PATH" ;;
+esac
+export PATH
+
+for file in "$harness_dir"/*; do
+  name="${file##*/}"
+  case "$name" in '' | [0-9]* | *[!A-Za-z0-9_]*) continue ;; esac
+  [ -f "$file" ] || continue
+  value="$(cat "$file")"
+  export "$name=$value"
+done
+
+exec "$@"
