@@ -293,6 +293,13 @@ services:
       # variable the harness reads (../pm-agents/harness/.gitignore),
       # beneath the same root-only directory; copied to /run/secrets/harness.
       - ../pm-agents/harness:/run/pm-agents-source/harness:ro
+      # The code repositories the documents pin, and the credential that
+      # reads them and cannot push (Shovel Ready Audit Story REQ-05's
+      # precondition; ../pm-agents/code/.gitignore), beneath the same
+      # root-only directory. Only fetch-code, as root, reads it; the
+      # sessions read the read-only mirrors it makes under
+      # /var/lib/pm-agents/code.
+      - ../pm-agents/code:/run/pm-agents-source/code:ro
     # Where the entrypoint puts the copies: in memory, made afresh at every
     # start, owned by root.
     tmpfs:
