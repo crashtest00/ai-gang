@@ -268,7 +268,7 @@ async function preparePmDispatch(full, refusalKey) {
       steps = await lifecycle.readSteps();
     } catch (err) {
       if (!(err instanceof lifecycle.LifecycleUnavailable)) throw err;
-      await reportNotDispatched(full, refusalKey, `the lifecycle is unavailable (${err.message}), so this task's lifecycle entry could not be read. Move it back to ready once the lifecycle view answers.`);
+      await reportNotDispatched(full, refusalKey, `the lifecycle is unavailable (${err.message}), so this task's lifecycle entry could not be read. Once the lifecycle view answers, move it out of ready and back: a task already in ready is not dispatched again, and a new move into ready is what records a new arrival.`);
       return null;
     }
     if (openTask) {
