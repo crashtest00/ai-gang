@@ -1,0 +1,87 @@
+#!/bin/sh
+# The read-only code mirrors fetch-code makes, as root (Shovel Ready Audit
+# Story REQ-05's precondition: the PM Agents container reads each repository
+# the audited documents pin, read-only, at the pin).
+#
+#   mirror-repositories <source directory> <destination> <agents' group>
+#
+# <source directory>/repositories lists the repositories, one per line:
+#   <name> <URL>
+# where <name> is how the documents name the repository (one plain segment,
+# or <owner>/<repository>), and the URL is what git fetches it from. Lines
+# that are empty or start with `#` are skipped. <source directory>/credentials,
+# if present, holds the read credential in git's credential-store format
+# (`https://<user>:<token>@<host>`, one line per host). Both are the
+# operator's; only root can read them in the container (fetch-code).
+#
+# Each repository becomes the bare repository <destination>/<name>.git, holding
+# every branch and tag of the remote, fetched afresh at each run (removed
+# branches pruned). Root owns every file in it, and nothing in it is writable
+# by the group or others: the agents' sessions, whose users are in the agents'
+# group, read it and cannot change it. <destination> itself is root's and the
+# agents' group's, mode 0750.
+#
+# A session reads a file at a pin, without a checkout, with
+#   git --git-dir=<destination>/<name>.git show <pin>:<path>
+# (and `git grep <pin>`, `git ls-tree <pin>`, `git log <pin>` the same way).
+#
+# The credential is only ever asked for (`get`); git's attempts to store or
+# erase it after a fetch are ignored, so the file is never written. A
+# repository whose name is not a plain name, or whose fetch fails, is reported
+# and skipped, the others are still fetched, and the exit status is 1.
+set -eu
+umask 022
+
+src="$1" dst="$2" group="$3"
+list="$src/repositories"
+credentials="$src/credentials"
+
+# Nothing from the caller's or the host's git configuration takes part.
+GIT_CONFIG_NOSYSTEM=1
+GIT_CONFIG_GLOBAL=/dev/null
+GIT_TERMINAL_PROMPT=0
+export GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL GIT_TERMINAL_PROMPT
+
+if [ -L "$list" ] || [ ! -f "$list" ]; then
+  echo "[pm-agents] no repository list at $list (a regular file); no code repository is readable" >&2
+  exit 0
+fi
+
+mkdir -p "$dst"
+chgrp "$group" "$dst"
+chmod 0750 "$dst"
+
+status=0
+while read -r name url _rest; do
+  case "$name" in '' | '#'*) continue ;; esac
+  if ! printf '%s\n' "$name" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?'; then
+    echo "[pm-agents] repository name \"$name\" is not a plain name (<name> or <owner>/<name>); skipped" >&2
+    status=1
+    continue
+  fi
+  if [ -z "$url" ]; then
+    echo "[pm-agents] repository $name has no URL; skipped" >&2
+    status=1
+    continue
+  fi
+  repo="$dst/$name.git"
+  if [ ! -d "$repo" ]; then
+    mkdir -p "${repo%/*}"
+    git init --quiet --bare "$repo"
+  fi
+  git --git-dir="$repo" config remote.origin.url "$url"
+  git --git-dir="$repo" config --replace-all remote.origin.fetch '+refs/heads/*:refs/heads/*'
+  git --git-dir="$repo" config --add remote.origin.fetch '+refs/tags/*:refs/tags/*'
+  git --git-dir="$repo" config credential.helper \
+    "!f() { test \"\$1\" = get && exec git credential-store --file=$credentials get; }; f"
+  if git --git-dir="$repo" fetch --quiet --prune origin; then
+    echo "[pm-agents] $name fetched into $repo"
+  else
+    echo "[pm-agents] fetching $name failed; its mirror keeps what it had" >&2
+    status=1
+  fi
+  # Whatever umask git used, nothing in the mirror is writable but by root.
+  chmod -R go-w "$repo"
+done < "$list"
+
+exit "$status"

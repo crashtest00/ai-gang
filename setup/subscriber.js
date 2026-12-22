@@ -40,6 +40,10 @@
  *                            (defaults to PROJECT_NAME).
  *   AGENT_MAX_ATTEMPTS     — must match ScrumMaster's per-stream maxAttempts
  *                            default (default 3).
+ *   AIGANG_SESSION_LAUNCHER — set only in the PM Agents container
+ *                            (services/pm-agents/entrypoint): each session runs
+ *                            as its agent's own user, through this launcher
+ *                            (sessionCommand below; PM Agents REQ-23).
  *
  * Tasks are processed serially across all consumed streams — if a message
  * arrives while Claude is running, it waits until the current session
@@ -54,7 +58,9 @@
  * session's environment rather than only in its prompt — seven variables:
  * PROJECT_NAME, REDIS_HOST, A2A_TASK_ID, A2A_CONTEXT_ID, A2A_LAST_MESSAGE_ID,
  * AIGANG_COMMONS_DIR and AIGANG_COMMONS_VERSION — with the snapshot's `tools/`
- * first on PATH, so a tool is invoked by name.
+ * first on PATH, so a tool is invoked by name. A PM Agent dispatch adds an
+ * eighth, AIGANG_AGENT_ID, and may name the session's model (sessionLaunch
+ * below; PM Agents REQ-20, REQ-21).
  *
  * A kind=TASK envelope's `payload` is a canonical A2A Message ({ kind:
  * "message", messageId, taskId, contextId, role, parts, ... }). This
@@ -63,6 +69,8 @@
  * validate the message.
  */
 
+const fs = require('fs');
+const path = require('path');
 const { createClient } = require('redis');
 const { execFile } = require('child_process');
 const { buildEnvelope, KIND } = require('./commons/tools/envelope');
@@ -105,6 +113,97 @@ function extractPrompt(payload) {
   if (!Array.isArray(parts)) return null;
   const text = parts.filter(p => p.kind === 'text').map(p => p.text).join('\n\n');
   return text || null;
+}
+
+// A PM Agent dispatch (PM Agents REQ-20, REQ-21) opens with ScrumMaster's
+// `## DISPATCH` block (services/scrummaster/src/prompt.js): its first line is
+// exactly the heading, and it ends at the first blank line, so nothing taken
+// from a work item can be part of it. It carries the agent's catalog id and,
+// when the task's step names one, the model to run it on. Every other dispatch
+// has no such block and starts exactly as before.
+const DISPATCH_HEADING = '## DISPATCH';
+const DISPATCH_FIELDS = { 'Agent id': 'agentId', Model: 'model' };
+// A value goes into an environment variable and a command-line argument, so
+// it is one token that cannot be read as an option.
+const DISPATCH_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:\/@+-]*$/;
+
+// The session's launch, from the dispatch prompt: the prompt the session is
+// given (the block removed), the harness's arguments, and the environment the
+// block adds. The session's agent id is AIGANG_AGENT_ID; its session id is the
+// harness's own, which the harness exports to the commands a session runs
+// (CLAUDE_CODE_SESSION_ID, the value the submit tool already sends as
+// metadata.sessionId) — this subscriber neither mints nor chooses it. The
+// model argument is passed only when the block names a model; without one the
+// harness runs the deployment's default. Throws when the block is malformed.
+function sessionLaunch(prompt) {
+  const args = ['--print', '--dangerously-skip-permissions'];
+  const lines = prompt.split('\n');
+  if (lines[0] !== DISPATCH_HEADING) {
+    return { prompt, args: [...args, '-'], env: {}, agentId: null, model: null };
+  }
+  const fields = {};
+  let end = 1;
+  for (; end < lines.length && lines[end] !== ''; end += 1) {
+    const match = /^([^:]+): (.*)$/.exec(lines[end]);
+    const key = match && DISPATCH_FIELDS[match[1]];
+    if (!key || fields[key] !== undefined) throw new Error(`malformed ${DISPATCH_HEADING} line: "${lines[end]}"`);
+    if (!DISPATCH_VALUE.test(match[2])) throw new Error(`malformed ${DISPATCH_HEADING} value for "${match[1]}": "${match[2]}"`);
+    fields[key] = match[2];
+  }
+  if (end >= lines.length) throw new Error(`${DISPATCH_HEADING} block is not followed by a prompt`);
+  if (!fields.agentId) throw new Error(`${DISPATCH_HEADING} block names no agent id`);
+  const model = fields.model || null;
+  return {
+    prompt: lines.slice(end + 1).join('\n'),
+    args: [...args, ...(model ? ['--model', model] : []), '-'],
+    env: { AIGANG_AGENT_ID: fields.agentId },
+    agentId: fields.agentId,
+    model,
+  };
+}
+
+// PM Agents REQ-23. In the PM Agents container every agent has a user of its
+// own, named for its id, and only that user can read the agent's library
+// credential. A session there runs as its agent's user, through the launcher
+// this variable names (services/pm-agents/session), by sudo; this process's
+// own user, which may run the launcher as each agent, never runs a session,
+// so a dispatch that names no agent is not launched. Without the variable, as
+// in every project container, the harness starts directly, as before.
+const SESSION_LAUNCHER = process.env.AIGANG_SESSION_LAUNCHER || '';
+
+// The command that starts the session for a launch (sessionLaunch above).
+// Throws when this container runs sessions as their agents and the dispatch
+// names none.
+function sessionCommand(launch) {
+  if (!SESSION_LAUNCHER) return { file: 'claude', args: launch.args };
+  if (!launch.agentId) {
+    throw new Error('this container runs each session as its agent\'s own user, and the dispatch names no agent');
+  }
+  return { file: 'sudo', args: ['-n', '-u', launch.agentId, '--', SESSION_LAUNCHER, 'claude', ...launch.args] };
+}
+
+// A session run as its agent's user reads the dispatch's snapshot through
+// the group it shares with this process: every directory is opened to the
+// group for reading, every file for reading (and running, where its owner
+// may run it), and `state/`, where the submit tool keeps the session's
+// chain, for writing. Nothing else in the snapshot is writable by the
+// session. Its content is unchanged, so its version stamp still holds.
+function shareSnapshotWithSession(snapshot) {
+  const open = (target, isDir) => {
+    const mode = fs.statSync(target).mode & 0o7777;
+    const group = isDir || mode & 0o100 ? 0o050 : 0o040;
+    fs.chmodSync(target, mode | group);
+  };
+  const walk = dir => {
+    open(dir, true);
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const target = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(target);
+      else if (entry.isFile()) open(target, false);
+    }
+  };
+  walk(snapshot.dispatchDir);
+  fs.chmodSync(snapshot.stateDir, (fs.statSync(snapshot.stateDir).mode & 0o7777) | 0o070);
 }
 
 function suffixList() {
@@ -150,12 +249,24 @@ async function publishTaskStatus(client, envelope, statusPayload) {
 // diagnostic } — never throws, so the caller decides retry/terminal-status
 // behavior explicitly rather than via exception flow.
 function runClaude(envelope) {
-  const prompt = extractPrompt(envelope.payload);
+  const dispatchPrompt = extractPrompt(envelope.payload);
   return new Promise(resolve => {
-    if (!prompt) {
+    if (!dispatchPrompt) {
       resolve({ success: false, reason: 'invalid_message', diagnostic: 'payload has no text Part' });
       return;
     }
+
+    let launch;
+    let command;
+    try {
+      launch = sessionLaunch(dispatchPrompt);
+      command = sessionCommand(launch);
+    } catch (launchErr) {
+      console.error(`[subscriber] Dispatch block unusable for ${envelope.taskId}: ${launchErr.message}`);
+      resolve({ success: false, reason: 'invalid_message', diagnostic: launchErr.message });
+      return;
+    }
+    const prompt = launch.prompt;
 
     // Snapshot the mount for this dispatch before spawning the session, so a
     // `git pull` on the host cannot change a tool, a skill, a role definition
@@ -165,6 +276,7 @@ function runClaude(envelope) {
     try {
       snapshot = createSnapshot();
       installSkills(snapshot);
+      if (SESSION_LAUNCHER) shareSnapshotWithSession(snapshot);
     } catch (snapshotErr) {
       if (snapshot) {
         try { removeSnapshot(snapshot); } catch { /* best effort */ }
@@ -183,7 +295,11 @@ function runClaude(envelope) {
     // Amendment 1).
     const sessionPrompt = rewriteAgentPaths(prompt, snapshot);
 
-    console.log(`[subscriber] Starting Claude for ticket ${envelope.taskId}`);
+    console.log(
+      `[subscriber] Starting Claude for ticket ${envelope.taskId}` +
+      (launch.agentId ? ` as ${launch.agentId}, model ${launch.model || 'the deployment default'}` : '') +
+      (SESSION_LAUNCHER ? `, as that agent's own user through ${SESSION_LAUNCHER}` : '')
+    );
     console.log(`[subscriber] Commons snapshot ${snapshot.commonsDir} version ${snapshot.version} for ${envelope.taskId}`);
     console.log(
       `[subscriber] Snapshot ${snapshot.dispatchDir} carries ${snapshot.entries.join(', ')}; `
@@ -192,12 +308,16 @@ function runClaude(envelope) {
     );
 
     // Pass the prompt via stdin to avoid shell escaping issues with complex prompts
+    // Only a dispatch that names its agent gives the session AIGANG_AGENT_ID:
+    // a value this process inherited is never passed on to another session.
+    const { AIGANG_AGENT_ID: _inherited, ...inheritedEnv } = process.env;
     const child = execFile(
-      'claude',
-      ['--print', '--dangerously-skip-permissions', '-'],
+      command.file,
+      command.args,
       {
         env: {
-          ...process.env,
+          ...inheritedEnv,
+          ...launch.env,
           PROJECT_NAME,
           REDIS_HOST,
           A2A_TASK_ID: envelope.taskId,
@@ -324,7 +444,13 @@ async function main() {
   process.on('SIGINT', shutdown);
 }
 
-main().catch(err => {
-  console.error('[subscriber] Fatal error:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(err => {
+    console.error('[subscriber] Fatal error:', err);
+    process.exit(1);
+  });
+}
+
+// For services/scrummaster/src/subscriberLaunch.test.js, which checks the
+// launch a dispatch prompt produces without starting a consumer.
+module.exports = { sessionLaunch };

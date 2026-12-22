@@ -720,3 +720,166 @@ test('the per-dispatch snapshot marks the constructor executable, and it runs by
     removeSnapshot(snapshot);
   }
 });
+
+// ---------------------------------------------------------------------------
+// PM Agents REQ-12, REQ-14, REQ-15, REQ-17, REQ-25 — the submit tool's entry
+// for each gateway operation PM Agents adds. Each is published exactly as the
+// gateway reads it (services/scrummaster/src/pmAgents.gateway.test.js runs the
+// same tool into the gateway).
+// ---------------------------------------------------------------------------
+
+const DECISION_RECORD = {
+  id: '6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f',
+  question: 'Which store?',
+  background: 'Two stores exist.',
+  premises: [{ statement: 'Both are supported', kind: 'choice', binding: null }],
+  options: [
+    { number: 1, whatHappens: 'Use A', example: 'a', cost: 'low' },
+    { number: 2, whatHappens: 'Use B', example: 'b', cost: 'high' },
+    { number: 3, whatHappens: 'Need more info', example: '—', cost: '—' },
+  ],
+  menuPick: 1,
+  chosen: 2,
+  reason: 'no reason given',
+  decidedBy: 'owner',
+  decidedAt: '2026-12-21T10:00:00+00:00',
+  workItemIds: ['7a1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f'],
+};
+
+const STORY_DETAIL = {
+  behavior: 'b', acceptanceCriteria: 'a', constraints: 'c', edgeCases: 'e', outOfScope: '',
+};
+
+const PM_CASES = [
+  {
+    name: 'create-work-item (a story: no parent, story detail, specification link)',
+    args: ['create-work-item', '--type', 'story', '--display-name', 'REQ-04 Requirement resolution', '--status', 'proposed',
+      '--agent', 'refinement-agent', '--story-detail', JSON.stringify(STORY_DETAIL),
+      '--specification-artifact', 'artifact-spec', '--specification-requirement', 'REQ-04'],
+    data: {
+      operation: 'create_work_item', type: 'story', displayName: 'REQ-04 Requirement resolution', status: 'proposed',
+      agentFieldValue: 'refinement-agent', storyDetail: STORY_DETAIL,
+      specificationLink: { artifactId: 'artifact-spec', requirementId: 'REQ-04' },
+    },
+  },
+  {
+    name: 'create-work-item (a task waiting on its blockers)',
+    args: ['create-work-item', '--type', 'task', '--parent', 'story-1', '--display-name', 'audit-pass 1',
+      '--status', 'waiting-on-dependency', '--agent', 'pm-drafting-agent'],
+    data: {
+      operation: 'create_work_item', type: 'task', parentId: 'story-1', displayName: 'audit-pass 1',
+      status: 'waiting-on-dependency', agentFieldValue: 'pm-drafting-agent',
+    },
+  },
+  {
+    name: 'create-link',
+    args: ['create-link', '--from', 'check-1', '--to', 'pass-1', '--link-type', 'blocks'],
+    data: { operation: 'create_link', fromWorkItemId: 'check-1', toWorkItemId: 'pass-1', linkType: 'blocks' },
+  },
+  {
+    name: 'create-work-item (a step item)',
+    args: ['create-work-item', '--type', 'urn:aigang:ontology:lifecycleStep2', '--parent', 'version-1',
+      '--display-name', '2 Draft the PRD', '--status', 'proposed'],
+    data: {
+      operation: 'create_work_item', type: 'urn:aigang:ontology:lifecycleStep2', parentId: 'version-1',
+      displayName: '2 Draft the PRD', status: 'proposed',
+    },
+  },
+  {
+    name: 'create-work-item (a drafting task)',
+    args: ['create-work-item', '--type', 'task', '--parent', 'step-2', '--display-name', 'Draft the PRD',
+      '--description', 'Major-version PRD in prds/v9', '--status', 'ready', '--agent', 'pm-drafting-agent'],
+    data: {
+      operation: 'create_work_item', type: 'task', parentId: 'step-2', displayName: 'Draft the PRD',
+      description: 'Major-version PRD in prds/v9', status: 'ready', agentFieldValue: 'pm-drafting-agent',
+    },
+  },
+  {
+    name: 'add-artifact-link',
+    args: ['add-artifact-link', '--work-item', 'step-2', '--artifact', 'artifact-9'],
+    data: { operation: 'add_artifact_link', workItemId: 'step-2', artifactId: 'artifact-9' },
+  },
+  {
+    name: 'create-person-task (an open decision)',
+    args: ['create-person-task', '--user', 'owner', '--parent', 'step-2', '--display-name', 'Decide the store',
+      '--description', 'Question key: k-1\n### Decision 1: Which store?', '--artifact', 'artifact-9',
+      '--record-task-description', 'Question key: k-1'],
+    data: {
+      operation: 'create_person_task', assigneeUser: 'owner', parentId: 'step-2', displayName: 'Decide the store',
+      description: 'Question key: k-1\n### Decision 1: Which store?', artifactId: 'artifact-9',
+      recordTaskDescription: 'Question key: k-1',
+    },
+  },
+  {
+    name: "create-person-task (a person's task asking for a fact)",
+    args: ['create-person-task', '--user', 'owner', '--parent', 'step-2', '--display-name', 'Which port?',
+      '--description', 'Question key: k-2\nAnswer on the adjudication task.'],
+    data: {
+      operation: 'create_person_task', assigneeUser: 'owner', parentId: 'step-2', displayName: 'Which port?',
+      description: 'Question key: k-2\nAnswer on the adjudication task.',
+    },
+  },
+  {
+    name: 'record-decision',
+    args: ['record-decision', '--record', JSON.stringify(DECISION_RECORD)],
+    data: { operation: 'record_decision', record: DECISION_RECORD },
+  },
+  {
+    name: 'update-open-decision',
+    args: ['update-open-decision', '--text', 'Recorded as decision 6f1c2d3e.', '--close', 'true'],
+    text: 'Recorded as decision 6f1c2d3e.',
+    data: { operation: 'update_open_decision', close: true },
+  },
+  {
+    name: 'update-open-decision (comment only)',
+    args: ['update-open-decision', '--text', 'Re-presented as a new open decision.'],
+    text: 'Re-presented as a new open decision.',
+    data: { operation: 'update_open_decision' },
+  },
+];
+
+for (const testCase of PM_CASES) {
+  test(`PM Agents: the constructor accepts and publishes "${testCase.name}"`, async () => {
+    const published = await onlyEntry(await submit(newDispatch(), testCase.args));
+    const message = published.payload.message;
+    assert.equal(published.payload.state, 'working');
+    assert.deepEqual(dataPart(message).data, testCase.data);
+    if (testCase.text) assert.equal(textPart(message).text, testCase.text);
+    else assert.equal(textPart(message), undefined);
+    assert.deepEqual(message.metadata, { sessionId: SESSION_ID }, 'the session the gateway names a PM Agent write by');
+  });
+}
+
+test('PM Agents: each operation refuses a request missing what it needs, and publishes nothing', async () => {
+  const refusals = [
+    [['create-work-item', '--type', 'task', '--parent', 'p', '--display-name', 'x'], /--status is required/],
+    [['create-work-item', '--type', 'task', '--parent', 'p', '--display-name', 'x', '--status', 'done'], /--status is "proposed", "ready" or "waiting-on-dependency"/],
+    [['create-work-item', '--type', 'task', '--display-name', 'x', '--status', 'ready'], /--parent is required for "create-work-item" unless --type is "story"/],
+    [['create-work-item', '--type', 'story', '--display-name', 'x', '--status', 'proposed', '--specification-artifact', 'a'], /--specification-artifact and --specification-requirement go together/],
+    [['create-work-item', '--type', 'story', '--display-name', 'x', '--status', 'proposed', '--story-detail', '{no'], /--story-detail is not JSON/],
+    [['create-work-item', '--type', 'story', '--display-name', 'x', '--status', 'proposed', '--story-detail', '[1]'], /--story-detail is a JSON object/],
+    [['create-link', '--from', 'a', '--to', 'b'], /--link-type is required/],
+    [['create-link', '--from', 'a', '--link-type', 'blocks'], /--to is required/],
+    [['add-artifact-link', '--work-item', 'p'], /--artifact is required/],
+    [['create-person-task', '--user', 'owner', '--parent', 'p', '--display-name', 'x'], /--description is required/],
+    [['record-decision', '--record', '{not json'], /--record is not JSON/],
+    [['record-decision', '--record', '[1,2]'], /--record is a JSON object/],
+    [['update-open-decision', '--close', 'true'], /--text is required/],
+    [['update-open-decision', '--text', 'x', '--close', 'yes'], /--close is "true" or "false"/],
+  ];
+  for (const [args, expected] of refusals) {
+    await client.del(STREAM);
+    const result = await submit(newDispatch(), args);
+    assert.notEqual(result.code, 0, `${args[0]} must be refused: ${args.join(' ')}`);
+    assert.match(result.stderr, expected);
+    assert.equal((await entries()).length, 0, 'nothing was published');
+  }
+});
+
+test('PM Agents: the usage text names each new operation', async () => {
+  const result = await submit(newDispatch(), ['help']);
+  assert.equal(result.code, 0, result.stderr);
+  for (const operation of ['create-work-item', 'add-artifact-link', 'create-person-task', 'record-decision', 'update-open-decision', 'create-link']) {
+    assert.match(result.stdout, new RegExp(`\\n  ${operation}  \\(state: working\\)`), `${operation} is missing from the usage text`);
+  }
+});

@@ -290,7 +290,9 @@ def test_core_refuses_a_status_on_a_build_brief_or_an_untyped_document(lib):
     for artifact in (brief, untyped):
         response = _status(client, artifact.id, {'status': 'Draft'}, token)
         assert response.status_code == 400
-        assert 'specification type' in response.json()['error']
+        # Definition Work Tracking REQ-09: `error` is the code; the reason is `message`.
+        assert response.json()['error'] == 'no-statuses-for-type'
+        assert 'specification type' in response.json()['message']
         artifact.refresh_from_db()
         assert artifact.status is None
     assert _status(client, brief.id, {'status': 'Ready for Audti'}, token).status_code == 400

@@ -1512,6 +1512,9 @@ test('create_subtask with an invalid agent is forwarded to core unchecked, its a
   t.mock.method(redis, 'getClient', () => ({}));
   t.mock.method(idempotency, 'getOutcome', async () => undefined);
   t.mock.method(idempotency, 'recordOutcome', async () => {});
+  // The actor is the work item's CURRENT agent assignee, read from Core
+  // (PM Agents REQ-03), so Core's row names the requesting agent.
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async (id) => ({ id, status: 'ready', assignee_agent_id: 'refinement-agent' }));
 
   const { contextId, messageId } = registerTask({ agentId: 'refinement-agent' });
 

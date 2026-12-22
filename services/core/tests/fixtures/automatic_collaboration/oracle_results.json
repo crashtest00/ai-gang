@@ -1,0 +1,147 @@
+{
+  "F1": {
+    "crlf": false,
+    "threads": [
+      {
+        "id": "a1",
+        "ordinal": 0,
+        "status": "open",
+        "authors": [
+          "alice",
+          "agent-a:s-0"
+        ]
+      },
+      {
+        "id": "b2",
+        "ordinal": 0,
+        "status": "resolved",
+        "authors": [
+          "bob",
+          "alice"
+        ]
+      }
+    ]
+  },
+  "F2": {
+    "crlf": false,
+    "threads": [
+      {
+        "id": "t1",
+        "ordinal": 0,
+        "status": "open",
+        "authors": [
+          "alice"
+        ]
+      },
+      {
+        "id": "t2",
+        "ordinal": 0,
+        "status": "open",
+        "authors": [
+          "alice"
+        ]
+      },
+      {
+        "id": "t3",
+        "ordinal": 0,
+        "status": "open",
+        "authors": [
+          "alice"
+        ]
+      },
+      {
+        "id": "t4",
+        "ordinal": 0,
+        "status": "resolved",
+        "authors": [
+          "alice"
+        ]
+      },
+      {
+        "id": "t5",
+        "ordinal": 0,
+        "status": "open",
+        "authors": [
+          "alice"
+        ]
+      }
+    ]
+  },
+  "F3": {
+    "crlf": false,
+    "threads": [
+      {
+        "id": "d1",
+        "ordinal": 0,
+        "status": "open",
+        "authors": [
+          "alice"
+        ]
+      },
+      {
+        "id": "d1",
+        "ordinal": 1,
+        "status": "open",
+        "authors": [
+          "bob"
+        ]
+      }
+    ]
+  },
+  "F4": {
+    "crlf": false,
+    "threads": [
+      {
+        "id": "o1",
+        "ordinal": 0,
+        "status": "open",
+        "authors": [
+          "alice"
+        ]
+      }
+    ]
+  },
+  "F5": {
+    "crlf": false,
+    "threads": [
+      {
+        "id": "v1",
+        "ordinal": 0,
+        "status": "open",
+        "authors": [
+          "alice"
+        ]
+      }
+    ]
+  },
+  "F6": {
+    "crlf": false,
+    "threads": [
+      {
+        "id": "ok1",
+        "ordinal": 0,
+        "status": "open",
+        "authors": [
+          "alice"
+        ]
+      }
+    ]
+  },
+  "F7": {
+    "crlf": true,
+    "threads": []
+  },
+  "F8": {
+    "crlf": false,
+    "threads": [
+      {
+        "id": "n1",
+        "ordinal": 0,
+        "status": "open",
+        "authors": [
+          "alice"
+        ]
+      }
+    ]
+  }
+}

@@ -49,6 +49,21 @@ async function getWorkItem(id, { client = axios, full = false } = {}) {
   }
 }
 
+// The children of one work item, through Core's work-item list by `parentId`
+// (`GET /work-items?parentId=`). Each row is Core's plain work-item shape —
+// id, type, display_name, status, assignee_agent_id, assignee_user,
+// parent_id, project — with no links or comments. Read by the gateway's
+// `completed` path for a PM Agent task (PM Agents REQ-24), which makes no
+// transition while a child is not `done`. A failed read raises: the caller
+// cannot tell "no children" from "could not look", so it must not guess.
+async function listChildren(parentId, { client = axios } = {}) {
+  const { data } = await client.get(`${baseUrl()}/work-items`, { params: { parentId } });
+  if (!Array.isArray(data)) {
+    throw new Error(`Core's work-item list for parentId ${parentId} did not return an array`);
+  }
+  return data;
+}
+
 // Publish a command onto the internal API's Streams command
 // channel. `payload` is the same { command, actor, ... } shape
 // services/core/workitems/command_consumer.py expects.
@@ -62,4 +77,4 @@ async function publishCommand(project, payload, { redisClient, dedupeKey } = {})
   return streams.publish(client, commandStreamName(project), envelope, { dedupeKey });
 }
 
-module.exports = { commandStreamName, getMode, getWorkItem, publishCommand };
+module.exports = { commandStreamName, getMode, getWorkItem, listChildren, publishCommand };

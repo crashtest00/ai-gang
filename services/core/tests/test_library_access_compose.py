@@ -109,10 +109,19 @@ def test_pm_agents_mounts_setup_read_only_and_its_credentials_read_only():
     block = _services()['pm-agents']
     mounts = _mounts(block)
     assert '../../setup:/agent-docs:ro' in mounts  # INV-03
-    assert '../pm-agents/credentials:/run/secrets/library:ro' in mounts
+    # v8.1 PM Agents REQ-23: the credentials directory is mounted beneath a
+    # directory only root can enter, and each agent's token is copied for
+    # that agent's user alone (tests/test_pm_agents_container.py).
+    assert '../pm-agents/credentials:/run/pm-agents-source/library:ro' in mounts
     assert set(mounts) == {
         '../../setup:/agent-docs:ro', f'artifact-data:{ARTIFACT_ROOT}', f'library-main:{GIT_SUBPATH}:ro',
-        f'library-work:{WORK_ROOT}', '../pm-agents/credentials:/run/secrets/library:ro'}
+        f'library-work:{WORK_ROOT}', '../pm-agents/credentials:/run/pm-agents-source/library:ro',
+        # v8.1 PM Agents REQ-02 (the project configuration) and REQ-23 (the
+        # harness's credential, beside the agents').
+        '../scrummaster/config:/app/config:ro', '../pm-agents/harness:/run/pm-agents-source/harness:ro',
+        # v8.2 Shovel Ready Audit Story REQ-05's precondition: the code
+        # repositories' list and read credential, beneath the same directory.
+        '../pm-agents/code:/run/pm-agents-source/code:ro'}
 
 
 def test_pm_agents_runs_as_interpolated_ids_that_api_shares_the_library_with():
@@ -135,7 +144,7 @@ def test_api_prepares_the_volumes_before_gunicorn():
     assert re.search(r'^    command: gunicorn core\.wsgi:application ', api, re.M)
 
 
-def test_the_image_is_the_node_template_without_the_subscriber():
+def test_the_image_is_the_node_template_with_its_own_entrypoint():
     image = (PM_AGENTS / 'Dockerfile').read_text()
     template = NODE_TEMPLATE.read_text()
 
@@ -146,11 +155,14 @@ def test_the_image_is_the_node_template_without_the_subscriber():
         strip_messages.sub('', user_block.search(template).group(0))
     (template_install,) = re.findall(r'^RUN npm install -g (.*)$', template, re.M)
     (image_install,) = re.findall(r'^RUN npm install -g (.*)$', image, re.M)
-    assert set(image_install.split()) < set(template_install.split())
+    # v8.1 PM Agents REQ-02: the subscribers run here, so the image installs
+    # what the template installs for its subscriber.
+    assert set(image_install.split()) == set(template_install.split())
     assert re.search(r'^USER aigang$', image, re.M)
+    # Its own entrypoint, which starts one subscriber per enabled project
+    # (tests/test_pm_agents_container.py), not the template's one.
     (entrypoint,) = re.findall(r'^ENTRYPOINT (.*)$', image, re.M)
-    assert entrypoint == '[]'
-    assert 'subscriber' not in entrypoint and 'pm2' not in image.split('ENTRYPOINT')[-1]
+    assert entrypoint == '["/usr/local/lib/pm-agents/entrypoint"]'
 
 
 def test_tokens_never_enter_the_image_or_the_repository():

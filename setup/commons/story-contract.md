@@ -1,0 +1,5 @@
+- Only a work item whose status is literally `ready` is dispatched, so a story created `proposed` starts nothing.
+- A story cannot leave `proposed` unless `behavior`, `acceptanceCriteria`, `constraints`, `edgeCases` and `outOfScope` are all non-blank.
+- A story carries at most one specification link, so one story names one requirement.
+- A story's first artifact link is the build brief.
+- The agent creates stories, their links and comments on its own task, and never changes a status.

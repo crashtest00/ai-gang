@@ -1,0 +1,26 @@
+#!/bin/sh
+# Shovel Ready Audit Story REQ-05's precondition: brings the read-only code
+# mirrors up to date. Run as root, through sudo, with no argument, by any PM
+# Agent's session before it reads a repository at a pin
+# (/etc/sudoers.d/pm-agents allows exactly that to each agent's user). Every
+# path is fixed here, and sudo resets the environment for it, so its caller
+# chooses nothing it does.
+#
+# The operator's repository list and read credential are mounted under
+# /run/pm-agents-source/code, which only root can enter (the image makes
+# /run/pm-agents-source 0700), so no session reads the credential, and only
+# this command, as root, uses it. The mirrors are written under
+# /var/lib/pm-agents/code, owned by root and readable by the agents' group
+# (mirror-repositories). One run at a time: two sessions' calls wait for each
+# other on a lock only root can open.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+umask 077
+exec 9>/run/pm-agents-code.lock
+flock 9
+umask 022
+exec /usr/local/lib/pm-agents/mirror-repositories \
+  /run/pm-agents-source/code /var/lib/pm-agents/code \
+  "$(id -gn aigang)"

@@ -89,6 +89,44 @@
           }
         ]
       }
+    },
+    {
+      "id": "pm-drafting-agent",
+      "displayName": "PM Drafting Agent",
+      "definitionPath": "/agent-docs/agents/pm-drafting-agent.md",
+      "routing": { "channelSuffix": "pm-drafting" },
+      "assignableByRefinement": false,
+      "agentCard": {
+        "name": "PM Drafting Agent",
+        "description": "Creates and edits PRDs, feature specifications, build briefs and remediations in the library, and opens a version's lifecycle steps.",
+        "version": "1.0.0",
+        "skills": [
+          {
+            "id": "draft-document",
+            "name": "Draft document",
+            "description": "Creates a document from its type's template, or edits one in place, filling only what cited sources support."
+          }
+        ]
+      }
+    },
+    {
+      "id": "pm-adjudicating-agent",
+      "displayName": "PM Adjudicating Agent",
+      "definitionPath": "/agent-docs/agents/pm-adjudicating-agent.md",
+      "routing": { "channelSuffix": "pm-adjudicating" },
+      "assignableByRefinement": false,
+      "agentCard": {
+        "name": "PM Adjudicating Agent",
+        "description": "Settles a question raised during definition work by an earlier answer, or turns it into an open decision a person answers, and records the answer.",
+        "version": "1.0.0",
+        "skills": [
+          {
+            "id": "adjudicate-question",
+            "name": "Adjudicate question",
+            "description": "Searches for an earlier answer and cites it as a finding, or puts an open decision in menu form for a person."
+          }
+        ]
+      }
     }
   ],
   "retiredAgents": []

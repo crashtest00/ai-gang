@@ -131,7 +131,25 @@ function checkSubtaskReferences(data, errors, path) {
 // else falls to its `default`, which calls reportUnsupportedOperation — after
 // the entry is already durably on the stream. `undefined` is the plain-progress
 // path and is not in this list because absence is not a value.
-const ROUTED_OPERATIONS = ['comment', 'reassign', 'create_subtask'];
+//
+// The last six are PM Agents' (PM Agents REQ-12, REQ-14, REQ-15, REQ-17,
+// REQ-25; `create_link`, Shovel Ready Audit Story REQ-01). The gateway carries them out only for a PM Agent task and reports
+// them as unsupported from any other; that is decided by the work item's
+// current assignee, which this tool cannot see, so here they are checked for
+// their fields alone.
+const ROUTED_OPERATIONS = [
+  'comment', 'reassign', 'create_subtask',
+  'create_work_item', 'add_artifact_link', 'create_person_task', 'record_decision', 'update_open_decision',
+  'create_link',
+];
+
+// The statuses `gateway.js`'s `handleCreateWorkItem` accepts, and the fields of
+// the `storyDetail` it forwards (Story Foundry E6; Shovel Ready Audit Story
+// Escalation 10).
+const CREATE_WORK_ITEM_STATUSES = ['proposed', 'ready', 'waiting-on-dependency'];
+const STORY_DETAIL_FIELDS = [
+  'behavior', 'acceptanceCriteria', 'constraints', 'edgeCases', 'outOfScope', 'valueHypothesis', 'testMeasurement',
+];
 
 // `handleA2ASubmission` only reaches that switch, and so only reads
 // `data.operation`, in the non-terminal, non-interrupted branch: a
@@ -201,6 +219,70 @@ function checkOperationFields(payload, errors) {
 
     if (operation === 'reassign') {
       if (!isNonEmptyString(data.agentFieldValue)) errors.push(`${path}.agentFieldValue must be a non-empty string for the "reassign" operation`);
+    }
+
+    // The fields gateway.js's PM Agent handlers require (PM Agents REQ-12,
+    // REQ-14, REQ-15, REQ-17, REQ-25), each refused there with a comment
+    // after the entry is durably written.
+    const required = (fields, op) => {
+      for (const field of fields) {
+        if (!isNonEmptyString(data[field])) errors.push(`${path}.${field} must be a non-empty string for the "${op}" operation`);
+      }
+    };
+    const optional = (fields, op) => {
+      for (const field of fields) {
+        if (data[field] !== undefined && !isNonEmptyString(data[field])) {
+          errors.push(`${path}.${field} is present but is not a non-empty string for the "${op}" operation`);
+        }
+      }
+    };
+
+    if (operation === 'create_work_item') {
+      required(['type', 'displayName'], operation);
+      // Only a story may be created without a parent (Story Foundry REQ-01).
+      if (data.parentId !== undefined || data.type !== 'story') required(['parentId'], operation);
+      optional(['agentFieldValue'], operation);
+      if (data.description !== undefined && typeof data.description !== 'string') {
+        errors.push(`${path}.description is present but is not a string for the "create_work_item" operation`);
+      }
+      if (!CREATE_WORK_ITEM_STATUSES.includes(data.status)) {
+        errors.push(`${path}.status must be "proposed", "ready" or "waiting-on-dependency" for the "create_work_item" operation`);
+      }
+      if (data.storyDetail !== undefined) {
+        if (!isPlainObject(data.storyDetail)) {
+          errors.push(`${path}.storyDetail is present but is not an object for the "create_work_item" operation`);
+        } else {
+          for (const field of STORY_DETAIL_FIELDS) {
+            if (data.storyDetail[field] !== undefined && typeof data.storyDetail[field] !== 'string') {
+              errors.push(`${path}.storyDetail.${field} is present but is not a string for the "create_work_item" operation`);
+            }
+          }
+        }
+      }
+      if (data.specificationLink !== undefined) checkSubtaskReferences({ specificationLink: data.specificationLink }, errors, path);
+    }
+
+    if (operation === 'create_link') required(['fromWorkItemId', 'toWorkItemId', 'linkType'], operation);
+
+    if (operation === 'add_artifact_link') required(['workItemId', 'artifactId'], operation);
+
+    if (operation === 'create_person_task') {
+      required(['assigneeUser', 'parentId', 'displayName', 'description'], operation);
+      optional(['artifactId', 'recordTaskDescription'], operation);
+    }
+
+    if (operation === 'record_decision' && !isPlainObject(data.record)) {
+      errors.push(`${path}.record must be an object, the decision record, for the "record_decision" operation`);
+    }
+
+    if (operation === 'update_open_decision') {
+      const text = (payload.message.parts || []).find(p => isPlainObject(p) && p.kind === 'text');
+      if (!text || !isNonEmptyString(text.text)) {
+        errors.push('message.parts must carry a non-empty text Part, the comment, for the "update_open_decision" operation');
+      }
+      if (data.close !== undefined && typeof data.close !== 'boolean') {
+        errors.push(`${path}.close is present but is not true or false for the "update_open_decision" operation`);
+      }
     }
   }
 

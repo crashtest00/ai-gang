@@ -37,7 +37,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from . import credentials, readstore, storage
-from .models import SCOPE_REGISTER, SCOPE_STATUS, Artifact, MetadataRefused, UNSET, apply_metadata
+from .models import (CALLER_AGENT, CALLER_PERSON, SCOPE_REGISTER, SCOPE_STATUS, Artifact, MetadataRefused, UNSET,
+                     apply_metadata)
 from .registration import RegistrationRefused, register_incoming
 
 # REQ-12: a body may name an actor; it is never read.
@@ -148,6 +149,39 @@ def _session_id(body: dict):
     return session_id
 
 
+def delivered_keys(body: dict):
+    """``taskId`` and ``basis`` of a Delivered set (Definition Work Tracking
+    REQ-17), parsed: a work-item id (or ``None``) and a list of artifact ids
+    (or ``None``). Raises ``ValueError`` on a malformed one. A person's
+    call carries them too; Core refuses Delivered to a person whatever they
+    say, so they only make that refusal the answer."""
+    task_id = body.get('taskId')
+    if task_id is not None:
+        if not isinstance(task_id, str):
+            raise ValueError('taskId must be a work item id (a string)')
+        try:
+            task_id = uuid.UUID(task_id)
+        except ValueError:
+            raise ValueError('taskId must be a work item id (a UUID)') from None
+    basis = body.get('basis')
+    if basis is not None:
+        if not isinstance(basis, list) or not all(isinstance(i, str) for i in basis):
+            raise ValueError('basis must be a list of artifact ids')
+        try:
+            basis = [uuid.UUID(i) for i in basis]
+        except ValueError:
+            raise ValueError('basis must be a list of artifact ids (UUIDs)') from None
+    return task_id, basis
+
+
+def refusal_response(err: MetadataRefused) -> JsonResponse:
+    """The answer to a refused metadata call: a coded refusal's ``error`` is
+    its code (REQ-09, REQ-10); any other keeps its reason as ``error``."""
+    if err.code is None:
+        return JsonResponse({'error': str(err)}, status=err.http_status)
+    return JsonResponse({'error': err.code, 'message': str(err)}, status=err.http_status)
+
+
 @csrf_exempt
 @require_http_methods(['POST'])
 def set_metadata(request, artifact_id):
@@ -171,9 +205,17 @@ def set_metadata(request, artifact_id):
     Body (JSON, every key optional but ``sessionId`` for an agent): ``type``
     (a type name, or null to remove the type), ``status`` (one of the six),
     ``supersedes`` (a list of artifact ids this artifact supersedes),
-    ``sessionId`` (an agent's session), ``actor`` (ignored). A type and a
+    ``sessionId`` (an agent's session), ``taskId`` (the delivery-check task,
+    for an agent's Delivered), ``basis`` (the artifact ids that decide
+    Delivered), ``actor`` (ignored). A type and a
     status in one call are set in one transaction, the type first. Responds
     with the record.
+
+    The caller class (Definition Work Tracking REQ-10) is the credential's:
+    an agent with ``status``, or a person's admin session. A refusal that
+    has a code (``status-not-on-ladder``, ``no-statuses-for-type``: 400;
+    ``status-not-settable-by-caller``: 403) answers with the code as
+    ``error`` and the reason as ``message``.
     """
     credential = credentials.authenticate(request)
     if credential is None:
@@ -193,9 +235,10 @@ def set_metadata(request, artifact_id):
         if not isinstance(supersedes, list):
             raise ValueError('supersedes must be a list of artifact ids')
         supersedes = [uuid.UUID(str(i)) for i in supersedes]
+        task_id, basis = delivered_keys(body)
     except ValueError as err:
         return JsonResponse({'error': str(err)}, status=400)
-    unknown = set(body) - {'type', 'status', 'supersedes', 'sessionId', IGNORED_ACTOR_KEY}
+    unknown = set(body) - {'type', 'status', 'supersedes', 'sessionId', 'taskId', 'basis', IGNORED_ACTOR_KEY}
     if unknown:
         return JsonResponse({'error': f'unknown keys: {sorted(unknown)}'}, status=400)
     for key in ('type', 'status'):
@@ -204,7 +247,9 @@ def set_metadata(request, artifact_id):
                                 status=400)
     if credential is None:
         actor = request.user.get_username()
+        caller = CALLER_PERSON
     else:
+        caller = CALLER_AGENT
         session_id = _session_id(body)
         if session_id is None:
             return JsonResponse({'error': 'sessionId (a non-empty string) is required with an agent token'},
@@ -214,13 +259,14 @@ def set_metadata(request, artifact_id):
         return JsonResponse({'error': 'not found'}, status=404)
     try:
         apply_metadata(
-            artifact_id, actor=actor,
+            artifact_id, actor=actor, caller=caller,
             document_type=body['type'] if 'type' in body else UNSET,
             status=body['status'] if 'status' in body else UNSET,
-            supersedes=supersedes,
+            supersedes=supersedes, agent_id=credential.name if credential is not None else None,
+            task_id=task_id, basis=basis,
         )
     except MetadataRefused as err:
-        return JsonResponse({'error': str(err)}, status=400)
+        return refusal_response(err)
     return JsonResponse(_serialize(Artifact.objects.get(pk=artifact_id)))
 
 

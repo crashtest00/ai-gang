@@ -36,6 +36,10 @@ One merge, under ``gitrepo.git_lock``:
    changed registered document is announced with the commit. If that
    transaction fails the merge stands, the response says ``coreNotified``
    ``no``, and the next reconcile pass makes the announcements (REQ-19).
+7. **Automatic collaboration** (Automatic Collaboration REQ-01), still under
+   the lock, in a transaction of its own: ``collaboration.after_merge``
+   creates a task for a waiting comment thread when its conditions hold. It
+   never raises, so it cannot change the response.
 """
 
 from __future__ import annotations
@@ -49,7 +53,7 @@ from django.db import transaction
 
 from artifacts.models import DocumentType
 
-from . import announce, gitrepo
+from . import announce, collaboration, gitrepo
 
 logger = logging.getLogger(__name__)
 
@@ -242,4 +246,5 @@ def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str]) -> 
         body = {'result': 'merged', 'commit': commit, 'actor': actor, 'workEqualsMain': work_equals_main}
         body.update(_notify_core(repo, commit=commit, actor=actor, added=added, changed=changed,
                                  document_types=document_types))
+        collaboration.after_merge(repo, commit=commit, added=added, changed=changed)
         return body
