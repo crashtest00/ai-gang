@@ -82,8 +82,8 @@ pipeline {
 
   stages {
     // Each stage's first step records its own name in CURRENT_STAGE. The
-    // failure handler below reads it, so a failed build's `pipeline_retry`
-    // names the stage that failed (the last one entered). A project's own
+    // failure handler below reads it. A failed build's `pipeline_retry` carries failed_stage and failure_log:
+    // the last stage entered, and the end of the build log. A project's own
     // added stages do the same with one line: script { env.CURRENT_STAGE = '<name>' }
     stage('Resolve') {
       // Work out what this build is for BEFORE testing, so a failure
