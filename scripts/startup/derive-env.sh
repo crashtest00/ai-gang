@@ -66,6 +66,16 @@
 # (services/core/.env, services/memory/.env, services/scrummaster/.env) are
 # ignored by git (the repository's .gitignore ignores .env at every level). They
 # are written 0600.
+#
+# One more file is written: the PM Agents' harness credential (PM Agents
+# REQ-02), services/pm-agents/harness/<VAR>, where <VAR> is the variable
+# env-contract.sh's REQUIRED_IN_METHOD names for the configured
+# `authMethod` (ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN). It holds that
+# variable's value from the platform .env, is written 0600 and owned by the
+# owner of projects/, and the file another method would use is removed, so a
+# change of method leaves no stale credential behind. That directory's own
+# .gitignore keeps the file out of git and ../.dockerignore out of the image.
+# Its value is never printed: only the path is logged.
 
 set -euo pipefail
 
@@ -248,3 +258,36 @@ set_env_var "$SM_ENV" REDIS_HOST ai-gang-redis
 set_env_var "$SM_ENV" REDIS_PORT 6379
 set_env_var "$SM_ENV" PORT 9000
 log "set AI_GANG_HOME=$AIGANG_ROOT in $SM_ENV"
+
+# --- PM Agents' harness credential ------------------------------------
+# The configured method, through the same validator that gated the run (the
+# entrypoint runs validate-config.sh and validate-env.sh before this step, so
+# the variable is present and filled in).
+load_decisions
+HARNESS_DIR="$AIGANG_ROOT/services/pm-agents/harness"
+HARNESS_VAR="$(auth_credential_name "$AUTH_METHOD")"
+mkdir -p "$HARNESS_DIR"
+
+# A missing or empty value stops the run rather than writing an empty file.
+HARNESS_VALUE="$(env_value "$HARNESS_VAR")"
+[[ -n "$HARNESS_VALUE" ]] || die "$HARNESS_VAR is missing or empty in $AIGANG_ENV_FILE; authMethod needs it for the PM Agents' harness credential"
+HARNESS_FILE="$HARNESS_DIR/$HARNESS_VAR"
+HARNESS_TMP="$(mktemp "$HARNESS_DIR/.$HARNESS_VAR.XXXXXX")"
+chmod 600 "$HARNESS_TMP"
+printf '%s' "$HARNESS_VALUE" > "$HARNESS_TMP"
+unset HARNESS_VALUE
+if [[ "$(id -u)" == "0" ]]; then
+  chown "$PROJECTS_UID:$PROJECTS_GID" "$HARNESS_TMP"
+elif [[ "$(id -u)" != "$PROJECTS_UID" ]]; then
+  warn "WARNING: $HARNESS_FILE is owned by $(id -u), not by projects/'s owner $PROJECTS_UID; run platform startup as root or as that user"
+fi
+mv "$HARNESS_TMP" "$HARNESS_FILE"
+log "wrote $HARNESS_FILE"
+
+while read -r kind _method other_var; do
+  [[ "$kind" == "REQUIRED_IN_METHOD" && "$other_var" != "$HARNESS_VAR" ]] || continue
+  if [[ -e "$HARNESS_DIR/$other_var" ]]; then
+    rm -f "$HARNESS_DIR/$other_var"
+    log "removed $HARNESS_DIR/$other_var, left by another authentication method"
+  fi
+done < <("$STARTUP_DIR/env-contract.sh")

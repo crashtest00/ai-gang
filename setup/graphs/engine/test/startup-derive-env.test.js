@@ -35,8 +35,23 @@ const PLATFORM_ENV = [
   'ASSERTION_RELAY_SECRET=a-test-only-assertion-relay-secret',
 ].join('\n') + '\n';
 
-function makeRoot({ platformEnv = PLATFORM_ENV, scrummasterEnv = null } = {}) {
+// The platform configuration derive-env.sh reads the authentication method
+// from, through load_decisions and validate-config.sh, to name the PM Agents'
+// harness credential. That script runs the validator out of $AIGANG_ROOT/setup,
+// so the fixture root links the real one (startup-env.test.js's pattern).
+function writeConfig(root, authMethod) {
+  fs.writeFileSync(path.join(root, 'ai-gang.config.json'), JSON.stringify({
+    schemaVersion: 2,
+    authMethod,
+    project: { name: 'acceptance-project', type: 'web', stack: 'node-express' },
+    repository: { url: 'https://github.com/an-org/a-repo.git' },
+  }));
+  fs.symlinkSync(path.join(REPO_ROOT, 'setup'), path.join(root, 'setup'));
+}
+
+function makeRoot({ platformEnv = PLATFORM_ENV, scrummasterEnv = null, authMethod = 'api-key' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-derive-env-'));
+  writeConfig(root, authMethod);
   fs.mkdirSync(path.join(root, 'services', 'core'), { recursive: true });
   fs.mkdirSync(path.join(root, 'services', 'scrummaster'), { recursive: true });
   fs.mkdirSync(path.join(root, 'services', 'memory'), { recursive: true });
@@ -306,6 +321,7 @@ test('ASSERTION_RELAY_SECRET reaches the core and memory environment files and n
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue; // setup/, linked to the real checkout
       if (entry.isDirectory()) walk(full);
       else if (fs.readFileSync(full, 'utf8').includes(secret)) holders.push(path.relative(root, full));
     }
@@ -318,4 +334,73 @@ test('ASSERTION_RELAY_SECRET reaches the core and memory environment files and n
 test('the contract names ASSERTION_RELAY_SECRET as REQUIRED', () => {
   const contract = spawnSync('bash', [path.join(REPO_ROOT, 'scripts', 'startup', 'env-contract.sh')], { encoding: 'utf8' });
   assert.match(contract.stdout, /^REQUIRED ASSERTION_RELAY_SECRET$/m);
+});
+
+// --- The PM Agents' harness credential (PM Agents REQ-02; v8.1 Decision 1) ---
+// The file is named for the variable env-contract.sh's REQUIRED_IN_METHOD names
+// for the configured method, and holds that variable's value. Every value here
+// is a fake.
+
+const HARNESS_METHODS = [
+  { method: 'api-key', variable: 'ANTHROPIC_API_KEY', other: 'CLAUDE_CODE_OAUTH_TOKEN', value: 'sk-ant-test-not-a-real-key' },
+  { method: 'oauth-token', variable: 'CLAUDE_CODE_OAUTH_TOKEN', other: 'ANTHROPIC_API_KEY', value: 'a-test-only-oauth-token' },
+];
+const OAUTH_ENV = PLATFORM_ENV + 'CLAUDE_CODE_OAUTH_TOKEN=a-test-only-oauth-token\n';
+
+function harnessDir(root) {
+  return path.join(root, 'services', 'pm-agents', 'harness');
+}
+
+for (const { method, variable, other, value } of HARNESS_METHODS) {
+  test(`authMethod ${method}: the harness credential is ${variable}, written 0600 and owned by projects/' owner`, () => {
+    const root = makeRoot({ platformEnv: OAUTH_ENV, authMethod: method });
+    fs.mkdirSync(path.join(root, 'projects'));
+    const result = run(root);
+    assert.equal(result.status, 0, result.stderr);
+
+    const file = path.join(harnessDir(root), variable);
+    assert.equal(fs.readFileSync(file, 'utf8'), value);
+    const st = fs.statSync(file);
+    assert.equal(st.mode & 0o777, 0o600);
+    const owner = fs.statSync(path.join(root, 'projects'));
+    assert.equal(st.uid, owner.uid);
+    assert.equal(st.gid, owner.gid);
+    // Only the configured method's file: the other variable, though set in .env, is not written.
+    assert.deepEqual(fs.readdirSync(harnessDir(root)), [variable]);
+  });
+
+  test(`authMethod ${method}: a stale ${other} file left by the other method is removed`, () => {
+    const root = makeRoot({ platformEnv: OAUTH_ENV, authMethod: method });
+    fs.mkdirSync(harnessDir(root), { recursive: true });
+    fs.writeFileSync(path.join(harnessDir(root), '.gitignore'), '*\n!.gitignore\n');
+    fs.writeFileSync(path.join(harnessDir(root), other), 'a-stale-test-only-value', { mode: 0o600 });
+    const result = run(root);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(fs.readdirSync(harnessDir(root)).sort(), ['.gitignore', variable]);
+  });
+
+  test(`authMethod ${method}: the credential's value never reaches the step output`, () => {
+    const root = makeRoot({ platformEnv: OAUTH_ENV, authMethod: method });
+    const result = run(root);
+    assert.equal(result.status, 0, result.stderr);
+    const output = `${result.stdout}${result.stderr}`;
+    assert.equal(output.includes(value), false, 'the credential reached the step output');
+    assert.match(output, new RegExp(`wrote .*services/pm-agents/harness/${variable}`));
+  });
+}
+
+test('a re-run replaces the harness credential with the current .env value', () => {
+  const root = makeRoot();
+  assert.equal(run(root).status, 0);
+  fs.writeFileSync(path.join(root, '.env'), PLATFORM_ENV.replace('sk-ant-test-not-a-real-key', 'sk-ant-test-rotated-not-real'));
+  assert.equal(run(root).status, 0);
+  assert.equal(fs.readFileSync(path.join(harnessDir(root), 'ANTHROPIC_API_KEY'), 'utf8'), 'sk-ant-test-rotated-not-real');
+});
+
+test("the method's credential missing from .env stops the run and writes no harness file", () => {
+  const root = makeRoot({ authMethod: 'oauth-token' });
+  const result = run(root);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr + result.stdout, /CLAUDE_CODE_OAUTH_TOKEN is missing or empty/);
+  assert.deepEqual(fs.existsSync(harnessDir(root)) ? fs.readdirSync(harnessDir(root)) : [], []);
 });
