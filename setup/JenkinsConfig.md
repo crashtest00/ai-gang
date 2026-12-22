@@ -63,8 +63,20 @@ Injected automatically via JCasC (`jenkins/jenkins.yaml`) from environment varia
 |---|---|---|
 | `github-token` | `GITHUB_TOKEN` | PR auto-merge (`gh pr merge`), release/prod PRs; git clone, push and tag in the release jobs' own workspace |
 | `github-api-token` | `GITHUB_TOKEN` | Same PAT, bound as Secret Text: the classic GitHub plugin's webhook/status-check management only accepts that credential kind, not Username/Password (`jenkins.yaml`'s `gitHubPluginConfig`) |
+| `deploy-ssh-key` | `DEPLOY_SSH_KEY_FILE` (a path) | The Beta and Prod deploy key, an "SSH Username with private key" credential. JCasC reads it from `/run/vertair/deploy/ssh-key`, where `jenkins/docker-compose.yml` mounts the file the variable names. Every deploy `ssh` step binds it with `sshUserPrivateKey` |
 
-Deploy credentials will be added here once deployment targets are decided.
+#### How the deploy key reaches Jenkins
+
+The operator provides the deploy key by running `scripts/setup-beta-vm.sh` (`docs/ClaudeInstructions.md` Phase 2.5). Nobody pastes a key into Jenkins' UI or into `.env`.
+
+- **The key.** The script generates a dedicated keypair at `~/.ssh/beta-deploy-jenkins` (or the path `DEPLOY_KEY` names), unless one already exists there. It installs the public half in `beta-deploy`'s `authorized_keys` on the Beta VM, behind the `command=` forced command, and makes the private half readable by the group that owns the Docker socket. Jenkins runs as `jenkins` in its container, a member of that group (`jenkins/docker-entrypoint.sh`), so it can read the key through the mount.
+- **The host key.** The script reads the Beta VM's SSH host keys over its own admin connection and records them in `deploy-known-hosts` beside `~/vertair/.env` (or the path `DEPLOY_KNOWN_HOSTS` names). Lines for other hosts in that file are kept.
+- **Registration.** The script sets `DEPLOY_SSH_KEY_FILE` and `DEPLOY_KNOWN_HOSTS_FILE` in `~/vertair/.env`. `jenkins/docker-compose.yml` mounts the two files at `/run/vertair/deploy/ssh-key` and `/run/vertair/deploy/known_hosts`, and JCasC creates `deploy-ssh-key` from the first when Jenkins starts. If Jenkins is already running, the script recreates its container; otherwise `scripts/init-jenkins.sh` picks the variables up.
+- **Use.** Every Beta and Prod `ssh` step runs inside `withCredentials([sshUserPrivateKey(credentialsId: 'deploy-ssh-key', keyFileVariable: 'DEPLOY_KEY')])` as `ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/vertair/deploy/known_hosts`. An unknown or changed host key fails the step rather than being accepted. The steps are `release-candidate`'s preview deploy, `production-promote`'s Prod deploy and preview teardown, and the Beta deploy in `setup/Jenkinsfile.template`.
+- **Prod.** No script provisions a Prod VM yet. The Prod deploy uses the same key: install the public half (`~/.ssh/beta-deploy-jenkins.pub`) in `prod-deploy`'s `authorized_keys` behind the same forced command, and append the Prod VM's host key lines, each starting with `PROD_VM_HOST`'s value, to the deploy known_hosts file.
+- **Unset.** With neither variable set, both mounts are `/dev/null`: Jenkins starts, and every deploy `ssh` step fails on the host key check.
+
+To replace the deploy key, remove both halves, re-run `scripts/setup-beta-vm.sh`, and remove the old public key from `beta-deploy`'s `authorized_keys` on the Beta VM.
 
 To rotate a credential: update the value in `~/vertair/.env`, then recreate the container from the sourced `.env`:
 ```bash
@@ -174,15 +186,12 @@ Because the `dev` build works off `origin/beta..dev`, it copes with several
 PRs merging before it gets an executor, with a human merging from the GitHub
 UI, and with re-runs (nothing to promote → no-op).
 
-Note: "deploy it to the Beta VM" above assumes a provisioned Beta VM.
-Per `docs/release-strategy.md`'s Beta section, a project may instead deploy
-that same build as a container on the Development VM as an interim/test
-configuration before a Beta VM exists — the deploy step's `sh` command
-changes (see `setup/Jenkinsfile.template`'s TODO), but the Install → Test →
-Build stages and the Beta URL/SHA comment step do not.
+The Beta deploy runs `deploy.sh` on the Beta VM over the `deploy-ssh-key` credential (§3). `deploy.sh` reports success only once the app answers through Traefik, within a bounded wait, and its last line is `BETA_URL=<url>`. That URL is the Beta link the event carries: `https://<project>.<BETA_DOMAIN>` when the Beta VM's `BETA_TUNNEL_INGRESS` is `yes`, and `http://<project>.<BETA_DOMAIN>:<BETA_VM_TRAEFIK_PORT>` otherwise. The `beta_deployed` event is published only when that deploy step ran and succeeded.
+
+Note: "deploy it to the Beta VM" above assumes a provisioned Beta VM. Per `docs/release-strategy.md`'s Beta section, a project may instead deploy that same build as a container on the Development VM as an interim/test configuration before a Beta VM exists. The deploy step's `sh` command then changes, and the replacement must also fail when the app does not answer and print `BETA_URL=<url>`. The Install → Test → Build stages and the publish step do not change.
 
 - [ ] `setup/Jenkinsfile.template` copied into the project and its TODO
-      blocks (install/test/build/deploy commands) filled in
+      blocks (install/test/build commands) filled in
 
 ### beta → release candidate (`release-candidate` job)
 
@@ -232,11 +241,14 @@ comment (REQ-12), not inside the candidate note. See Desktop App
 Support. A native build
 failure never fails this job — it's supplementary to the web preview.
 
+The preview link is not built by Jenkins. `preview-deploy.sh` on the Beta VM exits non-zero unless the preview answers through Traefik, and its last line is `PREVIEW_URL=<url>`, which the job reports: `https://rc-<sha>.<PREVIEW_DOMAIN>` when the Beta VM's `BETA_TUNNEL_INGRESS` is `yes`, and `http://rc-<sha>.<PREVIEW_DOMAIN>:<BETA_VM_TRAEFIK_PORT>` otherwise.
+
 - [ ] Verify job exists: Jenkins UI → `release-candidate`
 - [ ] `BETA_VM_HOST` set in `~/vertair/.env` and passed through
       `jenkins/docker-compose.yml`
-- [ ] `PREVIEW_DOMAIN` set in `~/vertair/.env` (see `scripts/setup-cloudflare-tunnel.sh`)
-- [ ] Beta VM remote-deploy mechanism installed — see `beta-vm/README.md`
+- [ ] `PREVIEW_DOMAIN` set in `~/vertair/.env` (see `scripts/setup-cloudflare-tunnel.sh`) before `scripts/setup-beta-vm.sh` runs, which writes it to the Beta VM
+- [ ] `BETA_TUNNEL_INGRESS=yes` in `~/vertair/.env` before `scripts/setup-beta-vm.sh` runs, only if a tunnel's HTTPS edge routes the preview and Beta domains to Traefik
+- [ ] Beta VM remote-deploy mechanism installed and the `deploy-ssh-key` credential registered — `scripts/setup-beta-vm.sh` (§3)
 
 The job reports candidate SHA, build identifier and preview URL to
 `core`'s `/admin/work-items/<id>/release-candidate` endpoint, in every
@@ -275,6 +287,7 @@ production-promote failure.
 - [ ] Verify job exists: Jenkins UI → `production-promote`
 - [ ] `PROD_VM_HOST` set in `~/vertair/.env` and passed through
       `jenkins/docker-compose.yml`
+- [ ] The deploy public key installed for `prod-deploy` and the Prod VM's host key in the deploy known_hosts file (§3, "Prod")
 - [ ] `prod` branch protection restricts merges to this frozen PR (see §7)
 
 ### Release abandoned → preview teardown (`release-preview-teardown` job)

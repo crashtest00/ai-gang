@@ -25,13 +25,32 @@ services:
       # a project's origin URL here, then clone it into their own workspace
       # (scripts/checkout-project.sh); nothing here is written.
       - ../projects:/vertair/projects:ro
+      # The Beta and Prod deploy key and the known_hosts file its host keys
+      # are checked against, at the fixed in-container paths jenkins.yaml
+      # reads: the `deploy-ssh-key` credential's private key, and every
+      # deploy `ssh` step's UserKnownHostsFile. scripts/setup-beta-vm.sh
+      # sets both paths in ~/vertair/.env. Unset, each is /dev/null, so
+      # Jenkins still starts before a Beta VM exists, and a deploy `ssh`
+      # step then fails on the host key check. A set path that does not
+      # exist stops `up` rather than being created empty.
+      - type: bind
+        source: ${DEPLOY_SSH_KEY_FILE:-/dev/null}
+        target: /run/vertair/deploy/ssh-key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DEPLOY_KNOWN_HOSTS_FILE:-/dev/null}
+        target: /run/vertair/deploy/known_hosts
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       - CASC_JENKINS_CONFIG=/var/jenkins_home/casc_configs
       # Credentials injected from the host .env at startup
       - JENKINS_ADMIN_PASSWORD
       - GITHUB_TOKEN
       - JENKINS_URL
-      - PREVIEW_DOMAIN
       - BETA_VM_HOST
       - PROD_VM_HOST
       - REDIS_HOST=vertair-redis
@@ -41,7 +60,6 @@ services:
       # `api` service), not a configurable host — same convention as
       # REDIS_HOST above, not BETA_VM_HOST below.
       - WORKITEM_SERVICE_URL=http://core:9100
-      # Deploy credentials added once deployment targets are decided
     # CPU and memory caps, from the caller's environment (init-jenkins.sh
     # sources the root .env). The defaults build two node-template projects
     # at once — numExecutors is 2 in jenkins.yaml — where the old fixed
