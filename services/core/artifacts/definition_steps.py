@@ -15,6 +15,11 @@ from __future__ import annotations
 # AI Gang's ontology namespace, the prefix of every step's IRI.
 STEP_NAMESPACE = 'urn:aigang:ontology:'
 
+# The audit step's IRI (Shovel Ready Audit Story REQ-01): a work item of this
+# type is an audit story. Core recognises it by this constant, beside the
+# namespace, and reads no lifecycle to do so.
+AUDIT_STEP_IRI = STEP_NAMESPACE + 'lifecycleStep6'
+
 
 def step_items():
     """Every step item, as a ``WorkItem`` queryset."""
