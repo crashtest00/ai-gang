@@ -1105,3 +1105,77 @@ class DecisionAccessLog(models.Model):
 
     def __str__(self) -> str:
         return f'{self.operation} {self.decision_id or "-"}'
+
+
+# ---------------------------------------------------------------------------
+# Shovel Ready Audit Story (v8.2) — one row per pass of an audit story
+# ---------------------------------------------------------------------------
+
+class PassRecord(models.Model):
+    """REQ-06, REQ-08, REQ-10, REQ-13, REQ-14: Core's row for one pass of an
+    audit story. Written only by ``workitems/pass_records.py`` (start-pass,
+    record-pass) and ``workitems/audit_story.py`` (the ``Abandoned`` record of
+    a pass task that ended without one).
+
+    Two rules are the database's, not a convention's (migration 0015):
+
+    - ``uq_pass_record_one_open_per_story``, a partial unique index, allows at
+      most one ``open`` record per story (INV-01);
+    - ``pass_record_outcome_final``, a trigger, refuses any UPDATE or DELETE of
+      a row whose outcome is no longer ``open`` (INV-02).
+
+    A record created ``Abandoned`` for a task that ended before its start-pass
+    call holds the story, the task, the outcome and the times, and no
+    ``run_by``, kind, model, commit or documents (REQ-14)."""
+
+    OPEN = 'open'
+    PASS = 'Pass'
+    FAIL = 'Fail'
+    REFUSED = 'Refused'
+    ABANDONED = 'Abandoned'
+    OUTCOMES = (OPEN, PASS, FAIL, REFUSED, ABANDONED)
+    FULL = 'full'
+    VERIFICATION = 'verification'
+    KINDS = (FULL, VERIFICATION)
+
+    id = models.BigAutoField(primary_key=True)
+    story = models.ForeignKey(WorkItem, on_delete=models.PROTECT, related_name='pass_records')
+    task = models.ForeignKey(WorkItem, on_delete=models.PROTECT, related_name='task_pass_records')
+    agent_id = models.TextField(null=True, blank=True)
+    session_id = models.TextField(null=True, blank=True)
+    # `<agentId>:<sessionId>`: the agent from the calling credential, the
+    # session from the request (REQ-10).
+    run_by = models.TextField(null=True, blank=True)
+    kind = models.TextField(null=True, blank=True)
+    # The value dispatch gave the task, or `none named`; a claim Core stores
+    # and does not verify (REQ-17).
+    model = models.TextField(null=True, blank=True)
+    # Commit C: `main`'s head when the pass started (REQ-06 step 3).
+    commit = models.TextField(null=True, blank=True)
+    # A verification pass's named previous commit (REQ-06 step 6).
+    previous_commit = models.TextField(null=True, blank=True)
+    # The snapshot: [{artifactId, path, commit}] (REQ-06 step 4).
+    documents = models.JSONField(default=list)
+    # The `person` and `unattributed` commits that changed the set since the
+    # previous pass's commit (REQ-09).
+    unaccounted_commits = models.JSONField(default=list)
+    # A `Refused` record's matching authorship rows (REQ-08).
+    evidence = models.JSONField(default=list)
+    outcome = models.TextField(default=OPEN)
+    started_at = models.DateTimeField(default=timezone.now)
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'pass_record'
+        indexes = [models.Index(fields=['story', 'started_at'], name='idx_pass_record_story')]
+        constraints = [
+            models.CheckConstraint(check=models.Q(outcome__in=['open', 'Pass', 'Fail', 'Refused', 'Abandoned']),
+                                   name='ck_pass_record_outcome'),
+            models.CheckConstraint(check=models.Q(kind__isnull=True) | models.Q(kind__in=['full', 'verification']),
+                                   name='ck_pass_record_kind'),
+            models.UniqueConstraint(fields=['story'], condition=models.Q(outcome='open'),
+                                    name='uq_pass_record_one_open_per_story'),
+        ]
+
+    def __str__(self) -> str:
+        return f'pass {self.id} of {self.story_id}: {self.outcome}'
