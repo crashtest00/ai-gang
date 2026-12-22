@@ -474,7 +474,7 @@ This creates the unprivileged `beta-deploy` account with rootless Docker, genera
 
 **Not covered by this script** (still separate steps):
 - The read-only GitHub deploy key for `beta-deploy` — per-project, done once during Phase 3, not part of this one-time bootstrap
-- Registering the generated private key (`~/.ssh/beta-deploy-jenkins` by default) as a Jenkins SSH credential — see `setup/JenkinsConfig.md`'s deploy-credentials TODO
+- Registering the generated private key (`~/.ssh/beta-deploy-jenkins` by default) as a Jenkins SSH credential — `scripts/setup-beta-vm.sh` does it; see `setup/JenkinsConfig.md`'s "How the deploy key reaches Jenkins"
 - A Prod equivalent — Prod's deploy path isn't fully specified yet. Once it is, Prod's topology choice will be three-way rather than Beta's two: its own dedicated VM, a container on the Dev VM, or — only reachable if Beta above was provisioned as its own VM — a container on the Beta VM. Until any of those paths has a script, repeat the manual `beta-vm/README.md` steps with `prod-deploy`/`PROD_VM_HOST` against whichever host you've chosen
 
 Verify: `curl http://$BETA_VM_HOST:$BETA_VM_TRAEFIK_PORT` reaches Traefik (a 404 is expected — no routes exist until the first `deploy.sh`/`preview-deploy.sh` runs).
