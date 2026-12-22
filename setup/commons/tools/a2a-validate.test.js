@@ -679,7 +679,7 @@ test('row 9: an unreachable Redis exits non-zero within seconds instead of retry
 });
 
 // ---------------------------------------------------------------------------
-// PM Agents REQ-12, REQ-14, REQ-15, REQ-17, REQ-25 — the five operations the
+// PM Agents REQ-12, REQ-14, REQ-15, REQ-17, REQ-25 — the six operations the
 // gateway carries out for a PM Agent task are routed, and each is refused
 // before it is written when a field its gateway handler needs is missing.
 // ---------------------------------------------------------------------------

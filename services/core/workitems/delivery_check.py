@@ -28,17 +28,18 @@ from __future__ import annotations
 
 import uuid
 
+from artifacts.delivered import DELIVERY_CHECK_LINK
+
 from . import project_config, status_vocabulary
 from .audit_story import ACTOR, RESPONSIBLE_AGENT, TASK_TYPE, records_in_local_mode, responsible_agent_for
 from .models import WorkItem, WorkItemLink, WorkItemSpecificationLink
 
-LINK_TYPE = 'delivery-check-for'
 NAME_PREFIX = 'Delivered check: '
 
 
 def _open_task_exists(item: WorkItem) -> bool:
     custom_statuses = project_config.get_custom_statuses(item.project)
-    linked = WorkItemLink.objects.filter(to_work_item_id=item.id, link_type=LINK_TYPE) \
+    linked = WorkItemLink.objects.filter(to_work_item_id=item.id, link_type=DELIVERY_CHECK_LINK) \
         .values_list('from_work_item__status', flat=True)
     return any(status_vocabulary.baseline_of(status, custom_statuses) not in status_vocabulary.TERMINAL_STATUSES
                for status in linked)
@@ -77,4 +78,4 @@ def after_status_change(item: WorkItem, new_status: str) -> None:
         'displayName': f'{NAME_PREFIX}{item.display_name}', 'description': _description(item, link),
         'status': 'ready', 'assigneeAgentId': RESPONSIBLE_AGENT, 'artifactLinks': [str(link.artifact_id)],
     }, actor=ACTOR)
-    _create_link_core(task_id, item.id, LINK_TYPE, actor=ACTOR)
+    _create_link_core(task_id, item.id, DELIVERY_CHECK_LINK, actor=ACTOR)

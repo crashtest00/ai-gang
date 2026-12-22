@@ -272,7 +272,7 @@ facts hold for every audit task:
   set** is its artifact links from position 1 on. Read the story with `?full=true`; its
   `artifact_links` are in position order.
 - **`main` at a commit.** A document whose record `path` is `git/<repo>/<path>` is read
-  at commit `<c>` with `git -C /var/lib/aigang/artifacts/git/<repo> show <c>:<path>`, and
+  at commit `<c>` with `git --git-dir=/var/lib/aigang/artifacts/git/<repo>/.git show <c>:<path>`, and
   at `main`'s head with `HEAD` for `<c>`. An audit task never reads the working tree to
   judge a document: a change there is not on `main` and is not audited.
 - **The lifecycle document** is the library document with a heading whose text, without
@@ -405,7 +405,7 @@ work item and the story's pass records: no document, not even the audit record.
 3. **Read at commit C.** Read each snapshot document at C from `main`, and the lifecycle
    document at C. Read the check tasks' result comments (the story's children, each with
    `?full=true`). Never read the working tree for this. For a verification pass, derive
-   its diff yourself, `git diff <previousCommit> <C> -- <each path>`, not from any
+   its diff yourself, `git --git-dir=/var/lib/aigang/artifacts/git/<repo>/.git diff <previousCommit> <C> -- <each path>`, not from any
    account of it; read every changed passage in context and every check the diff could
    affect. When the diff holds a material specification change, read the whole set as a
    full pass does, and say so in your iteration-log row.
@@ -490,8 +490,9 @@ story to `ready`, and the Refinement Agent is then dispatched on it.
 order: its declared path, then a unique original filename. List the library with
 `GET http://core:9100/api/documents` (your library credential): a file entry whose `ref`
 is `git/<repo>/<declared path>` is the artifact, and otherwise the one entry whose `name`
-or `originalFilename` equals the link's file name. No match, or more than one, means the
-link does not resolve. An artifact's type and status are Core's record of it:
+or `originalFilename` equals the link's file name. The artifact's id is the matched entry's
+`id`. An entry whose `id` is null does not resolve: treat it as unresolved, as you treat a
+missing file. No match, or more than one, means the link does not resolve. An artifact's type and status are Core's record of it:
 `GET http://core:9100/artifacts/<id>?record=true` gives `documentType` and `status`.
 
 1. **The brief.** Read your task with `?full=true`; its artifact link at position 0 is the

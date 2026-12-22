@@ -311,7 +311,7 @@ def _open_tasks(story: WorkItem, task: WorkItem) -> list[WorkItem]:
     closed_pass_tasks = set(PassRecord.objects.filter(story_id=story.id).exclude(outcome=PassRecord.OPEN)
                             .values_list('task_id', flat=True))
     return [t for t in audit_story.story_tasks(story)
-            if t.id != task.id and t.status != 'done'
+            if t.id != task.id and audit_story._baseline(t, t.status) != 'done'
             and not (audit_story.kind_of(t.display_name) == audit_story.KIND_PASS and t.id in closed_pass_tasks)]
 
 

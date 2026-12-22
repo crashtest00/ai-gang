@@ -205,7 +205,9 @@ def set_metadata(request, artifact_id):
     Body (JSON, every key optional but ``sessionId`` for an agent): ``type``
     (a type name, or null to remove the type), ``status`` (one of the six),
     ``supersedes`` (a list of artifact ids this artifact supersedes),
-    ``sessionId`` (an agent's session), ``actor`` (ignored). A type and a
+    ``sessionId`` (an agent's session), ``taskId`` (the delivery-check task,
+    for an agent's Delivered), ``basis`` (the artifact ids that decide
+    Delivered), ``actor`` (ignored). A type and a
     status in one call are set in one transaction, the type first. Responds
     with the record.
 

@@ -177,7 +177,7 @@ def create_next_pass_task(story: WorkItem) -> Optional[WorkItem]:
     if story is None or _baseline(story, story.status) in status_vocabulary.TERMINAL_STATUSES:
         return None
     tasks = story_tasks(story)
-    blockers = [t for t in tasks if t.status != 'done' and kind_of(t.display_name) != KIND_PASS]
+    blockers = [t for t in tasks if _baseline(t, t.status) != 'done' and kind_of(t.display_name) != KIND_PASS]
     number = sum(1 for t in tasks if kind_of(t.display_name) == KIND_PASS) + 1
     task_id = uuid.uuid4()
     create_work_item({

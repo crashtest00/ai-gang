@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The container-side suite. Five test files:
+# The container-side suite. Six test files:
 #
 #   request-artifact.test.js      the artifact helper, against real Redis
 #   streams.test.js               the Streams consumer's reclaim lease, against
@@ -8,6 +8,7 @@
 #                                 file/stdin entry point (gateway-publish.js)
 #   a2a-submit.test.js            the constructor an agent invokes (a2a-submit.js)
 #   ../../dispatch-snapshot.test.js  the per-dispatch commons snapshot
+#   ../../../services/pm-agents/code-access.test.js  the PM Agents code mirror
 #
 # The two a2a files run their tool as a real child process against the same
 # test Redis, because that is the path a producer invokes; each writes only to
@@ -19,6 +20,12 @@
 # agent runs, so it stays out of the commons it snapshots and out of the hash it
 # computes. It is run from here because this is the container-side suite, and
 # adding a fifth suite to the four the build verifies would hide it.
+#
+# services/pm-agents/code-access.test.js is run from here for the same reason:
+# no package.json script, runner or CI file reaches it, so without this line an
+# edit to mirror-repositories, fetch-code, the Dockerfile rule or the compose
+# mount could regress with every suite green. It needs git only (no Redis, no
+# npm package); it builds temporary repositories and runs the mirror script.
 #
 # Runs every test that needs Redis against the real test Redis
 # (services/core/docker-compose.test.yml,
@@ -154,4 +161,5 @@ flock "$LOCK_FILE" node --test \
   streams.test.js \
   a2a-validate.test.js \
   a2a-submit.test.js \
-  ../../dispatch-snapshot.test.js
+  ../../dispatch-snapshot.test.js \
+  ../../../services/pm-agents/code-access.test.js

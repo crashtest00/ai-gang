@@ -259,7 +259,8 @@ on a re-upload) and never changes the file.
 ### The call
 
 `POST /artifacts/<id>/metadata`, JSON body, every key optional:
-`{"type": "<name>" | null, "status": "<Draft | WIP | Ready for Audit>", "supersedes": ["<artifact id>", ...], "sessionId": "<id>", "actor": <ignored>}`.
+`{"type": "<name>" | null, "status": "<Draft | WIP | Ready for Audit | Delivered>", "supersedes": ["<artifact id>", ...], "sessionId": "<id>", "taskId": "<work item id>", "basis": ["<artifact id>", ...], "actor": <ignored>}`.
+`taskId` and `basis` are read only when the status is Delivered (an agent's call; `artifacts.delivered`).
 It authenticates one of two ways (v8.0 Agent Document Access REQ-12):
 
 - An agent's bearer token (`Authorization: Bearer <token>`) with the `status`
@@ -278,10 +279,10 @@ Which status each caller may set (Definition Work Tracking REQ-10):
 | Caller | May set |
 | --- | --- |
 | A person (admin login, `artifacts.change_artifact`) | Draft, WIP, Ready for Audit |
-| An agent (bearer token, `status` scope) | Draft, WIP, Ready for Audit |
-| Core itself (the In Progress pass and registration trigger) | In Progress |
+| An agent (bearer token, `status` scope) | Draft, WIP, Ready for Audit, Delivered (with `taskId` and `basis`) |
+| Core itself (the In Progress pass and registration trigger, and the audit record) | In Progress, Audited, Ready for Audit |
 
-Audited and Delivered are set by no caller in v8.1. A status refusal answers
+These rows are `SETTABLE_BY_CALLER` in `artifacts/models.py`. Audited is reachable only through `artifacts.audited`: no HTTP route passes the Core caller class. A person's call never sets Delivered. A status refusal answers
 `{"error": "<code>", "message": "<reason>"}`, the code being one of these,
 checked in this order: `status-not-on-ladder` (400, not one of the six values),
 `status-not-settable-by-caller` (403, a status outside the caller's row
