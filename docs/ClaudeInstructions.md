@@ -23,7 +23,7 @@ which of the other two they want before cloning:
   specifically need an unreleased feature or fix.
 
 ```bash
-git clone -b prod https://github.com/crashtest00/vertair.git ~/vertair   # or: -b dev
+git clone -b prod https://github.com/crashtest00/ai-gang.git ~/vertair   # or: -b dev
 ```
 
 ---

@@ -22,8 +22,8 @@ from workitems.envelope import Kind, build_envelope
 from workitems.models import BetaDeploymentRecord, OutboxEvent, WorkItemArtifact
 
 PROJECT = 'pairing-project'
-PR_URL = 'https://github.com/crashtest00/vertair/pull/231'
-PR_URL_OTHER = 'https://github.com/crashtest00/vertair/pull/232'
+PR_URL = 'https://github.com/crashtest00/ai-gang/pull/231'
+PR_URL_OTHER = 'https://github.com/crashtest00/ai-gang/pull/232'
 SHA = 'a' * 40
 SHA_OTHER = 'b' * 40
 
@@ -92,7 +92,7 @@ def test_the_reference_is_the_normalized_pull_request_and_the_hash_is_not_altere
     item_id = make_item()
     store.attach_artifact(item_id, 'pull_request', PR_URL)
 
-    deploy('gw-1', merged=[{'sha': SHA, 'pull_request': 'https://GitHub.com/CrashTest00/Vertair/pull/231/'}])
+    deploy('gw-1', merged=[{'sha': SHA, 'pull_request': 'https://GitHub.com/CrashTest00/AI-Gang/pull/231/'}])
 
     assert [(r.reference, r.pull_request_ref) for r in commit_rows(item_id)] == [(SHA, PR_URL)]
 

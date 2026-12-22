@@ -27,7 +27,7 @@ from tests.jira_fixture import FixtureJiraHandler, posted_comment_texts, request
 
 PROJECT = 'test-project'
 
-PR_URL = 'https://github.com/crashtest00/vertair/pull/231'
+PR_URL = 'https://github.com/crashtest00/ai-gang/pull/231'
 
 
 def make_item(*, status='proposed', item_type='task', external_key=None, project=PROJECT,

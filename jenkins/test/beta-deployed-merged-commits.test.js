@@ -34,8 +34,8 @@ const TOOLS_DIR = path.join(__dirname, '..', '..', 'setup', 'commons', 'tools');
 const SHA_1 = '1'.repeat(40);
 const SHA_2 = '2'.repeat(40);
 const SHA_3 = '3'.repeat(40);
-const PR_A = 'https://github.com/crashtest00/vertair/pull/231';
-const PR_B = 'https://github.com/crashtest00/vertair/pull/232';
+const PR_A = 'https://github.com/crashtest00/ai-gang/pull/231';
+const PR_B = 'https://github.com/crashtest00/ai-gang/pull/232';
 
 // The `'''` shell script of the Groovy step whose text contains `marker`, as
 // the shell receives it.
