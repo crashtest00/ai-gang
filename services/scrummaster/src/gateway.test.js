@@ -933,6 +933,30 @@ test("core's pipeline_retry redispatches the canonical work item's owner, once p
   ], 'the dedupe key is built from the canonical id, never from a tracker key');
 });
 
+test("core's pipeline_retry carries the failing stage and log tail into the dispatched prompt", async (t) => {
+  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'acquireOnce', async () => true);
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
+    id: WORK_ITEM_ID, project: PROJECT_NAME, status: 'in-progress', assignee_agent_id: 'backend-agent',
+    display_name: 'A task', comments: [], history: [], artifacts: [],
+  }));
+  t.mock.method(canonicalWorkItems, 'getMode', async () => ({ project: PROJECT_NAME, mode: 'local', jiraProjectKey: null }));
+  const prompts = [];
+  t.mock.method(handlers, 'dispatchTask', async (issueLike, agent, opts) => {
+    prompts.push(opts.promptFactory({ id: 't' }, { messageId: 'm' }));
+  });
+
+  const msg = {
+    type: 'pipeline_retry', workItemId: WORK_ITEM_ID, build_number: 18,
+    failed_stage: 'Test', failure_log: 'npm ERR! test failed',
+  };
+  await handlePipelineRetry(msg, retryEnvelope(msg), PROJECT_NAME);
+
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /Failed stage: Test/);
+  assert.match(prompts[0], /npm ERR! test failed/);
+});
+
 test("core's pipeline_retry whose redispatch throws gives its dedupe key back, so the redelivery dispatches the owner", async (t) => {
   const held = new Set();
   t.mock.method(redis, 'getClient', () => ({}));

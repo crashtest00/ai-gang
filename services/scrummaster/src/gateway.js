@@ -360,7 +360,7 @@ async function handleTaskStatus(envelope, projectName) {
 // a tracker key to find anything and nothing supplied it with a canonical id.
 // It now has one.
 async function handlePipelineRetry(msg, envelope, projectName) {
-  const { workItemId, build_url, build_number } = msg;
+  const { workItemId, build_url, build_number, failed_stage, failure_log } = msg;
 
   if (!workItemId) {
     return relayToCore('recordPipelineFailure', msg, envelope, projectName);
@@ -385,6 +385,10 @@ async function handlePipelineRetry(msg, envelope, projectName) {
       kind: 'pipeline_failure',
       build_url: build_url || null,
       build_number: build_number || null,
+      // BF-027: the failing stage and the log's tail, which core forwards
+      // when the build message carried them.
+      failed_stage: failed_stage || null,
+      failure_log: failure_log || null,
     });
   } catch (err) {
     await redis.releaseOnce(dedupeKey);
