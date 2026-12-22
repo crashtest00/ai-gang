@@ -4,6 +4,7 @@
 # the run to finish, and prints:
 #   STATUS=passed|failed|skipped|unknown
 #   URL=<github actions run url, or empty>
+#   ERROR=<the dispatch error text; only when the dispatch itself was refused>
 # for the calling Jenkins pipeline stage to capture via `sh(returnStdout: true)`.
 #
 # Native validation is supplementary — the web/Beta preview is the default
@@ -22,7 +23,14 @@ if [[ ! -f .github/workflows/build-desktop.yml ]]; then
   exit 0
 fi
 
-gh workflow run build-desktop.yml -f "sha=${CANDIDATE_SHA}" >/dev/null 2>&1
+# A refused dispatch (bad token, missing workflow, unknown ref) is a failure to
+# report, not a run to wait for: print the error text and skip polling.
+if ! DISPATCH_OUTPUT=$(gh workflow run build-desktop.yml -f "sha=${CANDIDATE_SHA}" 2>&1); then
+  echo "STATUS=failed"
+  echo "URL="
+  echo "ERROR=$(printf '%s' "$DISPATCH_OUTPUT" | tr '\n' ' ')"
+  exit 0
+fi
 
 RUN_ID=""
 for _ in $(seq 1 12); do

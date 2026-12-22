@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { discoverWorkspaces, directorySizeBytes, removeWorkspace } = require('../scripts/lib/workspace-fs');
+const { selectWorkspacesToPrune } = require('../scripts/lib/retention-policy');
 
 function mkTempRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'jenkins-cache-retention-'));
@@ -156,6 +157,58 @@ test('end-to-end: discover -> decide -> remove only prunes what the policy selec
     assert.equal(fs.existsSync(path.join(root, 'hello-world-pipeline', 'dev')), true, 'recent workspace survives');
     assert.equal(fs.existsSync(path.join(root, 'hello-world-pipeline', 'PR-1')), false, 'stale non-building workspace is removed');
     assert.equal(fs.existsSync(path.join(root, 'hello-world-pipeline', 'PR-2')), true, 'stale but in-progress workspace survives');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('discoverWorkspaces: groups nested and flat per-branch workspace directories under their multibranch job', () => {
+  const root = mkTempRoot();
+  try {
+    touch(path.join(root, 'hello-world-pipeline', 'dev', 'index.html'));
+    touch(path.join(root, 'hello-world-pipeline_PR-3', 'index.html'));
+    touch(path.join(root, 'hello-world-pipeline_PR-4@2', 'index.html'));
+    touch(path.join(root, 'hello-world-pipeline_PR-4@tmp', 'index.html'));
+    // A longer job name that shares a prefix must not be claimed by the shorter one.
+    touch(path.join(root, 'hello-world-pipeline-web_PR-1', 'index.html'));
+    // A singleton job stays its own entry, even when its name has an underscore.
+    touch(path.join(root, 'release_candidate', 'index.html'));
+
+    const found = discoverWorkspaces(root, {
+      multibranchJobNames: ['hello-world-pipeline', 'hello-world-pipeline-web'],
+    });
+    const keys = found.map((w) => `${w.job}/${w.branch}`).sort();
+    assert.deepEqual(keys, [
+      'hello-world-pipeline-web/PR-1',
+      'hello-world-pipeline/PR-3',
+      'hello-world-pipeline/PR-4',
+      'hello-world-pipeline/PR-4',
+      'hello-world-pipeline/dev',
+      'release_candidate/null',
+    ]);
+    assert.equal(found.find((w) => w.branch === 'PR-3').path, path.join(root, 'hello-world-pipeline_PR-3'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('discoverWorkspaces + selectWorkspacesToPrune: nested and flat workspaces share one keep-5 bound per job', () => {
+  const root = mkTempRoot();
+  try {
+    const now = Date.now();
+    for (let i = 1; i <= 4; i++) {
+      touch(path.join(root, 'app_PR-' + i, 'f'), { mtime: new Date(now - i * 60000) });
+    }
+    for (const b of ['dev', 'main', 'feature-x']) {
+      touch(path.join(root, 'app', b, 'f'), { mtime: new Date(now - (10 + b.length) * 60000) });
+    }
+    const found = discoverWorkspaces(root, { multibranchJobNames: ['app'] });
+    assert.equal(found.length, 7);
+    assert.ok(found.every((w) => w.job === 'app'));
+    const { keep, prune } = selectWorkspacesToPrune(found.map((w) => ({ ...w, building: false })), { now });
+    assert.equal(keep.length, 5);
+    assert.equal(prune.length, 2);
+    assert.ok(prune.every((w) => w.reason === 'over-count'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

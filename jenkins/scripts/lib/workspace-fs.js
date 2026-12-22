@@ -8,6 +8,10 @@
 // Layout assumed (matches Jenkins' own on-disk convention for the two job
 // kinds jenkins.yaml defines — see jenkins/jenkins.yaml):
 //   <root>/<multibranchJobName>/<branchOrPRName>/   (e.g. hello-world-pipeline/dev)
+//   <root>/<multibranchJobName>_<branchOrPRName>/   (e.g. hello-world-pipeline_PR-3, the flat
+//                                                    form Jenkins gives a branch or PR workspace;
+//                                                    an "@2" or "@tmp" suffix marks a concurrent
+//                                                    or temporary copy of the same branch)
 //   <root>/<singletonJobName>/                      (e.g. release-candidate)
 //
 // Which top-level directory is which is NOT guessed from what's on disk —
@@ -35,6 +39,10 @@ function discoverWorkspaces(root, opts = {}) {
 
   const multibranchJobNames = new Set(opts.multibranchJobNames || []);
 
+  // Longest name first, so a job named "app" never claims "app-web_PR-1"
+  // away from a job named "app-web".
+  const multibranchByLength = [...multibranchJobNames].sort((a, b) => b.length - a.length);
+
   const results = [];
   for (const jobName of fs.readdirSync(root)) {
     const jobPath = path.join(root, jobName);
@@ -55,6 +63,16 @@ function discoverWorkspaces(root, opts = {}) {
         });
       }
     } else {
+      const flat = matchFlatBranchWorkspace(jobName, multibranchByLength);
+      if (flat) {
+        results.push({
+          job: flat.job,
+          branch: flat.branch,
+          path: jobPath,
+          mtimeMs: latestMtimeMs(jobPath),
+        });
+        continue;
+      }
       results.push({
         job: jobName,
         branch: null,
@@ -64,6 +82,26 @@ function discoverWorkspaces(root, opts = {}) {
     }
   }
   return results;
+}
+
+/**
+ * Recognise a flat branch or PR workspace directory name,
+ * `<multibranchJob>_<branch>`, with an optional `@<n>` or `@tmp` suffix
+ * removed from the branch (the suffixed copy belongs to the same branch,
+ * so an active build protects it).
+ *
+ * @param {string} dirName
+ * @param {string[]} multibranchJobNamesLongestFirst
+ * @returns {{job: string, branch: string}|null}
+ */
+function matchFlatBranchWorkspace(dirName, multibranchJobNamesLongestFirst) {
+  for (const job of multibranchJobNamesLongestFirst) {
+    const prefix = `${job}_`;
+    if (!dirName.startsWith(prefix) || dirName.length === prefix.length) continue;
+    const branch = dirName.slice(prefix.length).replace(/@[^@]*$/, '');
+    if (branch) return { job, branch };
+  }
+  return null;
 }
 
 /**
