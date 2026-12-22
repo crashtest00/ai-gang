@@ -487,11 +487,12 @@ your own task, and you change no status and no assignment, now or later: a perso
 story to `ready`, and the Refinement Agent is then dispatched on it.
 
 **Resolving a document.** A link in a library document resolves to an artifact in this
-order: its declared path, then a unique original filename. List the library with
-`GET http://core:9100/api/documents` (your library credential): a file entry whose `ref`
-is `git/<repo>/<declared path>` is the artifact, and otherwise the one entry whose `name`
-or `originalFilename` equals the link's file name. The artifact's id is the matched entry's
-`id`. An entry whose `id` is null does not resolve: treat it as unresolved, as you treat a
+order: its declared path, then a unique original filename. List the artifacts with
+`GET http://core:9100/artifacts`, following `nextCursor` while `hasMore` is true, and read
+each one's record with `GET http://core:9100/artifacts/<id>?record=true`: the record whose
+`path` is `git/<repo>/<declared path>` is the artifact, and otherwise the one record whose
+`originalFilename` equals the link's file name. The artifact's id is the matched record's
+`id`. A file with no artifact record does not resolve: treat it as unresolved, as you treat a
 missing file. No match, or more than one, means the link does not resolve. An artifact's type and status are Core's record of it:
 `GET http://core:9100/artifacts/<id>?record=true` gives `documentType` and `status`.
 
