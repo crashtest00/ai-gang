@@ -239,12 +239,12 @@ test('two successive dispatches get different directories and neither reads the 
   assert.ok(fs.existsSync(path.join(second.toolsDir, 'gateway-publish.js')));
 });
 
-test('per-session state sits beside the snapshot, is writable, and is derivable from AIGANG_COMMONS_DIR', () => {
+test('per-session state sits beside the snapshot, is writable, and is derivable from VERTAIR_COMMONS_DIR', () => {
   const source = makeMount();
   const snapshot = createSnapshot({ source, root: makeRoot() });
   const env = sessionEnv(snapshot, '/usr/bin');
 
-  const derived = path.join(path.dirname(env.AIGANG_COMMONS_DIR), 'state');
+  const derived = path.join(path.dirname(env.VERTAIR_COMMONS_DIR), 'state');
   assert.strictEqual(derived, snapshot.stateDir);
   assert.ok(fs.statSync(snapshot.stateDir).isDirectory());
   fs.writeFileSync(path.join(snapshot.stateDir, 'chain.json'), '{}');
@@ -260,8 +260,8 @@ test('the session environment puts the snapshot tools first on PATH and stamps t
 
   assert.strictEqual(env.PATH, `${snapshot.toolsDir}:/usr/local/bin:/usr/bin`);
   assert.strictEqual(env.PATH.split(':')[0], snapshot.toolsDir);
-  assert.strictEqual(env.AIGANG_COMMONS_DIR, snapshot.commonsDir);
-  assert.strictEqual(env.AIGANG_COMMONS_VERSION, snapshot.version);
+  assert.strictEqual(env.VERTAIR_COMMONS_DIR, snapshot.commonsDir);
+  assert.strictEqual(env.VERTAIR_COMMONS_VERSION, snapshot.version);
 });
 
 test('installing skills replaces whatever was in the skills directory', () => {
@@ -640,10 +640,10 @@ test('the real setup/ tree snapshots exactly the four entries, and the state der
   );
 
   // a2a-submit.js derives its per-session state directory from
-  // AIGANG_COMMONS_DIR's parent, and the definitions and handbooks sitting in
+  // VERTAIR_COMMONS_DIR's parent, and the definitions and handbooks sitting in
   // that same parent must not have moved it.
   const env = sessionEnv(snapshot, '/usr/bin');
-  assert.strictEqual(path.join(path.dirname(env.AIGANG_COMMONS_DIR), 'state'), snapshot.stateDir);
+  assert.strictEqual(path.join(path.dirname(env.VERTAIR_COMMONS_DIR), 'state'), snapshot.stateDir);
   assert.ok(fs.statSync(snapshot.stateDir).isDirectory());
 });
 
@@ -678,7 +678,7 @@ const REAL_COMMONS_TREE = {
     'skills/a2a-submit/SKILL.md',
     'skills/comment-threads/SKILL.md',
     // Not executable: the story contract a Story Foundry task's description
-    // carries, read by pm-drafting-agent sessions at $AIGANG_COMMONS_DIR/story-contract.md.
+    // carries, read by pm-drafting-agent sessions at $VERTAIR_COMMONS_DIR/story-contract.md.
     'story-contract.md',
     'tools/a2a-schema.js',
     'tools/a2a-submit.js',
@@ -700,7 +700,7 @@ test('the real commons/ is classified to its full depth, not just as a top-level
   // The classification above is of setup/'s *top-level* entries, so a stray
   // file one level inside an already-classified directory is invisible to it:
   // that is exactly how an orphan `commons/package-lock.json` reached every
-  // dispatch, and moved AIGANG_COMMONS_VERSION, until pass 2 found it by
+  // dispatch, and moved VERTAIR_COMMONS_VERSION, until pass 2 found it by
   // reading (V5.1 audit rows 43 and 51).
   //
   // `commons/` is the entry that gets this treatment because of what it is:
@@ -714,7 +714,7 @@ test('the real commons/ is classified to its full depth, not just as a top-level
     treeOf(path.join(snapshot.dispatchDir, 'commons')),
     REAL_COMMONS_TREE,
     'setup/commons/ holds a file or directory this test does not enumerate — it is in every dispatch, '
-      + 'in AIGANG_COMMONS_VERSION, and if it is executable it is on the session PATH. Classify it here '
+      + 'in VERTAIR_COMMONS_VERSION, and if it is executable it is on the session PATH. Classify it here '
       + 'deliberately, or delete it'
   );
   // The snapshot is the copy; the mount is the thing being described. They are

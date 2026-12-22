@@ -89,7 +89,7 @@ def test_a_new_upload_after_prepare_is_group_writable_in_a_shared_directory(libr
 
 
 def test_prepare_refuses_a_non_numeric_group(library_env, tmp_path, monkeypatch):
-    monkeypatch.setenv('LIBRARY_GID', 'aigang')
+    monkeypatch.setenv('LIBRARY_GID', 'vertair')
     with pytest.raises(CommandError, match='numeric group id'):
         call_command('prepare_library_volumes', stdout=io.StringIO())
 

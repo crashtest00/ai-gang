@@ -1,7 +1,7 @@
-# AI Gang Memory — V6's Memory: the session archive (Durable Agent Session
+# Vertair Memory — V6's Memory: the session archive (Durable Agent Session
 # Record, §4), artifact text extraction, the corpus index and knowledge
 # retrieval. Its own images, its own PostgreSQL and its own named archive
-# volume, on the shared `ai-gang` network. It never connects to Core's
+# volume, on the shared `vertair` network. It never connects to Core's
 # database, and nothing on the dispatch path waits for it (REQ-02).
 #
 #   - memory-postgres — Memory's database: the manifest, extraction records and jobs,
@@ -17,7 +17,7 @@
 #                       GET /retrieve/queries/<id>
 #                       (strategy/v6.0/v6.1/features/knowledge-retrieval.md),
 #                       and GET /lifecycle;
-#                       it reads Core and Redis on ai-gang at query time,
+#                       it reads Core and Redis on vertair at query time,
 #                       embeds each question with the image's local model, and
 #                       queries memory-semantics' semantic query interface at
 #                       semantics:9300 for the semantic selection
@@ -47,8 +47,8 @@
 #                       extraction record in memory-postgres and writes its
 #                       semantic query record there, and reads Core's artifact
 #                       records over HTTP and Core's Redis stream
-#                       aigang:artifacts:events on ai-gang. It serves SPARQL
-#                       on port 9300 as alias `semantics` on ai-gang, not
+#                       vertair:artifacts:events on vertair. It serves SPARQL
+#                       on port 9300 as alias `semantics` on vertair, not
 #                       published on the host: POST/GET /sparql and
 #                       GET /sparql/queries/<id>
 #                       (strategy/v7.0/features/semantic-query-interface.md);
@@ -64,10 +64,12 @@
 #                       holds no credential and publishes no port
 #
 # scripts/startup/start-memory.sh creates the shared harness volume
-# (`docker volume create aigang-harness`), builds memory-proposer's image and
+# (`docker volume create vertair-harness`), builds memory-proposer's image and
 # brings the rest of this stack up except memory-indexer, memory-proposer and
 # memory-semantics; scripts/startup/start-project.sh starts those three, the
 # proposer before the semantic layer.
+name: vertair-memory
+
 services:
   memory-postgres:
     image: postgres:16-alpine
@@ -80,7 +82,7 @@ services:
     volumes:
       - memory-postgres-data:/var/lib/postgresql/data
     networks:
-      - ai-gang
+      - vertair
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -90,18 +92,18 @@ services:
 
   migrate:
     build: .
-    image: aigang-memory
+    image: vertair-memory
     env_file: .env
     command: python manage.py migrate --noinput
     networks:
-      - ai-gang
+      - vertair
     depends_on:
       memory-postgres:
         condition: service_healthy
 
   memory-copier:
     build: .
-    image: aigang-memory
+    image: vertair-memory
     container_name: memory-copier
     env_file: .env
     command: python manage.py run_copier
@@ -110,14 +112,14 @@ services:
     user: "0:0"
     environment:
       - MEMORY_HARNESS_ROOT=/harness
-      - MEMORY_ARCHIVE_ROOT=/var/lib/aigang/memory/archive
+      - MEMORY_ARCHIVE_ROOT=/var/lib/vertair/memory/archive
     volumes:
       # The whole shared harness volume, read-only: every project is one
       # subdirectory of it, so adding a project never changes this file.
-      - aigang-harness:/harness:ro
-      - memory-archive:/var/lib/aigang/memory/archive
+      - vertair-harness:/harness:ro
+      - memory-archive:/var/lib/vertair/memory/archive
     networks:
-      - ai-gang
+      - vertair
     restart: unless-stopped
     depends_on:
       migrate:
@@ -125,7 +127,7 @@ services:
 
   memory-api:
     build: .
-    image: aigang-memory
+    image: vertair-memory
     container_name: memory-api
     env_file: .env
     # One worker with 8 threads, never one sync worker. A /retrieve with
@@ -141,11 +143,11 @@ services:
     # (tests/test_semantic_retrieval_server_concurrency.py).
     command: gunicorn memory.wsgi:application --bind 0.0.0.0:9200 --workers 1 --worker-class gthread --threads 8
     environment:
-      - MEMORY_ARCHIVE_ROOT=/var/lib/aigang/memory/archive
+      - MEMORY_ARCHIVE_ROOT=/var/lib/vertair/memory/archive
     volumes:
-      - memory-archive:/var/lib/aigang/memory/archive:ro
+      - memory-archive:/var/lib/vertair/memory/archive:ro
     networks:
-      ai-gang:
+      vertair:
         aliases:
           - memory
     restart: unless-stopped
@@ -155,18 +157,18 @@ services:
 
   memory-extraction:
     build: .
-    image: aigang-memory
+    image: vertair-memory
     container_name: memory-extraction
     env_file: .env
     command: python manage.py run_extraction
     environment:
-      - MEMORY_EXTRACTION_SPOOL=/var/lib/aigang/memory/extraction-spool
+      - MEMORY_EXTRACTION_SPOOL=/var/lib/vertair/memory/extraction-spool
     volumes:
-      - memory-extraction-spool:/var/lib/aigang/memory/extraction-spool
-    # Reads Core's artifact surface (http://core:9100) and Redis on ai-gang.
+      - memory-extraction-spool:/var/lib/vertair/memory/extraction-spool
+    # Reads Core's artifact surface (http://core:9100) and Redis on vertair.
     # It never parses a file: that is memory-extractor's, below (REQ-05).
     networks:
-      - ai-gang
+      - vertair
     restart: unless-stopped
     depends_on:
       migrate:
@@ -174,12 +176,12 @@ services:
 
   memory-extractor:
     build: ./extractor
-    image: aigang-memory-extractor
+    image: vertair-memory-extractor
     container_name: memory-extractor
     command: python -m extractor --spool /spool
     # REQ-05: parses untrusted files, so it is reachable from no network and
     # can reach none (brief I-17's reading of "client network": it has no
-    # interface on ai-gang or any other network, no listening socket and no
+    # interface on vertair or any other network, no listening socket and no
     # published port). No env file: it holds no credential of any kind. Its
     # one interface is the spool volume it shares with memory-extraction.
     network_mode: none
@@ -189,7 +191,7 @@ services:
 
   memory-indexer:
     build: .
-    image: aigang-memory
+    image: vertair-memory
     container_name: memory-indexer
     env_file: .env
     command: python manage.py run_indexer
@@ -212,11 +214,11 @@ services:
       # so only the checkout's git directory is mounted, read-only. The
       # working tree, and the platform .env in it, is not mounted.
       - ../../.git:/platform-source/.git:ro
-    # Reads Core (http://core:9100), Redis and memory-api on ai-gang. It
+    # Reads Core (http://core:9100), Redis and memory-api on vertair. It
     # never mounts the harness volume or the archive (REQ-01): sessions and
     # notes are read through memory-api.
     networks:
-      - ai-gang
+      - vertair
     restart: unless-stopped
     depends_on:
       migrate:
@@ -226,30 +228,30 @@ services:
 
   memory-semantics:
     build: .
-    image: aigang-memory
+    image: vertair-memory
     container_name: memory-semantics
     env_file: .env
     command: python manage.py run_semantics
     environment:
-      - MEMORY_SEMANTICS_STORE=/var/lib/aigang/memory/semantics
+      - MEMORY_SEMANTICS_STORE=/var/lib/vertair/memory/semantics
       - MEMORY_PROPOSER_URL=http://memory-proposer:9400
       - MEMORY_PROPOSER_STATUS_URL=http://memory-proposer:9401/status
     volumes:
       # The derived store (REQ-06): rebuildable from the extraction records,
       # Core's document metadata and the built-in profile, so disposable.
       # One process owns it; rebuild_semantics runs with this one stopped.
-      - memory-semantics:/var/lib/aigang/memory/semantics
+      - memory-semantics:/var/lib/vertair/memory/semantics
     # Reads the extraction record in memory-postgres and writes the semantic
     # query record there (semantics_query_record, a row per recorded query to
     # /sparql: semantics/query/endpoint.py); reads Core's work-item, comment,
     # delivery-artifact and A2A Task enumerations over HTTP
-    # (semantics/records/follow.py), Core's Redis stream aigang:artifacts:events
-    # (semantics/declarations/events.py), the aigang:workitems:*:events streams
+    # (semantics/records/follow.py), Core's Redis stream vertair:artifacts:events
+    # (semantics/declarations/events.py), the vertair:workitems:*:events streams
     # (consumer group memory-semantics-records; semantics/records/events.py), and
     # memory-api's session listing (semantics/records/follow.py), all on
-    # `ai-gang`. It sends nothing outside the deployment (REQ-08). It serves the Semantic Query Interface
+    # `vertair`. It sends nothing outside the deployment (REQ-08). It serves the Semantic Query Interface
     # (strategy/v7.0/features/semantic-query-interface.md) on port 9300 inside
-    # the `ai-gang` network, as `semantics`, beside memory-api's `memory`:9200:
+    # the `vertair` network, as `semantics`, beside memory-api's `memory`:9200:
     # POST/GET /sparql, read-only, and GET /sparql/queries/<id>, a recorded
     # query. Not published on the host. memory-api queries it there for
     # retrieval's semantic selection (retrieval/interface.py).
@@ -261,7 +263,7 @@ services:
     # not for its model to load: proposal being unavailable must not hold
     # back anything else (REQ-05).
     networks:
-      ai-gang:
+      vertair:
         aliases:
           - semantics
       proposer-internal: {}
@@ -274,14 +276,14 @@ services:
 
   memory-proposer:
     build: ./proposer
-    image: aigang-memory-proposer
+    image: vertair-memory-proposer
     container_name: memory-proposer
     # No env_file: it holds no credential of any kind, neither Memory's
     # database login nor any platform secret (build brief I-48). Its model,
     # the model's license text and its decoding settings are in its image.
     #
     # REQ-13: attached only to proposer-internal, which is `internal: true`
-    # and which only memory-semantics also joins; not on ai-gang, and no
+    # and which only memory-semantics also joins; not on vertair, and no
     # port published. 9400 is the runtime's HTTP API, 9401 the reporter's
     # GET /status (proposer/reporter.py).
     #
@@ -296,7 +298,7 @@ services:
     restart: unless-stopped
 
 networks:
-  ai-gang:
+  vertair:
     external: true
   # memory-proposer's only network (Assertions REQ-13): internal, so it has no
   # route outside the host, and joined by memory-semantics alone.
@@ -318,6 +320,6 @@ volumes:
   memory-semantics:
   # The shared harness volume. External, as in every project's compose file,
   # so no `docker compose down -v` here or in a project deletes it.
-  aigang-harness:
+  vertair-harness:
     external: true
-    name: aigang-harness
+    name: vertair-harness

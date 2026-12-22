@@ -17,13 +17,13 @@
 # as a dependency or by accident.
 #
 # Every project container that runs an agent mounts its own subdirectory of
-# one shared named volume, `aigang-harness`, at the agent harness's
+# one shared named volume, `vertair-harness`, at the agent harness's
 # `projects/` directory, so the sessions it writes survive a recreate;
 # Memory's copier reads every project's sessions from it (Durable Agent
 # Session Record REQ-01). The volume has to exist before any project is
 # generated or started: scripts/init-project.sh refuses without it, and a
 # project's compose file names it `external`. So this step runs after
-# create-network, whose `ai-gang` network Memory's stack joins, and before
+# create-network, whose `vertair` network Memory's stack joins, and before
 # initialize-project.
 #
 # `docker volume create` leaves an existing volume as it is, so re-running
@@ -38,12 +38,12 @@ source "$STARTUP_DIR/lib.sh"
 begin_step start-memory
 require_command docker
 
-[[ -f "$AIGANG_ROOT/services/memory/.env" ]] \
+[[ -f "$VERTAIR_ROOT/services/memory/.env" ]] \
   || die "services/memory/.env is missing — scripts/startup/derive-env.sh has not run"
 
-docker volume create "$AIGANG_HARNESS_VOLUME" >/dev/null \
-  || die "could not create the shared harness volume '$AIGANG_HARNESS_VOLUME'"
-log "shared harness volume '$AIGANG_HARNESS_VOLUME' exists"
+docker volume create "$VERTAIR_HARNESS_VOLUME" >/dev/null \
+  || die "could not create the shared harness volume '$VERTAIR_HARNESS_VOLUME'"
+log "shared harness volume '$VERTAIR_HARNESS_VOLUME' exists"
 
 # memory-proposer's image: llama.cpp's server and the proposal model, baked
 # in at build (Assertions REQ-05). Compiling the one and downloading the other
@@ -56,13 +56,13 @@ log "shared harness volume '$AIGANG_HARNESS_VOLUME' exists"
 PROPOSER_DIR=services/memory/proposer
 PROPOSER_PUBLISHED=ghcr.io/crashtest00/ai-gang/memory-proposer
 pull_proposer() {
-  local git=(git --no-optional-locks -c "safe.directory=$AIGANG_ROOT" -C "$AIGANG_ROOT") changes tag image
+  local git=(git --no-optional-locks -c "safe.directory=$VERTAIR_ROOT" -C "$VERTAIR_ROOT") changes tag image
   [[ "$(docker version --format '{{.Server.Arch}}' 2>/dev/null)" == "amd64" ]] || return 1
   changes="$("${git[@]}" status --porcelain -- "$PROPOSER_DIR" 2>/dev/null)" && [[ -z "$changes" ]] || return 1
   tag="$("${git[@]}" rev-parse --verify -q "HEAD:$PROPOSER_DIR" 2>/dev/null)" || return 1
   image="$PROPOSER_PUBLISHED:$tag"
   timeout 600 docker pull -q "$image" >/dev/null 2>&1 || return 1
-  docker tag "$image" aigang-memory-proposer || return 1
+  docker tag "$image" vertair-memory-proposer || return 1
   # The local name is enough; a second one would only outlive a teardown.
   docker rmi "$image" >/dev/null 2>&1 || true
   log "memory-proposer's image pulled: $image"

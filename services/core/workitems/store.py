@@ -142,7 +142,7 @@ def write_outbox_event(*, project: Optional[str] = None, event_type: Optional[st
 
     - **A work-item event** — ``project``, ``event_type``, ``payload`` and
       optionally ``work_item_id``; no ``stream``, no ``envelope``. The
-      relay derives the stream (``aigang:workitems:{project}:events``) and
+      relay derives the stream (``vertair:workitems:{project}:events``) and
       builds the envelope around ``payload``, exactly as before these two
       parameters existed.
     - **An announcement** — ``stream`` and ``envelope`` together, and none

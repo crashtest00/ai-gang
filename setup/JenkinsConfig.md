@@ -1,6 +1,6 @@
 # Jenkins Configuration Log
 
-Setup checklist and configuration record for the AI Gang Jenkins master. Work through each section in order. Check off steps as completed.
+Setup checklist and configuration record for the Vertair Jenkins master. Work through each section in order. Check off steps as completed.
 
 **Reference:** the DevOps handbook, for architectural context. `JenkinsConfig.md` stays on the
 `/agent-docs` mount (V5.0 Agent Commons Amendment 1, decision 14-2), but the handbook does not: a
@@ -13,10 +13,10 @@ gives — not `DEVOPS_HANDBOOK_v1.md` beside this file on the mount.
 
 Handled by `scripts/init-jenkins.sh`. Prerequisites before running:
 
-- `GITHUB_TOKEN` set in `~/ai-gang/.env`
+- `GITHUB_TOKEN` set in `~/vertair/.env`
 - Docker and `docker compose` installed on the droplet
 
-Jenkins' CPU and memory caps are `JENKINS_CPUS` (default `2.0`) and `JENKINS_MEMORY` (default `3g`), read from `~/ai-gang/.env`; the JVM heap is 25% of the memory cap. `jenkins/docker-compose.yml` mounts `jenkins/scripts` read-only at `/opt/ai-gang/jenkins/scripts`, where every job runs its scripts, and `projects/` read-only at `/aigang/projects`, from which the release jobs read a project's origin URL before cloning it into their own workspace with the `github-token` credential.
+Jenkins' CPU and memory caps are `JENKINS_CPUS` (default `2.0`) and `JENKINS_MEMORY` (default `3g`), read from `~/vertair/.env`; the JVM heap is 25% of the memory cap. `jenkins/docker-compose.yml` mounts `jenkins/scripts` read-only at `/opt/vertair/jenkins/scripts`, where every job runs its scripts, and `projects/` read-only at `/vertair/projects`, from which the release jobs read a project's origin URL before cloning it into their own workspace with the `github-token` credential.
 
 Jenkins itself holds no Jira credential (`canonical-delivery-state.md`
 REQ-06): connecting a project to Jira is `core`'s `connect_jira` command,
@@ -46,7 +46,7 @@ Installed plugins:
 - **Configuration as Code** — JCasC config applied on container start
 - **Job DSL** — `release-candidate`, `production-promote`, and `release-preview-teardown` jobs created on first boot (see §6); `jenkins-cache-retention-nightly` and `jenkins-disk-usage-sweep` jobs also created on first boot (see §10)
 
-Also installed, as pipeline prerequisites rather than AI-Gang-specific
+Also installed, as pipeline prerequisites rather than Vertair-specific
 configuration: Git, Pipeline: Model Definition, Pipeline: Workflow
 Aggregator. See `jenkins/plugins.txt` for the exact, versioned list.
 
@@ -57,7 +57,7 @@ writer does, through v5.1's client (`canonical-delivery-state.md` REQ-06).
 
 ## 3. Credentials
 
-Injected automatically via JCasC (`jenkins/jenkins.yaml`) from environment variables in `~/ai-gang/.env`. No manual Jenkins UI step needed.
+Injected automatically via JCasC (`jenkins/jenkins.yaml`) from environment variables in `~/vertair/.env`. No manual Jenkins UI step needed.
 
 | Credential ID | Env var | Purpose |
 |---|---|---|
@@ -66,10 +66,10 @@ Injected automatically via JCasC (`jenkins/jenkins.yaml`) from environment varia
 
 Deploy credentials will be added here once deployment targets are decided.
 
-To rotate a credential: update the value in `~/ai-gang/.env`, then recreate the container from the sourced `.env`:
+To rotate a credential: update the value in `~/vertair/.env`, then recreate the container from the sourced `.env`:
 ```bash
-(set -o allexport; source ~/ai-gang/.env; set +o allexport
- docker compose -f ~/ai-gang/jenkins/docker-compose.yml up -d --force-recreate)
+(set -o allexport; source ~/vertair/.env; set +o allexport
+ docker compose -f ~/vertair/jenkins/docker-compose.yml up -d --force-recreate)
 ```
 `restart` is not enough: it keeps the container's existing environment, so a
 changed value never reaches Jenkins. The compose file takes its variables from
@@ -121,7 +121,7 @@ the Jira webhook. `jenkins/jenkins.yaml`'s `gitHubPluginConfig` sets
 plugin creates the repo's webhook when the project's `multibranchPipelineJob`
 (added to `jenkins.yaml` by hand, `docs/ClaudeInstructions.md` §3.6) first
 scans the repo. The hook points at Jenkins' public URL (`JENKINS_URL` in
-`~/ai-gang/.env`), so that URL must be reachable from GitHub by then.
+`~/vertair/.env`), so that URL must be reachable from GitHub by then.
 
 For manual registration or verification:
 1. Go to repo → **Settings → Webhooks**
@@ -233,9 +233,9 @@ Support. A native build
 failure never fails this job — it's supplementary to the web preview.
 
 - [ ] Verify job exists: Jenkins UI → `release-candidate`
-- [ ] `BETA_VM_HOST` set in `~/ai-gang/.env` and passed through
+- [ ] `BETA_VM_HOST` set in `~/vertair/.env` and passed through
       `jenkins/docker-compose.yml`
-- [ ] `PREVIEW_DOMAIN` set in `~/ai-gang/.env` (see `scripts/setup-cloudflare-tunnel.sh`)
+- [ ] `PREVIEW_DOMAIN` set in `~/vertair/.env` (see `scripts/setup-cloudflare-tunnel.sh`)
 - [ ] Beta VM remote-deploy mechanism installed — see `beta-vm/README.md`
 
 The job reports candidate SHA, build identifier and preview URL to
@@ -273,7 +273,7 @@ and is reported through the same failure comment as any other
 production-promote failure.
 
 - [ ] Verify job exists: Jenkins UI → `production-promote`
-- [ ] `PROD_VM_HOST` set in `~/ai-gang/.env` and passed through
+- [ ] `PROD_VM_HOST` set in `~/vertair/.env` and passed through
       `jenkins/docker-compose.yml`
 - [ ] `prod` branch protection restricts merges to this frozen PR (see §7)
 
@@ -471,10 +471,10 @@ caused one hard build failure from disk exhaustion. Full detail:
 Runs nightly (`cron('H 2 * * *')`, i.e. once between 2:00 and 2:59am, exact
 minute hashed per job). Two stages:
 
-1. **Prune stale workspaces** — `node /opt/ai-gang/jenkins/scripts/prune-workspaces.js --trigger=scheduled-workspace`. Removes a job's on-disk workspace once
+1. **Prune stale workspaces** — `node /opt/vertair/jenkins/scripts/prune-workspaces.js --trigger=scheduled-workspace`. Removes a job's on-disk workspace once
    it's older than 14 days or beyond the 5 most-recently-used workspaces
    kept per job, whichever comes first.
-2. **Prune Docker image/layer cache** — `node /opt/ai-gang/jenkins/scripts/prune-docker-cache.js --trigger=scheduled-docker`. Runs
+2. **Prune Docker image/layer cache** — `node /opt/vertair/jenkins/scripts/prune-docker-cache.js --trigger=scheduled-docker`. Runs
    `docker system prune -f --filter until=72h` against the host Docker
    daemon (reached through the bind-mounted socket, `jenkins/docker-compose.yml`).
 
@@ -484,7 +484,7 @@ minute hashed per job). Two stages:
 
 ### `jenkins-disk-usage-sweep` job
 
-Runs at least every 30 minutes (`cron('H/30 * * * *')`) — `node /opt/ai-gang/jenkins/scripts/disk-usage-sweep.js`. Checks disk usage on the
+Runs at least every 30 minutes (`cron('H/30 * * * *')`) — `node /opt/vertair/jenkins/scripts/disk-usage-sweep.js`. Checks disk usage on the
 `jenkins-data` mount; if usage is at or above the 85% high watermark, it
 re-invokes the same two prunes above, in a loop, until usage drops back
 below the 70% low watermark or a small iteration cap is hit. This is the

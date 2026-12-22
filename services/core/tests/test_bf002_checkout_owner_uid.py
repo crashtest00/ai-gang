@@ -11,7 +11,7 @@ production, with no daemon and no real user database:
    checkout's owner and writes it into the project's compose file as the
    image's build args, and gives the harness subdirectory the same owner.
 2. Each template's user-creation step, run as the shell its RUN executes,
-   creates `aigang` with exactly those build args, and refuses a build
+   creates `vertair` with exactly those build args, and refuses a build
    without them.
 3. `scripts/startup/derive-env.sh` writes the owner of `projects/` into
    core's `.env` under the names the librarian's `user:` interpolates.
@@ -100,10 +100,10 @@ def run_init_project(tmp_path):
     env = {
         **os.environ,
         'PATH': f'{bin_dir}:{os.environ["PATH"]}',
-        'AIGANG_PROJECTS_DIR': str(projects),
-        'AIGANG_PROJECTS_CONFIG': str(projects_config),
+        'VERTAIR_PROJECTS_DIR': str(projects),
+        'VERTAIR_PROJECTS_CONFIG': str(projects_config),
         'HQ_ENV': str(tmp_path / 'nonexistent.env'),
-        'AIGANG_CONFIG_FILE': str(platform_config),
+        'VERTAIR_CONFIG_FILE': str(platform_config),
     }
     result = subprocess.run(
         ['bash', str(INIT_PROJECT), '--config', str(config)],
@@ -120,8 +120,8 @@ def test_init_project_builds_the_agent_user_as_the_checkouts_owner(tmp_path):
     build = re.search(r'\n    build:\n((?:      .*\n)+)', compose)
     assert build, compose
     assert re.search(r'^      context: \.$', build.group(1), re.M)
-    assert re.search(rf'^        AIGANG_UID: "{FAKE_UID}"$', build.group(1), re.M)
-    assert re.search(rf'^        AIGANG_GID: "{FAKE_GID}"$', build.group(1), re.M)
+    assert re.search(rf'^        VERTAIR_UID: "{FAKE_UID}"$', build.group(1), re.M)
+    assert re.search(rf'^        VERTAIR_GID: "{FAKE_GID}"$', build.group(1), re.M)
 
 
 def test_init_project_gives_the_harness_subdirectory_the_same_owner(tmp_path):
@@ -136,9 +136,9 @@ def test_init_project_gives_the_harness_subdirectory_the_same_owner(tmp_path):
 # --- 2. the templates' user-creation step -----------------------------------
 
 def user_step(template: str) -> str:
-    """The template's RUN that creates `aigang`, as the shell body it runs."""
+    """The template's RUN that creates `vertair`, as the shell body it runs."""
     lines = (TEMPLATES / template).read_text().splitlines()
-    start = next(i for i, l in enumerate(lines) if l.startswith('RUN : "${AIGANG_UID'))
+    start = next(i for i, l in enumerate(lines) if l.startswith('RUN : "${VERTAIR_UID'))
     body = []
     for line in lines[start:]:
         body.append(line)
@@ -167,50 +167,50 @@ def run_user_step(tmp_path, template, build_args):
 @pytest.mark.parametrize('template', ['Dockerfile-node.template', 'Dockerfile-python.template'])
 def test_template_declares_the_build_args_and_hard_codes_no_uid(template):
     text = (TEMPLATES / template).read_text()
-    assert 'ARG AIGANG_UID\n' in text and 'ARG AIGANG_GID\n' in text
+    assert 'ARG VERTAIR_UID\n' in text and 'ARG VERTAIR_GID\n' in text
     assert not re.search(r'-u 100[01]\b', text)
 
 
-def test_node_template_creates_aigang_with_the_build_args(tmp_path):
+def test_node_template_creates_vertair_with_the_build_args(tmp_path):
     # GID 54321 is in no base image's /etc/group, so a group is created for it.
     result, calls = run_user_step(tmp_path, 'Dockerfile-node.template',
-                                  {'AIGANG_UID': FAKE_UID, 'AIGANG_GID': '54321'})
+                                  {'VERTAIR_UID': FAKE_UID, 'VERTAIR_GID': '54321'})
     assert result.returncode == 0, result.stderr
     assert 'deluser node' in calls
-    assert 'addgroup -g 54321 aigang' in calls
-    assert f'adduser -D -u {FAKE_UID} -G aigang aigang' in calls
+    assert 'addgroup -g 54321 vertair' in calls
+    assert f'adduser -D -u {FAKE_UID} -G vertair vertair' in calls
 
 
 def test_node_template_reuses_an_existing_group_with_the_gid(tmp_path):
     # GID 0 is in every /etc/group (root), so no group is created.
     result, calls = run_user_step(tmp_path, 'Dockerfile-node.template',
-                                  {'AIGANG_UID': FAKE_UID, 'AIGANG_GID': '0'})
+                                  {'VERTAIR_UID': FAKE_UID, 'VERTAIR_GID': '0'})
     assert result.returncode == 0, result.stderr
     assert not [c for c in calls if c.startswith('addgroup')]
-    assert f'adduser -D -u {FAKE_UID} -G root aigang' in calls
+    assert f'adduser -D -u {FAKE_UID} -G root vertair' in calls
 
 
-def test_python_template_creates_aigang_with_the_build_args(tmp_path):
+def test_python_template_creates_vertair_with_the_build_args(tmp_path):
     result, calls = run_user_step(tmp_path, 'Dockerfile-python.template',
-                                  {'AIGANG_UID': FAKE_UID, 'AIGANG_GID': FAKE_GID})
+                                  {'VERTAIR_UID': FAKE_UID, 'VERTAIR_GID': FAKE_GID})
     assert result.returncode == 0, result.stderr
-    assert f'groupadd -g {FAKE_GID} aigang' in calls
-    assert f'useradd -m -u {FAKE_UID} -g {FAKE_GID} aigang' in calls
+    assert f'groupadd -g {FAKE_GID} vertair' in calls
+    assert f'useradd -m -u {FAKE_UID} -g {FAKE_GID} vertair' in calls
 
 
 def test_python_template_reuses_an_existing_group_with_the_gid(tmp_path):
     result, calls = run_user_step(tmp_path, 'Dockerfile-python.template',
-                                  {'AIGANG_UID': FAKE_UID, 'AIGANG_GID': '0'})
+                                  {'VERTAIR_UID': FAKE_UID, 'VERTAIR_GID': '0'})
     assert result.returncode == 0, result.stderr
     assert not [c for c in calls if c.startswith('groupadd')]
-    assert f'useradd -m -u {FAKE_UID} -g 0 aigang' in calls
+    assert f'useradd -m -u {FAKE_UID} -g 0 vertair' in calls
 
 
 @pytest.mark.parametrize('template', ['Dockerfile-node.template', 'Dockerfile-python.template'])
 def test_a_build_without_the_args_stops_before_creating_any_user(tmp_path, template):
     result, calls = run_user_step(tmp_path, template, {})
     assert result.returncode != 0
-    assert 'AIGANG_UID' in result.stderr
+    assert 'VERTAIR_UID' in result.stderr
     assert calls == []
 
 
@@ -219,9 +219,9 @@ def test_a_build_without_the_args_stops_before_creating_any_user(tmp_path, templ
 PLATFORM_ENV = '\n'.join([
     'ANTHROPIC_API_KEY=sk-ant-test-not-a-real-key',
     'GH_TOKEN=github_pat_test_not_a_real_token',
-    'AIGANG_ADMIN_USER=operator',
-    'AIGANG_ADMIN_EMAIL=operator@example.invalid',
-    'AIGANG_ADMIN_PASSWORD=a-test-only-password',
+    'VERTAIR_ADMIN_USER=operator',
+    'VERTAIR_ADMIN_EMAIL=operator@example.invalid',
+    'VERTAIR_ADMIN_PASSWORD=a-test-only-password',
     'PGPASSWORD=a-test-only-pg-password',
     'DJANGO_SECRET_KEY=a-test-only-django-key',
     'MEMORY_PGPASSWORD=a-test-only-memory-pg-password',
@@ -236,8 +236,8 @@ def run_derive_env(tmp_path, with_projects_dir=True, project_owners=None):
         (root / d).mkdir(parents=True)
     (root / '.env').write_text(PLATFORM_ENV)
     # derive-env.sh reads the authentication method through load_decisions,
-    # which runs the config validator out of $AIGANG_ROOT/setup (v8.1 L-6).
-    (root / 'ai-gang.config.json').write_text(json.dumps({
+    # which runs the config validator out of $VERTAIR_ROOT/setup (v8.1 L-6).
+    (root / 'vertair.config.json').write_text(json.dumps({
         'schemaVersion': 2,
         'authMethod': 'api-key',
         'project': {'name': 'acceptance-project', 'type': 'web', 'stack': 'node-express'},
@@ -259,7 +259,7 @@ def run_derive_env(tmp_path, with_projects_dir=True, project_owners=None):
         extra[src] = owner
     fake_stat(bin_dir, owned, extra)
     env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}',
-           'AIGANG_ROOT': str(root), 'AIGANG_STATE_DIR': str(root / '.ai-gang')}
+           'VERTAIR_ROOT': str(root), 'VERTAIR_STATE_DIR': str(root / '.vertair')}
     result = subprocess.run(['bash', str(DERIVE_ENV)], env=env,
                             capture_output=True, text=True, timeout=60)
     derived = {}

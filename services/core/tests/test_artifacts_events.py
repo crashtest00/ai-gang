@@ -1,7 +1,7 @@
 """
 REQ-06 — a successful upload publishes one event.
 
-Every assertion reads the REAL Redis stream (`aigang:artifacts:events`)
+Every assertion reads the REAL Redis stream (`vertair:artifacts:events`)
 with XRANGE against the test Redis container; nothing stubs the publisher.
 The one test that needs Redis to fail points the publisher's client at a
 closed port rather than replacing it with a double, so the failure comes
@@ -27,7 +27,7 @@ from tests.artifacts_support import (  # noqa: F401 - committed_artifact_env is 
 
 
 def test_the_stream_is_instance_wide_and_not_under_the_workitems_namespace():
-    assert ARTIFACT_EVENT_STREAM == 'aigang:artifacts:events'
+    assert ARTIFACT_EVENT_STREAM == 'vertair:artifacts:events'
     assert 'workitems' not in ARTIFACT_EVENT_STREAM
     assert '{' not in ARTIFACT_EVENT_STREAM
 

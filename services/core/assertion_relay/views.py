@@ -10,7 +10,7 @@ CSRF token like any admin POST.
 An authenticated call goes to Memory's matching route with the relay secret
 (``X-Assertion-Relay-Secret``) and the person's username
 (``X-Assertion-Actor``). Memory's status and body come back unchanged, with
-its ``AIGang-Assertion-Call`` header, refusals included. When Memory cannot be
+its ``Vertair-Assertion-Call`` header, refusals included. When Memory cannot be
 reached Core answers 502 (504 on timeout) naming Memory.
 """
 
@@ -26,7 +26,7 @@ log = logging.getLogger('core.assertion_relay')
 
 RELAY_HEADER = 'X-Assertion-Relay-Secret'
 ACTOR_HEADER = 'X-Assertion-Actor'
-CALL_HEADER = 'AIGang-Assertion-Call'
+CALL_HEADER = 'Vertair-Assertion-Call'
 MEMORY = 'Memory (the semantic layer)'
 
 

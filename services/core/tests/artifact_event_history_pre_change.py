@@ -3,7 +3,7 @@ The pre-change publishers, frozen — durable-artifact-event-history.md
 REQ-02, REQ-03 and REQ-07 compare what the outbox now publishes against
 what the code published before it.
 
-Copied verbatim from AI Gang Source ``6077676`` (the specification's pin),
+Copied verbatim from Vertair Source ``6077676`` (the specification's pin),
 with the names changed so they cannot be mistaken for production code and
 the module constants they read written out as their values:
 
@@ -62,7 +62,7 @@ def relay_envelope(row) -> tuple[str, dict[str, Any]]:
 
 # --- artifacts/events.py at 6077676 ---------------------------------------
 
-ARTIFACT_EVENT_STREAM = 'aigang:artifacts:events'
+ARTIFACT_EVENT_STREAM = 'vertair:artifacts:events'
 
 
 def _build_upload_envelope(artifact, *, created: bool) -> dict[str, Any]:

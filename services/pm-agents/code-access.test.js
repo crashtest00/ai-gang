@@ -209,7 +209,7 @@ test('the read credential is only ever asked for, never written back', () => {
 
 test('fetch-code runs the mirror over the mounted, root-only source into the agents\' mirror directory', () => {
   const fetch = fs.readFileSync(path.join(PM_AGENTS, 'fetch-code'), 'utf8');
-  assert.match(fetch, /^exec \/usr\/local\/lib\/pm-agents\/mirror-repositories \\\n  \/run\/pm-agents-source\/code \/var\/lib\/pm-agents\/code \\\n  "\$\(id -gn aigang\)"$/m);
+  assert.match(fetch, /^exec \/usr\/local\/lib\/pm-agents\/mirror-repositories \\\n  \/run\/pm-agents-source\/code \/var\/lib\/pm-agents\/code \\\n  "\$\(id -gn vertair\)"$/m);
   // The compose file mounts the operator's directory there, read-only, beneath
   // the directory the image makes root's alone.
   const compose = fs.readFileSync(CORE_COMPOSE, 'utf8');

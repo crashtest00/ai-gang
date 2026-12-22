@@ -33,7 +33,7 @@ delivery request. Neither carries a requester this librarian could answer
 — the first has no correlation id, and the second is somebody else's
 message on the wrong stream — so the handler raises ``PermanentError``
 for the second rather than minting a response nobody asked for, and both
-land on ``aigang:librarian:requests:dead``.
+land on ``vertair:librarian:requests:dead``.
 """
 
 from __future__ import annotations

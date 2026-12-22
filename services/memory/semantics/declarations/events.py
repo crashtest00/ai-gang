@@ -4,7 +4,7 @@ Ontology Profile REQ-07).
 Core announces a change to a document's type, status or supersession links
 as ``artifact.metadata_changed``, a change to a row of its valid-types table
 as ``document_type.changed``, and an upload as ``artifact.uploaded``, all on
-``aigang:artifacts:events`` (``services/core/artifacts/events.py``).
+``vertair:artifacts:events`` (``services/core/artifacts/events.py``).
 ``memory-semantics`` reads that stream through a consumer group of its own,
 ``memory-semantics``; V6's two consumers skip the first two kinds
 (``extraction/events.py`` acknowledges and skips an entry that is not an
@@ -40,7 +40,7 @@ from .core import CoreMetadata
 
 log = logging.getLogger('memory.semantics.declarations')
 
-STREAM = 'aigang:artifacts:events'
+STREAM = 'vertair:artifacts:events'
 GROUP = 'memory-semantics'
 ARTIFACT_EVENTS = ('artifact.uploaded', 'artifact.metadata_changed')
 TYPE_EVENT = 'document_type.changed'

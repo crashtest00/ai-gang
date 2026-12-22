@@ -14,7 +14,7 @@
 
 const axios = require('axios');
 
-const STEP_NAMESPACE = 'urn:aigang:ontology:';
+const STEP_NAMESPACE = 'urn:vertair:ontology:';
 
 // Same address dispatchContext.js reads (MEMORY_API_URL): an empty value is
 // "no address", so the view does not answer.

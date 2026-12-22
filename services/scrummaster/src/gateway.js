@@ -24,7 +24,7 @@ function dispatchModules() {
   };
 }
 
-// One durable consumer per project's gateway stream (aigang:gateway:{project},
+// One durable consumer per project's gateway stream (vertair:gateway:{project},
 // group "scrummaster"). Project identity comes from which stream a consumer is
 // bound to, never from message content.
 const consumers = [];
@@ -1080,7 +1080,7 @@ async function handleReassign(record, agentFieldValue, agentName, ctx) {
 // directly — dispatchConsumer.js's existing consumer on
 // work_item.status_changed picks up the 'ready' transition and dispatches it
 // the same way it dispatches every other work item. The subtask id is minted
-// here (a bare UUID — WorkItem.id is a UUIDField, an AI-Gang-issued id) and
+// here (a bare UUID — WorkItem.id is a UUIDField, a Vertair-issued id) and
 // guarded by the getOutcome/recordOutcome idempotency pattern, so a
 // from-scratch retry reuses the same id instead of materializing a second
 // work item.
@@ -1205,7 +1205,7 @@ function isNameableSessionId(sessionId) {
 // The ids of the subtasks a PM Agent task's own create_subtask requests
 // published, per work item, kept as long as the idempotency records are.
 function publishedSubtasksKey(workItemId) {
-  return `aigang:gateway:task-subtasks:${workItemId}`;
+  return `vertair:gateway:task-subtasks:${workItemId}`;
 }
 
 async function recordPublishedSubtask(client, workItemId, subtaskId) {

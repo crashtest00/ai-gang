@@ -38,8 +38,8 @@
 # semantic layer, which calls it (Assertions REQ-04); the step waits for it
 # to be running, not for its model to load, since proposal being unavailable
 # holds nothing else back (REQ-05). Their images were built at step 6
-# (`aigang-memory`, shared with the other Memory services, and the proposer's
-# own `aigang-memory-proposer`), so no --build here. Step 10 still requires
+# (`vertair-memory`, shared with the other Memory services, and the proposer's
+# own `vertair-memory-proposer`), so no --build here. Step 10 still requires
 # all three to be running.
 
 set -euo pipefail
@@ -53,8 +53,8 @@ require_command docker
 load_decisions
 
 PROJECT_DIR="projects/$PROJECT_NAME"
-[[ -d "$AIGANG_ROOT/$PROJECT_DIR" ]] || die "project directory $AIGANG_ROOT/$PROJECT_DIR does not exist"
-[[ -f "$AIGANG_ROOT/$PROJECT_DIR/Dockerfile" ]] || die "$PROJECT_DIR/Dockerfile is missing — run the Dockerfile installation step first"
+[[ -d "$VERTAIR_ROOT/$PROJECT_DIR" ]] || die "project directory $VERTAIR_ROOT/$PROJECT_DIR does not exist"
+[[ -f "$VERTAIR_ROOT/$PROJECT_DIR/Dockerfile" ]] || die "$PROJECT_DIR/Dockerfile is missing — run the Dockerfile installation step first"
 
 compose_in "$PROJECT_DIR" up -d --build || die "the project container did not start"
 

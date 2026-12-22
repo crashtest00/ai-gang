@@ -29,7 +29,7 @@
  *
  * Layout of one dispatch, rooted at a directory this module mints:
  *
- *   <root>/dispatch-XXXXXX/commons/               AIGANG_COMMONS_DIR
+ *   <root>/dispatch-XXXXXX/commons/               VERTAIR_COMMONS_DIR
  *   <root>/dispatch-XXXXXX/commons/tools/         first on the session's PATH
  *   <root>/dispatch-XXXXXX/commons/skills/        installed into ~/.claude/skills
  *   <root>/dispatch-XXXXXX/agents/<role>.md       the per-role definitions
@@ -53,8 +53,8 @@
  * the sibling `state/` directory, which the whole dispatch directory takes with
  * it when the session ends. `state/` is reachable from the environment without
  * a further variable: it is
- * `path.join(path.dirname(AIGANG_COMMONS_DIR), 'state')`, and keeping
- * `AIGANG_COMMONS_DIR` at `<dispatchDir>/commons` is what keeps that derivation
+ * `path.join(path.dirname(VERTAIR_COMMONS_DIR), 'state')`, and keeping
+ * `VERTAIR_COMMONS_DIR` at `<dispatchDir>/commons` is what keeps that derivation
  * — the constructor's contract in `commons/tools/a2a-submit.js` — true.
  *
  * This module lives in `setup/` beside `subscriber.js`, the runtime that calls
@@ -101,7 +101,7 @@ const MOUNT_PATH = '/agent-docs';
 const SNAPSHOT_ENTRIES = ['commons', 'agents', 'DEVOPS_HANDBOOK_v1.md', 'DESKTOP_HANDBOOK_v1.md'];
 
 // Outside the project's working tree by construction.
-const SNAPSHOT_ROOT = path.join(os.tmpdir(), 'aigang-dispatch');
+const SNAPSHOT_ROOT = path.join(os.tmpdir(), 'vertair-dispatch');
 
 // Where Claude Code discovers personal skills. One directory per container,
 // not per session, which the serial dispatch loop is what makes safe.
@@ -165,7 +165,7 @@ function snapshotDirectories(dir, entries) {
 // Content-derived, so it needs no maintenance and cannot drift, and equal for
 // two sessions that ran the same commons — which is what a session record has
 // to be able to say. It covers every snapshotted entry, so it differs when a
-// role definition or a handbook differs and `AIGANG_COMMONS_VERSION` describes
+// role definition or a handbook differs and `VERTAIR_COMMONS_VERSION` describes
 // everything the session read (Amendment 1). File modes are deliberately
 // outside the hash: `markExecutables` below sets them from the content itself,
 // so they add nothing and a source tree that lost its executable bits still
@@ -360,8 +360,8 @@ function installSkills(snapshot, skillsHome = SKILLS_HOME) {
 function sessionEnv(snapshot, basePath = process.env.PATH) {
   return {
     PATH: basePath ? `${snapshot.toolsDir}:${basePath}` : snapshot.toolsDir,
-    AIGANG_COMMONS_DIR: snapshot.commonsDir,
-    AIGANG_COMMONS_VERSION: snapshot.version,
+    VERTAIR_COMMONS_DIR: snapshot.commonsDir,
+    VERTAIR_COMMONS_VERSION: snapshot.version,
   };
 }
 

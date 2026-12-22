@@ -38,8 +38,8 @@ AIG_TITLE = NamedNode(AIG + 'title')
 AIG_TARGET_VERSION = NamedNode(AIG + 'targetVersion')
 RAW_CITATION = NamedNode('urn:test:rawCitation')
 
-PREFIXES = '''@prefix aig: <urn:aigang:ontology:> .
-@prefix rec: <urn:aigang:recognition:> .
+PREFIXES = '''@prefix aig: <urn:vertair:ontology:> .
+@prefix rec: <urn:vertair:recognition:> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -48,7 +48,7 @@ PREFIXES = '''@prefix aig: <urn:aigang:ontology:> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
 '''
 
-# A test profile's recognition: AI Gang's conventions.
+# A test profile's recognition: Vertair's conventions.
 RECOGNITION = '''
 aig:recognition a rec:Recognition ;
     rec:identifierField "Document ID" ;
@@ -103,7 +103,7 @@ def later(minutes=1):
 
 
 def doc_iri(artifact_id: str) -> NamedNode:
-    return NamedNode(f'urn:aigang:artifact:{artifact_id}')
+    return NamedNode(f'urn:vertair:artifact:{artifact_id}')
 
 
 class HeaderDeriver:
@@ -196,7 +196,7 @@ def select(store, query: str) -> list[dict]:
 def statements(store) -> set:
     """Every served statement, as (subject, predicate, object) strings."""
     return {(str(q.subject), str(q.predicate), str(q.object)) for q in store
-            if q.graph_name.value.startswith('urn:aigang:semantics:graph:')}
+            if q.graph_name.value.startswith('urn:vertair:semantics:graph:')}
 
 
 def dataset(store) -> set:
@@ -212,7 +212,7 @@ def sources_of(store, s, p, o) -> set:
     """The source references a statement carries: (artifact, first line)
     pairs, over every graph it is in."""
     query = f'''
-        PREFIX aig: <urn:aigang:ontology:>
+        PREFIX aig: <urn:vertair:ontology:>
         SELECT ?artifact ?line WHERE {{
           GRAPH ?g {{ {s} {p} {o} }}
           ?g aig:sourceReference ?r .

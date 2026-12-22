@@ -31,9 +31,9 @@ def test_only_memory_semantics_joins_the_proposers_network():
     assert joined == {'memory-proposer', 'memory-semantics'}
 
 
-def test_memory_semantics_stays_on_ai_gang_as_semantics():
+def test_memory_semantics_stays_on_vertair_as_semantics():
     networks = SERVICES['memory-semantics']['networks']
-    assert networks['ai-gang'] == {'aliases': ['semantics']}
+    assert networks['vertair'] == {'aliases': ['semantics']}
 
 
 def test_the_proposer_publishes_no_port_and_holds_no_credential():
@@ -43,7 +43,7 @@ def test_the_proposer_publishes_no_port_and_holds_no_credential():
 
 def test_the_proposer_has_its_own_image():
     assert PROPOSER['build'] == './proposer'
-    assert PROPOSER['image'] == 'aigang-memory-proposer'
+    assert PROPOSER['image'] == 'vertair-memory-proposer'
     assert PROPOSER['container_name'] == 'memory-proposer'
 
 

@@ -1,5 +1,5 @@
 # Every plugin the image installs, pinned to an exact version: the ten
-# plugins AI Gang asks for, then every dependency they pull in. Nothing is
+# plugins Vertair asks for, then every dependency they pull in. Nothing is
 # left for jenkins-plugin-cli to resolve at "latest", so a new upstream plugin
 # release cannot change what a fresh `docker build` installs (v7.0.1 audit
 # row 10: an unpinned transitive `credentials` once demanded a newer

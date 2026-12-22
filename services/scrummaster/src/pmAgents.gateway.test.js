@@ -297,7 +297,7 @@ test('REQ-24: a requested subtask Core has not created yet holds the task open; 
   let out = harness(t, { fakeRedis });
   await handleA2ASubmission(envelope({ parts: subtask('pm-adjudicating-agent') }), PROJECT);
   const subtaskId = commandsOf(out, 'materializeDecomposition')[0].payload.message.subtasks[0].id;
-  assert.deepEqual([...fakeRedis.sets.get(`aigang:gateway:task-subtasks:${WORK_ITEM_ID}`)], [subtaskId]);
+  assert.deepEqual([...fakeRedis.sets.get(`vertair:gateway:task-subtasks:${WORK_ITEM_ID}`)], [subtaskId]);
 
   // Core has not applied the create_subtask yet: the list has no such child.
   await handleA2ASubmission(completed(), PROJECT);
@@ -343,7 +343,7 @@ test('REQ-24: a pm-drafting-agent item reassigned to an agent that is not a PM A
 // ---------------------------------------------------------------------------
 
 const PM_OPERATIONS = {
-  create_work_item: op({ operation: 'create_work_item', type: 'urn:aigang:ontology:lifecycleStep2', parentId: 'v-1', displayName: '2 Draft the PRD', status: 'proposed' }),
+  create_work_item: op({ operation: 'create_work_item', type: 'urn:vertair:ontology:lifecycleStep2', parentId: 'v-1', displayName: '2 Draft the PRD', status: 'proposed' }),
   add_artifact_link: op({ operation: 'add_artifact_link', workItemId: 'step-2', artifactId: 'art-9' }),
   create_person_task: op({ operation: 'create_person_task', assigneeUser: 'owner', parentId: 'step-2', displayName: 'Which port?', description: 'Question key: k-2' }),
   record_decision: op({ operation: 'record_decision', record: { id: 'd-1', question: 'q' } }),
@@ -402,7 +402,7 @@ test('REQ-25: create_work_item for a step item sends no assignee', async (t) => 
   const out = harness(t);
   await handleA2ASubmission(envelope({ parts: PM_OPERATIONS.create_work_item }), PROJECT);
   const { input } = commandsOf(out, 'create')[0].payload;
-  assert.equal(input.type, 'urn:aigang:ontology:lifecycleStep2');
+  assert.equal(input.type, 'urn:vertair:ontology:lifecycleStep2');
   assert.equal(input.status, 'proposed');
   assert.equal('assigneeAgentId' in input, false);
   assert.equal(input.description, '');
@@ -561,7 +561,7 @@ const TEST_REDIS = {
 };
 
 async function submitThroughTool(args) {
-  const stream = `aigang:gateway:${PROJECT}`;
+  const stream = `vertair:gateway:${PROJECT}`;
   const dispatchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-agents-tool-'));
   fs.mkdirSync(path.join(dispatchDir, 'state'));
   const env = {
@@ -572,7 +572,7 @@ async function submitThroughTool(args) {
     A2A_TASK_ID: WORK_ITEM_ID,
     A2A_CONTEXT_ID: CONTEXT_ID,
     A2A_LAST_MESSAGE_ID: DISPATCH_MESSAGE_ID,
-    AIGANG_COMMONS_DIR: path.join(dispatchDir, 'commons'),
+    VERTAIR_COMMONS_DIR: path.join(dispatchDir, 'commons'),
     CLAUDE_CODE_SESSION_ID: 'tool-session-1',
     NODE_PATH: path.join(__dirname, '../node_modules'),
   };

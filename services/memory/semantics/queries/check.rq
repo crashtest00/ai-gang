@@ -6,7 +6,7 @@
 # diagnostic also names its shape, path and value.
 #
 # No parameter. One row per diagnostic and source reference.
-PREFIX aig: <urn:aigang:ontology:>
+PREFIX aig: <urn:vertair:ontology:>
 PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 PREFIX sh: <http://www.w3.org/ns/shacl#>
 

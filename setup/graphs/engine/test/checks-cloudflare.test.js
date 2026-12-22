@@ -61,7 +61,7 @@ test('checkTunnelExists: "probe-error" when required env is missing (can\'t even
 test('checkTunnelExists: "exists" when the named tunnel is returned', async () => {
   const outcome = await checkTunnelExists(
     { CF_API_KEY: 'tok', CF_ACCOUNT_ID: 'acct' },
-    mockFetch({ body: { success: true, result: [{ id: 'uuid-1', name: 'ai-gang' }] } })
+    mockFetch({ body: { success: true, result: [{ id: 'uuid-1', name: 'vertair' }] } })
   );
   assert.equal(outcome, 'exists');
 });

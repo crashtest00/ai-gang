@@ -245,7 +245,7 @@ class Layer:
             total['removed'] += done['removed']
 
     def query(self, text):
-        return select(self.store, 'PREFIX aig: <urn:aigang:ontology:>\n'
+        return select(self.store, 'PREFIX aig: <urn:vertair:ontology:>\n'
                                   'PREFIX dcterms: <http://purl.org/dc/terms/>\n'
                                   'PREFIX skos: <http://www.w3.org/2004/02/skos/core#>\n' + text)
 
@@ -263,7 +263,7 @@ def layer(tmp_path, meta_core):
 def declared(layer, artifact_id, predicate):
     """The values a document's ``aig:<predicate>`` holds."""
     return sorted(r['v'] for r in layer.query(
-        f'SELECT ?v WHERE {{ <urn:aigang:artifact:{artifact_id}> aig:{predicate} ?v }}'))
+        f'SELECT ?v WHERE {{ <urn:vertair:artifact:{artifact_id}> aig:{predicate} ?v }}'))
 
 
 HEADER = '''# {title}

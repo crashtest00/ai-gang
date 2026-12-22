@@ -1,6 +1,6 @@
 #!/bin/sh
 # The PM Agents container's entrypoint (PM Agents REQ-02, REQ-23). Runs as
-# the container's user, the agent user `aigang` the compose file names.
+# the container's user, the agent user `vertair` the compose file names.
 #
 # 1. Installs each agent's library credential where only that agent's user
 #    can read it, and the harness's credential where the agents' sessions
@@ -14,7 +14,7 @@
 #        (pm-drafting,pm-adjudicating);
 #      - its own HOME and TMPDIR, since a subscriber assumes it alone writes
 #        its snapshot root and skills directory (setup/dispatch-snapshot.js);
-#      - AIGANG_SESSION_LAUNCHER, so it runs each session as the session's
+#      - VERTAIR_SESSION_LAUNCHER, so it runs each session as the session's
 #        agent's own user through `session` (setup/subscriber.js).
 # 3. Runs the container's command (`tail -f /dev/null`).
 #
@@ -55,7 +55,7 @@ for project in $projects; do
   HOME="$dir/home" \
   TMPDIR="$dir/tmp" \
   AGENT_CHANNEL_SUFFIXES="$suffixes" \
-  AIGANG_SESSION_LAUNCHER="$lib/session" \
+  VERTAIR_SESSION_LAUNCHER="$lib/session" \
     pm2 start "$agent_docs/subscriber.js" --name "subscriber-$project"
   echo "[pm-agents] subscriber for $project consumes $suffixes, home $dir/home, temporary directory $dir/tmp"
 done

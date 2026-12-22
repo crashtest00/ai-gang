@@ -1,6 +1,6 @@
 """Specification Semantics' parsing rules (REQ-01, REQ-02, REQ-04's four
 forms, REQ-05's paths) on text alone: the structure and the raw candidates a
-document's lines yield, under AI Gang's built-in profile. The end-to-end
+document's lines yield, under Vertair's built-in profile. The end-to-end
 checks, through derivation, the store and the documented queries, are
 test_semantics_specifications_derivation.py's."""
 

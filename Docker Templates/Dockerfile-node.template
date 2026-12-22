@@ -1,4 +1,4 @@
-# AI Gang - Dockerfile Template (Node.js)
+# Vertair - Dockerfile Template (Node.js)
 # Save this as: Dockerfile
 
 FROM node:22-alpine
@@ -11,14 +11,14 @@ FROM node:22-alpine
 # build without them stops here rather than guess. The base image's `node`
 # user is removed so its uid is free; an existing group with the GID is
 # reused.
-ARG AIGANG_UID
-ARG AIGANG_GID
-RUN : "${AIGANG_UID:?build arg AIGANG_UID (the uid that owns the project checkout) is required}" \
- && : "${AIGANG_GID:?build arg AIGANG_GID (the gid that owns the project checkout) is required}" \
+ARG VERTAIR_UID
+ARG VERTAIR_GID
+RUN : "${VERTAIR_UID:?build arg VERTAIR_UID (the uid that owns the project checkout) is required}" \
+ && : "${VERTAIR_GID:?build arg VERTAIR_GID (the gid that owns the project checkout) is required}" \
  && deluser node && (delgroup node 2>/dev/null || true) \
- && group="$(awk -F: -v gid="$AIGANG_GID" '$3 == gid { print $1; exit }' /etc/group)" \
- && if [ -z "$group" ]; then addgroup -g "$AIGANG_GID" aigang && group=aigang; fi \
- && adduser -D -u "$AIGANG_UID" -G "$group" aigang
+ && group="$(awk -F: -v gid="$VERTAIR_GID" '$3 == gid { print $1; exit }' /etc/group)" \
+ && if [ -z "$group" ]; then addgroup -g "$VERTAIR_GID" vertair && group=vertair; fi \
+ && adduser -D -u "$VERTAIR_UID" -G "$group" vertair
 
 # Install Claude Code CLI globally
 # pm2 runs the Redis subscriber (and, if this project has one, its dev
@@ -43,18 +43,18 @@ WORKDIR /workspace
 
 # Optional: Copy package files and install dependencies
 # Uncomment these lines if you want dependencies pre-installed in image:
-# COPY --chown=aigang:aigang package*.json ./
+# COPY --chown=vertair:vertair package*.json ./
 # RUN npm ci
 
 # Switch to non-root user
-USER aigang
+USER vertair
 
 # The agent harness's session folder, created as the user the harness runs
 # as. The project's compose file mounts its subdirectory of the shared
 # harness volume here; without this directory Docker would create the mount
 # point, and ~/.claude above it, as root, and the harness could not write
 # its settings (Durable Agent Session Record REQ-01).
-RUN mkdir -p /home/aigang/.claude/projects
+RUN mkdir -p /home/vertair/.claude/projects
 
 # Always (re)start the pm2-managed Redis subscriber as part of the
 # container's actual startup, on every start — including a

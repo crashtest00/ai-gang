@@ -50,7 +50,7 @@ from tests.test_semantics_declarations_support import _production_cache_is_fresh
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures' / 'semantic_retrieval'
 FEATURE = 'Feature Specification'
-AIG = 'urn:aigang:ontology:'
+AIG = 'urn:vertair:ontology:'
 
 
 def fixture_text(name: str) -> str:
@@ -139,7 +139,7 @@ class SelectionLayer(AssertionLayer):
     # --- what the layer holds -------------------------------------------------------------
 
     def entity(self, artifact, local=None) -> str:
-        return f'urn:aigang:artifact:{artifact}' + (f'#{local}' if local else '')
+        return f'urn:vertair:artifact:{artifact}' + (f'#{local}' if local else '')
 
 
 @pytest.fixture

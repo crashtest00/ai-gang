@@ -90,7 +90,7 @@ Session Name: <sessionName>
 
 - `sessionId` — the full session UUID, found in the session's transcript path under
   `~/.claude/projects/**/<sessionId>.jsonl`. This is the durable lookup key.
-- `sessionName` — the short display name `ListAgents` reports for the session (e.g. `ai-gang-e3`)
+- `sessionName` — the short display name `ListAgents` reports for the session (e.g. `vertair-e3`)
   — not the bracketed ref shown alongside it (e.g. `[f57894]`), which is a separate identifier
   this trailer doesn't use. This is ephemeral: it stops resolving once the session ends, so treat
   it as a convenience label alongside `sessionId`, not a substitute for it.

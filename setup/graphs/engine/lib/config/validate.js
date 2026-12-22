@@ -80,11 +80,11 @@ function repositoryUrlError(url) {
 }
 
 // The platform configuration template every operator copies to
-// ai-gang.config.json. Its own field values ARE the placeholder set: a
+// vertair.config.json. Its own field values ARE the placeholder set: a
 // value still equal to one of them means that field was never filled in.
 // Read from the shipped file rather than restated here, so the two can
 // never drift apart.
-const PLATFORM_TEMPLATE_FILENAME = 'ai-gang.config.template.json';
+const PLATFORM_TEMPLATE_FILENAME = 'vertair.config.template.json';
 const PLATFORM_TEMPLATE_PATH = nodePath.join(
   __dirname, '..', '..', '..', '..', '..', PLATFORM_TEMPLATE_FILENAME
 );
@@ -159,8 +159,8 @@ function validateConfigFile(filePath) {
 }
 
 /**
- * Validate the platform configuration file on disk — `ai-gang.config.json`,
- * the operator's copy of `ai-gang.config.template.json` that the platform
+ * Validate the platform configuration file on disk — `vertair.config.json`,
+ * the operator's copy of `vertair.config.template.json` that the platform
  * startup flow reads before any service starts. Every project rule above
  * still applies, unchanged; on top of them this path requires the
  * `repository` object and rejects any field still at its template
@@ -195,7 +195,7 @@ function validateConfigText(text) {
 }
 
 // Validate already-read platform configuration text. Reads
-// `ai-gang.config.template.json` for the placeholder set, and nothing
+// `vertair.config.template.json` for the placeholder set, and nothing
 // else. Not exported: `validatePlatformConfigFile` is the only way in,
 // so there is one entry point for callers and for the tests.
 function validatePlatformConfigText(text) {

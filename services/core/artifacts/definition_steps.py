@@ -2,7 +2,7 @@
 Where a definition step item is found — Definition Work Tracking REQ-03.
 
 A step item is a work item whose ``type`` is its step's IRI
-(``urn:aigang:ontology:lifecycleStep<N>``). No other work item's type
+(``urn:vertair:ontology:lifecycleStep<N>``). No other work item's type
 (``version``, ``task``, ``story``, ``spike``) begins with the namespace those
 IRIs share, so every step item is found by a prefix match on it. Core holds
 the namespace as a constant and reads no lifecycle to find one (REQ-14), and
@@ -12,8 +12,8 @@ Core's own tables.
 
 from __future__ import annotations
 
-# AI Gang's ontology namespace, the prefix of every step's IRI.
-STEP_NAMESPACE = 'urn:aigang:ontology:'
+# Vertair's ontology namespace, the prefix of every step's IRI.
+STEP_NAMESPACE = 'urn:vertair:ontology:'
 
 # The audit step's IRI (Shovel Ready Audit Story REQ-01): a work item of this
 # type is an audit story. Core recognises it by this constant, beside the

@@ -37,7 +37,7 @@ check() {
   fi
 }
 
-redis_ok() { docker exec ai-gang-redis redis-cli ping 2>/dev/null | grep -q PONG; }
+redis_ok() { docker exec vertair-redis redis-cli ping 2>/dev/null | grep -q PONG; }
 wis_ok() { workitem_api_healthy; }
 # The core service's consumers create a project's consumer group as
 # they start, from the project list they read then. A consumers process
@@ -87,5 +87,5 @@ fi
 
 end_step confirm-health
 status complete
-log "AI Gang is up. Django admin: $AIGANG_ADMIN_URL"
-log "Sign in as the AIGANG_ADMIN_USER account from .env and write a story for '$PROJECT_NAME'."
+log "Vertair is up. Django admin: $VERTAIR_ADMIN_URL"
+log "Sign in as the VERTAIR_ADMIN_USER account from .env and write a story for '$PROJECT_NAME'."

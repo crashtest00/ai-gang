@@ -377,7 +377,7 @@ function dispatchEnv({ contextId, messageId }) {
       A2A_TASK_ID: WORK_ITEM_ID,
       A2A_CONTEXT_ID: contextId,
       A2A_LAST_MESSAGE_ID: messageId,
-      AIGANG_COMMONS_DIR: path.join(dispatchDir, 'commons'),
+      VERTAIR_COMMONS_DIR: path.join(dispatchDir, 'commons'),
       // The harness session id the constructor writes into every message
       // (Durable A2A Message Record REQ-12), set explicitly: the runner's own
       // environment may not export one.
@@ -392,7 +392,7 @@ function dispatchEnv({ contextId, messageId }) {
 // Runs the real constructor and returns the envelope it published, read back
 // off the gateway stream exactly as ScrumMaster's own consumer reads it.
 async function submitThroughConstructor(args, { contextId, messageId }) {
-  const stream = `aigang:gateway:${PROJECT_NAME}`;
+  const stream = `vertair:gateway:${PROJECT_NAME}`;
   const { dispatchDir, env } = dispatchEnv({ contextId, messageId });
   const client = createRedisClient({ url: `redis://${TEST_REDIS.host}:${TEST_REDIS.port}` });
   await client.connect();

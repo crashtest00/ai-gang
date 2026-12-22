@@ -37,7 +37,7 @@ def _pending(stream_client):
 
 def _type_of(layer, artifact):
     return [r['l'] for r in layer.query(
-        f'SELECT ?l WHERE {{ <urn:aigang:artifact:{artifact}> dcterms:type ?c . ?c skos:prefLabel ?l }}')]
+        f'SELECT ?l WHERE {{ <urn:vertair:artifact:{artifact}> dcterms:type ?c . ?c skos:prefLabel ?l }}')]
 
 
 # --- notifications ---------------------------------------------------------------
@@ -189,7 +189,7 @@ def test_derivation_reads_nothing_from_core_once_it_has_caught_up(meta_core, lay
 def _read(path):
     store = Store.read_only(str(path))
     try:
-        return select(store, '''PREFIX aig: <urn:aigang:ontology:> PREFIX dcterms: <http://purl.org/dc/terms/>
+        return select(store, '''PREFIX aig: <urn:vertair:ontology:> PREFIX dcterms: <http://purl.org/dc/terms/>
             SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p IN (dcterms:type, aig:supersedes, aig:documentIdentifier,
                                                            aig:untypedDocumentCount)) }''')
     finally:
@@ -211,9 +211,9 @@ def test_run_semantics_catches_up_on_cores_metadata_after_downtime_without_a_sin
     call_command('run_semantics', '--once')
     rows = {(r['s'].rsplit(':', 1)[1], r['p'].replace('/', ':').rsplit(':', 1)[1], r['o'])
             for r in _read(tmp_path / 'store')}
-    assert (b, 'type', 'urn:aigang:documentType:Test%20Plan') in rows
-    assert (a, 'supersedes', f'urn:aigang:artifact:{b}') in rows
-    assert (d, 'type', 'urn:aigang:documentType:Runbook') in rows
+    assert (b, 'type', 'urn:vertair:documentType:Test%20Plan') in rows
+    assert (a, 'supersedes', f'urn:vertair:artifact:{b}') in rows
+    assert (d, 'type', 'urn:vertair:documentType:Runbook') in rows
     assert ('library', 'untypedDocumentCount', '1') in rows
     assert (a, 'documentIdentifier', 'A-ID') in rows
 
@@ -246,8 +246,8 @@ def test_run_semantics_applies_a_notification_while_it_runs(meta_core, tmp_path,
     runner.join(30)
     assert not runner.is_alive()
     types = {r['o'] for r in _read(tmp_path / 'store') if r['s'].endswith(artifact)}
-    assert 'urn:aigang:documentType:Feature%20Specification' in types
-    assert 'urn:aigang:documentType:Build%20Brief' not in types
+    assert 'urn:vertair:documentType:Feature%20Specification' in types
+    assert 'urn:vertair:documentType:Build%20Brief' not in types
 
 
 def test_a_rebuild_holds_what_the_running_store_holds(meta_core, tmp_path, settings):

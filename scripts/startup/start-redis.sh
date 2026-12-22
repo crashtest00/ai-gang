@@ -13,7 +13,7 @@ require_command docker
 compose_in services/redis up -d || die "Redis did not start"
 
 for _ in $(seq 1 30); do
-  if docker exec ai-gang-redis redis-cli ping 2>/dev/null | grep -q PONG; then
+  if docker exec vertair-redis redis-cli ping 2>/dev/null | grep -q PONG; then
     log "Redis is answering PING"
     status service redis healthy
     end_step start-redis

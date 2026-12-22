@@ -37,7 +37,7 @@ class StubMemory:
 
     def __init__(self):
         self.received = []
-        self.reply = (201, {'id': 1}, {'AIGang-Assertion-Call': '41'})
+        self.reply = (201, {'id': 1}, {'Vertair-Assertion-Call': '41'})
         self.delay = 0.0
         stub = self
 
@@ -111,7 +111,7 @@ def test_a_logged_in_person_is_relayed_with_the_secret_and_their_name(db, memory
     assert seen['headers']['x-assertion-relay-secret'] == SECRET
     assert seen['headers']['x-assertion-actor'] == 'ada'
     assert json.loads(response.content) == {'id': 1}
-    assert response['AIGang-Assertion-Call'] == '41'
+    assert response['Vertair-Assertion-Call'] == '41'
 
 
 @pytest.mark.parametrize('path,relayed', CALLS)
@@ -157,11 +157,11 @@ def test_the_actor_is_the_authenticated_username_whatever_the_caller_sends(db, m
     (404, 'not-found'), (409, 'invalid-state'),
 ])
 def test_memorys_refusal_reaches_the_person_unchanged(db, memory, status, error):
-    memory.reply = (status, {'error': error, 'message': 'why', 'state': 'rejected'}, {'AIGang-Assertion-Call': '9'})
+    memory.reply = (status, {'error': error, 'message': 'why', 'state': 'rejected'}, {'Vertair-Assertion-Call': '9'})
     response = post(logged_in(db), '/assertions/7/promote')
     assert response.status_code == status
     assert json.loads(response.content) == {'error': error, 'message': 'why', 'state': 'rejected'}
-    assert response['AIGang-Assertion-Call'] == '9'
+    assert response['Vertair-Assertion-Call'] == '9'
 
 
 def test_only_post_is_offered(db, memory):

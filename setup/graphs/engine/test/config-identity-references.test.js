@@ -2,7 +2,7 @@
 
 // docs/ClaudeInstructions.md and deployment-target-boilerplate.graph.yaml
 // both tell a reader how to find the project-local config identity file
-// scripts/init-project.sh --config writes (.aigang-config-identity.json)
+// scripts/init-project.sh --config writes (.vertair-config-identity.json)
 // and which of its fields to read (`type`). Both are free text, so nothing
 // stops them from drifting out of sync with what the script actually
 // writes if the script's filename or field names ever change.
@@ -31,7 +31,7 @@ const VALID_CONFIG = {
 
 // init-project.sh takes the authentication method from the PLATFORM
 // configuration in every mode, never from the project's --config file, and
-// refuses to start without a valid one. AIGANG_CONFIG_FILE is the override
+// refuses to start without a valid one. VERTAIR_CONFIG_FILE is the override
 // platform startup itself uses to name it.
 function writePlatformConfig(root, authMethod = 'api-key') {
   const file = path.join(root, 'platform.config.json');
@@ -48,28 +48,28 @@ function writePlatformConfig(root, authMethod = 'api-key') {
 // every prompt, and creates the project's subdirectory of it, both through
 // `docker` (Durable Agent Session Record REQ-01). This stand-in answers both
 // without a daemon or the volume: `docker volume inspect` succeeds unless
-// AIGANG_TEST_NO_HARNESS_VOLUME is set, `docker run` succeeds, and every
-// call is logged to AIGANG_TEST_DOCKER_ARGV.
+// VERTAIR_TEST_NO_HARNESS_VOLUME is set, `docker run` succeeds, and every
+// call is logged to VERTAIR_TEST_DOCKER_ARGV.
 function stubDockerForHarness(root) {
   const bin = path.join(root, 'docker-bin');
   fs.mkdirSync(bin, { recursive: true });
   const stub = path.join(bin, 'docker');
   fs.writeFileSync(stub, [
     '#!/usr/bin/env bash',
-    'printf "%s\\n" "$*" >> "$AIGANG_TEST_DOCKER_ARGV"',
+    'printf "%s\\n" "$*" >> "$VERTAIR_TEST_DOCKER_ARGV"',
     'if [[ "$1" == "volume" && "$2" == "inspect" ]]; then',
-    '  [[ -n "${AIGANG_TEST_NO_HARNESS_VOLUME:-}" ]] && exit 1',
+    '  [[ -n "${VERTAIR_TEST_NO_HARNESS_VOLUME:-}" ]] && exit 1',
     '  exit 0',
     'fi',
     'exit 0',
     '',
   ].join('\n'));
   fs.chmodSync(stub, 0o755);
-  return { PATH: `${bin}${path.delimiter}${process.env.PATH}`, AIGANG_TEST_DOCKER_ARGV: path.join(root, 'docker-argv.log') };
+  return { PATH: `${bin}${path.delimiter}${process.env.PATH}`, VERTAIR_TEST_DOCKER_ARGV: path.join(root, 'docker-argv.log') };
 }
 
 function makeIsolatedEnv() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-config-identity-refs-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-config-identity-refs-'));
   const projectsDir = path.join(root, 'projects');
   fs.mkdirSync(projectsDir, { recursive: true });
   const projectsConfigPath = path.join(root, 'projects.json');
@@ -77,10 +77,10 @@ function makeIsolatedEnv() {
   const env = {
     ...process.env,
     ...stubDockerForHarness(root),
-    AIGANG_PROJECTS_DIR: projectsDir,
-    AIGANG_PROJECTS_CONFIG: projectsConfigPath,
+    VERTAIR_PROJECTS_DIR: projectsDir,
+    VERTAIR_PROJECTS_CONFIG: projectsConfigPath,
     HQ_ENV: path.join(root, 'nonexistent.env'),
-    AIGANG_CONFIG_FILE: writePlatformConfig(root),
+    VERTAIR_CONFIG_FILE: writePlatformConfig(root),
   };
   return { root, projectsDir, env };
 }
@@ -118,7 +118,7 @@ test('the identity filename and field names docs/ClaudeInstructions.md and the d
   assert.equal(result.status, 0, result.stderr + result.stdout);
 
   const projectDir = path.join(projectsDir, 'acceptance-project');
-  const entries = fs.readdirSync(projectDir).filter((name) => name.startsWith('.aigang-config-identity'));
+  const entries = fs.readdirSync(projectDir).filter((name) => name.startsWith('.vertair-config-identity'));
   assert.equal(entries.length, 1, `expected exactly one config-identity file, found: ${entries.join(', ')}`);
   const actualFilename = entries[0];
 

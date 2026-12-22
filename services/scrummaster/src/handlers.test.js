@@ -55,7 +55,7 @@ test('dispatchTask publishes a schema-valid Message payload for a fresh Task', a
 
   assert.equal(published.length, 1);
   const { stream, envelope, opts } = published[0];
-  assert.equal(stream, 'aigang:agent:hello-world:backend');
+  assert.equal(stream, 'vertair:agent:hello-world:backend');
   assert.equal(envelope.kind, 'task');
   assert.equal(envelope.taskId, ISSUE.key);
   schema.validateMessage(envelope.payload);

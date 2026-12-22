@@ -35,7 +35,7 @@ function withCapturedOutput(fn) {
 }
 
 function writeTempConfig(content) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-config-cli-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-config-cli-'));
   const filePath = path.join(dir, 'config.json');
   fs.writeFileSync(filePath, JSON.stringify(content));
   return filePath;

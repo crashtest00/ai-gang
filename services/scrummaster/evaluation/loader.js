@@ -60,8 +60,8 @@ function pyQuote(value) {
 }
 
 const DELIVERY_IRI = {
-  pull_request: 'urn:aigang:pull-request:', commit: 'urn:aigang:commit:',
-  ci_build: 'urn:aigang:ci-build:', deployment: 'urn:aigang:deployment:',
+  pull_request: 'urn:vertair:pull-request:', commit: 'urn:vertair:commit:',
+  ci_build: 'urn:vertair:ci-build:', deployment: 'urn:vertair:deployment:',
 };
 
 function normalizeReference(reference) {
@@ -178,7 +178,7 @@ class Loader {
   // The entity an identity names, from the semantic query interface. Empty until
   // the layer has derived the document.
   async entityFor(identity) {
-    const query = `PREFIX aig: <urn:aigang:ontology:>\nSELECT DISTINCT ?node WHERE { ?node aig:identity ${JSON.stringify(identity)} }`;
+    const query = `PREFIX aig: <urn:vertair:ontology:>\nSELECT DISTINCT ?node WHERE { ?node aig:identity ${JSON.stringify(identity)} }`;
     const reply = await this.session.request('POST', `${this.semantics}/sparql`, {
       headers: { 'Content-Type': 'application/sparql-query', Accept: 'application/sparql-results+json' }, body: query,
       timeoutMs: this.timeoutMs,
@@ -216,8 +216,8 @@ async function untilSettled(loader, what, attempt) {
 
 function recordEntity(ids, set, key, full) {
   const record = set.recordsByKey.get(key);
-  if (record.collection === 'work_items') return `urn:aigang:work-item:${ids.records[key]}`;
-  if (record.collection === 'comments') return `urn:aigang:comment:${ids.records[key]}`;
+  if (record.collection === 'work_items') return `urn:vertair:work-item:${ids.records[key]}`;
+  if (record.collection === 'comments') return `urn:vertair:comment:${ids.records[key]}`;
   const row = full.artifacts.find(a => a.id === ids.records[key]);
   return `${DELIVERY_IRI[record.artifact_type]}${pyQuote(row.reference)}`;
 }

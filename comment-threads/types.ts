@@ -1,6 +1,6 @@
 export type CommentThreadStatus = 'open'|'resolved'
 /**
- * Open vocabulary. AI Gang uses per-agent identities, so this is deliberately
+ * Open vocabulary. Vertair uses per-agent identities, so this is deliberately
  * not a fixed set. The only constraint is imposed by the message header syntax:
  * an author may contain neither '|' nor ']'.
  */

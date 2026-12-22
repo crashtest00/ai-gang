@@ -28,7 +28,7 @@ aig:TitleShape a sh:NodeShape ;
 '''
 
 DIAGNOSTICS = '''
-    PREFIX aig: <urn:aigang:ontology:>
+    PREFIX aig: <urn:vertair:ontology:>
     SELECT ?d ?code ?level ?shape ?about ?path ?value ?message ?artifact ?line ?category WHERE {
       GRAPH ?g { ?d a aig:Diagnostic ; aig:code ?code ; aig:level ?level ; aig:message ?message .
                  OPTIONAL { ?d aig:shape ?shape } OPTIONAL { ?d aig:about ?about }
@@ -52,10 +52,10 @@ def test_a_shape_violation_is_a_diagnostic_and_nothing_is_withheld(tmp_path):
 
     rows = select(store, DIAGNOSTICS)
     assert rows == [{
-        'd': rows[0]['d'], 'code': 'shacl', 'level': SH + 'Violation', 'shape': 'urn:aigang:ontology:TitleShape',
-        'about': doc_iri(bad).value, 'path': 'urn:aigang:ontology:title', 'value': 'A plain title',
+        'd': rows[0]['d'], 'code': 'shacl', 'level': SH + 'Violation', 'shape': 'urn:vertair:ontology:TitleShape',
+        'about': doc_iri(bad).value, 'path': 'urn:vertair:ontology:title', 'value': 'A plain title',
         'message': "A title starts with 'Specification: '.", 'artifact': bad, 'line': '1',
-        'category': 'urn:aigang:ontology:DerivedFact'}]
+        'category': 'urn:vertair:ontology:DerivedFact'}]
     # Every declaration is recorded, the violating one included.
     assert has(store, doc_iri(bad), AIG_TITLE, Literal('A plain title'))
     assert has(store, doc_iri(bad), AIG_IDENTIFIER, Literal('BAD-ID'))
@@ -99,7 +99,7 @@ aig:EntityShape a sh:NodeShape ; sh:targetClass aig:Entity ;
     # aig:Entity is inferred, never parsed; the reference is the statement
     # it was inferred from (the document's type, line 1).
     assert [(r['about'], r['shape'], r['artifact'], r['line']) for r in rows] == [
-        (doc_iri(artifact).value, 'urn:aigang:ontology:EntityShape', artifact, '1')]
+        (doc_iri(artifact).value, 'urn:vertair:ontology:EntityShape', artifact, '1')]
 
 
 def test_an_owl_inconsistency_is_a_diagnostic_and_every_statement_stays(tmp_path):
@@ -116,7 +116,7 @@ def test_an_owl_inconsistency_is_a_diagnostic_and_every_statement_stays(tmp_path
     assert has(store, doc_iri(artifact), AIG_IDENTIFIER, Literal('X-ID'))
 
 
-def test_ai_gangs_shapes_report_a_second_declaration(tmp_path):
+def test_vertairs_shapes_report_a_second_declaration(tmp_path):
     artifact = new_id()
     text = document('ONE-ID', 'Doc') + '| Document ID | TWO-ID |\n'
     record(artifact, text)

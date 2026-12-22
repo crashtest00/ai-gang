@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from pyoxigraph import BlankNode, NamedNode, RdfFormat, Triple, parse
 
-_BNODE_PLACEHOLDER = 'urn:aigang:semantics:profile-bnode:'
+_BNODE_PLACEHOLDER = 'urn:vertair:semantics:profile-bnode:'
 _LABEL = re.compile(r'_:([A-Za-z0-9_](?:[A-Za-z0-9_\-.]*[A-Za-z0-9_\-])?)')
 _DIRECTIVE = re.compile(r'(@prefix|@base|PREFIX|BASE)\b', re.IGNORECASE)
 

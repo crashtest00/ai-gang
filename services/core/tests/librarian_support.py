@@ -9,8 +9,8 @@ in the service-wide ``conftest.py``, which this track does not own.
 **Everything runs through the real path.** ``librarian_env`` starts the
 same consumer ``manage.py run_librarian`` starts, against the real test
 Redis; ``request_delivery`` publishes a real envelope onto
-``aigang:librarian:requests`` and reads the answer back off
-``aigang:librarian:responses`` exactly the way ``librarian/README.md``
+``vertair:librarian:requests`` and reads the answer back off
+``vertair:librarian:responses`` exactly the way ``librarian/README.md``
 tells a requester to. Artifacts are seeded through artifact ingress's own
 admin upload view (``tests/artifacts_support.py``), not by writing files
 onto the volume behind its back. No test in this track calls

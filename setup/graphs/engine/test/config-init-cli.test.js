@@ -9,9 +9,9 @@
 //
 // Isolation: every run gets its own temp "projects" directory and its own
 // temp services/scrummaster/config/projects.json fixture via the
-// AIGANG_PROJECTS_DIR / AIGANG_PROJECTS_CONFIG overrides added to
+// VERTAIR_PROJECTS_DIR / VERTAIR_PROJECTS_CONFIG overrides added to
 // scripts/init-project.sh for exactly this purpose, plus a HQ_ENV pointed
-// at a nonexistent path so the real ~/ai-gang/.env (if any exists on this
+// at a nonexistent path so the real ~/vertair/.env (if any exists on this
 // host) is never sourced. No network call is made: GITHUB_URL is always
 // left blank, and --connect-jira is never passed, so no Jira/GitHub
 // service is ever contacted.
@@ -39,7 +39,7 @@ function makeTempDir(prefix) {
 
 // init-project.sh takes the authentication method from the PLATFORM
 // configuration in every mode, never from the project's --config file, and
-// refuses to start without a valid one. AIGANG_CONFIG_FILE is the override
+// refuses to start without a valid one. VERTAIR_CONFIG_FILE is the override
 // platform startup itself uses to name it.
 function writePlatformConfig(root, authMethod = 'api-key') {
   const file = path.join(root, 'platform.config.json');
@@ -56,28 +56,28 @@ function writePlatformConfig(root, authMethod = 'api-key') {
 // every prompt, and creates the project's subdirectory of it, both through
 // `docker` (Durable Agent Session Record REQ-01). This stand-in answers both
 // without a daemon or the volume: `docker volume inspect` succeeds unless
-// AIGANG_TEST_NO_HARNESS_VOLUME is set, `docker run` succeeds, and every
-// call is logged to AIGANG_TEST_DOCKER_ARGV.
+// VERTAIR_TEST_NO_HARNESS_VOLUME is set, `docker run` succeeds, and every
+// call is logged to VERTAIR_TEST_DOCKER_ARGV.
 function stubDockerForHarness(root) {
   const bin = path.join(root, 'docker-bin');
   fs.mkdirSync(bin, { recursive: true });
   const stub = path.join(bin, 'docker');
   fs.writeFileSync(stub, [
     '#!/usr/bin/env bash',
-    'printf "%s\\n" "$*" >> "$AIGANG_TEST_DOCKER_ARGV"',
+    'printf "%s\\n" "$*" >> "$VERTAIR_TEST_DOCKER_ARGV"',
     'if [[ "$1" == "volume" && "$2" == "inspect" ]]; then',
-    '  [[ -n "${AIGANG_TEST_NO_HARNESS_VOLUME:-}" ]] && exit 1',
+    '  [[ -n "${VERTAIR_TEST_NO_HARNESS_VOLUME:-}" ]] && exit 1',
     '  exit 0',
     'fi',
     'exit 0',
     '',
   ].join('\n'));
   fs.chmodSync(stub, 0o755);
-  return { PATH: `${bin}${path.delimiter}${process.env.PATH}`, AIGANG_TEST_DOCKER_ARGV: path.join(root, 'docker-argv.log') };
+  return { PATH: `${bin}${path.delimiter}${process.env.PATH}`, VERTAIR_TEST_DOCKER_ARGV: path.join(root, 'docker-argv.log') };
 }
 
 function makeIsolatedEnv(extra = {}) {
-  const root = makeTempDir('aigang-config-init-');
+  const root = makeTempDir('vertair-config-init-');
   const projectsDir = path.join(root, 'projects');
   fs.mkdirSync(projectsDir, { recursive: true });
   const projectsConfigPath = path.join(root, 'projects.json');
@@ -85,10 +85,10 @@ function makeIsolatedEnv(extra = {}) {
   const env = {
     ...process.env,
     ...stubDockerForHarness(root),
-    AIGANG_PROJECTS_DIR: projectsDir,
-    AIGANG_PROJECTS_CONFIG: projectsConfigPath,
+    VERTAIR_PROJECTS_DIR: projectsDir,
+    VERTAIR_PROJECTS_CONFIG: projectsConfigPath,
     HQ_ENV: path.join(root, 'nonexistent.env'),
-    AIGANG_CONFIG_FILE: writePlatformConfig(root),
+    VERTAIR_CONFIG_FILE: writePlatformConfig(root),
     ...extra,
   };
   return { root, projectsDir, projectsConfigPath, env };
@@ -344,7 +344,7 @@ test('no prompt is issued for name, type, or stack when a valid config is suppli
 });
 
 test('a valid config run twice in separate clean environments produces matching project metadata', () => {
-  const configRoot = makeTempDir('aigang-config-init-shared-config-');
+  const configRoot = makeTempDir('vertair-config-init-shared-config-');
   const configPath = writeConfigFile(configRoot, 'config.json', VALID_CONFIG);
 
   const envA = makeIsolatedEnv();
@@ -357,10 +357,10 @@ test('a valid config run twice in separate clean environments produces matching 
   assert.equal(resultB.status, 0, resultB.stderr);
 
   const identityA = JSON.parse(
-    fs.readFileSync(path.join(envA.projectsDir, 'acceptance-project', '.aigang-config-identity.json'), 'utf8')
+    fs.readFileSync(path.join(envA.projectsDir, 'acceptance-project', '.vertair-config-identity.json'), 'utf8')
   );
   const identityB = JSON.parse(
-    fs.readFileSync(path.join(envB.projectsDir, 'acceptance-project', '.aigang-config-identity.json'), 'utf8')
+    fs.readFileSync(path.join(envB.projectsDir, 'acceptance-project', '.vertair-config-identity.json'), 'utf8')
   );
   const expectedIdentity = { schemaVersion: 1, ...VALID_CONFIG.project };
   assert.deepEqual(identityA, expectedIdentity);
@@ -408,7 +408,7 @@ test('an environment variable cannot override a configured decision', () => {
 
   assert.equal(result.status, 0, result.stderr + result.stdout);
   const projectDir = path.join(projectsDir, 'acceptance-project');
-  const identity = JSON.parse(fs.readFileSync(path.join(projectDir, '.aigang-config-identity.json'), 'utf8'));
+  const identity = JSON.parse(fs.readFileSync(path.join(projectDir, '.vertair-config-identity.json'), 'utf8'));
   assert.equal(identity.type, 'web', 'the DEPLOYMENT environment variable must not override project.type');
 });
 
@@ -470,7 +470,7 @@ test('resuming an initialized project with different decisions is refused before
   const projectDir = path.join(projectsDir, 'acceptance-project');
   fs.mkdirSync(path.join(projectDir, 'src'), { recursive: true });
   fs.writeFileSync(
-    path.join(projectDir, '.aigang-config-identity.json'),
+    path.join(projectDir, '.vertair-config-identity.json'),
     JSON.stringify({ schemaVersion: 1, name: 'acceptance-project', type: 'web', stack: 'some-other-stack' })
   );
   const canary = path.join(projectDir, 'src', 'canary.txt');
@@ -492,7 +492,7 @@ test('resuming an initialized project with different decisions is refused before
 // unrelated tools share a directory with the excluded command (e.g.
 // jq and bash both under /usr/bin) would remove far more than intended.
 function pathWithoutCommand(originalPath, excludeName) {
-  const curatedDir = fs.mkdtempSync(path.join(os.tmpdir(), `aigang-path-no-${excludeName}-`));
+  const curatedDir = fs.mkdtempSync(path.join(os.tmpdir(), `vertair-path-no-${excludeName}-`));
   const seen = new Set();
   for (const dir of (originalPath || '').split(path.delimiter)) {
     let entries;
@@ -590,7 +590,7 @@ test('a genuine interrupt after registration, then a retry with the same config:
   const { root, projectsDir, projectsConfigPath, env } = makeIsolatedEnv();
   const configPath = writeConfigFile(root, 'config.json', VALID_CONFIG);
   const projectDir = path.join(projectsDir, 'acceptance-project');
-  const identityPath = path.join(projectDir, '.aigang-config-identity.json');
+  const identityPath = path.join(projectDir, '.vertair-config-identity.json');
 
   // Spawn the real entrypoint (not spawnSync — this run must be killed
   // mid-flight), with `git` slowed down on PATH so the interrupt below
@@ -653,29 +653,29 @@ test('a genuine interrupt after registration, then a retry with the same config:
 // ---- Memory's shared harness volume (Durable Agent Session Record REQ-01) ----
 
 function dockerCalls(env) {
-  return fs.existsSync(env.AIGANG_TEST_DOCKER_ARGV)
-    ? fs.readFileSync(env.AIGANG_TEST_DOCKER_ARGV, 'utf8').trim().split('\n').filter(Boolean)
+  return fs.existsSync(env.VERTAIR_TEST_DOCKER_ARGV)
+    ? fs.readFileSync(env.VERTAIR_TEST_DOCKER_ARGV, 'utf8').trim().split('\n').filter(Boolean)
     : [];
 }
 
 test('without the shared harness volume the script refuses, naming Memory, before any prompt or write', () => {
-  const { root, projectsDir, projectsConfigPath, env } = makeIsolatedEnv({ AIGANG_TEST_NO_HARNESS_VOLUME: '1' });
+  const { root, projectsDir, projectsConfigPath, env } = makeIsolatedEnv({ VERTAIR_TEST_NO_HARNESS_VOLUME: '1' });
   const configPath = writeConfigFile(root, 'config.json', VALID_CONFIG);
 
   const result = runScript(['--config', configPath], { env });
 
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /aigang-harness/);
+  assert.match(result.stderr, /vertair-harness/);
   assert.match(result.stderr, /Memory/);
   assert.doesNotMatch(result.stdout, /Continue\? \[y\/N\]/, 'no prompt is reached');
   assert.deepEqual(fs.readdirSync(projectsDir), [], 'no project directory is created');
   assert.deepEqual(readProjectsConfig(projectsConfigPath).projects, []);
   const calls = dockerCalls(env);
-  assert.deepEqual(calls, ['volume inspect aigang-harness'], 'the volume is checked, never created');
+  assert.deepEqual(calls, ['volume inspect vertair-harness'], 'the volume is checked, never created');
 });
 
 test('the interactive flow refuses without the volume before asking anything', () => {
-  const { projectsDir, env } = makeIsolatedEnv({ AIGANG_TEST_NO_HARNESS_VOLUME: '1' });
+  const { projectsDir, env } = makeIsolatedEnv({ VERTAIR_TEST_NO_HARNESS_VOLUME: '1' });
   const result = runScript([], { env, input: 'interactive-project\n\ny\n' });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Memory/);
@@ -691,14 +691,14 @@ test("the generated compose file mounts the project's own subdirectory of the sh
   assert.equal(result.status, 0, result.stderr + result.stdout);
 
   const compose = fs.readFileSync(path.join(projectsDir, 'acceptance-project', 'docker-compose.yml'), 'utf8');
-  assert.match(compose, /- type: volume\n\s+source: harness\n\s+target: \/home\/aigang\/\.claude\/projects\n\s+volume:\n\s+subpath: acceptance-project\n/);
-  assert.match(compose, /\nvolumes:\n  harness:\n    external: true\n    name: aigang-harness\n/);
+  assert.match(compose, /- type: volume\n\s+source: harness\n\s+target: \/home\/vertair\/\.claude\/projects\n\s+volume:\n\s+subpath: acceptance-project\n/);
+  assert.match(compose, /\nvolumes:\n  harness:\n    external: true\n    name: vertair-harness\n/);
   // Nothing else of the harness's configuration directory is mounted.
   assert.equal((compose.match(/\.claude/g) || []).length, 1);
 
   const run = dockerCalls(env).find((call) => call.startsWith('run '));
   assert.ok(run, 'the subdirectory is created through docker run');
-  assert.match(run, /-v aigang-harness:\/harness/);
+  assert.match(run, /-v vertair-harness:\/harness/);
   // The subdirectory is owned by the checkout's owner, whatever uid runs this
   // suite (BF-002), never a hard-coded 1000:1000.
   const src = fs.statSync(path.join(projectsDir, 'acceptance-project', 'src'));
@@ -712,7 +712,7 @@ test("a re-run creates the project's subdirectory again and leaves an existing c
   assert.equal(runScript(['--config', configPath], { env }).status, 0);
   const composePath = path.join(projectsDir, 'acceptance-project', 'docker-compose.yml');
   const before = fs.readFileSync(composePath, 'utf8');
-  fs.writeFileSync(env.AIGANG_TEST_DOCKER_ARGV, '');
+  fs.writeFileSync(env.VERTAIR_TEST_DOCKER_ARGV, '');
 
   const retry = runScript(['--config', configPath], { env });
   assert.equal(retry.status, 0, retry.stderr + retry.stdout);

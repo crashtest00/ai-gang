@@ -16,7 +16,7 @@ from tests.support import Session as Src, cost_state, enqueue
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-ARTIFACTS = 'aigang:artifacts:events'
+ARTIFACTS = 'vertair:artifacts:events'
 
 
 @pytest.fixture

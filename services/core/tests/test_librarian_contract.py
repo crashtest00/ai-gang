@@ -2,7 +2,7 @@
 REQ-01 — requests arrive as Streams messages, with the field contract.
 
 Every test here publishes a real envelope onto the real
-``aigang:librarian:requests`` stream in the test Redis and reads the
+``vertair:librarian:requests`` stream in the test Redis and reads the
 answer off the real response stream. Nothing calls the consumer's handler
 directly.
 """
@@ -28,8 +28,8 @@ def test_the_librarian_owns_its_own_streams():
     """The stream is the librarian's own: not ScrumMaster's gateway (whose
     consumer group dead-letters kinds it does not know) and not the
     work-item command channel."""
-    assert REQUEST_STREAM == 'aigang:librarian:requests'
-    assert RESPONSE_STREAM == 'aigang:librarian:responses'
+    assert REQUEST_STREAM == 'vertair:librarian:requests'
+    assert RESPONSE_STREAM == 'vertair:librarian:responses'
     assert REQUEST_GROUP == 'librarian'
     for stream in (REQUEST_STREAM, RESPONSE_STREAM):
         assert 'gateway' not in stream

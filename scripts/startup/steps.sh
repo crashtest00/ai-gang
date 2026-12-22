@@ -2,7 +2,7 @@
 # The ordered initialization steps, and the script that performs each one.
 #
 # This list is the contract between three things that would otherwise
-# drift: the prompt the AI Gang container hands the Initialization Agent,
+# drift: the prompt the Vertair container hands the Initialization Agent,
 # the status record each step updates, and the platform-startup section of
 # docs/ClaudeInstructions.md that a reader follows. All three are built
 # from, or checked against, exactly this output.
@@ -15,7 +15,7 @@
 set -euo pipefail
 
 STEPS=(
-  "create-network|Create the ai-gang Docker network if it does not already exist"
+  "create-network|Create the vertair Docker network if it does not already exist"
   "start-redis|Start Redis"
   "start-core|Build and start the core service and apply its database migrations"
   "create-admin|Create the Django admin account from .env"

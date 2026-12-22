@@ -23,4 +23,4 @@ flock 9
 umask 022
 exec /usr/local/lib/pm-agents/mirror-repositories \
   /run/pm-agents-source/code /var/lib/pm-agents/code \
-  "$(id -gn aigang)"
+  "$(id -gn vertair)"

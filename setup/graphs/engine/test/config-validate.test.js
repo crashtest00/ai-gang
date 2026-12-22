@@ -33,7 +33,7 @@ const INIT_PROJECT_SCRIPT = path.join(__dirname, '..', '..', '..', '..', 'script
 // same door (the same technique config-validate-platform.test.js uses for
 // the platform rules).
 function validateConfigText(text) {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-project-config-')), 'config.json');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-project-config-')), 'config.json');
   fs.writeFileSync(file, text);
   return validateConfigFile(file);
 }

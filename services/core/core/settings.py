@@ -1,5 +1,5 @@
 """
-Django settings for the AI Gang Core Service.
+Django settings for the Vertair Core Service.
 
 This service is implemented as a Django application, with PostgreSQL as
 its datastore. Django is expected to also host the human-facing admin UI.
@@ -157,7 +157,7 @@ RELAY_ROW_DELAY_MS = int(os.environ.get('RELAY_ROW_DELAY_MS', '0'))  # test-only
 # the next read. Mounted as the named volume `artifact-data` in
 # docker-compose.yml; the test suite points it at a temp directory instead.
 # Layout under this root is documented in artifacts/README.md.
-ARTIFACT_ROOT = os.environ.get('ARTIFACT_ROOT', '/var/lib/aigang/artifacts')
+ARTIFACT_ROOT = os.environ.get('ARTIFACT_ROOT', '/var/lib/vertair/artifacts')
 
 
 # --- Library (v8.0 Agent Document Access REQ-19) -------------------------
@@ -174,7 +174,7 @@ LIBRARY_RECONCILE_SECONDS = int(os.environ.get('LIBRARY_RECONCILE_SECONDS', '60'
 # docker-compose.yml (the librarian writes delivered files into a
 # repository's working tree) from the Source checkout's own `projects/`
 # directory, alongside the artifact volume mounted read-only.
-PROJECTS_ROOT = os.environ.get('PROJECTS_ROOT', '/var/lib/aigang/projects')
+PROJECTS_ROOT = os.environ.get('PROJECTS_ROOT', '/var/lib/vertair/projects')
 
 # The subdirectory of a project directory that IS the repository: the git
 # working tree, and the directory each project's own docker-compose.yml
@@ -227,9 +227,9 @@ LOGGING = {
 
 # --- Assertion relay (strategy/v7.0/v7.1/features/assertions.md REQ-14) ---
 # Memory's semantic layer, where the assertion routes are served
-# (memory-semantics, alias `semantics` on the ai-gang network, port 9300).
+# (memory-semantics, alias `semantics` on the vertair network, port 9300).
 MEMORY_SEMANTICS_URL = os.environ.get('MEMORY_SEMANTICS_URL', 'http://semantics:9300')
-# memory-api (alias `memory` on the ai-gang network, port 9200), whose
+# memory-api (alias `memory` on the vertair network, port 9200), whose
 # `GET /lifecycle` Core reads on each content-hint read (Definition Work
 # Tracking REQ-13): the step that produces a document's type and its required
 # sections. Nothing is kept from an earlier answer.

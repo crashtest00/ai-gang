@@ -5,8 +5,8 @@ const redis = require('./redis');
 const registry = require('./registry');
 const streams = require('./streams');
 
-// Django/core is AI
-// Gang's sole external-facing surface (as of 2026-09-09). ScrumMaster no longer accepts any
+// Django/core is
+// Vertair's sole external-facing surface (as of 2026-09-09). ScrumMaster no longer accepts any
 // inbound webhook and exposes no externally reachable route — this HTTP
 // server exists only for /health, reachable on the Docker network (see
 // docker-compose.yml, which no longer publishes a host port for it), not

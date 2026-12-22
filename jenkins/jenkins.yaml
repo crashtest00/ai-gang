@@ -99,7 +99,7 @@ jobs:
                 stages {
                   stage('Pin candidate SHA') {
                     steps {
-                      sh '/opt/ai-gang/jenkins/scripts/checkout-project.sh "$PROJECT_NAME" origin/beta "$PROJECT_DIR"'
+                      sh '/opt/vertair/jenkins/scripts/checkout-project.sh "$PROJECT_NAME" origin/beta "$PROJECT_DIR"'
                       dir("^${PROJECT_DIR}") {
                         script {
                           env.CANDIDATE_SHA = sh(script: 'git rev-parse origin/beta', returnStdout: true).trim()
@@ -141,7 +141,7 @@ jobs:
                       dir("^${PROJECT_DIR}") {
                         script {
                           def output = sh(
-                            script: '/opt/ai-gang/jenkins/scripts/trigger-native-build.sh',
+                            script: '/opt/vertair/jenkins/scripts/trigger-native-build.sh',
                             returnStdout: true
                           ).trim()
                           def values = [:]
@@ -235,7 +235,7 @@ jobs:
                   stage('Check out the candidate') {
                     steps {
                       script { env.CURRENT_STAGE = env.STAGE_NAME }
-                      sh '/opt/ai-gang/jenkins/scripts/checkout-project.sh "$PROJECT_NAME" "$CANDIDATE_SHA" "$PROJECT_DIR"'
+                      sh '/opt/vertair/jenkins/scripts/checkout-project.sh "$PROJECT_NAME" "$CANDIDATE_SHA" "$PROJECT_DIR"'
                     }
                   }
                   stage('Merge the frozen release PR') {
@@ -283,7 +283,7 @@ jobs:
                       dir("^${PROJECT_DIR}") {
                         script {
                           def output = sh(
-                            script: '/opt/ai-gang/jenkins/scripts/tag-desktop-release.sh',
+                            script: '/opt/vertair/jenkins/scripts/tag-desktop-release.sh',
                             returnStdout: true
                           ).trim()
                           def values = [:]
@@ -458,12 +458,12 @@ jobs:
                 stages {
                   stage(\'Prune stale workspaces\') {
                     steps {
-                      sh \'node /opt/ai-gang/jenkins/scripts/prune-workspaces.js --trigger=scheduled-workspace\'
+                      sh \'node /opt/vertair/jenkins/scripts/prune-workspaces.js --trigger=scheduled-workspace\'
                     }
                   }
                   stage(\'Prune Docker image/layer cache\') {
                     steps {
-                      sh \'node /opt/ai-gang/jenkins/scripts/prune-docker-cache.js --trigger=scheduled-docker\'
+                      sh \'node /opt/vertair/jenkins/scripts/prune-docker-cache.js --trigger=scheduled-docker\'
                     }
                   }
                 }
@@ -492,7 +492,7 @@ jobs:
                 stages {
                   stage(\'Check disk usage, sweep if over threshold\') {
                     steps {
-                      sh \'node /opt/ai-gang/jenkins/scripts/disk-usage-sweep.js\'
+                      sh \'node /opt/vertair/jenkins/scripts/disk-usage-sweep.js\'
                     }
                   }
                 }

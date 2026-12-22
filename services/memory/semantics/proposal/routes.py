@@ -14,7 +14,7 @@ checks the relay secret before anything else.
 A relayed call names its actor in ``X-Assertion-Actor``; without one it is
 refused ``actor-required`` and recorded nowhere. Every other proposal call is
 recorded (``run.propose``) and its response carries the call's id in
-``AIGang-Assertion-Call`` (readable at ``GET /assertion-calls/<id>``). A call
+``Vertair-Assertion-Call`` (readable at ``GET /assertion-calls/<id>``). A call
 that kept a candidate returns once the new assertions' nodes are in the
 store, so a query sent after it sees them. The run record is never written to
 the store.

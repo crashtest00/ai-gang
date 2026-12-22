@@ -354,7 +354,7 @@ def test_the_task_carries_references_and_none_of_the_threads_text(acme):
     assert instruction not in stored and 'What' not in stored
     assert f'Merge commit: {commit}' in task.description
     assert 'Repository: acme' in task.description and 'Path: docs/a.md' in task.description
-    assert f'Working tree: /var/lib/aigang/library-work/{PROJECT}/docs/a.md' in task.description
+    assert f'Working tree: /var/lib/vertair/library-work/{PROJECT}/docs/a.md' in task.description
     link = WorkItemArtifactLink.objects.get(work_item=task)
     assert str(link.artifact_id) in task.description
     assert link.artifact.path == f'git/{PROJECT}/docs/a.md'

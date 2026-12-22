@@ -13,7 +13,7 @@
 # the block is empty and the query returns no row):
 #
 #   $seeds     one row per seed key: ( <key> "<from>" ), where <key> is an
-#              entity's IRI (a work item's <urn:aigang:work-item:<id>>, a
+#              entity's IRI (a work item's <urn:vertair:work-item:<id>>, a
 #              comment's, message's or session's), an identity or document
 #              identifier as a string literal ("FEATURE-X#REQ-04",
 #              "FEATURE-X"), or a delivery artifact's Core record as a
@@ -22,7 +22,7 @@
 #              <from> is where the seed came from: "workItemId", "question",
 #              "ranking", or "random" for the degraded selection's.
 #   $passages  one row per passage that seeds by its place in a document:
-#              ( "<key>" "ranking" <urn:aigang:artifact:<id>> <first line>
+#              ( "<key>" "ranking" <urn:vertair:artifact:<id>> <first line>
 #              <last line> ), lines as integers. The seed is the innermost
 #              entity whose span holds every line of the passage: the
 #              document itself, or the section or item with the greatest
@@ -59,7 +59,7 @@
 # than planned over the whole store (v7.2 pass 2, audit row 14); the rows,
 # columns and order are those of the earlier one-OPTIONAL-per-path form
 # (tests/fixtures/related_one_optional_per_path.rq).
-PREFIX aig: <urn:aigang:ontology:>
+PREFIX aig: <urn:vertair:ontology:>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 
 SELECT ?seed ?seedKey ?seedFrom ?seedIdentity ?hops

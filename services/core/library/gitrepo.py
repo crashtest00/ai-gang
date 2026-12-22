@@ -71,7 +71,7 @@ WORK_BRANCH = 'work'
 
 # Where the working trees are when the environment names none; the path
 # docker-compose.yml mounts ``library-work`` at in ``api``.
-DEFAULT_WORK_ROOT = '/var/lib/aigang/library-work'
+DEFAULT_WORK_ROOT = '/var/lib/vertair/library-work'
 
 # Files 0664, directories 0775 (2775 under the set-group-id root).
 GIT_UMASK = 0o002

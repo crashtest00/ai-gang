@@ -119,7 +119,7 @@ def test_a_relay_redo_keeps_the_stored_message_id_and_adds_no_entry(committed_ar
     OutboxEvent.objects.filter(id=row.id).update(published_at=None)
     assert relay_once(redis) == 1
 
-    assert redis.get(f'aigang:idem:publish:outbox:{row.id}') == message_id
+    assert redis.get(f'vertair:idem:publish:outbox:{row.id}') == message_id
     entries = [json.loads(f['data']) for _id, f in redis.xrange(ARTIFACT_EVENT_STREAM)]
     assert [e['messageId'] for e in entries] == [message_id]
     assert OutboxEvent.objects.get(id=row.id).published_at is not None

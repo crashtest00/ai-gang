@@ -23,8 +23,8 @@ from django.utils import timezone
 class WorkItem(models.Model):
     """Canonical identity, status, assignment,
     and write-scope. `id` is NEVER minted by this service — it is the
-    Refinement Agent's own proposal UUID (or any other AI-Gang-issued id),
-    issued and owned by AI Gang."""
+    Refinement Agent's own proposal UUID (or any other Vertair-issued id),
+    issued and owned by Vertair."""
 
     # editable (with a generated default) rather than editable=False: every
     # non-admin caller (Streams commands, the Jira webhook consumer) still
@@ -515,7 +515,7 @@ class OutboxEvent(models.Model):
             # second insert from being attempted; this is its backstop.
             models.UniqueConstraint(
                 KeyTextTransform('correlationId', 'envelope'),
-                condition=models.Q(stream='aigang:librarian:responses'),
+                condition=models.Q(stream='vertair:librarian:responses'),
                 name='uniq_outbox_librarian_answer',
             ),
         ]

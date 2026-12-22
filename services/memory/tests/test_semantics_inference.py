@@ -50,7 +50,7 @@ def test_an_inverse_is_inferred_with_its_premises_source_references(tmp_path):
     # statement carries that reference, and its rule and premise.
     assert sources_of(store, doc_iri(a), CITED_BY, doc_iri(b)) == {(b, 7)}
     rows = select(store, f'''
-        PREFIX aig: <urn:aigang:ontology:>
+        PREFIX aig: <urn:vertair:ontology:>
         PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
         SELECT ?rule ?s ?p ?o ?category WHERE {{
           GRAPH ?g {{ {doc_iri(a)} aig:citedBy {doc_iri(b)} }}
@@ -92,7 +92,7 @@ def test_a_statement_entailed_two_ways_keeps_both_justifications_through_increme
     record(b, document('B-ID', 'Doc B', cites=['A-ID']))
     semantics.step()
     query = f'''
-        PREFIX aig: <urn:aigang:ontology:>
+        PREFIX aig: <urn:vertair:ontology:>
         SELECT ?rule WHERE {{ GRAPH ?g {{ {doc_iri(b)} a aig:Entity }} ?g aig:inferredBy ?rule }} ORDER BY ?rule'''
     assert [r['rule'] for r in select(semantics.store, query)] == ['cax-sco', 'prp-dom']
     assert sources_of(semantics.store, doc_iri(b), RDF_TYPE, NamedNode(AIG + 'Entity')) == {(b, 1), (b, 7)}
@@ -107,7 +107,7 @@ def test_an_inference_through_a_class_expression_lists_the_stored_premises_only(
              '[ owl:onProperty aig:cites ; owl:someValuesFrom aig:Document ] rdfs:subClassOf aig:Citing .\n')
     semantics, a, b, c = _chain(tmp_path, extra)
     rows = select(semantics.store, f'''
-        PREFIX aig: <urn:aigang:ontology:>
+        PREFIX aig: <urn:vertair:ontology:>
         PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
         SELECT ?rule ?p WHERE {{ GRAPH ?g {{ {doc_iri(b)} a aig:Citing }}
           ?g aig:inferredBy ?rule ; aig:premise ?n . ?n rdf:predicate ?p }} ORDER BY ?p''')
@@ -145,7 +145,7 @@ def test_every_premise_set_through_blank_class_expressions_is_kept_past_256(tmp_
     expected = {frozenset().union(*chosen) for size in (1, 2, 3) for chosen in combinations(references, size)}
     assert len(expected) == 298
     rows = select(store, f'''
-        PREFIX aig: <urn:aigang:ontology:>
+        PREFIX aig: <urn:vertair:ontology:>
         SELECT ?g ?artifact ?line WHERE {{
           GRAPH ?g {{ {doc_iri(b)} a {cites_three} }}
           ?g aig:inferredBy ?rule ; aig:sourceReference ?r .

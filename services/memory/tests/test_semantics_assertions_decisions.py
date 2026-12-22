@@ -130,7 +130,7 @@ def test_each_write_route_refuses_a_call_without_the_relay_secret_and_records_no
     for method, path, body in calls:
         response = alayer.call(method, path, body, secret=secret)
         assert (response.status, response.json['error']) == (403, 'relay-required'), (path, response.body)
-        assert 'AIGang-Assertion-Call' not in response.headers
+        assert 'Vertair-Assertion-Call' not in response.headers
     assert _snapshot() == before
 
 
@@ -164,8 +164,8 @@ def test_the_reads_check_nothing(alayer):
 def test_an_update_adding_a_claim_through_the_query_interface_is_refused(alayer):
     document, one, _ = _two(alayer)
     before, quads = _snapshot(), alayer.quads()
-    update = ('PREFIX aig: <urn:aigang:ontology:>\nINSERT DATA { GRAPH <urn:aigang:semantics:graph:x> { '
-              '<urn:aigang:assertion:999> a aig:Claim ; aig:claimText "forged" ; aig:category aig:PromotedFact ; '
+    update = ('PREFIX aig: <urn:vertair:ontology:>\nINSERT DATA { GRAPH <urn:vertair:semantics:graph:x> { '
+              '<urn:vertair:assertion:999> a aig:Claim ; aig:claimText "forged" ; aig:category aig:PromotedFact ; '
               f'aig:about <{entity_iri(document, "REQ-03")}> }} }}')
     for how in ('get', 'form', 'direct'):
         assert alayer.sparql(update, how=how).status == 403
@@ -175,7 +175,7 @@ def test_an_update_adding_a_claim_through_the_query_interface_is_refused(alayer)
                 content_type='application/x-www-form-urlencoded').status == 403
     assert alayer.call('PUT', '/assertions', {}).status == 405
     assert _snapshot() == before and alayer.quads() == quads
-    assert not alayer.ask('PREFIX aig: <urn:aigang:ontology:> ASK { ?s aig:claimText "forged" }')
+    assert not alayer.ask('PREFIX aig: <urn:vertair:ontology:> ASK { ?s aig:claimText "forged" }')
 
 
 def test_every_relayed_call_and_its_result_is_in_the_call_record_with_its_actor(alayer):
@@ -183,7 +183,7 @@ def test_every_relayed_call_and_its_result_is_in_the_call_record_with_its_actor(
     alayer.promote(one['id'], actor='frank')
     alayer.reject(two['id'], 'no', actor='gina')
     alayer.promote(two['id'], actor='hal')     # refused: it is rejected
-    alayer.enter('X.', ['urn:aigang:work-item:00000000-0000-0000-0000-000000000000'],
+    alayer.enter('X.', ['urn:vertair:work-item:00000000-0000-0000-0000-000000000000'],
                  [evidence(document, 16)], actor='ivy')    # refused: unknown entity
     calls = list(AssertionCall.objects.order_by('pk'))
     assert [(c.operation, c.actor, c.status, c.refusal) for c in calls] == [
@@ -195,7 +195,7 @@ def test_every_relayed_call_and_its_result_is_in_the_call_record_with_its_actor(
     assert calls[3].request == {'reason': 'no'} and calls[3].response['state'] == 'rejected'
     # Recoverable afterwards: by id, and by assertion.
     response = alayer.promote(one['id'], actor='hal')
-    call_id = int(response.headers['AIGang-Assertion-Call'])
+    call_id = int(response.headers['Vertair-Assertion-Call'])
     read = alayer.call('GET', f'/assertion-calls/{call_id}', secret=None, actor=None).json
     assert (read['operation'], read['actor'], read['status'], read['refusal']) == ('promote', 'hal', 409,
                                                                                     'invalid-state')

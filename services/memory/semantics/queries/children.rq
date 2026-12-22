@@ -5,7 +5,7 @@
 # Parameter: $entity, as in get.rq: the entity's IRI, or its identifier or
 # identity as a string literal. ?ambiguous marks an identifier two artifacts
 # declare (Document Declarations REQ-06).
-PREFIX aig: <urn:aigang:ontology:>
+PREFIX aig: <urn:vertair:ontology:>
 PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 
 SELECT DISTINCT ?node ?ambiguous ?child ?identity ?localIdentifier ?title ?line ?category ?inferredBy

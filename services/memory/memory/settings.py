@@ -53,7 +53,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # project is one subdirectory of it (REQ-01, §4).
 MEMORY_HARNESS_ROOT = os.environ.get('MEMORY_HARNESS_ROOT', '/harness')
 # Memory's own archive volume (REQ-02).
-MEMORY_ARCHIVE_ROOT = os.environ.get('MEMORY_ARCHIVE_ROOT', '/var/lib/aigang/memory/archive')
+MEMORY_ARCHIVE_ROOT = os.environ.get('MEMORY_ARCHIVE_ROOT', '/var/lib/vertair/memory/archive')
 
 # REQ-06: a session none of whose files has grown for 35 minutes is quiet —
 # the subscriber's 30-minute bound on a run plus margin. Fixed by the
@@ -98,11 +98,11 @@ MEMORY_MAX_WATCHES = int(os.environ['MEMORY_MAX_WATCHES']) if os.environ.get('ME
 # memory-extraction reads artifacts from Core's HTTP read surface, never from
 # Core's database (REQ-01; Durable Agent Session Record REQ-02), and upload
 # events from Redis. Both defaults are the deployment's addresses on the
-# `ai-gang` network.
+# `vertair` network.
 MEMORY_CORE_URL = os.environ.get('MEMORY_CORE_URL', 'http://core:9100').rstrip('/')
-MEMORY_REDIS_URL = os.environ.get('MEMORY_REDIS_URL', 'redis://ai-gang-redis:6379')
+MEMORY_REDIS_URL = os.environ.get('MEMORY_REDIS_URL', 'redis://vertair-redis:6379')
 # The spool shared with the extractor process, its only interface (REQ-05).
-MEMORY_EXTRACTION_SPOOL = os.environ.get('MEMORY_EXTRACTION_SPOOL', '/var/lib/aigang/memory/extraction-spool')
+MEMORY_EXTRACTION_SPOOL = os.environ.get('MEMORY_EXTRACTION_SPOOL', '/var/lib/vertair/memory/extraction-spool')
 # REQ-06's declared time limit for one file's extraction (Open Question 2).
 # The extractor enforces it on each file's child process.
 MEMORY_EXTRACTION_TIME_LIMIT_SECONDS = _seconds('MEMORY_EXTRACTION_TIME_LIMIT_SECONDS', 120)
@@ -165,7 +165,7 @@ MEMORY_RETRIEVAL_STATUS_TIMEOUT_SECONDS = _seconds('MEMORY_RETRIEVAL_STATUS_TIME
 # Semantic selection (strategy/v7.0/v7.2/features/semantic-retrieval.md): the
 # retrieval route also selects passages through the semantic layer's
 # relations, read through the semantic query interface that memory-semantics
-# serves (MEMORY_SEMANTICS_URL, on the ai-gang network). ``on`` (the default)
+# serves (MEMORY_SEMANTICS_URL, on the vertair network). ``on`` (the default)
 # selects through relations; ``off`` is V6's retrieval exactly, and the route
 # sends the interface nothing (REQ-08); ``degraded`` seeds the selection from
 # random entities instead, for REQ-13's check that the comparison can fail,
@@ -185,9 +185,9 @@ MEMORY_SEMANTIC_TIME_LIMIT_SECONDS = _seconds('MEMORY_SEMANTIC_TIME_LIMIT_SECOND
 # memory-semantics volume, and is its only process (REQ-07). It follows the
 # extraction record in this database, comparing it with what it derived
 # every MEMORY_SEMANTICS_FOLLOW_SECONDS, and derives only what changed.
-# Nothing here selects the ontology profile: AI Gang's is built in
+# Nothing here selects the ontology profile: Vertair's is built in
 # (semantics/profile/; REQ-01).
-MEMORY_SEMANTICS_STORE = os.environ.get('MEMORY_SEMANTICS_STORE', '/var/lib/aigang/memory/semantics')
+MEMORY_SEMANTICS_STORE = os.environ.get('MEMORY_SEMANTICS_STORE', '/var/lib/vertair/memory/semantics')
 MEMORY_SEMANTICS_FOLLOW_SECONDS = _seconds('MEMORY_SEMANTICS_FOLLOW_SECONDS', 5)
 # The record graph (strategy/v7.1/features/record-graph.md) also reads Core's
 # enumerations (MEMORY_CORE_URL), Core's work-item event streams

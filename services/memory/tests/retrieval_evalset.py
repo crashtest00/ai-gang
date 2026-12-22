@@ -144,7 +144,7 @@ CORPUS: list[Passage] = [
                            'link could be reused within its validity window.'),
     Passage('l3', LIBRARY, 'Office relocation plan: the data centre cage moves on the third weekend of '
                            'March, with a four hour maintenance window.'),
-    # --- AI Gang's own specification corpus (scope platform) ---
+    # --- Vertair's own specification corpus (scope platform) ---
     Passage('p1', PLATFORM_DOC, 'To reset the agent workspace run the reset script; it removes the worktree, '
                                 'deletes the branch and recreates the container volume.'),
     Passage('p2', PLATFORM_DOC, 'Every project instance runs on its own virtual machine; instances never '

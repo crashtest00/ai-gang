@@ -21,18 +21,18 @@ A read-only SPARQL 1.1 endpoint over the semantic layer, served by
 The query record is ``semantics.models.SemanticQuery`` (REQ-03).
 
 **What is served.** The corpus is the store's two statement families: the
-named graphs ``urn:aigang:semantics:graph:*``, one per source reference,
+named graphs ``urn:vertair:semantics:graph:*``, one per source reference,
 justification or diagnostic, and their companion metadata graphs
-``urn:aigang:semantics:meta:*`` (category, source references, rule and
-premises). The driver's bookkeeping, ``urn:aigang:semantics:internal``, and
-what derivers keep for resolvers, ``urn:aigang:semantics:stash:*``, are not
+``urn:vertair:semantics:meta:*`` (category, source references, rule and
+premises). The driver's bookkeeping, ``urn:vertair:semantics:internal``, and
+what derivers keep for resolvers, ``urn:vertair:semantics:stash:*``, are not
 served. A query's default graph is the union of the served graphs, and
 ``GRAPH ?g`` ranges over them, so a statement's category and source
 reference are reached through its graph (REQ-05).
 
 **Why a separate process answers.** The store cannot be read through a
 filter: Oxigraph evaluates a dataset given as a list of graphs one graph at
-a time, which at AI Gang's size (tens of thousands of graphs) costs a
+a time, which at Vertair's size (tens of thousands of graphs) costs a
 quarter of a second per pattern. And a query cannot be cancelled once it
 runs. So the served graphs are copied into a query process
 (``python -m semantics.query.worker``) that holds nothing else, and a query
@@ -42,7 +42,7 @@ answering a query cannot change it (REQ-02).
 
 Values recorded at build (the specification leaves each to the build):
 
-    address      port 9300 on the ``ai-gang`` network, alias ``semantics``
+    address      port 9300 on the ``vertair`` network, alias ``semantics``
                  (``http://semantics:9300/sparql``), beside memory-api's
                  ``memory``:9200 (build brief I-18). Not published on the host
     time bound   10 seconds per query (TIME_LIMIT_SECONDS), provisional
@@ -58,11 +58,11 @@ Values recorded at build (the specification leaves each to the build):
                  named-graph-uri), or any parameter outside the protocol's:
                  400. Each with the reason in a JSON body
     signal       every response to a GET or POST to /sparql carries
-                 ``AIGang-Incomplete: true`` or ``false``, and with ``true``
-                 the reasons in ``AIGang-Incomplete-Reasons`` (REQ-08); the
+                 ``Vertair-Incomplete: true`` or ``false``, and with ``true``
+                 the reasons in ``Vertair-Incomplete-Reasons`` (REQ-08); the
                  405 and 501 below carry neither
     record       every GET or POST to /sparql leaves one ``SemanticQuery``
-                 row, refusals included; its id is ``AIGang-Query-Record`` on
+                 row, refusals included; its id is ``Vertair-Query-Record`` on
                  the response and ``GET /sparql/queries/<id>`` reads it back.
                  These leave no row and carry no record id: 405 to PUT,
                  DELETE or PATCH, 501 to any other method (HEAD, OPTIONS …),

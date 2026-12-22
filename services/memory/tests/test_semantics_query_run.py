@@ -23,7 +23,7 @@ from tests.test_semantics_query_support import (  # noqa: F401 - fixtures
 pytestmark = pytest.mark.django_db(transaction=True)
 
 HEADER = '# {title}\n\n| Field | Value |\n| --- | --- |\n| Document ID | {identifier} |\n'
-QUERY = 'SELECT ?id WHERE { ?d <urn:aigang:ontology:documentIdentifier> ?id } ORDER BY ?id'
+QUERY = 'SELECT ?id WHERE { ?d <urn:vertair:ontology:documentIdentifier> ?id } ORDER BY ?id'
 
 
 def _free_port():
@@ -67,7 +67,7 @@ def test_run_semantics_serves_queries_while_it_derives(tmp_path, settings, meta_
             response = http(f'{url}?' + urllib.parse.urlencode({'query': QUERY}), timeout=5)
         except (urllib.error.URLError, ConnectionError):
             return None
-        if response.status != 200 or response.headers['AIGang-Incomplete'] != 'false':
+        if response.status != 200 or response.headers['Vertair-Incomplete'] != 'false':
             return None
         ids = [b['id']['value'] for b in response.json['results']['bindings']]
         return response if ids == expected else None

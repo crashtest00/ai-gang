@@ -96,7 +96,7 @@ class RecordSource:
                 continue    # the link is recorded once, by the work item it starts from
             ref = _core(work_item_id, f'links[{link["id"]}]')
             target = work_item_node(link['to_work_item_id'])
-            relation = NamedNode('urn:aigang:relation:' + digest('link', link['id']))
+            relation = NamedNode('urn:vertair:relation:' + digest('link', link['id']))
             out.statements += [Statement(wi, LINKED_WORK_ITEM, target, ref),
                                Statement(relation, RDF_SUBJECT, wi, ref), Statement(relation, RDF_PREDICATE,
                                                                                      LINKED_WORK_ITEM, ref),

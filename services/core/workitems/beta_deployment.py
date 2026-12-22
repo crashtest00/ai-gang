@@ -286,7 +286,7 @@ def record_pipeline_failure(payload: dict[str, Any], project: str, *,
     redispatches that work item's recorded owner.
 
     `core` publishes one retry per resolved work item, onto the project's
-    gateway stream (`aigang:gateway:<project>`, kind `gateway_operation`).
+    gateway stream (`vertair:gateway:<project>`, kind `gateway_operation`).
     ScrumMaster tells `core`'s retry from Jenkins' by that canonical
     `workItemId`, which only `core`'s carries."""
     message = f'pipeline_retry {source_message_id or "(no source messageId)"}'

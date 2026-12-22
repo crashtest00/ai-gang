@@ -31,7 +31,7 @@ const BASE_CONFIG = {
 
 // init-project.sh takes the authentication method from the PLATFORM
 // configuration in every mode, never from the project's --config file, and
-// refuses to start without a valid one. AIGANG_CONFIG_FILE is the override
+// refuses to start without a valid one. VERTAIR_CONFIG_FILE is the override
 // platform startup itself uses to name it.
 function writePlatformConfig(root, authMethod = 'api-key') {
   const file = path.join(root, 'platform.config.json');
@@ -48,28 +48,28 @@ function writePlatformConfig(root, authMethod = 'api-key') {
 // every prompt, and creates the project's subdirectory of it, both through
 // `docker` (Durable Agent Session Record REQ-01). This stand-in answers both
 // without a daemon or the volume: `docker volume inspect` succeeds unless
-// AIGANG_TEST_NO_HARNESS_VOLUME is set, `docker run` succeeds, and every
-// call is logged to AIGANG_TEST_DOCKER_ARGV.
+// VERTAIR_TEST_NO_HARNESS_VOLUME is set, `docker run` succeeds, and every
+// call is logged to VERTAIR_TEST_DOCKER_ARGV.
 function stubDockerForHarness(root) {
   const bin = path.join(root, 'docker-bin');
   fs.mkdirSync(bin, { recursive: true });
   const stub = path.join(bin, 'docker');
   fs.writeFileSync(stub, [
     '#!/usr/bin/env bash',
-    'printf "%s\\n" "$*" >> "$AIGANG_TEST_DOCKER_ARGV"',
+    'printf "%s\\n" "$*" >> "$VERTAIR_TEST_DOCKER_ARGV"',
     'if [[ "$1" == "volume" && "$2" == "inspect" ]]; then',
-    '  [[ -n "${AIGANG_TEST_NO_HARNESS_VOLUME:-}" ]] && exit 1',
+    '  [[ -n "${VERTAIR_TEST_NO_HARNESS_VOLUME:-}" ]] && exit 1',
     '  exit 0',
     'fi',
     'exit 0',
     '',
   ].join('\n'));
   fs.chmodSync(stub, 0o755);
-  return { PATH: `${bin}${path.delimiter}${process.env.PATH}`, AIGANG_TEST_DOCKER_ARGV: path.join(root, 'docker-argv.log') };
+  return { PATH: `${bin}${path.delimiter}${process.env.PATH}`, VERTAIR_TEST_DOCKER_ARGV: path.join(root, 'docker-argv.log') };
 }
 
 function makeIsolatedEnv({ hqEnvLines = null, authMethod = 'api-key' } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-noninteractive-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-noninteractive-'));
   const projectsDir = path.join(root, 'projects');
   fs.mkdirSync(projectsDir, { recursive: true });
   const projectsConfigPath = path.join(root, 'projects.json');
@@ -81,10 +81,10 @@ function makeIsolatedEnv({ hqEnvLines = null, authMethod = 'api-key' } = {}) {
   const env = {
     ...process.env,
     ...stubDockerForHarness(root),
-    AIGANG_PROJECTS_DIR: projectsDir,
-    AIGANG_PROJECTS_CONFIG: projectsConfigPath,
+    VERTAIR_PROJECTS_DIR: projectsDir,
+    VERTAIR_PROJECTS_CONFIG: projectsConfigPath,
     HQ_ENV: hqEnvLines === null ? path.join(root, 'nonexistent.env') : hqEnvPath,
-    AIGANG_CONFIG_FILE: writePlatformConfig(root, authMethod),
+    VERTAIR_CONFIG_FILE: writePlatformConfig(root, authMethod),
     GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid',
     GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid',
   };
@@ -93,7 +93,7 @@ function makeIsolatedEnv({ hqEnvLines = null, authMethod = 'api-key' } = {}) {
 }
 
 function writeConfig(root, config) {
-  const file = path.join(root, 'ai-gang.config.json');
+  const file = path.join(root, 'vertair.config.json');
   fs.writeFileSync(file, JSON.stringify(config));
   return file;
 }
@@ -120,7 +120,7 @@ function makeBareRepo(root) {
 // table would show it — literally /proc/$$/cmdline, the same technique
 // startup-admin-account.test.js uses for the admin password — then
 // delegates to the real git so the push actually happens. Every
-// invocation is appended to AIGANG_TEST_GIT_ARGV, one argument per line
+// invocation is appended to VERTAIR_TEST_GIT_ARGV, one argument per line
 // with a "---" separator between calls.
 function stubGit(dir) {
   const bin = path.join(dir, 'bin');
@@ -129,8 +129,8 @@ function stubGit(dir) {
   const stub = path.join(bin, 'git');
   fs.writeFileSync(stub, [
     '#!/usr/bin/env bash',
-    'tr "\\0" "\\n" < /proc/$$/cmdline >> "$AIGANG_TEST_GIT_ARGV"',
-    'echo "---" >> "$AIGANG_TEST_GIT_ARGV"',
+    'tr "\\0" "\\n" < /proc/$$/cmdline >> "$VERTAIR_TEST_GIT_ARGV"',
+    'echo "---" >> "$VERTAIR_TEST_GIT_ARGV"',
     `exec "${realGit}" "$@"`,
     '',
   ].join('\n'));
@@ -200,7 +200,7 @@ test('the PAT never appears on a git command line — checked from the process t
   const argvLog = path.join(root, 'git-argv.log');
   fs.writeFileSync(argvLog, '');
   const stubBin = stubGit(root);
-  const testEnv = { ...env, PATH: `${stubBin}:${env.PATH}`, AIGANG_TEST_GIT_ARGV: argvLog };
+  const testEnv = { ...env, PATH: `${stubBin}:${env.PATH}`, VERTAIR_TEST_GIT_ARGV: argvLog };
 
   const result = runWithNoTerminal(['--config', configFile], testEnv);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
@@ -269,7 +269,7 @@ test('the same project directory with changed decisions is refused before furthe
   // Rewrite the project's own identity record as if it had been
   // initialized for a different target, then re-run the same
   // configuration against it.
-  const identity = path.join(env.AIGANG_PROJECTS_DIR, 'acceptance-project', '.aigang-config-identity.json');
+  const identity = path.join(env.VERTAIR_PROJECTS_DIR, 'acceptance-project', '.vertair-config-identity.json');
   fs.writeFileSync(identity, JSON.stringify({
     schemaVersion: 1, name: 'acceptance-project', type: 'desktop', stack: 'node-express',
   }));
@@ -328,7 +328,7 @@ for (const { authMethod, credential, other } of METHOD_CREDENTIALS) {
     fs.writeFileSync(env.HQ_ENV, [
       'GH_TOKEN=github_pat_test_not_a_real_token',
       `${credential}=${key}`,
-      `AIGANG_ADMIN_PASSWORD=$(touch ${canary})`,
+      `VERTAIR_ADMIN_PASSWORD=$(touch ${canary})`,
       '',
     ].join('\n'));
 
@@ -407,7 +407,7 @@ test('a project configuration naming a different authMethod does not override th
 test('with no platform configuration, a --config run refuses before creating anything, naming the file', () => {
   const { root, projectsDir, projectsConfigPath, env } = makeIsolatedEnv();
   const missing = path.join(root, 'no-such-platform.json');
-  const result = runWithNoTerminal(['--config', writeConfig(root, BASE_CONFIG)], { ...env, AIGANG_CONFIG_FILE: missing });
+  const result = runWithNoTerminal(['--config', writeConfig(root, BASE_CONFIG)], { ...env, VERTAIR_CONFIG_FILE: missing });
   assert.notEqual(result.status, 0);
   assert.ok(result.stderr.includes(missing), result.stderr);
   assert.deepEqual(fs.readdirSync(projectsDir), []);
@@ -419,7 +419,7 @@ test('with no platform configuration, an interactive run refuses before asking o
   const missing = path.join(root, 'no-such-platform.json');
   const result = spawnSync('bash', [SCRIPT_PATH], {
     cwd: REPO_ROOT,
-    env: { ...env, AIGANG_CONFIG_FILE: missing },
+    env: { ...env, VERTAIR_CONFIG_FILE: missing },
     input: 'web\ninteractive-project\n\ny\n',
     encoding: 'utf8',
     timeout: 60000,
@@ -438,7 +438,7 @@ test('an invalid platform configuration is refused before anything is created, w
     project: { name: 'platform-project', type: 'web', stack: 'node-express' },
     repository: { url: 'https://github.com/an-org/a-repo.git' },
   }));
-  const result = runWithNoTerminal(['--config', writeConfig(root, BASE_CONFIG)], { ...env, AIGANG_CONFIG_FILE: bad });
+  const result = runWithNoTerminal(['--config', writeConfig(root, BASE_CONFIG)], { ...env, VERTAIR_CONFIG_FILE: bad });
   assert.notEqual(result.status, 0);
   assert.ok(result.stderr.includes(bad), result.stderr);
   assert.match(result.stderr, /missing required field "authMethod"/);

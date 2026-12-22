@@ -30,7 +30,7 @@ const { fromStreamFields } = require('./envelope');
 const REDIS_URL = process.env.REDIS_TEST_URL || 'redis://localhost:16399';
 const TOOL = path.join(__dirname, 'gateway-publish.js');
 const PROJECT = 'v5-validator-raw-test';
-const STREAM = `aigang:gateway:${PROJECT}`;
+const STREAM = `vertair:gateway:${PROJECT}`;
 const TASK_ID = 'HW-1';
 
 let client;

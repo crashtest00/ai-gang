@@ -2,7 +2,7 @@
 
 /**
  * Construction-time validation for everything published onto
- * `aigang:gateway:{project}` (V5.0 Deterministic Gateway Message Tooling
+ * `vertair:gateway:{project}` (V5.0 Deterministic Gateway Message Tooling
  * REQ-01, REQ-02, REQ-07).
  *
  * Both entry points of the publish tool run this before any `XADD`, so no
