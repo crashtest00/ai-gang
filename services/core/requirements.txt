@@ -1,6 +1,6 @@
 # Vertair Core Service — Django implementation, built as a
 # Django application with PostgreSQL as its datastore.
-Django>=5.0,<5.1
+Django>=5.2,<5.3
 psycopg2-binary>=2.9,<3.0
 redis>=5.0,<6.0
 python-dotenv>=1.0,<2.0
