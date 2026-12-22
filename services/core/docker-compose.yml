@@ -22,9 +22,12 @@
 #   - pm-agents     — the PM Agents container (v8.0 Agent Document Access
 #                     REQ-01), from its own image (../pm-agents), the only
 #                     container outside Core that mounts the library
-#   - library-reconcile — `manage.py library_reconcile` (Agent Document
-#                     Access REQ-19): records a commit that reached the
-#                     library's `main` without Core's merge
+#   - library-reconcile — `manage.py library_reconcile`: one loop with two
+#                     passes. The git pass (Agent Document Access REQ-19)
+#                     records a commit that reached the library's `main`
+#                     without Core's merge; the In Progress pass (Definition
+#                     Work Tracking REQ-14) sets a covered Feature
+#                     Specification In Progress, at least every 30 minutes
 #
 # The library (Agent Document Access REQ-01, REQ-02) is three volumes:
 #   - artifact-data — every artifact's file; `api` and `pm-agents` read-write,
@@ -210,10 +213,12 @@ services:
         condition: service_started
 
   library-reconcile:
-    # Core learns a commit that reached the library's `main` without its
-    # merge (v8.0 Agent Document Access REQ-19): at start and every
-    # LIBRARY_RECONCILE_SECONDS, `git log` per registered git document,
-    # announced in Core where it differs from the recorded commit. Its own
+    # Two passes in one loop. The git pass (v8.0 Agent Document Access
+    # REQ-19): at start and every LIBRARY_RECONCILE_SECONDS, `git log` per
+    # registered git document, announced in Core where it differs from the
+    # recorded commit. The In Progress pass (v8.1 Definition Work Tracking
+    # REQ-14) runs on every iteration, which never waits longer than 30
+    # minutes, even when LIBRARY_RECONCILE_SECONDS is longer. Its own
     # container from Core's image, as `relay` is.
     build: .
     container_name: core-library-reconcile

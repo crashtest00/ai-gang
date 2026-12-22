@@ -259,7 +259,7 @@ on a re-upload) and never changes the file.
 ### The call
 
 `POST /artifacts/<id>/metadata`, JSON body, every key optional:
-`{"type": "<name>" | null, "status": "<one of the six>", "supersedes": ["<artifact id>", ...], "sessionId": "<id>", "actor": <ignored>}`.
+`{"type": "<name>" | null, "status": "<Draft | WIP | Ready for Audit>", "supersedes": ["<artifact id>", ...], "sessionId": "<id>", "actor": <ignored>}`.
 It authenticates one of two ways (v8.0 Agent Document Access REQ-12):
 
 - An agent's bearer token (`Authorization: Bearer <token>`) with the `status`
@@ -272,6 +272,21 @@ It authenticates one of two ways (v8.0 Agent Document Access REQ-12):
 With neither, 401. An `actor` key and an `X-Actor` header are ignored. The
 whole call is one transaction, the type set before the status. Responds with
 the artifact record.
+
+Which status each caller may set (Definition Work Tracking REQ-10):
+
+| Caller | May set |
+| --- | --- |
+| A person (admin login, `artifacts.change_artifact`) | Draft, WIP, Ready for Audit |
+| An agent (bearer token, `status` scope) | Draft, WIP, Ready for Audit |
+| Core itself (the In Progress pass and registration trigger) | In Progress |
+
+Audited and Delivered are set by no caller in v8.1. A status refusal answers
+`{"error": "<code>", "message": "<reason>"}`, the code being one of these,
+checked in this order: `status-not-on-ladder` (400, not one of the six values),
+`status-not-settable-by-caller` (403, a status outside the caller's row
+above), `no-statuses-for-type` (400, the document's type is not a
+specification type, or it has none).
 
 ### Reads
 
