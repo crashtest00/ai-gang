@@ -135,21 +135,30 @@ def _sudoers_rules() -> list[str]:
     dockerfile = (PM_AGENTS / 'Dockerfile').read_text()
     (root_rule,) = re.findall(r"printf ('aigang ALL=\(root\)[^']*') ", dockerfile)
     (agent_rule,) = re.findall(r"printf ('Defaults>[^']*') ", dockerfile)
+    # v8.2 Shovel Ready Audit Story REQ-05's precondition: each agent's user
+    # may run the code mirrors' fetch as root.
+    (fetch_rule,) = re.findall(r"printf ('%s ALL=\(root\)[^']*') ", dockerfile)
     script = (f'lib=/usr/local/lib/pm-agents\nprintf {root_rule} "$lib"\n'
               f'while read -r agent suffix; do case "$agent" in \'\' | \'#\'*) continue ;; esac; '
-              f'printf {agent_rule} "$agent" "$agent" "$lib"; done < "$1"\n')
+              f'printf {agent_rule} "$agent" "$agent" "$lib"; '
+              f'printf {fetch_rule} "$agent" "$lib"; done < "$1"\n')
     out = subprocess.run(['sh', '-c', script, 'sh', str(PM_AGENTS / 'agents')],
                          capture_output=True, text=True, timeout=30, check=True).stdout
     return out.splitlines()
 
 
 def test_the_agent_user_may_run_only_the_install_as_root_and_only_the_launcher_as_each_agent():
+    # Each agent's user may run one command as root, with no argument: the
+    # code mirrors' fetch (v8.2 Shovel Ready Audit Story REQ-05's
+    # precondition).
     assert _sudoers_rules() == [
         'aigang ALL=(root) NOPASSWD: /usr/local/lib/pm-agents/install-credentials ""',
         'Defaults>pm-drafting-agent !env_reset',
         'aigang ALL=(pm-drafting-agent) NOPASSWD: /usr/local/lib/pm-agents/session',
+        'pm-drafting-agent ALL=(root) NOPASSWD: /usr/local/lib/pm-agents/fetch-code ""',
         'Defaults>pm-adjudicating-agent !env_reset',
         'aigang ALL=(pm-adjudicating-agent) NOPASSWD: /usr/local/lib/pm-agents/session',
+        'pm-adjudicating-agent ALL=(root) NOPASSWD: /usr/local/lib/pm-agents/fetch-code ""',
     ]
 
 

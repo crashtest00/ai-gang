@@ -118,7 +118,10 @@ def test_pm_agents_mounts_setup_read_only_and_its_credentials_read_only():
         f'library-work:{WORK_ROOT}', '../pm-agents/credentials:/run/pm-agents-source/library:ro',
         # v8.1 PM Agents REQ-02 (the project configuration) and REQ-23 (the
         # harness's credential, beside the agents').
-        '../scrummaster/config:/app/config:ro', '../pm-agents/harness:/run/pm-agents-source/harness:ro'}
+        '../scrummaster/config:/app/config:ro', '../pm-agents/harness:/run/pm-agents-source/harness:ro',
+        # v8.2 Shovel Ready Audit Story REQ-05's precondition: the code
+        # repositories' list and read credential, beneath the same directory.
+        '../pm-agents/code:/run/pm-agents-source/code:ro'}
 
 
 def test_pm_agents_runs_as_interpolated_ids_that_api_shares_the_library_with():
