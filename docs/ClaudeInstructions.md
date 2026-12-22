@@ -538,9 +538,7 @@ mounted read-only; it reads HEAD when `memory-indexer` starts and on a
 rebuild or platform retry, not on every new commit), `memory-proposer` (the
 proposal model: a local text-generation runtime, llama.cpp's HTTP server,
 serving one open-weights model on CPU, with the model's license text beside
-it, all built into its own image, so nothing is downloaded at runtime;
-platform startup pulls that image from `ghcr.io` when one is published for
-this checkout's `services/memory/proposer/`, and builds it otherwise; it is
+it, all built into its own image, so nothing is downloaded at runtime; it is
 on an internal network that only `memory-semantics` also joins, holds no
 credential, publishes no port and can reach nothing outside the deployment;
 at start it compares the memory available to it, the lesser of the host's
