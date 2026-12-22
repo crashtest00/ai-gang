@@ -334,7 +334,7 @@ const FIELD_CASES = [
       payload.message.parts[1].data.operation = 'set_blocked';
       return payload;
     },
-    expect: /data\.operation must be one of comment\/reassign\/create_subtask\/create_work_item\/add_artifact_link\/create_person_task\/record_decision\/update_open_decision, or absent for a plain progress note/,
+    expect: /data\.operation must be one of comment\/reassign\/create_subtask\/create_work_item\/add_artifact_link\/create_person_task\/record_decision\/update_open_decision\/create_link, or absent for a plain progress note/,
   },
   {
     id: 'a reference with no file',
@@ -703,6 +703,17 @@ const PM_WELL_FORMED = {
   }),
   record_decision: () => pmPayload({ operation: 'record_decision', record: { id: 'r-1', question: 'q' } }),
   update_open_decision: () => pmPayload({ operation: 'update_open_decision', close: true }, 'Recorded.'),
+  create_link: () => pmPayload({ operation: 'create_link', fromWorkItemId: 'check-1', toWorkItemId: 'pass-1', linkType: 'blocks' }),
+  // v8.2 (Story Foundry E6; Shovel Ready Audit Story Escalation 10)
+  create_work_item_story: () => pmPayload({
+    operation: 'create_work_item', type: 'story', displayName: 'REQ-04 Resolution', status: 'proposed',
+    agentFieldValue: 'refinement-agent',
+    storyDetail: { behavior: 'b', acceptanceCriteria: 'a', constraints: 'c', edgeCases: 'e', outOfScope: '' },
+    specificationLink: { artifactId: 'artifact-spec', requirementId: 'REQ-04' },
+  }),
+  create_work_item_waiting: () => pmPayload({
+    operation: 'create_work_item', type: 'task', parentId: 'story-1', displayName: 'audit-pass 1', status: 'waiting-on-dependency',
+  }),
 };
 
 test('PM Agents: each new operation publishes when it is well formed', async () => {
@@ -717,8 +728,16 @@ test('PM Agents: each new operation publishes when it is well formed', async () 
 test('PM Agents: each new operation is refused, naming the field, when its gateway handler would refuse it', async () => {
   const cases = [
     [pmPayload({ operation: 'create_work_item', parentId: 'p', displayName: 'x', status: 'ready' }), /data\.type must be a non-empty string for the "create_work_item" operation/],
-    [pmPayload({ operation: 'create_work_item', type: 'task', parentId: 'p', displayName: 'x', status: 'done' }), /data\.status must be "proposed" or "ready"/],
+    [pmPayload({ operation: 'create_work_item', type: 'task', parentId: 'p', displayName: 'x', status: 'done' }), /data\.status must be "proposed", "ready" or "waiting-on-dependency"/],
     [pmPayload({ operation: 'create_work_item', type: 'task', parentId: 'p', displayName: 'x', status: 'ready', agentFieldValue: '' }), /data\.agentFieldValue is present but is not a non-empty string/],
+    [pmPayload({ operation: 'create_work_item', type: 'task', displayName: 'x', status: 'ready' }), /data\.parentId must be a non-empty string for the "create_work_item" operation/],
+    [pmPayload({ operation: 'create_work_item', type: 'story', parentId: '', displayName: 'x', status: 'proposed' }), /data\.parentId must be a non-empty string/],
+    [pmPayload({ operation: 'create_work_item', type: 'story', displayName: 'x', status: 'proposed', storyDetail: 'text' }), /data\.storyDetail is present but is not an object/],
+    [pmPayload({ operation: 'create_work_item', type: 'story', displayName: 'x', status: 'proposed', storyDetail: { behavior: 4 } }), /data\.storyDetail\.behavior is present but is not a string/],
+    [pmPayload({ operation: 'create_work_item', type: 'story', displayName: 'x', status: 'proposed', specificationLink: { artifactId: 'a' } }), /data\.specificationLink is present but is not an object with non-empty "artifactId" and "requirementId" strings/],
+    [pmPayload({ operation: 'create_link', toWorkItemId: 'b', linkType: 'blocks' }), /data\.fromWorkItemId must be a non-empty string for the "create_link" operation/],
+    [pmPayload({ operation: 'create_link', fromWorkItemId: 'a', linkType: 'blocks' }), /data\.toWorkItemId must be a non-empty string for the "create_link" operation/],
+    [pmPayload({ operation: 'create_link', fromWorkItemId: 'a', toWorkItemId: 'b' }), /data\.linkType must be a non-empty string for the "create_link" operation/],
     [pmPayload({ operation: 'add_artifact_link', workItemId: 'p' }), /data\.artifactId must be a non-empty string for the "add_artifact_link" operation/],
     [pmPayload({ operation: 'create_person_task', parentId: 'p', displayName: 'x', description: 'd' }), /data\.assigneeUser must be a non-empty string for the "create_person_task" operation/],
     [pmPayload({ operation: 'create_person_task', assigneeUser: 'u', parentId: 'p', displayName: 'x', description: 'd', recordTaskDescription: '' }), /data\.recordTaskDescription is present but is not a non-empty string/],

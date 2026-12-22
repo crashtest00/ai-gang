@@ -176,7 +176,7 @@ const OPERATIONS = {
   // PM Agents only (PM Agents REQ-25). The gateway carries this out for a
   // PM Agent task alone and reports it as unsupported from any other agent.
   'create-work-item': {
-    summary: 'PM Agents only: create a work item (a step item, or a task with --agent) under --parent.',
+    summary: 'PM Agents only: create a work item (a step item, a task or a story with --agent) under --parent; a story needs no --parent.',
     state: 'working',
     flags: {
       ...TEXT,
@@ -186,23 +186,49 @@ const OPERATIONS = {
       description: { type: 'string' },
       status: { type: 'string' },
       agent: { type: 'string' },
+      'story-detail': { type: 'string' },
+      'specification-artifact': { type: 'string' },
+      'specification-requirement': { type: 'string' },
     },
-    required: ['type', 'parent', 'display-name', 'status'],
+    required: ['type', 'display-name', 'status'],
     check(args, problems) {
-      if (args.status !== undefined && args.status !== 'proposed' && args.status !== 'ready') {
-        problems.push('--status is "proposed" or "ready"');
+      const statuses = ['proposed', 'ready', 'waiting-on-dependency'];
+      if (args.status !== undefined && !statuses.includes(args.status)) {
+        problems.push('--status is "proposed", "ready" or "waiting-on-dependency"');
+      }
+      // Only a story is created without a parent.
+      if ((args.parent === undefined || args.parent === '') && args.type !== 'story') {
+        problems.push('--parent is required for "create-work-item" unless --type is "story"');
+      }
+      if ((args['specification-artifact'] === undefined) !== (args['specification-requirement'] === undefined)) {
+        problems.push('--specification-artifact and --specification-requirement go together: give both or neither');
+      }
+      if (args['story-detail'] !== undefined) {
+        try {
+          const parsed = JSON.parse(args['story-detail']);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) problems.push('--story-detail is a JSON object');
+        } catch (err) {
+          problems.push(`--story-detail is not JSON: ${err.message}`);
+        }
       }
     },
     data(args) {
       const data = {
         operation: 'create_work_item',
         type: args.type,
-        parentId: args.parent,
         displayName: args['display-name'],
         status: args.status,
       };
+      if (args.parent !== undefined) data.parentId = args.parent;
       if (args.description !== undefined) data.description = args.description;
       if (args.agent !== undefined) data.agentFieldValue = args.agent;
+      if (args['story-detail'] !== undefined) data.storyDetail = JSON.parse(args['story-detail']);
+      if (args['specification-artifact'] !== undefined) {
+        data.specificationLink = {
+          artifactId: args['specification-artifact'],
+          requirementId: args['specification-requirement'],
+        };
+      }
       return data;
     },
   },
@@ -214,6 +240,15 @@ const OPERATIONS = {
     flags: { ...TEXT, 'work-item': { type: 'string' }, artifact: { type: 'string' } },
     required: ['work-item', 'artifact'],
     data: args => ({ operation: 'add_artifact_link', workItemId: args['work-item'], artifactId: args.artifact }),
+  },
+
+  // PM Agents only (Shovel Ready Audit Story REQ-01): Core's `createLink`.
+  'create-link': {
+    summary: 'PM Agents only: link work item --from to work item --to with the link type --link-type (for example blocks).',
+    state: 'working',
+    flags: { ...TEXT, from: { type: 'string' }, to: { type: 'string' }, 'link-type': { type: 'string' } },
+    required: ['from', 'to', 'link-type'],
+    data: args => ({ operation: 'create_link', fromWorkItemId: args.from, toWorkItemId: args.to, linkType: args['link-type'] }),
   },
 
   // PM Agents only (PM Agents REQ-12, REQ-14, REQ-17). With

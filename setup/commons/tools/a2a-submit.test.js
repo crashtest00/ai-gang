@@ -746,7 +746,36 @@ const DECISION_RECORD = {
   workItemIds: ['7a1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f'],
 };
 
+const STORY_DETAIL = {
+  behavior: 'b', acceptanceCriteria: 'a', constraints: 'c', edgeCases: 'e', outOfScope: '',
+};
+
 const PM_CASES = [
+  {
+    name: 'create-work-item (a story: no parent, story detail, specification link)',
+    args: ['create-work-item', '--type', 'story', '--display-name', 'REQ-04 Requirement resolution', '--status', 'proposed',
+      '--agent', 'refinement-agent', '--story-detail', JSON.stringify(STORY_DETAIL),
+      '--specification-artifact', 'artifact-spec', '--specification-requirement', 'REQ-04'],
+    data: {
+      operation: 'create_work_item', type: 'story', displayName: 'REQ-04 Requirement resolution', status: 'proposed',
+      agentFieldValue: 'refinement-agent', storyDetail: STORY_DETAIL,
+      specificationLink: { artifactId: 'artifact-spec', requirementId: 'REQ-04' },
+    },
+  },
+  {
+    name: 'create-work-item (a task waiting on its blockers)',
+    args: ['create-work-item', '--type', 'task', '--parent', 'story-1', '--display-name', 'audit-pass 1',
+      '--status', 'waiting-on-dependency', '--agent', 'pm-drafting-agent'],
+    data: {
+      operation: 'create_work_item', type: 'task', parentId: 'story-1', displayName: 'audit-pass 1',
+      status: 'waiting-on-dependency', agentFieldValue: 'pm-drafting-agent',
+    },
+  },
+  {
+    name: 'create-link',
+    args: ['create-link', '--from', 'check-1', '--to', 'pass-1', '--link-type', 'blocks'],
+    data: { operation: 'create_link', fromWorkItemId: 'check-1', toWorkItemId: 'pass-1', linkType: 'blocks' },
+  },
   {
     name: 'create-work-item (a step item)',
     args: ['create-work-item', '--type', 'urn:aigang:ontology:lifecycleStep2', '--parent', 'version-1',
@@ -824,7 +853,13 @@ for (const testCase of PM_CASES) {
 test('PM Agents: each operation refuses a request missing what it needs, and publishes nothing', async () => {
   const refusals = [
     [['create-work-item', '--type', 'task', '--parent', 'p', '--display-name', 'x'], /--status is required/],
-    [['create-work-item', '--type', 'task', '--parent', 'p', '--display-name', 'x', '--status', 'done'], /--status is "proposed" or "ready"/],
+    [['create-work-item', '--type', 'task', '--parent', 'p', '--display-name', 'x', '--status', 'done'], /--status is "proposed", "ready" or "waiting-on-dependency"/],
+    [['create-work-item', '--type', 'task', '--display-name', 'x', '--status', 'ready'], /--parent is required for "create-work-item" unless --type is "story"/],
+    [['create-work-item', '--type', 'story', '--display-name', 'x', '--status', 'proposed', '--specification-artifact', 'a'], /--specification-artifact and --specification-requirement go together/],
+    [['create-work-item', '--type', 'story', '--display-name', 'x', '--status', 'proposed', '--story-detail', '{no'], /--story-detail is not JSON/],
+    [['create-work-item', '--type', 'story', '--display-name', 'x', '--status', 'proposed', '--story-detail', '[1]'], /--story-detail is a JSON object/],
+    [['create-link', '--from', 'a', '--to', 'b'], /--link-type is required/],
+    [['create-link', '--from', 'a', '--link-type', 'blocks'], /--to is required/],
     [['add-artifact-link', '--work-item', 'p'], /--artifact is required/],
     [['create-person-task', '--user', 'owner', '--parent', 'p', '--display-name', 'x'], /--description is required/],
     [['record-decision', '--record', '{not json'], /--record is not JSON/],
@@ -844,7 +879,7 @@ test('PM Agents: each operation refuses a request missing what it needs, and pub
 test('PM Agents: the usage text names each new operation', async () => {
   const result = await submit(newDispatch(), ['help']);
   assert.equal(result.code, 0, result.stderr);
-  for (const operation of ['create-work-item', 'add-artifact-link', 'create-person-task', 'record-decision', 'update-open-decision']) {
+  for (const operation of ['create-work-item', 'add-artifact-link', 'create-person-task', 'record-decision', 'update-open-decision', 'create-link']) {
     assert.match(result.stdout, new RegExp(`\\n  ${operation}  \\(state: working\\)`), `${operation} is missing from the usage text`);
   }
 });

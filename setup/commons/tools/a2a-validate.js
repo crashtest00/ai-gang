@@ -132,14 +132,23 @@ function checkSubtaskReferences(data, errors, path) {
 // the entry is already durably on the stream. `undefined` is the plain-progress
 // path and is not in this list because absence is not a value.
 //
-// The last five are PM Agents' (PM Agents REQ-12, REQ-14, REQ-15, REQ-17,
-// REQ-25). The gateway carries them out only for a PM Agent task and reports
+// The last six are PM Agents' (PM Agents REQ-12, REQ-14, REQ-15, REQ-17,
+// REQ-25; `create_link`, Shovel Ready Audit Story REQ-01). The gateway carries them out only for a PM Agent task and reports
 // them as unsupported from any other; that is decided by the work item's
 // current assignee, which this tool cannot see, so here they are checked for
 // their fields alone.
 const ROUTED_OPERATIONS = [
   'comment', 'reassign', 'create_subtask',
   'create_work_item', 'add_artifact_link', 'create_person_task', 'record_decision', 'update_open_decision',
+  'create_link',
+];
+
+// The statuses `gateway.js`'s `handleCreateWorkItem` accepts, and the fields of
+// the `storyDetail` it forwards (Story Foundry E6; Shovel Ready Audit Story
+// Escalation 10).
+const CREATE_WORK_ITEM_STATUSES = ['proposed', 'ready', 'waiting-on-dependency'];
+const STORY_DETAIL_FIELDS = [
+  'behavior', 'acceptanceCriteria', 'constraints', 'edgeCases', 'outOfScope', 'valueHypothesis', 'testMeasurement',
 ];
 
 // `handleA2ASubmission` only reaches that switch, and so only reads
@@ -229,15 +238,31 @@ function checkOperationFields(payload, errors) {
     };
 
     if (operation === 'create_work_item') {
-      required(['type', 'parentId', 'displayName'], operation);
+      required(['type', 'displayName'], operation);
+      // Only a story may be created without a parent (Story Foundry REQ-01).
+      if (data.parentId !== undefined || data.type !== 'story') required(['parentId'], operation);
       optional(['agentFieldValue'], operation);
       if (data.description !== undefined && typeof data.description !== 'string') {
         errors.push(`${path}.description is present but is not a string for the "create_work_item" operation`);
       }
-      if (data.status !== 'proposed' && data.status !== 'ready') {
-        errors.push(`${path}.status must be "proposed" or "ready" for the "create_work_item" operation`);
+      if (!CREATE_WORK_ITEM_STATUSES.includes(data.status)) {
+        errors.push(`${path}.status must be "proposed", "ready" or "waiting-on-dependency" for the "create_work_item" operation`);
       }
+      if (data.storyDetail !== undefined) {
+        if (!isPlainObject(data.storyDetail)) {
+          errors.push(`${path}.storyDetail is present but is not an object for the "create_work_item" operation`);
+        } else {
+          for (const field of STORY_DETAIL_FIELDS) {
+            if (data.storyDetail[field] !== undefined && typeof data.storyDetail[field] !== 'string') {
+              errors.push(`${path}.storyDetail.${field} is present but is not a string for the "create_work_item" operation`);
+            }
+          }
+        }
+      }
+      if (data.specificationLink !== undefined) checkSubtaskReferences({ specificationLink: data.specificationLink }, errors, path);
     }
+
+    if (operation === 'create_link') required(['fromWorkItemId', 'toWorkItemId', 'linkType'], operation);
 
     if (operation === 'add_artifact_link') required(['workItemId', 'artifactId'], operation);
 

@@ -339,7 +339,7 @@ test('REQ-24: a pm-drafting-agent item reassigned to an agent that is not a PM A
 });
 
 // ---------------------------------------------------------------------------
-// The five operations PM Agents adds (REQ-12, REQ-14, REQ-15, REQ-17, REQ-25)
+// The operations PM Agents adds (REQ-12, REQ-14, REQ-15, REQ-17, REQ-25) and v8.2's create_link
 // ---------------------------------------------------------------------------
 
 const PM_OPERATIONS = {
@@ -348,6 +348,7 @@ const PM_OPERATIONS = {
   create_person_task: op({ operation: 'create_person_task', assigneeUser: 'owner', parentId: 'step-2', displayName: 'Which port?', description: 'Question key: k-2' }),
   record_decision: op({ operation: 'record_decision', record: { id: 'd-1', question: 'q' } }),
   update_open_decision: op({ operation: 'update_open_decision' }, 'Recorded.'),
+  create_link: op({ operation: 'create_link', fromWorkItemId: 'check-1', toWorkItemId: 'pass-1', linkType: 'blocks' }),
 };
 
 test('REQ-25: each PM operation from an agent that is not a PM Agent creates nothing, and the comment lists every supported operation', async (t) => {
@@ -359,7 +360,7 @@ test('REQ-25: each PM operation from an agent that is not a PM Agent creates not
     assert.equal(out.commands[0].payload.status, 'needs-clarification');
     const body = out.commands[1].payload.body;
     assert.match(body, new RegExp(`Cannot carry out the requested operation "${name}"`));
-    assert.match(body, /Supported operations are comment, reassign, create_subtask, create_work_item, add_artifact_link, create_person_task, record_decision and update_open_decision \(the last five from a PM Agent task only\)\./);
+    assert.match(body, /Supported operations are comment, reassign, create_subtask, create_work_item, add_artifact_link, create_person_task, record_decision, update_open_decision and create_link \(the last six from a PM Agent task only\)\./);
     t.mock.restoreAll();
   }
 });
@@ -529,7 +530,7 @@ test('REQ-15: update_open_decision without close comments and leaves the open de
 test('PM operations missing what their handler needs are reported on the task, which is flagged, and create nothing', async (t) => {
   const cases = [
     [op({ operation: 'create_work_item', parentId: 'p', displayName: 'x', status: 'ready' }), /Cannot create_work_item — the request is missing type\./],
-    [op({ operation: 'create_work_item', type: 'task', parentId: 'p', displayName: 'x', status: 'done' }), /missing a status of "proposed" or "ready"/],
+    [op({ operation: 'create_work_item', type: 'task', parentId: 'p', displayName: 'x', status: 'done' }), /missing a status of "proposed", "ready" or "waiting-on-dependency"/],
     [op({ operation: 'add_artifact_link', workItemId: 'p' }), /Cannot add_artifact_link — the request is missing artifactId\./],
     [op({ operation: 'create_person_task', parentId: 'p', displayName: 'x', description: 'd' }), /Cannot create_person_task — the request is missing assigneeUser\./],
     [op({ operation: 'record_decision', record: [1] }), /Cannot record_decision — the request is missing a record object\./],
@@ -628,4 +629,221 @@ test('tool to gateway: create-person-task and record-decision from the submit to
   assert.equal(out.commands[3].payload.chosen, 2);
   assert.equal(out.commands[4].payload.input.assigneeAgentId, 'pm-drafting-agent');
   assert.equal(out.commands[7].payload.workItemId, 'decision-1');
+});
+
+// ---------------------------------------------------------------------------
+// v8.2 gateway widening: Story Foundry REQ-01, REQ-05, REQ-07 (E6) and Shovel
+// Ready Audit Story REQ-01 (Escalation 10)
+// ---------------------------------------------------------------------------
+
+const STORY_DETAIL = {
+  behavior: 'b', acceptanceCriteria: 'a', constraints: 'c', edgeCases: 'e', outOfScope: 'o',
+};
+
+test('Story Foundry REQ-05, REQ-07: a story\'s create carries storyDetail, specificationLink and refinement-agent, with no parentId', async (t) => {
+  registerTask('pm-drafting-agent');
+  const out = harness(t);
+  const env = envelope({
+    parts: op({
+      operation: 'create_work_item', type: 'story', displayName: 'REQ-04 Requirement resolution', status: 'proposed',
+      agentFieldValue: 'refinement-agent', storyDetail: { ...STORY_DETAIL, notAField: 'dropped' },
+      specificationLink: { artifactId: 'art-spec', requirementId: 'REQ-04', extra: 'dropped' },
+    }),
+  });
+  const outcome = await handleA2ASubmission(env, PROJECT);
+  const [create] = commandsOf(out, 'create');
+  assert.deepEqual(outcome, { workItemId: create.payload.input.id });
+  assert.deepEqual(create.payload, {
+    command: 'create', actor: `pm-drafting-agent:${SESSION}`,
+    input: {
+      id: create.payload.input.id, project: PROJECT, type: 'story', displayName: 'REQ-04 Requirement resolution',
+      description: '', status: 'proposed', assigneeAgentId: 'refinement-agent',
+      storyDetail: STORY_DETAIL, specificationLink: { artifactId: 'art-spec', requirementId: 'REQ-04' },
+    },
+  });
+  assert.equal('parentId' in create.payload.input, false, 'no parentId is sent');
+  assert.deepEqual(create.opts, { dedupeKey: `${env.messageId}:create` });
+});
+
+test('Story Foundry REQ-06: a story\'s empty storyDetail field is forwarded empty, not dropped or filled', async (t) => {
+  registerTask('pm-drafting-agent');
+  const out = harness(t);
+  await handleA2ASubmission(envelope({
+    parts: op({ operation: 'create_work_item', type: 'story', displayName: 'S', status: 'proposed', storyDetail: { ...STORY_DETAIL, outOfScope: '' } }),
+  }), PROJECT);
+  assert.equal(commandsOf(out, 'create')[0].payload.input.storyDetail.outOfScope, '');
+});
+
+test('Story Foundry REQ-01: only a story is created without a parentId; another type is refused naming parentId', async (t) => {
+  registerTask('pm-drafting-agent');
+  const out = harness(t);
+  assert.equal(await handleA2ASubmission(envelope({
+    parts: op({ operation: 'create_work_item', type: 'task', displayName: 'T', status: 'proposed' }),
+  }), PROJECT), null);
+  assert.equal(commandsOf(out, 'create').length, 0);
+  assert.match(out.commands[1].payload.body, /Cannot create_work_item — the request is missing parentId\./);
+});
+
+test('Story Foundry REQ-01: a story that names a parentId still sends it, and an empty one is refused', async (t) => {
+  registerTask('pm-drafting-agent');
+  const out = harness(t);
+  await handleA2ASubmission(envelope({
+    parts: op({ operation: 'create_work_item', type: 'story', parentId: 'step-3', displayName: 'S', status: 'proposed' }),
+  }), PROJECT);
+  assert.equal(commandsOf(out, 'create')[0].payload.input.parentId, 'step-3');
+  t.mock.restoreAll();
+
+  registerTask('pm-drafting-agent');
+  const refused = harness(t);
+  assert.equal(await handleA2ASubmission(envelope({
+    parts: op({ operation: 'create_work_item', type: 'story', parentId: '', displayName: 'S', status: 'proposed' }),
+  }), PROJECT), null);
+  assert.equal(commandsOf(refused, 'create').length, 0);
+});
+
+test('Shovel Ready Audit Story REQ-01: create_work_item accepts waiting-on-dependency', async (t) => {
+  registerTask('pm-drafting-agent');
+  const out = harness(t);
+  await handleA2ASubmission(envelope({
+    parts: op({
+      operation: 'create_work_item', type: 'task', parentId: 'story-1', displayName: 'audit-pass 1',
+      status: 'waiting-on-dependency', agentFieldValue: 'pm-drafting-agent',
+    }),
+  }), PROJECT);
+  const [create] = commandsOf(out, 'create');
+  assert.equal(create.payload.input.status, 'waiting-on-dependency');
+  assert.equal(create.payload.input.assigneeAgentId, 'pm-drafting-agent');
+});
+
+test('Story Foundry E6: a malformed storyDetail or specificationLink is refused on the task and creates nothing', async (t) => {
+  const cases = [
+    [{ storyDetail: 'text' }, /a well-formed storyDetail \(present, but not an object\)/],
+    [{ storyDetail: [1] }, /a well-formed storyDetail \(present, but not an object\)/],
+    [{ storyDetail: { behavior: 3, outOfScope: 4 } }, /a well-formed storyDetail \(present, but behavior, outOfScope not a string\)/],
+    [{ specificationLink: { artifactId: 'a' } }, /a well-formed specificationLink/],
+    [{ specificationLink: 'REQ-04' }, /a well-formed specificationLink/],
+  ];
+  for (const [extra, expected] of cases) {
+    registerTask('pm-drafting-agent');
+    const out = harness(t);
+    assert.equal(await handleA2ASubmission(envelope({
+      parts: op({ operation: 'create_work_item', type: 'story', displayName: 'S', status: 'proposed', ...extra }),
+    }), PROJECT), null);
+    assert.deepEqual(out.commands.map(c => c.payload.command), ['transitionStatus', 'appendComment']);
+    assert.equal(out.commands[0].payload.status, 'needs-clarification');
+    assert.match(out.commands[1].payload.body, expected);
+    t.mock.restoreAll();
+  }
+});
+
+test('Story Foundry E6: a redelivered story create sends the same id, storyDetail and link', async (t) => {
+  const env = envelope({
+    parts: op({
+      operation: 'create_work_item', type: 'story', displayName: 'S', status: 'proposed', agentFieldValue: 'refinement-agent',
+      storyDetail: STORY_DETAIL, specificationLink: { artifactId: 'art-spec', requirementId: 'REQ-01' },
+    }),
+  });
+  const fakeRedis = fakeRedisClient();
+  const sent = [];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    registerTask('pm-drafting-agent');
+    const out = harness(t, { fakeRedis });
+    await handleA2ASubmission(env, PROJECT);
+    sent.push(commandsOf(out, 'create')[0]);
+    t.mock.restoreAll();
+  }
+  assert.deepEqual(sent[1].payload, sent[0].payload);
+  assert.deepEqual(sent[1].opts, sent[0].opts);
+});
+
+test('Shovel Ready Audit Story REQ-01: create_link from a PM Agent task publishes createLink as the agent, keyed on the message', async (t) => {
+  registerTask('pm-drafting-agent');
+  const out = harness(t);
+  const env = envelope({ parts: PM_OPERATIONS.create_link });
+  const outcome = await handleA2ASubmission(env, PROJECT);
+  assert.deepEqual(outcome, { fromWorkItemId: 'check-1', toWorkItemId: 'pass-1', linkType: 'blocks' });
+  const [link] = commandsOf(out, 'createLink');
+  assert.deepEqual(link.payload, {
+    command: 'createLink', actor: `pm-drafting-agent:${SESSION}`,
+    fromWorkItemId: 'check-1', toWorkItemId: 'pass-1', linkType: 'blocks',
+  });
+  assert.deepEqual(link.opts, { dedupeKey: `${env.messageId}:create-link` });
+  assert.equal(out.commands.length, 1);
+});
+
+test('Shovel Ready Audit Story REQ-01: a redelivered create_link sends the same command and key', async (t) => {
+  const env = envelope({ parts: PM_OPERATIONS.create_link });
+  const runs = [];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    registerTask('pm-drafting-agent');
+    const out = harness(t);
+    await handleA2ASubmission(env, PROJECT);
+    runs.push(out.commands.map(c => [c.payload, c.opts]));
+    t.mock.restoreAll();
+  }
+  assert.deepEqual(runs[1], runs[0]);
+});
+
+test('Shovel Ready Audit Story REQ-01: create_link missing a field is reported on the task and publishes nothing', async (t) => {
+  for (const [data, expected] of [
+    [{ toWorkItemId: 'b', linkType: 'blocks' }, /Cannot create_link — the request is missing fromWorkItemId\./],
+    [{ fromWorkItemId: 'a', linkType: 'blocks' }, /missing toWorkItemId\./],
+    [{ fromWorkItemId: 'a', toWorkItemId: 'b' }, /missing linkType\./],
+  ]) {
+    registerTask('pm-drafting-agent');
+    const out = harness(t);
+    assert.equal(await handleA2ASubmission(envelope({ parts: op({ operation: 'create_link', ...data }) }), PROJECT), null);
+    assert.equal(commandsOf(out, 'createLink').length, 0);
+    assert.equal(out.commands[0].payload.status, 'needs-clarification');
+    assert.match(out.commands[1].payload.body, expected);
+    t.mock.restoreAll();
+  }
+});
+
+test('v8.2 operations: create_link and a story create from an agent that is not a PM Agent are refused as unsupported, writing nothing', async (t) => {
+  for (const parts of [
+    PM_OPERATIONS.create_link,
+    op({ operation: 'create_work_item', type: 'story', displayName: 'S', status: 'proposed', storyDetail: STORY_DETAIL }),
+  ]) {
+    registerTask('backend-agent');
+    const out = harness(t, { assignee: 'backend-agent' });
+    assert.equal(await handleA2ASubmission(envelope({ parts, sessionId: null }), PROJECT), null);
+    assert.deepEqual(out.commands.map(c => c.payload.command), ['transitionStatus', 'appendComment']);
+    assert.match(out.commands[1].payload.body, /Cannot carry out the requested operation/);
+    t.mock.restoreAll();
+  }
+});
+
+test('tool to gateway: create-work-item for a story and create-link from the submit tool are carried out as the PM Agent and its session', async (t) => {
+  registerTask('pm-drafting-agent');
+  const storyEnvelope = await submitThroughTool([
+    'create-work-item', '--type', 'story', '--display-name', 'REQ-04 Requirement resolution', '--status', 'proposed',
+    '--agent', 'refinement-agent', '--story-detail', JSON.stringify(STORY_DETAIL),
+    '--specification-artifact', 'art-spec', '--specification-requirement', 'REQ-04',
+  ]);
+  const waitingEnvelope = await submitThroughTool([
+    'create-work-item', '--type', 'task', '--parent', 'story-1', '--display-name', 'audit-pass 1',
+    '--status', 'waiting-on-dependency', '--agent', 'pm-drafting-agent',
+  ]);
+  const linkEnvelope = await submitThroughTool(['create-link', '--from', 'check-1', '--to', 'pass-1', '--link-type', 'blocks']);
+
+  const out = harness(t);
+  for (const env of [storyEnvelope, waitingEnvelope, linkEnvelope]) {
+    assert.notEqual(await handleA2ASubmission(env, PROJECT), null);
+  }
+  const actor = 'pm-drafting-agent:tool-session-1';
+  assert.deepEqual(out.commands.map(c => [c.payload.command, c.payload.actor]), [
+    ['create', actor], ['create', actor], ['createLink', actor],
+  ]);
+  const story = out.commands[0].payload.input;
+  assert.equal(story.type, 'story');
+  assert.equal('parentId' in story, false);
+  assert.equal(story.assigneeAgentId, 'refinement-agent');
+  assert.deepEqual(story.storyDetail, STORY_DETAIL);
+  assert.deepEqual(story.specificationLink, { artifactId: 'art-spec', requirementId: 'REQ-04' });
+  assert.equal(out.commands[1].payload.input.status, 'waiting-on-dependency');
+  assert.deepEqual(
+    [out.commands[2].payload.fromWorkItemId, out.commands[2].payload.toWorkItemId, out.commands[2].payload.linkType],
+    ['check-1', 'pass-1', 'blocks'],
+  );
 });
