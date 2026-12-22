@@ -269,7 +269,7 @@ test('no job names a host path; every script a job runs is mounted where the job
       for (const m of step.strings.join('').matchAll(/\/opt\/vertair\/jenkins\/scripts\/([\w./-]+)/g)) used.add(m[1]);
     }
   }
-  assert.deepEqual([...used].sort(), ['checkout-project.sh', 'disk-usage-sweep.js', 'prune-docker-cache.js',
+  assert.deepEqual([...used].sort(), ['checkout-project.sh', 'close-release-pr.sh', 'disk-usage-sweep.js', 'prune-docker-cache.js',
     'prune-workspaces.js', 'tag-desktop-release.sh', 'trigger-native-build.sh']);
   for (const file of used) assert.ok(fs.existsSync(path.join(JENKINS_DIR, 'scripts', file)), file);
 });
