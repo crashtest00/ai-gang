@@ -81,10 +81,15 @@ pipeline {
   }
 
   stages {
+    // Each stage's first step records its own name in CURRENT_STAGE. The
+    // failure handler below reads it, so a failed build's `pipeline_retry`
+    // names the stage that failed (the last one entered). A project's own
+    // added stages do the same with one line: script { env.CURRENT_STAGE = '<name>' }
     stage('Resolve') {
       // Work out what this build is for BEFORE testing, so a failure
       // anywhere below can still be attributed to the right ticket(s).
       steps {
+        script { env.CURRENT_STAGE = 'Resolve' }
         script {
           if (env.CHANGE_ID) {
             env.PIPELINE_KIND = 'pr'
@@ -159,6 +164,7 @@ pipeline {
 
     stage('Install') {
       steps {
+        script { env.CURRENT_STAGE = 'Install' }
         // TODO: project-specific dependency install, e.g.:
         //   sh 'npm ci'
         //   sh 'pip install -r requirements.txt'
@@ -168,6 +174,7 @@ pipeline {
 
     stage('Test') {
       steps {
+        script { env.CURRENT_STAGE = 'Test' }
         // TODO: project-specific test command, e.g.:
         //   sh 'npm test'
         //   sh 'pytest'
@@ -177,6 +184,7 @@ pipeline {
 
     stage('Build') {
       steps {
+        script { env.CURRENT_STAGE = 'Build' }
         // TODO: project-specific build command, e.g.:
         //   sh 'npm run build'
         echo 'TODO: build artifact'
@@ -196,6 +204,7 @@ pipeline {
         }
       }
       steps {
+        script { env.CURRENT_STAGE = 'Queue merge to dev' }
         // Jenkins' own test gate is the only gate -- no tracker transition is
         // needed to reach this point.
         //
@@ -234,6 +243,7 @@ pipeline {
     stage('Promote to beta and deploy') {
       when { expression { env.PIPELINE_KIND == 'dev' && env.PROMOTE_SHA != env.BETA_SHA } }
       steps {
+        script { env.CURRENT_STAGE = 'Promote to beta and deploy' }
         // Branches make batching free: this is a fast-forward of exactly
         // the tested commit, not a rebuild -- beta always mirrors dev. It's
         // rejected (and this build fails loudly) if beta has somehow
@@ -287,6 +297,7 @@ pipeline {
       // Only after this build's Beta deploy ran and succeeded.
       when { expression { env.PIPELINE_KIND == 'dev' && env.BETA_DEPLOYED == 'true' } }
       steps {
+        script { env.CURRENT_STAGE = 'Publish the beta deployment' }
         // ONE canonical event describing the deployment (V5.2 Canonical
         // Delivery State REQ-01): the promoted pull requests, the deployed
         // SHA, the build identifier, the build url and the beta url -- which
@@ -381,17 +392,38 @@ pipeline {
             withEnv([
               "FAILED_PRS=${promotedPrs.join(' ')}",
               "FAILURE_TEXT=${what}",
+              "FAILED_STAGE=${env.CURRENT_STAGE ?: ''}",
               "RETRY_FAILURE_MARKER=.pipeline-retry-failures"
             ]) {
               sh '''
                 rm -f "$RETRY_FAILURE_MARKER"
                 PR_JSON=$(printf '%s\\n' $FAILED_PRS | jq -Rsc 'split("\\n") | map(select(length > 0))')
+                # The tail of this build's own console log, read from its file
+                # under JENKINS_HOME (the build URL is Jenkins' own address and
+                # is not reachable from a project container, so the log has to
+                # travel in the message). Jenkins' console markup and colour
+                # codes are stripped; at most the last 40 lines and 4000
+                # bytes are kept. A log that cannot be read is left out of the
+                # message, which then carries the stage alone.
+                FAILURE_LOG=""
+                LOG_PARENT="${JOB_NAME%/*}"
+                LOG_LEAF="${JOB_NAME##*/}"
+                LOG_FILE="${JENKINS_HOME:-/var/jenkins_home}/jobs/$(printf '%s' "$LOG_PARENT" | sed 's#/#/jobs/#g')/branches/$LOG_LEAF/builds/$BUILD_NUMBER/log"
+                if [ -r "$LOG_FILE" ]; then
+                  FAILURE_LOG=$(tail -n 40 "$LOG_FILE" \\
+                    | sed -e 's/\\x1b\\[8mha:[^\\x1b]*\\x1b\\[0m//g' -e 's/\\x1b\\[[0-9;]*[A-Za-z]//g' \\
+                    | tail -c 4000)
+                fi
                 jq -nc \
                     --argjson prs "$PR_JSON" \
                     --arg t "$FAILURE_TEXT" \
                     --arg u "$BUILD_URL" \
                     --arg n "$BUILD_NUMBER" \
-                    '{type:"pipeline_retry",pull_requests:$prs,failure_text:$t,build_url:$u,build_number:$n}' \
+                    --arg stage "$FAILED_STAGE" \
+                    --arg log "$FAILURE_LOG" \
+                    '{type:"pipeline_retry",pull_requests:$prs,failure_text:$t,build_url:$u,build_number:$n}
+                     + (if $stage != "" then {failed_stage:$stage} else {} end)
+                     + (if $log != "" then {failure_log:$log} else {} end)' \
                   | node /agent-docs/commons/tools/gateway-publish.js "$PROJECT_NAME" - \
                   || { echo "WARN: could not publish pipeline_retry for $FAILED_PRS" >&2; echo "$FAILED_PRS" >> "$RETRY_FAILURE_MARKER"; }
               '''

@@ -136,6 +136,7 @@ function prepareRun({ realTool, stubExitsFor = [] }) {
       '  process.exit(1);',
       '}',
       "fs.appendFileSync(process.env.PUBLISH_LOG, JSON.stringify(payload.pull_requests) + '\\n');",
+      "fs.appendFileSync(process.env.PUBLISH_LOG + '.payloads', JSON.stringify(payload) + '\\n');",
       "console.log('Accepted: ' + (payload.pull_requests || []).join(' '));",
       '',
     ].join('\n'));
@@ -150,8 +151,9 @@ function prepareRun({ realTool, stubExitsFor = [] }) {
   return { dir, script, bin, publishLog: path.join(dir, 'published.txt'), marker: path.join(dir, 'marker') };
 }
 
-function runLoop(run, { pullRequests, buildUrl = 'https://ci.test/job/dev/42/' }) {
+function runLoop(run, { pullRequests, buildUrl = 'https://ci.test/job/dev/42/', failedStage, jenkinsHome, jobName }) {
   fs.writeFileSync(run.publishLog, '');
+  fs.rmSync(`${run.publishLog}.payloads`, { force: true });
   const result = spawnSync('sh', ['-xe', run.script], {
     cwd: run.dir,
     encoding: 'utf8',
@@ -165,9 +167,16 @@ function runLoop(run, { pullRequests, buildUrl = 'https://ci.test/job/dev/42/' }
       PROJECT_NAME: 'hello-world',
       BUILD_URL: buildUrl,
       BUILD_NUMBER: '42',
+      ...(failedStage === undefined ? {} : { FAILED_STAGE: failedStage }),
+      ...(jenkinsHome ? { JENKINS_HOME: jenkinsHome } : {}),
+      ...(jobName ? { JOB_NAME: jobName } : {}),
     },
   });
+  const payloadFile = `${run.publishLog}.payloads`;
   return {
+    payloads: fs.existsSync(payloadFile)
+      ? fs.readFileSync(payloadFile, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
+      : [],
     status: result.status,
     output: `${result.stdout}\n${result.stderr}`,
     marker: fs.existsSync(run.marker) ? fs.readFileSync(run.marker, 'utf8').split('\n').filter(Boolean) : null,
@@ -244,14 +253,15 @@ test('REQ-03: the failure handler never aborts — no error() and no exit in the
 test('V5.2 REQ-01: the failure handler names pull requests and no tracker key', () => {
   const script = postFailureShellScript();
   assert.match(script, /pull_requests:\$prs/, 'the message carries the promoted pull requests');
-  // Positive shape, not an absence check: the payload `jq` builds is exactly
-  // these five fields (type, pull_requests, failure_text, build_url,
-  // build_number) and nothing else — proving the PR-based shape without
-  // naming any retired tracker literal, which a grep for one would otherwise
-  // find inside this very assertion.
+  // Positive shape, not an absence check: the payload `jq` builds is these
+  // five fields (type, pull_requests, failure_text, build_url, build_number)
+  // plus, from BF-027, the failing stage and the log tail when there are
+  // any, and nothing else — proving the PR-based shape without naming any
+  // retired tracker literal, which a grep for one would otherwise find
+  // inside this very assertion.
   assert.match(script,
-    /'\{type:"pipeline_retry",pull_requests:\$prs,failure_text:\$t,build_url:\$u,build_number:\$n\}'/,
-    'the payload is built from exactly these five fields, with no further field appended');
+    /'\{type:"pipeline_retry",pull_requests:\$prs,failure_text:\$t,build_url:\$u,build_number:\$n\}\s*\+ \(if \$stage != "" then \{failed_stage:\$stage\} else \{\} end\)\s*\+ \(if \$log != "" then \{failure_log:\$log\} else \{\} end\)'/,
+    'the payload is built from these five fields and the two optional BF-027 fields, with no further field appended');
   assert.doesNotMatch(script, /\bcurl\b/,
     'Jenkins writes to no tracker here — core appends the failure comment through its own comment path');
   assert.match(TEMPLATE, /FAILED_PRS=\$\{promotedPrs\.join\(' '\)\}/,
@@ -338,4 +348,78 @@ test('REQ-03: a marker left behind by an earlier build does not make this one UN
   assert.equal(result.status, 0, result.output);
   assert.equal(result.marker, null, "the handler's `rm -f` cleared the stale marker");
   assert.deepEqual(result.published, [JSON.stringify([PR_1])]);
+});
+
+// ---------------------------------------------------------------------------
+// BF-027 — the failing stage and the log tail travel in the message
+// ---------------------------------------------------------------------------
+
+const { validateGatewayPayload } = require(path.join(TOOLS_DIR, 'a2a-validate.js'));
+
+// A build log as Jenkins writes it: console-note markup (ESC[8mha:...ESC[0m)
+// ahead of some lines, colour codes on others.
+function writeBuildLog(jenkinsHome, jobName, buildNumber, lines) {
+  const [parent, leaf] = [jobName.slice(0, jobName.lastIndexOf('/')), jobName.slice(jobName.lastIndexOf('/') + 1)];
+  const dir = path.join(jenkinsHome, 'jobs', parent.split('/').join('/jobs/'), 'branches', leaf, 'builds', String(buildNumber));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'log'), lines.join('\n') + '\n');
+}
+
+test('BF-027: the template records each stage it enters, and the handler passes the last one to the shell', () => {
+  for (const stage of ['Resolve', 'Install', 'Test', 'Build', 'Queue merge to dev',
+                        'Promote to beta and deploy', 'Publish the beta deployment']) {
+    const at = TEMPLATE.indexOf(`stage('${stage}')`);
+    assert.notEqual(at, -1, `stage ${stage} exists`);
+    const steps = TEMPLATE.slice(TEMPLATE.indexOf('steps {', at), TEMPLATE.indexOf('steps {', at) + 120);
+    assert.match(steps, new RegExp(`script \\{ env\\.CURRENT_STAGE = '${stage}' \\}`), `${stage} records itself first`);
+  }
+  assert.match(POST_BLOCK, /"FAILED_STAGE=\$\{env\.CURRENT_STAGE \?: ''\}"/);
+});
+
+test('BF-027: a failed build publishes the failing stage and the cleaned tail of its log', () => {
+  const run = prepareRun({ realTool: false });
+  const jenkinsHome = path.join(run.dir, 'jenkins_home');
+  const jobName = 'hello-world-pipeline/PR-12';
+  const lines = [];
+  for (let i = 1; i <= 60; i++) lines.push(`line ${i}`);
+  lines.push('\x1b[8mha:AAAAbase64+/==\x1b[0m\x1b[31mnpm ERR! test failed\x1b[0m');
+  lines.push('ERROR: script returned exit code 1');
+  writeBuildLog(jenkinsHome, jobName, 42, lines);
+
+  const result = runLoop(run, { pullRequests: [PR_1], failedStage: 'Test', jenkinsHome, jobName });
+
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.payloads.length, 1);
+  const payload = result.payloads[0];
+  assert.equal(payload.failed_stage, 'Test');
+  const tail = payload.failure_log.split('\n').filter(Boolean);
+  assert.equal(tail.length, 40, 'the last 40 lines, no more');
+  assert.equal(tail[tail.length - 1], 'ERROR: script returned exit code 1');
+  assert.equal(tail[tail.length - 2], 'npm ERR! test failed', 'console markup and colour codes are removed');
+  assert.ok(!payload.failure_log.includes('line 1\n'), 'older lines are cut off');
+});
+
+test('BF-027: the log tail is bounded in bytes', () => {
+  const run = prepareRun({ realTool: false });
+  const jenkinsHome = path.join(run.dir, 'jenkins_home');
+  const jobName = 'p/PR-3';
+  writeBuildLog(jenkinsHome, jobName, 42, Array.from({ length: 40 }, (_, i) => `${i}:` + 'x'.repeat(500)));
+  const result = runLoop(run, { pullRequests: [PR_1], failedStage: 'Build', jenkinsHome, jobName });
+  assert.ok(Buffer.byteLength(result.payloads[0].failure_log) <= 4000);
+});
+
+test('BF-027: with no readable log and no recorded stage the message is what it was before', () => {
+  const run = prepareRun({ realTool: false });
+  const result = runLoop(run, { pullRequests: [PR_1], jenkinsHome: path.join(run.dir, 'nowhere'), jobName: 'p/PR-3' });
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(Object.keys(result.payloads[0]).sort(),
+    ['build_number', 'build_url', 'failure_text', 'pull_requests', 'type']);
+});
+
+test('BF-027: the real validator accepts the payload with the two new fields', () => {
+  const run = prepareRun({ realTool: false });
+  const jenkinsHome = path.join(run.dir, 'jenkins_home');
+  writeBuildLog(jenkinsHome, 'p/PR-3', 42, ['boom']);
+  const result = runLoop(run, { pullRequests: [PR_1], failedStage: 'Test', jenkinsHome, jobName: 'p/PR-3' });
+  assert.deepEqual(validateGatewayPayload(result.payloads[0]), result.payloads[0]);
 });
