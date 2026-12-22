@@ -72,7 +72,7 @@ The operator provides the deploy key by running `scripts/setup-beta-vm.sh` (`doc
 - **The key.** The script generates a dedicated keypair at `~/.ssh/beta-deploy-jenkins` (or the path `DEPLOY_KEY` names), unless one already exists there. It installs the public half in `beta-deploy`'s `authorized_keys` on the Beta VM, behind the `command=` forced command, and makes the private half readable by the group that owns the Docker socket. Jenkins runs as `jenkins` in its container, a member of that group (`jenkins/docker-entrypoint.sh`), so it can read the key through the mount.
 - **The host key.** The script reads the Beta VM's SSH host keys over its own admin connection and records them in `deploy-known-hosts` beside `~/vertair/.env` (or the path `DEPLOY_KNOWN_HOSTS` names). Lines for other hosts in that file are kept.
 - **Registration.** The script sets `DEPLOY_SSH_KEY_FILE` and `DEPLOY_KNOWN_HOSTS_FILE` in `~/vertair/.env`. `jenkins/docker-compose.yml` mounts the two files at `/run/vertair/deploy/ssh-key` and `/run/vertair/deploy/known_hosts`, and JCasC creates `deploy-ssh-key` from the first when Jenkins starts. If Jenkins is already running, the script recreates its container; otherwise `scripts/init-jenkins.sh` picks the variables up.
-- **Use.** Every Beta and Prod `ssh` step runs inside `withCredentials([sshUserPrivateKey(credentialsId: 'deploy-ssh-key', keyFileVariable: 'DEPLOY_KEY')])` as `ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/vertair/deploy/known_hosts`. An unknown or changed host key fails the step rather than being accepted. The steps are `release-candidate`'s preview deploy, `production-promote`'s Prod deploy and preview teardown, and the Beta deploy in `setup/Jenkinsfile.template`.
+- **Use.** Every Beta and Prod `ssh` step runs inside `withCredentials([sshUserPrivateKey(credentialsId: 'deploy-ssh-key', keyFileVariable: 'DEPLOY_KEY')])` as `ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/vertair/deploy/known_hosts`. An unknown or changed host key fails the step rather than being accepted. The steps are `release-candidate`'s preview deploy, `production-promote`'s Prod deploy and preview teardown, `release-preview-teardown`'s preview teardown, and the Beta deploy in `setup/Jenkinsfile.template`.
 - **Prod.** No script provisions a Prod VM yet. The Prod deploy uses the same key: install the public half (`~/.ssh/beta-deploy-jenkins.pub`) in `prod-deploy`'s `authorized_keys` behind the same forced command, and append the Prod VM's host key lines, each starting with `PROD_VM_HOST`'s value, to the deploy known_hosts file.
 - **Unset.** With neither variable set, both mounts are `/dev/null`: Jenkins starts, and every deploy `ssh` step fails on the host key check.
 
@@ -232,6 +232,10 @@ comment (in Jira mode, its one Jira write) is the visible failure; it is a
 known limitation of REQ-09 (release-mode-parity.md §5). To report a new candidate for a Release already `in-review`, move it
 back to `in-progress` first; that move triggers no new candidate.
 
+To cut a new candidate after a failed one, create a new Release and move it
+from `proposed` to `in-progress`. That move is the only request that triggers
+`release-candidate`; moving the failed Release again does not.
+
 For a desktop-lane project (detected by the presence of
 `.github/workflows/build-desktop.yml` in the job's own clone of the repo — no separate
 config needed), the job also dispatches `build-desktop.yml` for the pinned SHA
@@ -296,7 +300,11 @@ Fired by `handleReleaseAbandoned` when a release work item reaches
 `cancelled` without shipping — in Jira mode the person moves the ticket to the
 `Abandoned` status, which `core` maps to `cancelled` (REQ-14). `core` maps
 `cancelled` to the release event's `abandoned` kind and publishes it, and the
-handler tears the preview down:
+handler runs the job. The job tears the preview down, then closes the Release's
+frozen `release/<sha>` → `prod` PR and deletes its `release/<sha>` branch
+(`jenkins/scripts/close-release-pr.sh`), so neither stays mergeable. It finds the
+PR by its title, `Release <work-item-id>: release/<sha>`, and leaves a merged PR
+alone:
 
 ```
 POST http://<JENKINS_URL>/generic-webhook-trigger/invoke?token=release-preview-teardown
