@@ -279,20 +279,31 @@ CALLER_PERSON = 'person'
 CALLER_AGENT = 'agent'
 CALLER_CORE = 'core'
 
-# REQ-10's table: the statuses each caller class may set. No class is in
-# Delivered's row in v8.1 (no Delivered task exists until v8.2's REQ-16), so
-# Delivered is refused from every caller; Audited is v8.2's REQ-15, which adds
-# it to Core's row. The set of values is the ladder, ``STATUS_VALUES``.
+# REQ-10's table: the statuses each caller class may set. A person is never in
+# Delivered's row (Definition Work Tracking REQ-10). An agent is in it, but
+# only with a ``taskId`` naming its delivery-check task (REQ-17,
+# ``artifacts.delivered``); the row is the class's, the task is the call's.
+# Audited is in Core's row (REQ-15) and is reachable only through
+# ``artifacts.audited`` (no HTTP route passes ``CALLER_CORE``), as is Core's
+# return of an Audited document to Ready for Audit. The set of values is the
+# ladder, ``STATUS_VALUES``.
+STATUS_DELIVERED = 'Delivered'
 SETTABLE_BY_CALLER = {
     CALLER_PERSON: frozenset({'Draft', 'WIP', 'Ready for Audit'}),
-    CALLER_AGENT: frozenset({'Draft', 'WIP', 'Ready for Audit'}),
-    CALLER_CORE: frozenset({'In Progress'}),
+    CALLER_AGENT: frozenset({'Draft', 'WIP', 'Ready for Audit', STATUS_DELIVERED}),
+    CALLER_CORE: frozenset({'In Progress', 'Audited', 'Ready for Audit'}),
 }
 
 # REQ-09 and REQ-10's refusal codes: the ``error`` value of the response.
 ERROR_STATUS_NOT_ON_LADDER = 'status-not-on-ladder'
 ERROR_NO_STATUSES_FOR_TYPE = 'no-statuses-for-type'
 ERROR_STATUS_NOT_SETTABLE_BY_CALLER = 'status-not-settable-by-caller'
+# Definition Work Tracking REQ-17: a Delivered call whose basis has an
+# artifact with no linked work item, or a linked work item not ``done`` (409).
+ERROR_DELIVERED_CONDITION_NOT_MET = 'delivered-condition-not-met'
+# Definition Work Tracking REQ-15: an Audited set for a document whose latest
+# commit is not the one the pass read (``artifacts.audited``).
+ERROR_DOCUMENT_CHANGED_SINCE_PASS = 'document-changed-since-pass'
 
 
 class MetadataRefused(ValueError):
@@ -312,7 +323,7 @@ UNSET = object()
 
 
 def apply_metadata(artifact_id, *, actor: str, caller: str = CALLER_PERSON, document_type=UNSET, status=UNSET,
-                   supersedes=()) -> bool:
+                   supersedes=(), agent_id: str | None = None, task_id=None, basis=None) -> bool:
     """Core's metadata write — the one path that sets a document's type,
     status and supersession links (REQ-04, REQ-05, REQ-08). Both the
     authenticated HTTP call (``views.set_metadata``) and the admin's type
@@ -335,13 +346,20 @@ def apply_metadata(artifact_id, *, actor: str, caller: str = CALLER_PERSON, docu
       outside the caller's row ``status-not-settable-by-caller`` (403); one
       for a document whose resulting type is not a specification type, or an
       untyped one, ``no-statuses-for-type`` (400). Checked in that order.
+    - Delivered (Definition Work Tracking REQ-17) is the one status whose
+      acceptance reads the call's ``task_id`` and ``basis``: an agent (named
+      by ``agent_id``, the credential's agent) must name a delivery-check
+      task assigned to it, else 403 ``status-not-settable-by-caller``; after
+      the type check, every artifact in the basis must have a linked work
+      item and every one ``done``, else 409 ``delivered-condition-not-met``
+      (``artifacts.delivered``). Both are read inside this transaction.
     - A retype to a type without a status, or removing the type, clears the
       status, with that change in the status history.
     - ``updated_at`` is never touched.
 
     Returns whether anything changed (an unchanged call announces nothing).
     """
-    from . import events
+    from . import delivered, events
 
     if caller not in SETTABLE_BY_CALLER:
         raise ValueError(f'unknown caller class {caller!r}')
@@ -372,11 +390,15 @@ def apply_metadata(artifact_id, *, actor: str, caller: str = CALLER_PERSON, docu
             if status not in SETTABLE_BY_CALLER[caller]:
                 raise MetadataRefused(f'{status!r} is not a status a {caller} may set',
                                       code=ERROR_STATUS_NOT_SETTABLE_BY_CALLER, http_status=403)
+            if status == STATUS_DELIVERED:
+                delivered.require_delivery_check_task(task_id, agent_id=agent_id)
             if not has_status:
                 raise MetadataRefused(
                     'a status is held only on a document of a specification type '
                     f'(this document is {artifact.document_type_id or "untyped"})',
                     code=ERROR_NO_STATUSES_FOR_TYPE)
+            if status == STATUS_DELIVERED:
+                delivered.require_basis_done(basis)
             new_status = status
         elif not has_status:
             new_status = None

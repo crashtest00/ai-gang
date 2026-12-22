@@ -32,7 +32,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from artifacts import readstore
 from artifacts.models import CALLER_PERSON, SCOPE_MERGE, Artifact, MetadataRefused, apply_metadata
-from artifacts.views import refusal_response
+from artifacts.views import delivered_keys, refusal_response
 
 from . import auth, content_hints, documents, gitrepo
 from .merge import MergeRefused, merge as merge_working_tree, validate_document_types
@@ -40,7 +40,7 @@ from .merge import MergeRefused, merge as merge_working_tree, validate_document_
 # REQ-12: a body may name an actor; it is never read.
 IGNORED_ACTOR_KEY = 'actor'
 MERGE_KEYS = {'repo', 'documentTypes', 'sessionId', IGNORED_ACTOR_KEY}
-STATUS_KEYS = {'status', IGNORED_ACTOR_KEY}
+STATUS_KEYS = {'status', 'taskId', 'basis', IGNORED_ACTOR_KEY}
 CONTENT_TYPE = 'application/octet-stream'
 
 
@@ -150,7 +150,12 @@ def document_status(request, caller, artifact_id):
         if not isinstance(body.get('status'), str):
             return JsonResponse({'error': 'status (a string) is required'}, status=400)
         try:
-            apply_metadata(artifact_id, actor=caller.actor(), caller=CALLER_PERSON, status=body['status'])
+            task_id, basis = delivered_keys(body)
+        except ValueError as err:
+            return JsonResponse({'error': str(err)}, status=400)
+        try:
+            apply_metadata(artifact_id, actor=caller.actor(), caller=CALLER_PERSON, status=body['status'],
+                           task_id=task_id, basis=basis)
         except MetadataRefused as err:
             return refusal_response(err)
     return JsonResponse(_status_body(artifact_id, with_hint=request.method == 'GET'))

@@ -149,6 +149,31 @@ def _session_id(body: dict):
     return session_id
 
 
+def delivered_keys(body: dict):
+    """``taskId`` and ``basis`` of a Delivered set (Definition Work Tracking
+    REQ-17), parsed: a work-item id (or ``None``) and a list of artifact ids
+    (or ``None``). Raises ``ValueError`` on a malformed one. A person's
+    call carries them too; Core refuses Delivered to a person whatever they
+    say, so they only make that refusal the answer."""
+    task_id = body.get('taskId')
+    if task_id is not None:
+        if not isinstance(task_id, str):
+            raise ValueError('taskId must be a work item id (a string)')
+        try:
+            task_id = uuid.UUID(task_id)
+        except ValueError:
+            raise ValueError('taskId must be a work item id (a UUID)') from None
+    basis = body.get('basis')
+    if basis is not None:
+        if not isinstance(basis, list) or not all(isinstance(i, str) for i in basis):
+            raise ValueError('basis must be a list of artifact ids')
+        try:
+            basis = [uuid.UUID(i) for i in basis]
+        except ValueError:
+            raise ValueError('basis must be a list of artifact ids (UUIDs)') from None
+    return task_id, basis
+
+
 def refusal_response(err: MetadataRefused) -> JsonResponse:
     """The answer to a refused metadata call: a coded refusal's ``error`` is
     its code (REQ-09, REQ-10); any other keeps its reason as ``error``."""
@@ -208,9 +233,10 @@ def set_metadata(request, artifact_id):
         if not isinstance(supersedes, list):
             raise ValueError('supersedes must be a list of artifact ids')
         supersedes = [uuid.UUID(str(i)) for i in supersedes]
+        task_id, basis = delivered_keys(body)
     except ValueError as err:
         return JsonResponse({'error': str(err)}, status=400)
-    unknown = set(body) - {'type', 'status', 'supersedes', 'sessionId', IGNORED_ACTOR_KEY}
+    unknown = set(body) - {'type', 'status', 'supersedes', 'sessionId', 'taskId', 'basis', IGNORED_ACTOR_KEY}
     if unknown:
         return JsonResponse({'error': f'unknown keys: {sorted(unknown)}'}, status=400)
     for key in ('type', 'status'):
@@ -234,7 +260,8 @@ def set_metadata(request, artifact_id):
             artifact_id, actor=actor, caller=caller,
             document_type=body['type'] if 'type' in body else UNSET,
             status=body['status'] if 'status' in body else UNSET,
-            supersedes=supersedes,
+            supersedes=supersedes, agent_id=credential.name if credential is not None else None,
+            task_id=task_id, basis=basis,
         )
     except MetadataRefused as err:
         return refusal_response(err)
