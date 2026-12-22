@@ -397,14 +397,19 @@ its own `ready` event.
 assignee is a PM Agent must carry `message.metadata.sessionId`; one that does
 not is refused (`invalid`) and nothing is written. Every write it makes names
 `<agentId>:<sessionId>` as actor and as comment author (PM Agents REQ-19).
-Five more operations are carried out for such a Task only; from any other
+Six more operations are carried out for such a Task only; from any other
 Task each is refused as an unsupported operation:
 
 - **Create Work Item** — `create_work_item` (`type`, `parentId`,
-  `displayName`, `status` of `proposed` or `ready`; optional `description`,
-  `agentFieldValue`). Publishes a `create` command; the new item's id is
-  minted once per gateway message, so a redelivery creates one item
-  (REQ-25).
+  `displayName`, `status` of `proposed`, `ready` or `waiting-on-dependency`;
+  optional `description`, `agentFieldValue`, `storyDetail`,
+  `specificationLink`). `parentId` is optional when `type` is `story`.
+  `storyDetail` is an object of the strings `behavior`, `acceptanceCriteria`,
+  `constraints`, `edgeCases`, `outOfScope`, `valueHypothesis` and
+  `testMeasurement`; `specificationLink` is `{ artifactId, requirementId }`.
+  Publishes a `create` command carrying them; the new item's id is minted
+  once per gateway message, so a redelivery creates one item (REQ-25; Story
+  Foundry REQ-05, REQ-07; Shovel Ready Audit Story REQ-01).
 - **Add Artifact Link** — `add_artifact_link` (`workItemId`, `artifactId`).
   Publishes an `addArtifactLink` command (REQ-25).
 - **Create Person Task** — `create_person_task` (`assigneeUser`, `parentId`,
@@ -418,6 +423,10 @@ Task each is refused as an unsupported operation:
 - **Update Open Decision** — `update_open_decision` (the text Part is the
   comment; optional `close`). Comments on the work item the Task's `records`
   link names and, with `close: true`, moves it to `done` (REQ-15, REQ-17).
+- **Create Link** — `create_link` (`fromWorkItemId`, `toWorkItemId`,
+  `linkType`). Publishes a `createLink` command with the PM Agent as actor;
+  Core applies it once per item pair and type (Shovel Ready Audit Story
+  REQ-01).
 
 A PM Agent task that reports `completed` without a `pull-request` artifact is
 moved to `done` once every child it has in `core` is `done` and every
@@ -537,7 +546,7 @@ Envelope `kind: "gateway_operation"`. `payload` is one A2A submission:
     "metadata": { "sessionId": "<agent-session-id>" },
     "parts": [
       { "kind": "text", "text": "<human-readable content>" },
-      { "kind": "data", "data": { "operation": "comment | reassign | create_subtask | create_work_item | add_artifact_link | create_person_task | record_decision | update_open_decision" } }
+      { "kind": "data", "data": { "operation": "comment | reassign | create_subtask | create_work_item | add_artifact_link | create_person_task | record_decision | update_open_decision | create_link" } }
     ]
   },
   "artifacts": [
@@ -569,11 +578,12 @@ what to do:
 | `working` | `comment` | Post comment |
 | `working` | `reassign` (`data.agentFieldValue`) | Set Agent field (forwarded to `core`, which validates it against the agent roster) |
 | `working` | `create_subtask` (`data.summary`, `data.description`, `data.agentFieldValue` — required; `data.specificationLink`, `data.artifactLinks` — optional, forwarded onto the created subtask's own record unchanged) | Create subtask under the sending Task's own ticket (agent value forwarded to `core`, which validates it against the roster), then dispatch it |
-| `working` | `create_work_item` (`data.type`, `data.parentId`, `data.displayName`, `data.status` — required; `data.description`, `data.agentFieldValue` — optional) | PM Agent Task only: create the work item |
+| `working` | `create_work_item` (`data.type`, `data.displayName`, `data.status` of `proposed`/`ready`/`waiting-on-dependency`, and `data.parentId` unless the type is `story` — required; `data.description`, `data.agentFieldValue`, `data.storyDetail`, `data.specificationLink` — optional) | PM Agent Task only: create the work item |
 | `working` | `add_artifact_link` (`data.workItemId`, `data.artifactId`) | PM Agent Task only: link the artifact to the work item |
 | `working` | `create_person_task` (`data.assigneeUser`, `data.parentId`, `data.displayName`, `data.description` — required; `data.artifactId`, `data.recordTaskDescription` — optional) | PM Agent Task only: create a person's task and, with `recordTaskDescription`, its record task and `records` link |
 | `working` | `record_decision` (`data.record`) | PM Agent Task only: publish the decision record |
 | `working` | `update_open_decision` (text Part — required; `data.close` — optional) | PM Agent Task only: comment on the open decision the Task records and, with `close: true`, move it to `done` |
+| `working` | `create_link` (`data.fromWorkItemId`, `data.toWorkItemId`, `data.linkType`) | PM Agent Task only: link the two work items |
 | `working` | *(none)* | Plain progress comment (the text Part is posted as-is) |
 | `working` | any other value | Refused: a comment naming the unsupported operation and the ones that are supported, and the ticket is left Blocked |
 | `input-required` / `auth-required` | *(none — state carries the meaning)* | Set Blocked field + comment |
