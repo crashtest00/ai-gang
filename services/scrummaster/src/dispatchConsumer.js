@@ -35,6 +35,7 @@ const taskStore = require('./a2a/taskStore');
 const handlers = require('./handlers');
 const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt } = require('./prompt');
 const dispatchContext = require('./dispatchContext');
+const lifecycle = require('./lifecycle');
 
 const consumers = [];
 
@@ -168,6 +169,133 @@ function logPersonsTask(full, trigger) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// PM Agent dispatch (PM Agents REQ-17, REQ-20 to REQ-22, REQ-25)
+//
+// For a work item whose current agent assignee is a PM Agent, dispatch adds
+// what the session needs and nothing for any other agent:
+//
+//  - its identity (REQ-20): the catalog id, which prompt.js puts in the
+//    prompt's leading `## DISPATCH` block for the subscriber to hand to the
+//    session; the session id is the harness's own;
+//  - its step's lifecycle entry (REQ-22), read fresh from `GET /lifecycle`,
+//    or, for an `Open version` or `Open feature` task, the step list (REQ-25);
+//  - its step's model (REQ-21), when the step names one the deployment lists
+//    as runnable;
+//  - for a record task, the open decision its `records` link names (REQ-17).
+//
+// A task the lifecycle cannot serve is not dispatched: a comment on it says
+// why, and its status is left as it is.
+// ---------------------------------------------------------------------------
+
+const OPEN_TASK_NAMES = ['Open version', 'Open feature'];
+// Bounds the walk up a task's parents; a deeper chain is treated as having no
+// step item above it.
+const MAX_PARENT_WALK = 32;
+
+// PM Agents Decision 1: the models this deployment's harness can run, from
+// ScrumMaster's RUNNABLE_MODELS setting (comma-separated, empty by default).
+// A step naming a model not listed here is a model the harness cannot run.
+function runnableModels() {
+  return (process.env.RUNNABLE_MODELS || '').split(',').map(m => m.trim()).filter(Boolean);
+}
+
+// Where a task sits in the lifecycle. An `Open version` or `Open feature`
+// task is a `task` whose parent is a `version` and whose displayName is that
+// name (REQ-25). Any other task's step is the type of the first item above it
+// whose type is in the step namespace (REQ-21); none means no step item.
+async function locateStep(full) {
+  if (!full.parent_id) return { openTask: null, stepIri: null };
+  let item = await canonicalWorkItems.getWorkItem(full.parent_id);
+  if (item && item.type === 'version' && full.type === 'task' && OPEN_TASK_NAMES.includes(full.display_name)) {
+    return { openTask: full.display_name, stepIri: null };
+  }
+  const seen = new Set([String(full.id)]);
+  for (let depth = 0; item && depth < MAX_PARENT_WALK; depth += 1) {
+    if (lifecycle.isStepType(item.type)) return { openTask: null, stepIri: item.type };
+    if (!item.parent_id || seen.has(String(item.id))) break;
+    seen.add(String(item.id));
+    item = await canonicalWorkItems.getWorkItem(item.parent_id);
+  }
+  return { openTask: null, stepIri: null };
+}
+
+// A record task's open decision (REQ-17): the target of the `records` link
+// from the task, in the task's own full read, read in full once more so its
+// description (the key line and the menu) and its comments reach the prompt.
+async function recordedOpenDecision(full) {
+  const link = (full.links || []).find(l =>
+    l.link_type === 'records' && String(l.from_work_item_id) === String(full.id));
+  if (!link) return null;
+  const decision = await canonicalWorkItems.getWorkItem(link.to_work_item_id, { full: true });
+  if (!decision) return { id: String(link.to_work_item_id), missing: true };
+  return {
+    id: decision.id,
+    summary: decision.display_name,
+    status: decision.status,
+    assigneeUser: decision.assignee_user || null,
+    description: decision.description || '',
+    comments: (decision.comments || []).map(c => ({ author: c.author, body: c.body, timestamp: c.created_at })),
+  };
+}
+
+async function reportNotDispatched(full, refusalKey, reason) {
+  console.error(`[dispatch] ${full.id} (${full.assignee_agent_id}) not dispatched — ${reason}`);
+  await canonicalWorkItems.publishCommand(full.project, {
+    command: 'appendComment',
+    actor: 'system',
+    workItemId: full.id,
+    author: 'system',
+    body: `[system] Not dispatched to ${full.assignee_agent_id}: ${reason}\nTicket: ${full.id}`,
+    sourceMessageId: `${refusalKey}:pm-not-dispatched`,
+  });
+}
+
+// Returns undefined for a work item that is not a PM Agent's (dispatch goes
+// on exactly as before), null when the task must not be dispatched (the
+// comment saying why is already posted), or what the prompt carries for it.
+// `refusalKey` names this dispatch, so a redelivery posts no second comment.
+async function preparePmDispatch(full, refusalKey) {
+  if (!registry.isPmAgent(full.assignee_agent_id)) return undefined;
+  const pm = { agentId: full.assignee_agent_id, model: null, lifecycle: null, openDecision: null };
+
+  const { openTask, stepIri } = await locateStep(full);
+  // REQ-22: a task with no step item above it that is neither an Open version
+  // nor an Open feature task reads no view and runs on the default model.
+  if (openTask || stepIri) {
+    let steps;
+    try {
+      steps = await lifecycle.readSteps();
+    } catch (err) {
+      if (!(err instanceof lifecycle.LifecycleUnavailable)) throw err;
+      await reportNotDispatched(full, refusalKey, `the lifecycle is unavailable (${err.message}), so this task's lifecycle entry could not be read. Once the lifecycle view answers, move it out of ready and back: a task already in ready is not dispatched again, and a new move into ready is what records a new arrival.`);
+      return null;
+    }
+    if (openTask) {
+      pm.lifecycle = { openTask, steps: steps.map(lifecycle.stepListEntry) };
+    } else {
+      const step = steps.find(candidate => candidate.iri === stepIri);
+      if (!step) {
+        await reportNotDispatched(full, refusalKey, `its step ${stepIri} is not in the loaded lifecycle, so it has no lifecycle entry.`);
+        return null;
+      }
+      pm.lifecycle = { step: lifecycle.stepEntry(step) };
+      if (step.model) {
+        // REQ-21 and Decision 1: a named model the harness cannot run is
+        // never replaced by a default.
+        if (!runnableModels().includes(step.model)) {
+          await reportNotDispatched(full, refusalKey, `its step names the model "${step.model}", which this deployment cannot run (it is not in RUNNABLE_MODELS). No default model is substituted.`);
+          return null;
+        }
+        pm.model = step.model;
+      }
+    }
+  }
+
+  pm.openDecision = await recordedOpenDecision(full);
+  return pm;
+}
+
 async function maybeDispatch(workItemId, envelope) {
   if (!workItemId) return;
   const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
@@ -188,7 +316,11 @@ async function maybeDispatch(workItemId, envelope) {
     return;
   }
 
+  const pm = await preparePmDispatch(full, arrivalId);
+  if (pm === null) return;
+
   const issueLike = await issueLikeFor(full);
+  if (pm) issueLike.pm = pm;
   // Retrieved before the Task is read, and before dispatchTask is called: the
   // awaited retrieval must not sit between reading whether the work item has a
   // Task and dispatchTask registering or reopening it, or two consumers
@@ -203,7 +335,9 @@ async function maybeDispatch(workItemId, envelope) {
     // project's allowed-agent set), never the bare unblock prompt, whether
     // this is the story's first dispatch or a redispatch after its required
     // fields were filled in.
-    const allowedAgents = registry.getEffectiveAgents(full.project);
+    // Less every agent the catalog marks as not assignable by the Refinement
+    // Agent (PM Agents REQ-03).
+    const allowedAgents = registry.getRefinementAssignableAgents(full.project);
     promptFactory = (task, message) => buildTaskPrompt(issueLike, agent, { allowedAgents, task, message, retrieved });
   } else if (!existingTask) {
     // A fresh dispatch: the first time this item has ever been assigned a
@@ -262,7 +396,10 @@ async function maybeRedispatchForRework(workItemId, envelope) {
   const agent = registry.getAgent(full.assignee_agent_id);
   if (!agent) return;
 
+  const pm = await preparePmDispatch(full, envelope.messageId);
+  if (pm === null) return;
   const issueLike = await issueLikeFor(full);
+  if (pm) issueLike.pm = pm;
   const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
   await handlers.dispatchTask(issueLike, agent, {
     dispatchId: envelope.messageId,
@@ -284,7 +421,10 @@ async function handleBlockedClearedSideEffect(workItemId, envelope) {
   const agent = registry.getAgent(full.assignee_agent_id);
   if (!agent) return;
 
+  const pm = await preparePmDispatch(full, envelope.messageId);
+  if (pm === null) return;
   const issueLike = await issueLikeFor(full);
+  if (pm) issueLike.pm = pm;
   const blockedMarker = await handlers.findBlockedMarker(issueLike.key);
   const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
   await handlers.dispatchTask(issueLike, agent, {
@@ -390,4 +530,7 @@ module.exports = {
   // its own issue-like object would need its own getMode call, which is
   // exactly the mode leak REQ-09's search forbids.
   issueLikeFor,
+  // Exported for the same caller: the pipeline-retry redispatch prepares a PM
+  // Agent task exactly as every dispatch path here does.
+  preparePmDispatch,
 };

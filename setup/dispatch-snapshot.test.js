@@ -620,7 +620,8 @@ test('the real setup/ tree snapshots exactly the four entries, and the state der
   assert.deepStrictEqual(fs.readdirSync(snapshot.dispatchDir).sort(),
     ['DESKTOP_HANDBOOK_v1.md', 'DEVOPS_HANDBOOK_v1.md', 'agents', 'commons', 'state']);
   assert.deepStrictEqual(fs.readdirSync(path.join(snapshot.dispatchDir, 'agents')).sort(),
-    ['backend-agent.md', 'devops-agent.md', 'frontend-agent.md', 'refinement-agent.md']);
+    ['backend-agent.md', 'devops-agent.md', 'frontend-agent.md', 'pm-adjudicating-agent.md',
+      'pm-drafting-agent.md', 'refinement-agent.md']);
   // What stays on the mount is still only on the mount. This list plus the
   // four snapshotted entries is every top-level entry of `setup/`, so a new one
   // has to be classified rather than land unnoticed on either side (V5.0 audit
@@ -676,6 +677,9 @@ const REAL_COMMONS_TREE = {
   files: [
     'skills/a2a-submit/SKILL.md',
     'skills/comment-threads/SKILL.md',
+    // Not executable: the story contract a Story Foundry task's description
+    // carries, read by pm-drafting-agent sessions at $AIGANG_COMMONS_DIR/story-contract.md.
+    'story-contract.md',
     'tools/a2a-schema.js',
     'tools/a2a-submit.js',
     'tools/a2a-submit.test.js',

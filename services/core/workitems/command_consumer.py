@@ -18,7 +18,7 @@ import os
 from typing import Any
 
 from . import assignment, beta_deployment, store, write_gate
-from .materialize import materialize_decomposition
+from .materialize import REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT, materialize_decomposition
 from .stream_topology import COMMAND_GROUP, command_stream_name
 from .streams import create_consumer
 
@@ -165,6 +165,8 @@ _ASSIGNMENT_REASONS = {
     assignment.UNKNOWN_PROJECT: 'this project has no available-agent configuration, so "{0}" cannot be assigned',
     assignment.UNKNOWN_USER: 'no user account is named "{0}"',
     assignment.USER_INACTIVE: 'user "{0}" is deactivated',
+    # PM Agents REQ-03 — the Refinement Agent's batch naming a PM Agent.
+    REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT: 'the Refinement Agent may not assign a PM Agent ("{0}")',
     assignment.USER_NOT_ASSIGNABLE: f'user "{{0}}" is not a member of the "{assignment.ASSIGNABLE_USERS_GROUP}" group',
 }
 

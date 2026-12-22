@@ -1,0 +1,10 @@
+# The PM Agents this container runs (PM Agents REQ-01, REQ-02): one line per
+# agent, its catalog id and its stream suffix (the catalog's
+# routing.channelSuffix, services/scrummaster/config/agents.json).
+#
+# The image creates one user per id, named for it, and runs that agent's
+# sessions as it (REQ-23). The entrypoint starts each subscriber with every
+# suffix here, in this order, and starts one for each project whose `agents`
+# list names one of these ids.
+pm-drafting-agent pm-drafting
+pm-adjudicating-agent pm-adjudicating

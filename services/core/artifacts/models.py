@@ -1,11 +1,12 @@
 """
 The artifact record — artifact-ingress.md REQ-01.
 
-Identity, plus the document metadata a person sets on it (v7.0 Document
-Declarations REQ-04, REQ-05, REQ-08): a type from ``DocumentType``, a status
-and its history, the latest-commit field, and supersession links. Nothing is
-derived from the file's content (PRD §8, "custody without interpretation");
-every metadata field is set by a person through ``apply_metadata``.
+Identity, plus the document metadata (v7.0 Document Declarations REQ-04,
+REQ-05, REQ-08): a type from ``DocumentType``, a status and its history, the
+latest-commit field, and supersession links. Nothing is derived from the
+file's content (PRD §8, "custody without interpretation"); every metadata
+field is set through ``apply_metadata``, by a person, an agent or Core
+itself, as the caller's class allows (Definition Work Tracking REQ-10).
 
 Tables live in the same Postgres instance as canonical work items so the
 work-item side's "does this artifact id resolve" check is a local read
@@ -270,34 +271,101 @@ class LibraryCredential(models.Model):
         return f'{self.credential_class} {self.name} ({self.id})'
 
 
+# Definition Work Tracking REQ-10: who is calling the status call. The class
+# is passed in by each caller; ``apply_metadata`` never infers it from the
+# actor string. A person is Core's session (the library API, or the admin
+# login on Core's status call); an agent is a credential with the ``status``
+# scope; Core is Core's own reconciler.
+CALLER_PERSON = 'person'
+CALLER_AGENT = 'agent'
+CALLER_CORE = 'core'
+
+# REQ-10's table: the statuses each caller class may set. A person is never in
+# Delivered's row (Definition Work Tracking REQ-10). An agent is in it, but
+# only with a ``taskId`` naming its delivery-check task (REQ-17,
+# ``artifacts.delivered``); the row is the class's, the task is the call's.
+# Audited is in Core's row (REQ-15) and is reachable only through
+# ``artifacts.audited`` (no HTTP route passes ``CALLER_CORE``), as is Core's
+# return of an Audited document to Ready for Audit. The set of values is the
+# ladder, ``STATUS_VALUES``.
+STATUS_DELIVERED = 'Delivered'
+SETTABLE_BY_CALLER = {
+    CALLER_PERSON: frozenset({'Draft', 'WIP', 'Ready for Audit'}),
+    CALLER_AGENT: frozenset({'Draft', 'WIP', 'Ready for Audit', STATUS_DELIVERED}),
+    CALLER_CORE: frozenset({'In Progress', 'Audited', 'Ready for Audit'}),
+}
+
+# REQ-09 and REQ-10's refusal codes: the ``error`` value of the response.
+ERROR_STATUS_NOT_ON_LADDER = 'status-not-on-ladder'
+ERROR_NO_STATUSES_FOR_TYPE = 'no-statuses-for-type'
+ERROR_STATUS_NOT_SETTABLE_BY_CALLER = 'status-not-settable-by-caller'
+# Definition Work Tracking REQ-17: a Delivered call whose basis has an
+# artifact with no linked work item, or a linked work item not ``done`` (409).
+ERROR_DELIVERED_CONDITION_NOT_MET = 'delivered-condition-not-met'
+# Definition Work Tracking REQ-15: an Audited set for a document whose latest
+# commit is not the one the pass read (``artifacts.audited``).
+ERROR_DOCUMENT_CHANGED_SINCE_PASS = 'document-changed-since-pass'
+
+
 class MetadataRefused(ValueError):
-    """The metadata call refused the request; nothing was written."""
+    """The metadata call refused the request; nothing was written.
+
+    ``code`` is one of REQ-09's and REQ-10's refusal codes when the refusal
+    is one of theirs (the response's ``error`` is then the code), else
+    ``None``. ``http_status`` is the status the caller answers with."""
+
+    def __init__(self, message: str, *, code: str | None = None, http_status: int = 400):
+        super().__init__(message)
+        self.code = code
+        self.http_status = http_status
 
 
 UNSET = object()
 
 
-def apply_metadata(artifact_id, *, actor: str, document_type=UNSET, status=UNSET, supersedes=()) -> bool:
+def apply_metadata(artifact_id, *, actor: str, caller: str = CALLER_PERSON, document_type=UNSET, status=UNSET,
+                   supersedes=(), agent_id: str | None = None, task_id=None, basis=None) -> bool:
     """Core's metadata write — the one path that sets a document's type,
     status and supersession links (REQ-04, REQ-05, REQ-08). Both the
     authenticated HTTP call (``views.set_metadata``) and the admin's type
-    choice go through it.
+    choice go through it, and so does the library API's status set and Core's
+    In Progress reconciler.
 
-    ``document_type`` is a type name or ``None`` (remove the type); ``status``
-    is one of the six values; ``supersedes`` is artifact ids this artifact
-    supersedes. An argument left at ``UNSET`` is not touched. The whole call
-    is one transaction: it either commits every change with its history and
-    its announcement, or raises ``MetadataRefused`` and writes nothing.
+    ``caller`` is the class of who is calling (``CALLER_PERSON``,
+    ``CALLER_AGENT`` or ``CALLER_CORE``), given by the call's own view and
+    never read from ``actor``; a status outside the class's row is refused
+    (Definition Work Tracking REQ-10). It defaults to a person only for the
+    admin's retype (``artifacts/admin.py``), which sets no status and is a
+    person's call; every route that sets a status passes it.
 
-    - A status is refused for a document whose resulting type is not a
-      specification type, and for an untyped one.
+    ``document_type`` is a type name or ``None`` (remove the type);
+    ``status`` is one of the six values; ``supersedes`` is artifact ids this
+    artifact supersedes. An argument left at ``UNSET`` is not touched. The
+    whole call is one transaction: it either commits every change with its
+    history and its announcement, or raises ``MetadataRefused`` and writes
+    nothing.
+
+    - A status off the ladder is refused ``status-not-on-ladder`` (400); one
+      outside the caller's row ``status-not-settable-by-caller`` (403); one
+      for a document whose resulting type is not a specification type, or an
+      untyped one, ``no-statuses-for-type`` (400). Checked in that order.
+    - Delivered (Definition Work Tracking REQ-17) is the one status whose
+      acceptance reads the call's ``task_id`` and ``basis``: an agent (named
+      by ``agent_id``, the credential's agent) must name a delivery-check
+      task assigned to it, else 403 ``status-not-settable-by-caller``; after
+      the type check, every artifact in the basis must have a linked work
+      item and every one ``done``, else 409 ``delivered-condition-not-met``
+      (``artifacts.delivered``). Both are read inside this transaction.
     - A retype to a type without a status, or removing the type, clears the
       status, with that change in the status history.
     - ``updated_at`` is never touched.
 
     Returns whether anything changed (an unchanged call announces nothing).
     """
-    from . import events
+    from . import delivered, events
+
+    if caller not in SETTABLE_BY_CALLER:
+        raise ValueError(f'unknown caller class {caller!r}')
 
     with transaction.atomic():
         artifact = Artifact.objects.select_for_update(of=('self',)).select_related('document_type').filter(pk=artifact_id).first()
@@ -320,11 +388,20 @@ def apply_metadata(artifact_id, *, actor: str, document_type=UNSET, status=UNSET
         new_status = artifact.status
         if status is not UNSET:
             if status not in STATUS_VALUES:
-                raise MetadataRefused(f'{status!r} is not a valid status')
+                raise MetadataRefused(f'{status!r} is not a status on the ladder',
+                                      code=ERROR_STATUS_NOT_ON_LADDER)
+            if status not in SETTABLE_BY_CALLER[caller]:
+                raise MetadataRefused(f'{status!r} is not a status a {caller} may set',
+                                      code=ERROR_STATUS_NOT_SETTABLE_BY_CALLER, http_status=403)
+            if status == STATUS_DELIVERED:
+                delivered.require_delivery_check_task(task_id, agent_id=agent_id)
             if not has_status:
                 raise MetadataRefused(
                     'a status is held only on a document of a specification type '
-                    f'(this document is {artifact.document_type_id or "untyped"})')
+                    f'(this document is {artifact.document_type_id or "untyped"})',
+                    code=ERROR_NO_STATUSES_FOR_TYPE)
+            if status == STATUS_DELIVERED:
+                delivered.require_basis_done(basis)
             new_status = status
         elif not has_status:
             new_status = None

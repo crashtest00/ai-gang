@@ -1,0 +1,63 @@
+#!/bin/sh
+# The PM Agents container's entrypoint (PM Agents REQ-02, REQ-23). Runs as
+# the container's user, the agent user `aigang` the compose file names.
+#
+# 1. Installs each agent's library credential where only that agent's user
+#    can read it, and the harness's credential where the agents' sessions
+#    read it (install-credentials, run as root through sudo: the one command
+#    this user may run as root, /etc/sudoers.d/pm-agents).
+# 2. Starts one subscriber, under pm2 as a project container does, for each
+#    project whose `agents` list in ScrumMaster's project configuration names
+#    a PM Agent (enabled-projects.js), each with:
+#      - PROJECT_NAME, the project;
+#      - AGENT_CHANNEL_SUFFIXES, every suffix in the agents list
+#        (pm-drafting,pm-adjudicating);
+#      - its own HOME and TMPDIR, since a subscriber assumes it alone writes
+#        its snapshot root and skills directory (setup/dispatch-snapshot.js);
+#      - AIGANG_SESSION_LAUNCHER, so it runs each session as the session's
+#        agent's own user through `session` (setup/subscriber.js).
+# 3. Runs the container's command (`tail -f /dev/null`).
+#
+# The project configuration is read once, here: a project enabled or
+# disabled later takes effect when this container restarts, as ScrumMaster
+# reads it at its own start.
+#
+# PM_AGENTS_LIB, PM_AGENTS_STATE and PM_AGENTS_AGENT_DOCS default to the
+# image's paths; a test points them at a checkout.
+set -eu
+
+lib="${PM_AGENTS_LIB:-/usr/local/lib/pm-agents}"
+state="${PM_AGENTS_STATE:-/var/lib/pm-agents}"
+agent_docs="${PM_AGENTS_AGENT_DOCS:-/agent-docs}"
+projects_config="${PROJECTS_CONFIG_PATH:-/app/config/projects.json}"
+
+sudo -n /usr/local/lib/pm-agents/install-credentials
+
+projects="$(node "$lib/enabled-projects.js" "$projects_config" "$lib/agents")"
+suffixes="$(awk '!/^#/ && NF { print $2 }' "$lib/agents" | paste -sd, -)"
+
+export PM2_HOME="$state/pm2"
+pm2 kill >/dev/null 2>&1 || true
+
+# What a subscriber creates is its own and its group's: the agents' sessions
+# share the group, and read a dispatch's snapshot through it.
+umask 027
+
+if [ -z "$projects" ]; then
+  echo "[pm-agents] no project's agents list in $projects_config names a PM Agent; no subscriber started" >&2
+fi
+for project in $projects; do
+  dir="$state/subscribers/$project"
+  mkdir -p "$dir/home" "$dir/tmp"
+  chmod 0700 "$dir/home"
+  chmod 0750 "$dir/tmp"
+  PROJECT_NAME="$project" \
+  HOME="$dir/home" \
+  TMPDIR="$dir/tmp" \
+  AGENT_CHANNEL_SUFFIXES="$suffixes" \
+  AIGANG_SESSION_LAUNCHER="$lib/session" \
+    pm2 start "$agent_docs/subscriber.js" --name "subscriber-$project"
+  echo "[pm-agents] subscriber for $project consumes $suffixes, home $dir/home, temporary directory $dir/tmp"
+done
+
+exec "$@"

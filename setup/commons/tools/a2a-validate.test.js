@@ -334,7 +334,7 @@ const FIELD_CASES = [
       payload.message.parts[1].data.operation = 'set_blocked';
       return payload;
     },
-    expect: /data\.operation must be one of comment\/reassign\/create_subtask, or absent for a plain progress note/,
+    expect: /data\.operation must be one of comment\/reassign\/create_subtask\/create_work_item\/add_artifact_link\/create_person_task\/record_decision\/update_open_decision\/create_link, or absent for a plain progress note/,
   },
   {
     id: 'a reference with no file',
@@ -676,4 +676,80 @@ test('row 9: an unreachable Redis exits non-zero within seconds instead of retry
   assert.match(result.stderr, /gave up after 3 connection attempts/);
   assert.ok(elapsed < 30000, `the tool must give up in seconds, not hang: took ${elapsed} ms`);
   assert.equal(await client.xLen(STREAM), 0);
+});
+
+// ---------------------------------------------------------------------------
+// PM Agents REQ-12, REQ-14, REQ-15, REQ-17, REQ-25 — the six operations the
+// gateway carries out for a PM Agent task are routed, and each is refused
+// before it is written when a field its gateway handler needs is missing.
+// ---------------------------------------------------------------------------
+
+function pmPayload(data, text) {
+  const parts = [];
+  if (text !== undefined) parts.push({ kind: 'text', text });
+  parts.push({ kind: 'data', data });
+  return { state: 'working', message: message(parts) };
+}
+
+const PM_WELL_FORMED = {
+  create_work_item: () => pmPayload({
+    operation: 'create_work_item', type: 'task', parentId: 'step-2', displayName: 'Draft the PRD',
+    description: 'folder prds/v9', status: 'ready', agentFieldValue: 'pm-drafting-agent',
+  }),
+  add_artifact_link: () => pmPayload({ operation: 'add_artifact_link', workItemId: 'step-2', artifactId: 'artifact-9' }),
+  create_person_task: () => pmPayload({
+    operation: 'create_person_task', assigneeUser: 'owner', parentId: 'step-2', displayName: 'Decide',
+    description: 'Question key: k-1', recordTaskDescription: 'Question key: k-1', artifactId: 'artifact-9',
+  }),
+  record_decision: () => pmPayload({ operation: 'record_decision', record: { id: 'r-1', question: 'q' } }),
+  update_open_decision: () => pmPayload({ operation: 'update_open_decision', close: true }, 'Recorded.'),
+  create_link: () => pmPayload({ operation: 'create_link', fromWorkItemId: 'check-1', toWorkItemId: 'pass-1', linkType: 'blocks' }),
+  // v8.2 (Story Foundry E6; Shovel Ready Audit Story Escalation 10)
+  create_work_item_story: () => pmPayload({
+    operation: 'create_work_item', type: 'story', displayName: 'REQ-04 Resolution', status: 'proposed',
+    agentFieldValue: 'refinement-agent',
+    storyDetail: { behavior: 'b', acceptanceCriteria: 'a', constraints: 'c', edgeCases: 'e', outOfScope: '' },
+    specificationLink: { artifactId: 'artifact-spec', requirementId: 'REQ-04' },
+  }),
+  create_work_item_waiting: () => pmPayload({
+    operation: 'create_work_item', type: 'task', parentId: 'story-1', displayName: 'audit-pass 1', status: 'waiting-on-dependency',
+  }),
+};
+
+test('PM Agents: each new operation publishes when it is well formed', async () => {
+  for (const [name, build] of Object.entries(PM_WELL_FORMED)) {
+    await client.del(STREAM);
+    const result = await publish(build());
+    assert.equal(result.code, 0, `${name} should publish: ${result.stderr}`);
+    assert.equal((await entries()).length, 1, `${name} should have written exactly one entry`);
+  }
+});
+
+test('PM Agents: each new operation is refused, naming the field, when its gateway handler would refuse it', async () => {
+  const cases = [
+    [pmPayload({ operation: 'create_work_item', parentId: 'p', displayName: 'x', status: 'ready' }), /data\.type must be a non-empty string for the "create_work_item" operation/],
+    [pmPayload({ operation: 'create_work_item', type: 'task', parentId: 'p', displayName: 'x', status: 'done' }), /data\.status must be "proposed", "ready" or "waiting-on-dependency"/],
+    [pmPayload({ operation: 'create_work_item', type: 'task', parentId: 'p', displayName: 'x', status: 'ready', agentFieldValue: '' }), /data\.agentFieldValue is present but is not a non-empty string/],
+    [pmPayload({ operation: 'create_work_item', type: 'task', displayName: 'x', status: 'ready' }), /data\.parentId must be a non-empty string for the "create_work_item" operation/],
+    [pmPayload({ operation: 'create_work_item', type: 'story', parentId: '', displayName: 'x', status: 'proposed' }), /data\.parentId must be a non-empty string/],
+    [pmPayload({ operation: 'create_work_item', type: 'story', displayName: 'x', status: 'proposed', storyDetail: 'text' }), /data\.storyDetail is present but is not an object/],
+    [pmPayload({ operation: 'create_work_item', type: 'story', displayName: 'x', status: 'proposed', storyDetail: { behavior: 4 } }), /data\.storyDetail\.behavior is present but is not a string/],
+    [pmPayload({ operation: 'create_work_item', type: 'story', displayName: 'x', status: 'proposed', specificationLink: { artifactId: 'a' } }), /data\.specificationLink is present but is not an object with non-empty "artifactId" and "requirementId" strings/],
+    [pmPayload({ operation: 'create_link', toWorkItemId: 'b', linkType: 'blocks' }), /data\.fromWorkItemId must be a non-empty string for the "create_link" operation/],
+    [pmPayload({ operation: 'create_link', fromWorkItemId: 'a', linkType: 'blocks' }), /data\.toWorkItemId must be a non-empty string for the "create_link" operation/],
+    [pmPayload({ operation: 'create_link', fromWorkItemId: 'a', toWorkItemId: 'b' }), /data\.linkType must be a non-empty string for the "create_link" operation/],
+    [pmPayload({ operation: 'add_artifact_link', workItemId: 'p' }), /data\.artifactId must be a non-empty string for the "add_artifact_link" operation/],
+    [pmPayload({ operation: 'create_person_task', parentId: 'p', displayName: 'x', description: 'd' }), /data\.assigneeUser must be a non-empty string for the "create_person_task" operation/],
+    [pmPayload({ operation: 'create_person_task', assigneeUser: 'u', parentId: 'p', displayName: 'x', description: 'd', recordTaskDescription: '' }), /data\.recordTaskDescription is present but is not a non-empty string/],
+    [pmPayload({ operation: 'record_decision', record: 'not an object' }), /data\.record must be an object/],
+    [pmPayload({ operation: 'update_open_decision' }), /non-empty text Part, the comment, for the "update_open_decision" operation/],
+    [pmPayload({ operation: 'update_open_decision', close: 'yes' }, 'x'), /data\.close is present but is not true or false/],
+  ];
+  for (const [payload, expected] of cases) {
+    await client.del(STREAM);
+    const result = await publish(payload);
+    assert.notEqual(result.code, 0, `must be refused: ${JSON.stringify(payload.message.parts)}`);
+    assert.match(result.stderr, expected);
+    assert.equal((await entries()).length, 0, 'nothing was published');
+  }
 });

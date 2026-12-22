@@ -22,9 +22,12 @@
 #   - pm-agents     — the PM Agents container (v8.0 Agent Document Access
 #                     REQ-01), from its own image (../pm-agents), the only
 #                     container outside Core that mounts the library
-#   - library-reconcile — `manage.py library_reconcile` (Agent Document
-#                     Access REQ-19): records a commit that reached the
-#                     library's `main` without Core's merge
+#   - library-reconcile — `manage.py library_reconcile`: one loop with two
+#                     passes. The git pass (Agent Document Access REQ-19)
+#                     records a commit that reached the library's `main`
+#                     without Core's merge; the In Progress pass (Definition
+#                     Work Tracking REQ-14) sets a covered Feature
+#                     Specification In Progress, at least every 30 minutes
 #
 # The library (Agent Document Access REQ-01, REQ-02) is three volumes:
 #   - artifact-data — every artifact's file; `api` and `pm-agents` read-write,
@@ -210,10 +213,12 @@ services:
         condition: service_started
 
   library-reconcile:
-    # Core learns a commit that reached the library's `main` without its
-    # merge (v8.0 Agent Document Access REQ-19): at start and every
-    # LIBRARY_RECONCILE_SECONDS, `git log` per registered git document,
-    # announced in Core where it differs from the recorded commit. Its own
+    # Two passes in one loop. The git pass (v8.0 Agent Document Access
+    # REQ-19): at start and every LIBRARY_RECONCILE_SECONDS, `git log` per
+    # registered git document, announced in Core where it differs from the
+    # recorded commit. The In Progress pass (v8.1 Definition Work Tracking
+    # REQ-14) runs on every iteration, which never waits longer than 30
+    # minutes, even when LIBRARY_RECONCILE_SECONDS is longer. Its own
     # container from Core's image, as `relay` is.
     build: .
     container_name: core-library-reconcile
@@ -237,8 +242,10 @@ services:
     # The PM Agents container (v8.0 Agent Document Access REQ-01): agents
     # that read, edit and create the library's documents. Its image is
     # built as a project container's image is (../pm-agents/Dockerfile,
-    # from `Docker Templates/Dockerfile-node.template`), and starts no
-    # subscriber in v8.0.
+    # from `Docker Templates/Dockerfile-node.template`). Its entrypoint
+    # starts one subscriber for each project whose `agents` list names a PM
+    # Agent, consuming that project's PM Agent streams (v8.1 PM Agents
+    # REQ-02), and runs each session as its agent's own user (REQ-23).
     build:
       context: ../pm-agents
       # The image's agent user is created with these, as a project image's
@@ -252,14 +259,25 @@ services:
     # Its group is the one `api` shares the library with (LIBRARY_GID,
     # prepare_library_volumes), which is how this non-root user creates
     # files under `_incoming/<agentId>/` and edits stored files in place.
+    # Each agent's user, which runs that agent's sessions, is in the same
+    # group (../pm-agents/Dockerfile).
     user: "${AIGANG_PROJECTS_UID:?run scripts/startup/derive-env.sh}:${AIGANG_PROJECTS_GID:?run scripts/startup/derive-env.sh}"
     # No env_file: this stack's .env holds Core's database credentials,
     # which an agent has no use for. An agent reaches Core at
-    # http://core:9100 on the ai-gang network.
+    # http://core:9100 on the ai-gang network. The subscribers need only
+    # their stream connection, the two variables below; the harness's
+    # credential is a file (`../pm-agents/harness`, below).
+    environment:
+      - REDIS_HOST=${REDIS_HOST:?run scripts/startup/derive-env.sh}
+      - REDIS_PORT=${REDIS_PORT:?run scripts/startup/derive-env.sh}
     volumes:
       # Shared agent definitions, read-only, as every agent container
       # mounts them (INV-03).
       - ../../setup:/agent-docs:ro
+      # ScrumMaster's project configuration, read-only, where ScrumMaster
+      # reads it: the entrypoint starts a subscriber for each project whose
+      # `agents` list names a PM Agent (REQ-02).
+      - ../scrummaster/config:/app/config:ro
       # The library, read-write: an agent writes under
       # `_incoming/<agentId>/` and registers the file (REQ-05), and edits a
       # stored file in place (REQ-07).
@@ -271,8 +289,26 @@ services:
       # Each agent's library credential (REQ-03): one file per agent id,
       # named for the id, holding the token issue_library_credential
       # printed. Read-only, from a directory on the host that is never in
-      # an image or a work item (../pm-agents/credentials/.gitignore).
-      - ../pm-agents/credentials:/run/secrets/library:ro
+      # an image or a work item (../pm-agents/credentials/.gitignore),
+      # beneath a directory only root in the container can enter. The
+      # entrypoint copies each agent's file to /run/secrets/library/<agent
+      # id>, readable by that agent's user alone (REQ-23).
+      - ../pm-agents/credentials:/run/pm-agents-source/library:ro
+      # The harness's credential for the sessions: one file named for the
+      # variable the harness reads (../pm-agents/harness/.gitignore),
+      # beneath the same root-only directory; copied to /run/secrets/harness.
+      - ../pm-agents/harness:/run/pm-agents-source/harness:ro
+      # The code repositories the documents pin, and the credential that
+      # reads them and cannot push (Shovel Ready Audit Story REQ-05's
+      # precondition; ../pm-agents/code/.gitignore), beneath the same
+      # root-only directory. Only fetch-code, as root, reads it; the
+      # sessions read the read-only mirrors it makes under
+      # /var/lib/pm-agents/code.
+      - ../pm-agents/code:/run/pm-agents-source/code:ro
+    # Where the entrypoint puts the copies: in memory, made afresh at every
+    # start, owned by root.
+    tmpfs:
+      - /run/secrets:mode=0755
     command: tail -f /dev/null
     networks:
       - ai-gang

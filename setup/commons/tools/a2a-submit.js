@@ -173,6 +173,154 @@ const OPERATIONS = {
     },
   },
 
+  // PM Agents only (PM Agents REQ-25). The gateway carries this out for a
+  // PM Agent task alone and reports it as unsupported from any other agent.
+  'create-work-item': {
+    summary: 'PM Agents only: create a work item (a step item, a task or a story with --agent) under --parent; a story needs no --parent.',
+    state: 'working',
+    flags: {
+      ...TEXT,
+      type: { type: 'string' },
+      parent: { type: 'string' },
+      'display-name': { type: 'string' },
+      description: { type: 'string' },
+      status: { type: 'string' },
+      agent: { type: 'string' },
+      'story-detail': { type: 'string' },
+      'specification-artifact': { type: 'string' },
+      'specification-requirement': { type: 'string' },
+    },
+    required: ['type', 'display-name', 'status'],
+    check(args, problems) {
+      const statuses = ['proposed', 'ready', 'waiting-on-dependency'];
+      if (args.status !== undefined && !statuses.includes(args.status)) {
+        problems.push('--status is "proposed", "ready" or "waiting-on-dependency"');
+      }
+      // Only a story is created without a parent.
+      if ((args.parent === undefined || args.parent === '') && args.type !== 'story') {
+        problems.push('--parent is required for "create-work-item" unless --type is "story"');
+      }
+      if ((args['specification-artifact'] === undefined) !== (args['specification-requirement'] === undefined)) {
+        problems.push('--specification-artifact and --specification-requirement go together: give both or neither');
+      }
+      if (args['story-detail'] !== undefined) {
+        try {
+          const parsed = JSON.parse(args['story-detail']);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) problems.push('--story-detail is a JSON object');
+        } catch (err) {
+          problems.push(`--story-detail is not JSON: ${err.message}`);
+        }
+      }
+    },
+    data(args) {
+      const data = {
+        operation: 'create_work_item',
+        type: args.type,
+        displayName: args['display-name'],
+        status: args.status,
+      };
+      if (args.parent !== undefined) data.parentId = args.parent;
+      if (args.description !== undefined) data.description = args.description;
+      if (args.agent !== undefined) data.agentFieldValue = args.agent;
+      if (args['story-detail'] !== undefined) data.storyDetail = JSON.parse(args['story-detail']);
+      if (args['specification-artifact'] !== undefined) {
+        data.specificationLink = {
+          artifactId: args['specification-artifact'],
+          requirementId: args['specification-requirement'],
+        };
+      }
+      return data;
+    },
+  },
+
+  // PM Agents only (PM Agents REQ-25, REQ-04 step 5).
+  'add-artifact-link': {
+    summary: 'PM Agents only: link a registered document (--artifact) to a work item (--work-item).',
+    state: 'working',
+    flags: { ...TEXT, 'work-item': { type: 'string' }, artifact: { type: 'string' } },
+    required: ['work-item', 'artifact'],
+    data: args => ({ operation: 'add_artifact_link', workItemId: args['work-item'], artifactId: args.artifact }),
+  },
+
+  // PM Agents only (Shovel Ready Audit Story REQ-01): Core's `createLink`.
+  'create-link': {
+    summary: 'PM Agents only: link work item --from to work item --to with the link type --link-type (for example blocks).',
+    state: 'working',
+    flags: { ...TEXT, from: { type: 'string' }, to: { type: 'string' }, 'link-type': { type: 'string' } },
+    required: ['from', 'to', 'link-type'],
+    data: args => ({ operation: 'create_link', fromWorkItemId: args.from, toWorkItemId: args.to, linkType: args['link-type'] }),
+  },
+
+  // PM Agents only (PM Agents REQ-12, REQ-14, REQ-17). With
+  // --record-task-description it is an open decision, and the gateway also
+  // creates its record task, linked to it by `records`.
+  'create-person-task': {
+    summary: "PM Agents only: create a person's work item (--user) under --parent; add --record-task-description for an open decision.",
+    state: 'working',
+    flags: {
+      ...TEXT,
+      user: { type: 'string' },
+      parent: { type: 'string' },
+      'display-name': { type: 'string' },
+      description: { type: 'string' },
+      artifact: { type: 'string' },
+      'record-task-description': { type: 'string' },
+    },
+    required: ['user', 'parent', 'display-name', 'description'],
+    data(args) {
+      const data = {
+        operation: 'create_person_task',
+        assigneeUser: args.user,
+        parentId: args.parent,
+        displayName: args['display-name'],
+        description: args.description,
+      };
+      if (args.artifact !== undefined) data.artifactId = args.artifact;
+      if (args['record-task-description'] !== undefined) data.recordTaskDescription = args['record-task-description'];
+      return data;
+    },
+  },
+
+  // PM Agents only (PM Agents REQ-15): Core's `recordDecision` command, its
+  // fields given as one JSON object.
+  'record-decision': {
+    summary: 'PM Agents only: write a decision record; --record is the record as a JSON object.',
+    state: 'working',
+    flags: { ...TEXT, record: { type: 'string' } },
+    required: ['record'],
+    check(args, problems) {
+      if (args.record === undefined) return;
+      let parsed;
+      try {
+        parsed = JSON.parse(args.record);
+      } catch (err) {
+        problems.push(`--record is not JSON: ${err.message}`);
+        return;
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) problems.push('--record is a JSON object');
+    },
+    data: args => ({ operation: 'record_decision', record: JSON.parse(args.record) }),
+  },
+
+  // PM Agents only (PM Agents REQ-17): acts on the open decision this record
+  // task's `records` link names.
+  'update-open-decision': {
+    summary: "PM Agents only: comment on the open decision this record task records; --close true also moves it to done.",
+    state: 'working',
+    flags: { ...TEXT, close: { type: 'string' } },
+    required: ['text'],
+    check(args, problems) {
+      if (args.close !== undefined && args.close !== 'true' && args.close !== 'false') {
+        problems.push('--close is "true" or "false"');
+      }
+    },
+    data(args) {
+      const data = { operation: 'update_open_decision' };
+      if (args.close !== undefined) data.close = args.close === 'true';
+      return data;
+    },
+  },
+
   completed: {
     summary: 'Your work on this task is done. Add --pull-request when you opened one.',
     state: 'completed',
