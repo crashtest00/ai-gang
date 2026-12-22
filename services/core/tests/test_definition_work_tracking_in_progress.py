@@ -164,6 +164,34 @@ def test_the_trigger_runs_on_an_agent_s_registration_and_a_failing_trigger_canno
     assert Artifact.objects.filter(pk=again.json()['id']).exists()
 
 
+def test_an_agent_s_registration_of_a_brief_sets_a_linked_specification_in_progress_with_the_real_rule(
+        world, monkeypatch):
+    """REQ-14's registration entry through ``register(...)`` with nothing
+    patched in the rule itself (``apply_for_brief`` and ``apply_metadata`` run
+    for real). A newly registered artifact has a new id, so no step item can
+    link it beforehand: the only seam is the instant the brief's row exists
+    inside the registration's transaction, where the step item (linking the
+    brief and a Ready for Audit specification) is created, and the real
+    trigger then runs."""
+    a = world.docs['a.md']
+    set_spec_status(a, 'Ready for Audit')
+    real_trigger = in_progress.trigger
+
+    def link_then_trigger(artifact):
+        make_item(STEP7, [artifact, a])
+        real_trigger(artifact)
+
+    monkeypatch.setattr(in_progress, 'trigger', link_then_trigger)
+    issued = issue(AGENT)
+    response = register(issued.token, write_incoming(world, AGENT, 'brief2.md'), documentType=BRIEF)
+
+    assert response.status_code == 201
+    assert record(a.id)['status'] == 'In Progress'
+    row = last(a)
+    assert (row['actor'], row['previousStatus'], row['newStatus']) == ('platform:core', 'Ready for Audit',
+                                                                         'In Progress')
+
+
 def test_a_failing_trigger_does_not_fail_a_merge(world, monkeypatch):
     make_item(STEP7, [world.docs['brief.md'], world.docs['a.md']])
 
