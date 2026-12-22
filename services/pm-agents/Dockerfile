@@ -56,6 +56,7 @@ RUN apk add --no-cache \
     nano \
     curl \
     ripgrep \
+    python3 \
     sudo
 
 ENV NODE_PATH=/usr/local/lib/node_modules

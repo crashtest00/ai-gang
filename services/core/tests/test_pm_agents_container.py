@@ -130,6 +130,13 @@ def test_the_harness_credential_never_enters_the_image_or_the_repository():
     assert '*' in ignore and '!.gitignore' in ignore
 
 
+def test_the_image_installs_python3_for_the_audits_mechanical_checks():
+    # Shovel Ready Audit Story REQ-04: the check tools are Python 3 scripts.
+    dockerfile = (PM_AGENTS / 'Dockerfile').read_text()
+    install = re.search(r'apk add --no-cache((?: \\\n    \S+)+)', dockerfile)
+    assert install and 'python3' in install.group(1).split()
+
+
 # ------------------------------------------------------------ the sudo rules
 
 def _sudoers_rules() -> list[str]:
