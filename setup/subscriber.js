@@ -33,9 +33,16 @@
  *                            "refinement,backend,frontend,devops"). Each
  *                            listed stream is consumed explicitly — there is
  *                            no wildcard/pattern subscription.
- *                            Defaults to "refinement,backend,frontend,devops"
- *                            if neither this nor AGENT_CHANNEL_SUFFIX is set;
- *                            keep this in sync with services/scrummaster/config/agents.json.
+ *                            With neither this nor AGENT_CHANNEL_SUFFIX set, the
+ *                            container consumes every agent in
+ *                            services/scrummaster/config/agents.json except those
+ *                            marked "assignableByRefinement": false
+ *                            (setup/channel-suffixes.js). A suffix no agent there
+ *                            owns makes the container exit at start.
+ *   AGENTS_CONFIG_PATH     — where agents.json is read from; by default
+ *                            /agent-config/agents.json (project container),
+ *                            /app/config/agents.json (PM Agents container),
+ *                            or the repository checkout.
  *   AGENT_DISPLAY_NAME     — label used in terminal task-status reports
  *                            (defaults to PROJECT_NAME).
  *   AGENT_MAX_ATTEMPTS     — must match ScrumMaster's per-stream maxAttempts
@@ -84,12 +91,13 @@ const {
   pruneSnapshotRoot,
 } = require('./dispatch-snapshot');
 
+const { suffixesOrExit } = require('./channel-suffixes');
+
 const PROJECT_NAME = process.env.PROJECT_NAME;
 const REDIS_HOST = process.env.REDIS_HOST || 'localhost';
 const REDIS_PORT = process.env.REDIS_PORT || 6379;
 const AGENT_DISPLAY_NAME = process.env.AGENT_DISPLAY_NAME || PROJECT_NAME;
 const MAX_ATTEMPTS = parseInt(process.env.AGENT_MAX_ATTEMPTS || '3', 10);
-const DEFAULT_SUFFIXES = ['refinement', 'backend', 'frontend', 'devops'];
 
 if (!PROJECT_NAME) {
   console.error('[subscriber] PROJECT_NAME env var is required');
@@ -206,12 +214,9 @@ function shareSnapshotWithSession(snapshot) {
   fs.chmodSync(snapshot.stateDir, (fs.statSync(snapshot.stateDir).mode & 0o7777) | 0o070);
 }
 
+// Exits at start, naming the suffix, when one is unknown (BF-050).
 function suffixList() {
-  if (process.env.AGENT_CHANNEL_SUFFIX) return [process.env.AGENT_CHANNEL_SUFFIX];
-  if (process.env.AGENT_CHANNEL_SUFFIXES) {
-    return process.env.AGENT_CHANNEL_SUFFIXES.split(',').map(s => s.trim()).filter(Boolean);
-  }
-  return DEFAULT_SUFFIXES;
+  return suffixesOrExit(process.env);
 }
 
 // Serialize Claude invocations across every stream this container consumes —
@@ -395,6 +400,7 @@ function makeTaskHandler(client) {
 }
 
 async function main() {
+  const suffixes = suffixList();
   const client = createClient({ url: REDIS_URL });
   client.on('error', err => console.error('[subscriber] Redis error:', err));
   await client.connect();
@@ -418,7 +424,7 @@ async function main() {
   const consumerName = process.env.HOSTNAME || `${PROJECT_NAME}-container`;
   const consumers = [];
 
-  for (const suffix of suffixList()) {
+  for (const suffix of suffixes) {
     const stream = agentStreamName(suffix);
     const group = `agent-${suffix}`;
     await ensureGroup(client, stream, group);

@@ -118,6 +118,25 @@ def test_transition_status_req04_dependency_gate(clean_db):
     assert item.status == 'ready'
 
 
+def test_a_proposed_story_with_no_contract_can_be_cancelled(clean_db):
+    item_id = uuid.uuid4()
+    store.create_work_item({'id': item_id, 'project': PROJECT, 'type': 'story', 'displayName': 'Abandoned idea'}, actor='tester')
+
+    item = store.transition_status(item_id, 'cancelled', actor='tester')
+
+    assert item.status == 'cancelled'
+
+
+def test_a_proposed_story_with_no_contract_is_still_refused_a_move_to_ready_after_the_cancel_exception(clean_db):
+    item_id = uuid.uuid4()
+    store.create_work_item({'id': item_id, 'project': PROJECT, 'type': 'story', 'displayName': 'Not ready'}, actor='tester')
+
+    with pytest.raises(store.ValidationError, match='(?i)missing required fields'):
+        store.transition_status(item_id, 'ready', actor='tester')
+    # "cancel" in the name selects this with the first; the item stays proposed, so cancelling still works.
+    assert store.transition_status(item_id, 'cancelled', actor='tester').status == 'cancelled'
+
+
 def test_create_link_idempotent(clean_db):
     a = uuid.uuid4()
     b = uuid.uuid4()
