@@ -13,7 +13,8 @@ each stream entry.
 The fixture catalog has no PM Agent entries, so ``audit_env`` works from a
 temporary catalog and project list that add stand-in entries under the PM
 Agents' ids: ``test-project`` names them, ``bare-project`` does not, and
-``hello-world`` is copied from ScrumMaster's shipped project list.
+``hello-world`` is copied from ScrumMaster's shipped project list, keeping
+the agents the fixture catalog holds.
 """
 
 from __future__ import annotations
@@ -60,6 +61,13 @@ def _agent_entry(agent_id, suffix):
             'routing': {'channelSuffix': suffix}, 'agentCard': {'name': agent_id, 'description': 'stand-in'}}
 
 
+def _known_agents_only(project, catalog):
+    """The project's entry with only the agents the test catalog holds, so
+    the registry loads it; which PM Agents it names is unchanged."""
+    known = {agent['id'] for agent in catalog['agents']}
+    return {**project, 'agents': [a for a in project['agents'] if a in known]}
+
+
 def configure_pm_agents(settings, tmp_path):
     with open(settings.AGENTS_CATALOG_PATH) as fh:
         catalog = json.load(fh)
@@ -70,7 +78,7 @@ def configure_pm_agents(settings, tmp_path):
         {'name': PROJECT, 'jiraProjectKey': 'TP',
          'agents': ['refinement-agent', 'backend-agent', DRAFTING, ADJUDICATING]},
         {'name': BARE_PROJECT, 'jiraProjectKey': 'BP', 'agents': ['refinement-agent', 'backend-agent']},
-        shipped_project(HELLO_WORLD),
+        _known_agents_only(shipped_project(HELLO_WORLD), catalog),
     ]}))
     original = settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH
     settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH = str(catalog_path), str(projects_path)
