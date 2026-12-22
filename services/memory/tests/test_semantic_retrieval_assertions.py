@@ -51,11 +51,11 @@ def test_req06_only_the_promoted_facts_evidence_is_selected_and_no_claim_reaches
         for paths in selected.values():
             for path in paths:
                 assert path['steps'][-1]['category'] == 'promoted fact'
-                assert path['steps'][-1]['entity'] == f'urn:aigang:assertion:{ids[0]}'
+                assert path['steps'][-1]['entity'] == f'urn:vertair:assertion:{ids[0]}'
         # No path reaches the second or third assertion, or names any assertion's category.
         text = json.dumps(body)
         for unwanted in ids[1:]:
-            assert f'urn:aigang:assertion:{unwanted}"' not in text
+            assert f'urn:vertair:assertion:{unwanted}"' not in text
         assert '"category": "assertion"' not in text
         # No result, and no recorded query, holds any claim's text or token.
         logged = json.dumps(QueryLog.objects.get(pk=body['queryId']).response)

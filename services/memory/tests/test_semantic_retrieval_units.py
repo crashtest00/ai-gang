@@ -135,4 +135,4 @@ def test_req03_a_delivery_artifact_and_a_record_location_evidence_become_their_r
     assert delivered and _ending(body, 'promoted-fact', reference) == delivered
     # The evidence, a field of a comment read through its work item, becomes the comment's units.
     commented = {u.pk for u in IndexUnit.objects.filter(reference__commentId=comment)}
-    assert commented and _ending(body, 'evidence', f"urn:aigang:assertion:{fact.json['id']}") == commented
+    assert commented and _ending(body, 'evidence', f"urn:vertair:assertion:{fact.json['id']}") == commented

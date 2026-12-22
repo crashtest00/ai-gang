@@ -1,6 +1,6 @@
 """Drop the derived store and rebuild it from its inputs alone (Ontology
 Profile REQ-06): V6's extraction records, Core's document metadata, the
-records V6 reads, AI Gang's profile and, from v7.1, the assertion record,
+records V6 reads, Vertair's profile and, from v7.1, the assertion record,
 which the rebuild reads and never changes (Assertions REQ-11). The record
 graph's mirror and cursors are emptied first, so every record class is read in
 full from its owner.

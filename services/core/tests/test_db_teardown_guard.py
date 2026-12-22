@@ -17,7 +17,7 @@ import pytest
 
 from conftest import EXIT_TEST_DATABASE_LEFT_BEHIND
 
-GUARD_PLUGIN = 'aigang-test-database-teardown-guard'
+GUARD_PLUGIN = 'vertair-test-database-teardown-guard'
 
 
 def _teardown_warning():

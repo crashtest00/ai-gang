@@ -23,7 +23,7 @@ from tests.extraction_support import PNG
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-AIG = 'urn:aigang:ontology:'
+AIG = 'urn:vertair:ontology:'
 DC = 'http://purl.org/dc/terms/'
 
 
@@ -43,7 +43,7 @@ def test_ac_02_a_typed_document_with_one_supersession_link_shows_exactly_those(a
     assert acore.call(new, supersedes=[old])[0] == 200
     acc.settle()
 
-    assert values(acc, doc(new), DC + 'type') == ['urn:aigang:documentType:Feature%20Specification']
+    assert values(acc, doc(new), DC + 'type') == ['urn:vertair:documentType:Feature%20Specification']
     assert values(acc, doc(new), AIG + 'supersedes') == [doc(old)]
     assert values(acc, doc(new), AIG + 'supersededBy') == []
     assert values(acc, doc(old), AIG + 'supersededBy') == [doc(new)]
@@ -59,7 +59,7 @@ def test_ac_02_a_type_outside_the_table_is_refused_and_nothing_is_derived_from_t
     status, reply = acore.call(artifact, type='Meeting Minutes')
     assert status == 400 and 'not a valid document type' in reply['error']
     acc.settle()
-    assert not acc.ask('ASK { ?s dcterms:type <urn:aigang:documentType:Meeting%20Minutes> }')
+    assert not acc.ask('ASK { ?s dcterms:type <urn:vertair:documentType:Meeting%20Minutes> }')
     assert acc.rows(f'SELECT ?v WHERE {{ <{doc(artifact)}> dcterms:type ?v }}') == []
 
 
@@ -233,7 +233,7 @@ def test_ac_07_every_statement_is_this_instance_s_and_the_query_and_result_are_r
         indexed_at=extracted_time(a), embedding=b'\0' * EMBEDDING_BYTES)
     acc.settle()
 
-    text = ('PREFIX aig: <urn:aigang:ontology:>\nSELECT ?s ?artifact WHERE { GRAPH ?g { ?s ?p ?o } '
+    text = ('PREFIX aig: <urn:vertair:ontology:>\nSELECT ?s ?artifact WHERE { GRAPH ?g { ?s ?p ?o } '
             '?g aig:sourceReference ?r . ?r aig:artifactId ?artifact }')
     reply = acc.sparql(text)
     sources = {r['artifact'] for r in reply.rows()}
@@ -274,7 +274,7 @@ def test_document_declarations_req_02_each_record_holds_what_its_document_declar
 
     before, held = acc.quads(), [values(acc, doc(partial), AIG + p) for p in declared]
     forms = []
-    write = 'INSERT DATA { <%s> <urn:aigang:ontology:title> "Set by a caller" }' % doc(partial)
+    write = 'INSERT DATA { <%s> <urn:vertair:ontology:title> "Set by a caller" }' % doc(partial)
     delete = 'DELETE WHERE { <%s> ?p ?o }' % doc(full)
     for update in (write, delete, 'LOAD <http://example.org/x>', 'CLEAR ALL'):
         forms.append(acc.sparql(update, how='direct'))                       # sparql-query body is not even a query

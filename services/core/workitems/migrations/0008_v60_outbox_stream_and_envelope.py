@@ -38,6 +38,6 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='outboxevent',
-            constraint=models.UniqueConstraint(django.db.models.fields.json.KeyTextTransform('correlationId', 'envelope'), condition=models.Q(('stream', 'aigang:librarian:responses')), name='uniq_outbox_librarian_answer'),
+            constraint=models.UniqueConstraint(django.db.models.fields.json.KeyTextTransform('correlationId', 'envelope'), condition=models.Q(('stream', 'vertair:librarian:responses')), name='uniq_outbox_librarian_answer'),
         ),
     ]

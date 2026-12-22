@@ -8,11 +8,11 @@ node states, and they are never a premise of inference, read by a resolver or
 validated (REQ-10). A ``rejected`` assertion has no key, so its node is
 removed and it is written nowhere (REQ-08).
 
-**The node.** ``urn:aigang:assertion:<id>`` is ``rdf:type aig:Claim``, states
+**The node.** ``urn:vertair:assertion:<id>`` is ``rdf:type aig:Claim``, states
 ``aig:category`` (``aig:Assertion`` or ``aig:PromotedFact``), its text as
 ``aig:claimText``, ``aig:about`` each entity, and ``aig:evidence`` each
 evidence reference as a source-reference node
-(``urn:aigang:assertion:<id>:evidence:<n>``) carrying the reference's form and
+(``urn:vertair:assertion:<id>:evidence:<n>``) carrying the reference's form and
 ``aig:evidenceDigest``; a promoted fact also ``aig:promotedBy`` and
 ``aig:promotedAt``. All of it is one named graph, whose source reference is
 the assertion record (``memory``, ``assertion``, the id, ``record``), so the

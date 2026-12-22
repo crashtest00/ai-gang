@@ -116,7 +116,7 @@ class SpecificationResolver:
             if source == target or (source, target, form, ref) in seen:
                 return
             seen.add((source, target, form, ref))
-            relation = NamedNode('urn:aigang:citation:' + digest(source.value, target.value, form, ref.key()))
+            relation = NamedNode('urn:vertair:citation:' + digest(source.value, target.value, form, ref.key()))
             out.statements += [Statement(source, CITES, target, ref),
                                Statement(relation, RDF_SUBJECT, source, ref),
                                Statement(relation, RDF_OBJECT, target, ref),
@@ -129,7 +129,7 @@ class SpecificationResolver:
         for st in sorted(view.statements(SPEC_CITATION, internal=True),
                          key=lambda s: (s.source.artifact_id, s.source.line_start or 0, s.object.value)):
             record, source, ref = json.loads(st.object.value), st.subject, st.source
-            citing = NamedNode('urn:aigang:artifact:' + ref.artifact_id)
+            citing = NamedNode('urn:vertair:artifact:' + ref.artifact_id)
             if record['form'] == 'bare':
                 for target in library.entities[citing].get(record['local'], ()):
                     cite(source, target, 'bare', ref)

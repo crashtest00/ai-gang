@@ -55,7 +55,7 @@
 #      setup-cloudflare-tunnel.sh reuses a one-time `cloudflared tunnel
 #      login` browser step. It never needs your personal key to persist on
 #      the Beta VM afterward.
-#   b) Set the following in ~/ai-gang/.env:
+#   b) Set the following in ~/vertair/.env:
 #        BETA_VM_HOST=<Beta VM's LAN/VPC IP or hostname>   # same var
 #                                                  # setup-cloudflare-tunnel.sh uses
 #        BETA_VM_ADMIN_USER=<your existing sudo-capable SSH user on that box>
@@ -76,7 +76,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
-HQ_ENV="${HQ_ENV:-$HOME/ai-gang/.env}"
+HQ_ENV="${HQ_ENV:-$HOME/vertair/.env}"
 DEPLOY_SRC="$REPO_ROOT/beta-vm/deploy"
 TRAEFIK_SRC="$REPO_ROOT/beta-vm/traefik/docker-compose.yml"
 DEPLOY_KEY="${DEPLOY_KEY:-$HOME/.ssh/beta-deploy-jenkins}"

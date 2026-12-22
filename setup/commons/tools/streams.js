@@ -52,7 +52,7 @@ function deadLetterStreamName(stream) {
 }
 
 function attemptsKey(stream, group) {
-  return `aigang:attempts:${stream}:${group}`;
+  return `vertair:attempts:${stream}:${group}`;
 }
 
 // Entries whose last attempt ended in a transient failure, so they may be
@@ -60,11 +60,11 @@ function attemptsKey(stream, group) {
 // handler throws and the entry is left pending, and removed when the entry is
 // next attempted, acked, or dead-lettered.
 function retryableKey(stream, group) {
-  return `aigang:retryable:${stream}:${group}`;
+  return `vertair:retryable:${stream}:${group}`;
 }
 
 function healthKey(stream, group) {
-  return `aigang:health:${stream}:${group}`;
+  return `vertair:health:${stream}:${group}`;
 }
 
 // Idempotently create a stream + consumer group. Safe to call on every
@@ -94,7 +94,7 @@ async function publish(client, stream, envelope, { dedupeKey, dedupeTtlSeconds =
   validateEnvelope(envelope);
 
   if (dedupeKey) {
-    const idemKey = `aigang:idem:publish:${dedupeKey}`;
+    const idemKey = `vertair:idem:publish:${dedupeKey}`;
     const claimed = await client.set(idemKey, envelope.messageId, { NX: true, EX: dedupeTtlSeconds });
     if (claimed !== 'OK') {
       return { deduped: true, messageId: envelope.messageId };

@@ -1,9 +1,9 @@
-# AI Gang - the PM Agents container's image (v8.0 Agent Document Access
+# Vertair - the PM Agents container's image (v8.0 Agent Document Access
 # REQ-01; v8.1 PM Agents REQ-02, REQ-23).
 #
 # Built as a project container's image is, from
 # `Docker Templates/Dockerfile-node.template`: the same base, the same
-# non-root agent user created from the AIGANG_UID and AIGANG_GID build args,
+# non-root agent user created from the VERTAIR_UID and VERTAIR_GID build args,
 # and the same agent runtime, subscriber packages and pm2, so an agent session
 # runs here as it does in a project container. Its departures from the
 # template:
@@ -15,7 +15,7 @@
 # - One user per PM Agent (`agents`), and each session runs as its agent's
 #   user (`session`, through sudo), so a session can read its own library
 #   credential and no other agent's (REQ-23). The subscribers run as the
-#   agent user `aigang`, which no session runs as.
+#   agent user `vertair`, which no session runs as.
 # - No project checkout at /workspace: the working directory is the
 #   library's working tree, which Core's docker-compose.yml mounts.
 # - Read-only mirrors of the code repositories the documents pin, under
@@ -36,14 +36,14 @@ FROM node:22-alpine
 
 # The non-root agent user, exactly as the template creates it. There is no
 # default: a build without both args stops here rather than guess.
-ARG AIGANG_UID
-ARG AIGANG_GID
-RUN : "${AIGANG_UID:?build arg AIGANG_UID (the uid the PM Agents container runs as) is required}" \
- && : "${AIGANG_GID:?build arg AIGANG_GID (the gid the PM Agents container runs as) is required}" \
+ARG VERTAIR_UID
+ARG VERTAIR_GID
+RUN : "${VERTAIR_UID:?build arg VERTAIR_UID (the uid the PM Agents container runs as) is required}" \
+ && : "${VERTAIR_GID:?build arg VERTAIR_GID (the gid the PM Agents container runs as) is required}" \
  && deluser node && (delgroup node 2>/dev/null || true) \
- && group="$(awk -F: -v gid="$AIGANG_GID" '$3 == gid { print $1; exit }' /etc/group)" \
- && if [ -z "$group" ]; then addgroup -g "$AIGANG_GID" aigang && group=aigang; fi \
- && adduser -D -u "$AIGANG_UID" -G "$group" aigang
+ && group="$(awk -F: -v gid="$VERTAIR_GID" '$3 == gid { print $1; exit }' /etc/group)" \
+ && if [ -z "$group" ]; then addgroup -g "$VERTAIR_GID" vertair && group=vertair; fi \
+ && adduser -D -u "$VERTAIR_UID" -G "$group" vertair
 
 # The agent runtime, the subscriber's Redis client and pm2, the global
 # install the template makes for them.
@@ -81,27 +81,27 @@ RUN set -eu \
  && chmod 0755 "$lib" "$lib/entrypoint" "$lib/install-credentials" "$lib/copy-credentials" "$lib/session" \
       "$lib/fetch-code" "$lib/mirror-repositories" \
  && chmod 0644 "$lib/agents" "$lib/enabled-projects.js" \
- && group="$(id -gn aigang)" \
+ && group="$(id -gn vertair)" \
  && mkdir -p "$state/sessions" "$state/subscribers" "$state/pm2" \
  && chmod 0755 "$state" "$state/sessions" \
- && chown aigang "$state/subscribers" "$state/pm2" \
+ && chown vertair "$state/subscribers" "$state/pm2" \
  && mkdir -p /run/pm-agents-source && chmod 0700 /run/pm-agents-source \
- && printf 'aigang ALL=(root) NOPASSWD: %s/install-credentials ""\n' "$lib" > "$rules" \
+ && printf 'vertair ALL=(root) NOPASSWD: %s/install-credentials ""\n' "$lib" > "$rules" \
  && while read -r agent suffix; do \
       case "$agent" in '' | '#'*) continue ;; esac; \
       adduser -S -D -H -G "$group" -s /sbin/nologin "$agent"; \
       mkdir "$state/sessions/$agent" && chown "$agent" "$state/sessions/$agent" && chmod 0700 "$state/sessions/$agent"; \
-      printf 'Defaults>%s !env_reset\naigang ALL=(%s) NOPASSWD: %s/session\n' "$agent" "$agent" "$lib" >> "$rules"; \
+      printf 'Defaults>%s !env_reset\nvertair ALL=(%s) NOPASSWD: %s/session\n' "$agent" "$agent" "$lib" >> "$rules"; \
       printf '%s ALL=(root) NOPASSWD: %s/fetch-code ""\n' "$agent" "$lib" >> "$rules"; \
     done < "$lib/agents" \
  && chmod 0440 "$rules" \
  && visudo -c -f "$rules"
 
-WORKDIR /var/lib/aigang/library-work
+WORKDIR /var/lib/vertair/library-work
 
 # Nothing is mounted under the agent user's home, so the agent runtime and
 # pm2 create their folders under the directories the entrypoint gives them.
-USER aigang
+USER vertair
 
 # Replaces the template's ENTRYPOINT, which starts one subscriber for the
 # container's own project: this one starts one per enabled project, then

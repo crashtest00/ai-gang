@@ -4,9 +4,9 @@
 // checkout: the step that turns the single platform .env an operator
 // edits into each service's own environment file.
 //
-// The value that matters most here is AI_GANG_HOME. ScrumMaster's compose
+// The value that matters most here is VERTAIR_HOME. ScrumMaster's compose
 // file resolves /projects and /agent-docs from
-// ${AI_GANG_HOME:-$HOME/ai-gang}, and the daemon evaluates that on the
+// ${VERTAIR_HOME:-$HOME/vertair}, and the daemon evaluates that on the
 // host; left unset, the daemon creates two empty directories and
 // ScrumMaster comes up healthy and blind.
 
@@ -25,9 +25,9 @@ const REAL_SM_ENV_EXAMPLE = path.join(REPO_ROOT, 'services', 'scrummaster', '.en
 const PLATFORM_ENV = [
   'ANTHROPIC_API_KEY=sk-ant-test-not-a-real-key',
   'GH_TOKEN=github_pat_test_not_a_real_token',
-  'AIGANG_ADMIN_USER=operator',
-  'AIGANG_ADMIN_EMAIL=operator@example.invalid',
-  'AIGANG_ADMIN_PASSWORD=a-test-only-password',
+  'VERTAIR_ADMIN_USER=operator',
+  'VERTAIR_ADMIN_EMAIL=operator@example.invalid',
+  'VERTAIR_ADMIN_PASSWORD=a-test-only-password',
   'PGPASSWORD=a-test-only-pg-password',
   'DJANGO_SECRET_KEY=a-test-only-django-key',
   'MEMORY_PGPASSWORD=a-test-only-memory-pg-password',
@@ -37,10 +37,10 @@ const PLATFORM_ENV = [
 
 // The platform configuration derive-env.sh reads the authentication method
 // from, through load_decisions and validate-config.sh, to name the PM Agents'
-// harness credential. That script runs the validator out of $AIGANG_ROOT/setup,
+// harness credential. That script runs the validator out of $VERTAIR_ROOT/setup,
 // so the fixture root links the real one (startup-env.test.js's pattern).
 function writeConfig(root, authMethod) {
-  fs.writeFileSync(path.join(root, 'ai-gang.config.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'vertair.config.json'), JSON.stringify({
     schemaVersion: 2,
     authMethod,
     project: { name: 'acceptance-project', type: 'web', stack: 'node-express' },
@@ -50,7 +50,7 @@ function writeConfig(root, authMethod) {
 }
 
 function makeRoot({ platformEnv = PLATFORM_ENV, scrummasterEnv = null, authMethod = 'api-key' } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-derive-env-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-derive-env-'));
   writeConfig(root, authMethod);
   fs.mkdirSync(path.join(root, 'services', 'core'), { recursive: true });
   fs.mkdirSync(path.join(root, 'services', 'scrummaster'), { recursive: true });
@@ -68,7 +68,7 @@ function run(root) {
   return spawnSync('bash', [DERIVE_ENV], {
     encoding: 'utf8',
     timeout: 20000,
-    env: { ...process.env, AIGANG_ROOT: root, AIGANG_STATE_DIR: path.join(root, '.ai-gang') },
+    env: { ...process.env, VERTAIR_ROOT: root, VERTAIR_STATE_DIR: path.join(root, '.vertair') },
   });
 }
 
@@ -96,7 +96,7 @@ test("the core service's environment file carries its database, Redis and Django
   assert.equal(derived.PGDATABASE, 'workitem');
   assert.equal(derived.PGHOST, 'core-postgres');
   assert.equal(derived.PGPORT, '5432');
-  assert.equal(derived.REDIS_HOST, 'ai-gang-redis');
+  assert.equal(derived.REDIS_HOST, 'vertair-redis');
   assert.equal(derived.PORT, '9100');
 });
 
@@ -219,12 +219,12 @@ test('the memory-indexer caps set in the platform .env reach the memory .env, an
   assert.equal('MEMORY_INDEXER_EMBED_THREADS' in derivedWithout, false, 'an unset MEMORY_INDEXER_EMBED_THREADS should not appear');
 });
 
-test("ScrumMaster's environment file gets AI_GANG_HOME set to the checkout's own path", () => {
+test("ScrumMaster's environment file gets VERTAIR_HOME set to the checkout's own path", () => {
   const root = makeRoot();
   assert.equal(run(root).status, 0);
   const derived = parseEnvFile(path.join(root, 'services', 'scrummaster', '.env'));
-  assert.equal(derived.AI_GANG_HOME, root);
-  assert.equal(derived.REDIS_HOST, 'ai-gang-redis');
+  assert.equal(derived.VERTAIR_HOME, root);
+  assert.equal(derived.REDIS_HOST, 'vertair-redis');
   assert.equal(derived.PORT, '9000');
 });
 
@@ -246,7 +246,7 @@ test('an existing ScrumMaster .env keeps every value this flow does not own', ()
   const existing = [
     'JIRA_AGENT_FIELD_ID=customfield_10099',
     'WEBHOOK_SECRET=an-existing-secret',
-    'AI_GANG_HOME=/somewhere/stale',
+    'VERTAIR_HOME=/somewhere/stale',
     'REDIS_HOST=stale-host',
   ].join('\n') + '\n';
   const root = makeRoot({ scrummasterEnv: existing });
@@ -254,8 +254,8 @@ test('an existing ScrumMaster .env keeps every value this flow does not own', ()
   const derived = parseEnvFile(path.join(root, 'services', 'scrummaster', '.env'));
   assert.equal(derived.JIRA_AGENT_FIELD_ID, 'customfield_10099');
   assert.equal(derived.WEBHOOK_SECRET, 'an-existing-secret');
-  assert.equal(derived.AI_GANG_HOME, root, 'a stale AI_GANG_HOME must be corrected');
-  assert.equal(derived.REDIS_HOST, 'ai-gang-redis');
+  assert.equal(derived.VERTAIR_HOME, root, 'a stale VERTAIR_HOME must be corrected');
+  assert.equal(derived.REDIS_HOST, 'vertair-redis');
 });
 
 test('running twice leaves exactly the same files, with no duplicated assignments', () => {
@@ -272,7 +272,7 @@ test('running twice leaves exactly the same files, with no duplicated assignment
   };
   assert.equal(second.wis, first.wis);
   assert.equal(second.sm, first.sm);
-  const homeAssignments = second.sm.split('\n').filter((l) => l.startsWith('AI_GANG_HOME='));
+  const homeAssignments = second.sm.split('\n').filter((l) => l.startsWith('VERTAIR_HOME='));
   assert.equal(homeAssignments.length, 1);
 });
 

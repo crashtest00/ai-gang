@@ -8,10 +8,10 @@
  *   node scripts/redis-streams-replay.js <dead-letter-stream> <entry-id>
  *
  * Example — replay a failed gateway operation for hello-world:
- *   node scripts/redis-streams-replay.js aigang:gateway:hello-world:dead 1719000000000-0
+ *   node scripts/redis-streams-replay.js vertair:gateway:hello-world:dead 1719000000000-0
  *
  * List dead-letter entries first with:
- *   docker exec ai-gang-redis redis-cli XRANGE aigang:gateway:hello-world:dead - +
+ *   docker exec vertair-redis redis-cli XRANGE vertair:gateway:hello-world:dead - +
  *
  * The replay is appended as a NEW entry on the original source stream with
  * the same messageId/taskId/contextId and correlationId set to that

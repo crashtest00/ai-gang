@@ -33,7 +33,7 @@ function run(packageDir) {
 // repository's — a dependency installed here must not make a temporary
 // package's missing one look present.
 function makePackage({ dependencies = {}, devDependencies = {}, installed = [], scripts = undefined } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-engine-preflight-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-engine-preflight-'));
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
     name: 'preflight-fixture', version: '0.0.0', private: true, dependencies, devDependencies, scripts,
   }));

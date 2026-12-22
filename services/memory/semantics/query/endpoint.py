@@ -11,8 +11,8 @@
                                 the proposal routes (``ROUTES``;
                                 semantics.proposal.routes)
 
-Every response to a GET or POST to ``/sparql`` carries ``AIGang-Incomplete``
-(REQ-08) and, once recorded, ``AIGang-Query-Record``, the record's id. PUT,
+Every response to a GET or POST to ``/sparql`` carries ``Vertair-Incomplete``
+(REQ-08) and, once recorded, ``Vertair-Query-Record``, the record's id. PUT,
 DELETE and PATCH get 405 and any other method the base handler's 501, with
 neither header; a request whose Content-Length is not an integer gets no
 response (``int()`` raises in ``_handle``/``_read_only`` and the server closes
@@ -65,10 +65,10 @@ log = logging.getLogger('memory.semantics')
 
 JSON = 'application/json'
 _RECORD = re.compile(r'^/sparql/queries/(\d+)$')
-INCOMPLETE = 'AIGang-Incomplete'
-INCOMPLETE_REASONS = 'AIGang-Incomplete-Reasons'
-QUERY_RECORD = 'AIGang-Query-Record'
-BOUND = 'AIGang-Bound'
+INCOMPLETE = 'Vertair-Incomplete'
+INCOMPLETE_REASONS = 'Vertair-Incomplete-Reasons'
+QUERY_RECORD = 'Vertair-Query-Record'
+BOUND = 'Vertair-Bound'
 RELAY_HEADER = 'X-Assertion-Relay-Secret'
 RELAY_REQUIRED = 'relay-required'
 

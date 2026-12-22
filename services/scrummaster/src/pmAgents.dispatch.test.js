@@ -45,7 +45,7 @@ const {
 
 test.after(() => fs.rmSync(CONFIG_DIR, { recursive: true, force: true }));
 
-const STEP = n => `urn:aigang:ontology:lifecycleStep${n}`;
+const STEP = n => `urn:vertair:ontology:lifecycleStep${n}`;
 
 // A lifecycle view shaped like memory-api's `GET /lifecycle`. `step2Model`
 // stands in for a test profile whose step 2 names a model.
@@ -188,8 +188,8 @@ test('REQ-01: a ready item for each PM Agent is dispatched onto that agent\'s ow
   await maybeDispatch('draft-1', ready('draft-1'));
   await maybeDispatch('adjudicate-1', ready('adjudicate-1'));
   assert.deepEqual(out.dispatched.map(d => d.stream), [
-    `aigang:agent:${PROJECT}:pm-drafting`,
-    `aigang:agent:${PROJECT}:pm-adjudicating`,
+    `vertair:agent:${PROJECT}:pm-drafting`,
+    `vertair:agent:${PROJECT}:pm-adjudicating`,
   ]);
   assert.deepEqual(out.commands.map(c => [c.payload.command, c.payload.workItemId, c.payload.status]), [
     ['transitionStatus', 'draft-1', 'in-progress'],

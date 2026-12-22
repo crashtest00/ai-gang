@@ -1,4 +1,4 @@
-# AI Gang Core Service — production/deployment image.
+# Vertair Core Service — production/deployment image.
 # (Django + PostgreSQL.)
 #
 # Not to be confused with docker-compose.test.yml, which only stands up

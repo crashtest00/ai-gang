@@ -35,7 +35,7 @@ def test_an_entered_assertion_is_read_back_with_every_field(alayer):
     assert read.status == 200
     a = read.json
     assert set(a) == FIELDS
-    assert a['iri'] == f'urn:aigang:assertion:{a["id"]}'
+    assert a['iri'] == f'urn:vertair:assertion:{a["id"]}'
     assert a['text'] == 'REQ-03 is about citations.'
     assert a['about'] == [requirement]
     assert a['origin'] == {'kind': 'entered', 'actor': PERSON}
@@ -154,10 +154,10 @@ def test_an_entered_assertion_is_open_with_origin_entered_and_its_actor(alayer):
 def test_an_assertion_about_an_iri_the_layer_does_not_hold_is_refused_naming_it(alayer):
     document = alayer.upload_fixture()
     alayer.settle()
-    absent = 'urn:aigang:work-item:00000000-0000-0000-0000-000000000000'
+    absent = 'urn:vertair:work-item:00000000-0000-0000-0000-000000000000'
     refused = alayer.enter('X.', [entity_iri(document, 'REQ-01'), absent], [evidence(document, 16)])
     assert (refused.status, refused.json['error'], refused.json['entity']) == (422, 'unknown-entity', absent)
-    for text, about in (('', [entity_iri(document, 'REQ-01')]), ('X.', []), ('X.', ['urn:aigang:assertion:1'])):
+    for text, about in (('', [entity_iri(document, 'REQ-01')]), ('X.', []), ('X.', ['urn:vertair:assertion:1'])):
         assert alayer.enter(text, about, [evidence(document, 16)]).status in (400, 422)
     assert Assertion.objects.count() == 0
 

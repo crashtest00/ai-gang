@@ -163,7 +163,7 @@ _TEARDOWN_FAILURE = 'Error when trying to teardown test databases'
 # is "every test ran and the run then left the shared test database behind".
 EXIT_TEST_DATABASE_LEFT_BEHIND = 79
 
-_TEARDOWN_GUARD = 'aigang-test-database-teardown-guard'
+_TEARDOWN_GUARD = 'vertair-test-database-teardown-guard'
 
 
 class DatabaseTeardownGuard:

@@ -31,7 +31,7 @@ PROJECT = 'test-project'
 
 # The form `gh pr create` prints, an agent passes as `--pull-request`, and
 # Jenkins emits as a merged PR's `html_url` (REQ-01).
-PR_URL = 'https://github.com/crashtest00/ai-gang/pull/231'
+PR_URL = 'https://github.com/crashtest00/vertair/pull/231'
 
 
 def make_item(display_name='A delivered task'):
@@ -49,8 +49,8 @@ def command(payload, project=PROJECT):
 # ---------------------------------------------------------------------------
 
 def test_normalize_reference_lower_cases_the_scheme_host_owner_and_repository():
-    assert store.normalize_reference('HTTPS://GitHub.COM/CrashTest00/AI-Gang/pull/231') == \
-        'https://github.com/crashtest00/ai-gang/pull/231'
+    assert store.normalize_reference('HTTPS://GitHub.COM/CrashTest00/Vertair/pull/231') == \
+        'https://github.com/crashtest00/vertair/pull/231'
 
 
 def test_normalize_reference_drops_a_trailing_slash_query_and_fragment():
@@ -88,7 +88,7 @@ def test_a_url_recorded_by_req03_resolves_the_reference_jenkins_emits_for_the_sa
     to each other "including when the two differ only in case or a trailing
     slash"."""
     item_id = make_item()
-    store.attach_artifact(item_id, 'pull_request', 'https://GitHub.com/CrashTest00/AI-Gang/pull/231/')
+    store.attach_artifact(item_id, 'pull_request', 'https://GitHub.com/CrashTest00/Vertair/pull/231/')
 
     assert store.resolve_work_items_for_reference(PR_URL, message='a test') == [str(item_id)]
 
@@ -251,7 +251,7 @@ def test_n_resolved_work_items_get_n_comments_and_n_retries(clean_db, redis_clie
     first = make_item('First')
     second = make_item('Second')
     store.attach_artifact(first, 'pull_request', PR_URL)
-    other_pr = 'https://github.com/crashtest00/ai-gang/pull/232'
+    other_pr = 'https://github.com/crashtest00/vertair/pull/232'
     store.attach_artifact(second, 'pull_request', other_pr)
 
     handle_command(command({

@@ -17,7 +17,7 @@ from tests.lifecycle_support import read_view
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-ARTIFACTS = 'aigang:artifacts:events'
+ARTIFACTS = 'vertair:artifacts:events'
 
 
 def test_inv01_a_prd_missing_a_required_section_is_stored_and_indexed_unchanged(core, redis_client, archive_api,

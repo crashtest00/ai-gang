@@ -1,6 +1,6 @@
 # Desktop App Handbook (v1)
 
-This handbook is the source of truth for Electron and Tauri projects in AI Gang.
+This handbook is the source of truth for Electron and Tauri projects in Vertair.
 It supplements `/agent-docs/DEVOPS_HANDBOOK_v1.md`; the canonical Release work item in `core` remains
 authoritative for release state, and the Jenkins release jobs for promotion.
 

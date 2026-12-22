@@ -2,7 +2,7 @@
 
 Config-as-code for the Beta VM described in `docs/release-strategy.md`.
 This is a separate machine from the
-Development VM (which runs `ai-gang`, ScrumMaster, Redis, Jenkins, and agent
+Development VM (which runs `vertair`, ScrumMaster, Redis, Jenkins, and agent
 containers) — separate secrets, separate data, and it's the only environment
 that runs release-candidate preview containers.
 
@@ -54,7 +54,7 @@ themselves, for reference or manual fallback:
    BETA_DOMAIN=beta.yourdomain.com
    ```
    (bare domains, no leading `*.` — matches what `setup-cloudflare-tunnel.sh`
-   writes to `~/ai-gang/.env` on the Dev VM). `forced-command.sh` sources
+   writes to `~/vertair/.env` on the Dev VM). `forced-command.sh` sources
    this before dispatching to `deploy.sh`/`preview-deploy.sh`, since an SSH
    forced-command session has no login shell to pick it up from otherwise.
 3. Add a read-only, repo-scoped GitHub deploy key for `beta-deploy` (checkout

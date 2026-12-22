@@ -4,7 +4,7 @@
 # REQ-07).
 #
 # Parameter: $entity, written in place of every "$entity" below, as the
-# entity's IRI (<urn:aigang:artifact:…>) or as its identifier, a string
+# entity's IRI (<urn:vertair:artifact:…>) or as its identifier, a string
 # literal: a document identifier ("FEATURE-X") or an entity's identity
 # ("FEATURE-X#REQ-03"). An identifier two artifacts declare resolves to both,
 # each row marked ?ambiguous (Document Declarations REQ-06).
@@ -16,7 +16,7 @@
 # aig:PromotedFact; the assertions query gives its evidence. An
 # inferred statement (?inferredBy) carries the source references of the
 # statements it was inferred from. ?objectLabel is a type concept's name.
-PREFIX aig: <urn:aigang:ontology:>
+PREFIX aig: <urn:vertair:ontology:>
 PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 

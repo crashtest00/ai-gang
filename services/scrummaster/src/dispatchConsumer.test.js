@@ -527,7 +527,7 @@ test('BF-053: an event that loses the arrival claim neither touches the Task nor
   const dispatched = [];
   t.mock.method(handlers, 'dispatchTask', async (issue) => { dispatched.push(issue.key); });
   // Another event already claimed this arrival.
-  await fakeRedis.set('aigang:dispatch:arrival:ready:wi-lost:h-9', 'ev-other', { NX: true });
+  await fakeRedis.set('vertair:dispatch:arrival:ready:wi-lost:h-9', 'ev-other', { NX: true });
 
   await maybeDispatch('wi-lost', { messageId: 'ev-late' });
 

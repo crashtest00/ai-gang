@@ -1,6 +1,6 @@
 # R7: a step is written as a blank node, which has no IRI to be its identity.
 
-@prefix aig: <urn:aigang:ontology:> .
+@prefix aig: <urn:vertair:ontology:> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 

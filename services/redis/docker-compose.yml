@@ -1,7 +1,9 @@
+name: vertair-redis
+
 services:
   redis:
     image: redis:7-alpine
-    container_name: ai-gang-redis
+    container_name: vertair-redis
     # Internal Docker network only — not exposed to host
     restart: unless-stopped
     # Stream persistence: AOF gives a bounded (<=1s, appendfsync everysec)
@@ -19,7 +21,7 @@ services:
     volumes:
       - redis-data:/data
     networks:
-      - ai-gang
+      - vertair
 
 volumes:
   # Named volume so stream data (pending work, dead-letter entries, retained
@@ -28,6 +30,6 @@ volumes:
   redis-data:
 
 networks:
-  ai-gang:
-    name: ai-gang
+  vertair:
+    name: vertair
     driver: bridge

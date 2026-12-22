@@ -1,7 +1,7 @@
 """The ``artifact.uploaded`` consumer (artifact-text-extraction.md REQ-03, REQ-04).
 
 Core's relay publishes one entry per upload and re-upload to
-``aigang:artifacts:events`` (``services/core/artifacts/events.py``): an
+``vertair:artifacts:events`` (``services/core/artifacts/events.py``): an
 envelope in the entry's single ``data`` field, whose payload carries
 ``eventType`` ``artifact.uploaded``, ``artifactId`` and ``action``
 (``created`` or ``replaced``). Each one becomes an extraction job; a
@@ -27,7 +27,7 @@ from . import jobs
 
 log = logging.getLogger('memory.extraction')
 
-STREAM = 'aigang:artifacts:events'
+STREAM = 'vertair:artifacts:events'
 GROUP = 'memory-extraction'
 UPLOADED = 'artifact.uploaded'
 

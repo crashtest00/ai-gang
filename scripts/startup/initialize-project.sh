@@ -3,7 +3,7 @@
 #
 # This is scripts/init-project.sh, the same script an operator runs by
 # hand, driven from the configuration instead of from prompts: the name,
-# deployment target and stack profile come from ai-gang.config.json, the
+# deployment target and stack profile come from vertair.config.json, the
 # repository URL from the same file's `repository.url`, and the
 # fine-grained PAT and the Claude credential from the platform .env. Nothing here
 # re-decides any of them.
@@ -43,10 +43,10 @@ CREDENTIAL_VAR="$(auth_credential_name "$AUTH_METHOD")"
 printf -v "$CREDENTIAL_VAR" '%s' "$(env_value "$CREDENTIAL_VAR")"
 export GH_TOKEN "$CREDENTIAL_VAR"
 
-AIGANG_CONFIG_FILE="$AIGANG_CONFIG_FILE" HQ_ENV="$AIGANG_ENV_FILE" bash "$AIGANG_ROOT/scripts/init-project.sh" --config "$AIGANG_CONFIG_FILE" < /dev/null \
+VERTAIR_CONFIG_FILE="$VERTAIR_CONFIG_FILE" HQ_ENV="$VERTAIR_ENV_FILE" bash "$VERTAIR_ROOT/scripts/init-project.sh" --config "$VERTAIR_CONFIG_FILE" < /dev/null \
   || die "project initialization failed"
 
-PROJECT_DIR="$AIGANG_ROOT/projects/$PROJECT_NAME"
+PROJECT_DIR="$VERTAIR_ROOT/projects/$PROJECT_NAME"
 [[ -d "$PROJECT_DIR" ]] || die "expected $PROJECT_DIR to exist after initialization"
 
 log "project directory is $PROJECT_DIR"

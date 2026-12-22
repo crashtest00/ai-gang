@@ -10,7 +10,7 @@
 # identity as a string literal. ?ambiguous marks an identifier two artifacts
 # declare (Document Declarations REQ-06). N is 2, the specification's
 # default: the number in the HAVING clause below.
-PREFIX aig: <urn:aigang:ontology:>
+PREFIX aig: <urn:vertair:ontology:>
 
 SELECT DISTINCT ?node ?ambiguous ?other ?otherIdentity ?shared ?path ?category ?inferredBy
        ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord

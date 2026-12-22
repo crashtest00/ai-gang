@@ -1,5 +1,5 @@
 """Lifecycle Profile REQ-01 … REQ-06, REQ-09, REQ-10 and REQ-11, against the
-fixtures through V7's loader (``semantics.profile.load``), and AI Gang's
+fixtures through V7's loader (``semantics.profile.load``), and Vertair's
 profile read through the real ``GET /lifecycle`` route."""
 
 import pytest
@@ -11,7 +11,7 @@ from tests.lifecycle_support import (FIXTURES, built_in_copy, fixture_profile, f
                                      remove_step, serve)
 from tests.semantics_support import make_registry
 
-# AI Gang's lifecycle, written out from the specification's tables (§4 item 2)
+# Vertair's lifecycle, written out from the specification's tables (§4 item 2)
 # independently of the Turtle it is checked against.
 STEP_2_SECTIONS = ['Product Contract', 'Problem', 'Intended Users', 'Goals', 'Success Measures', 'Non-Goals',
                    'Compatibility and Product Boundaries', 'Release-Wide Acceptance Criteria', 'Risks']
@@ -45,9 +45,9 @@ CORE_SEEDED_TYPES = {'Major-version PRD', 'Feature Specification', 'Build Brief'
                      'Doc-vs-Code Audit'}
 
 
-# --- REQ-06: AI Gang's lifecycle ---------------------------------------------------
+# --- REQ-06: Vertair's lifecycle ---------------------------------------------------
 
-def test_ai_gangs_profile_serves_its_lifecycle_through_the_route():
+def test_vertairs_profile_serves_its_lifecycle_through_the_route():
     steps = read_view(Client())['steps']
     assert [s['order'] for s in steps] == [1, 2, 4, 6, 7]       # no step 3, 5 or 8
     for step in steps:
@@ -55,7 +55,7 @@ def test_ai_gangs_profile_serves_its_lifecycle_through_the_route():
         assert (step['label'], step['storiesPer'], step['produces'], step['requiredSections'], step['work'],
                 [c['label'] for c in step['checks']], step['model']) == (label, per, produces, sections, work,
                                                                          checks, model)
-        assert step['iri'] == f'urn:aigang:ontology:lifecycleStep{step["order"]}'
+        assert step['iri'] == f'urn:vertair:ontology:lifecycleStep{step["order"]}'
         for check in step['checks']:
             assert (check['invocation'], check['comment']) == CHECKS[check['label']]
     assert [s['order'] for s in steps if s['model']] == [6]
@@ -70,7 +70,7 @@ def test_the_six_checks_are_each_declared_once_at_their_steps():
     assert declared.count('vendor-terms') == 2 and len(declared) == 7
 
 
-def test_ai_gangs_profile_loads_with_none_of_r1_to_r7_firing():
+def test_vertairs_profile_loads_with_none_of_r1_to_r7_firing():
     loaded = profile.load(profile.BUILT_IN)
     assert loaded.files == ('ontology.ttl', 'recognition.ttl', 'shapes.ttl', 'standard-terms.ttl')
 
@@ -162,7 +162,7 @@ def test_nothing_is_derived_from_a_refused_lifecycle_profile(tmp_path, name, rul
 
 def _lifecycle_with(tmp_path, body):
     from tests.semantics_support import BASE, write_profile
-    head = '@prefix aig: <urn:aigang:ontology:> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n'
+    head = '@prefix aig: <urn:vertair:ontology:> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n'
     return write_profile(tmp_path / 'p', ontology=BASE, lifecycle=head + body)
 
 
@@ -220,14 +220,14 @@ def test_a_removed_step_and_a_renamed_label_change_only_the_view(tmp_path, monke
     assert [s['order'] for s in after] == [1, 2, 6, 7]
     assert {s['iri'] for s in after} <= {s['iri'] for s in before}      # no step is renamed in identity
     renamed = {s['order']: s for s in after}[2]
-    assert renamed['label'] == 'Write the PRD' and renamed['iri'] == 'urn:aigang:ontology:lifecycleStep2'
+    assert renamed['label'] == 'Write the PRD' and renamed['iri'] == 'urn:vertair:ontology:lifecycleStep2'
     unchanged = {s['order']: s for s in before}
     for step in after:
         if step['order'] != 2:
             assert step == unchanged[step['order']]
 
 
-# --- REQ-10: the lifecycle changes only with AI Gang's profile -----------------------------
+# --- REQ-10: the lifecycle changes only with Vertair's profile -----------------------------
 
 def test_a_copy_without_step_4_loads_and_a_step_8_added_to_it_is_listed(tmp_path, monkeypatch):
     directory = built_in_copy(tmp_path)

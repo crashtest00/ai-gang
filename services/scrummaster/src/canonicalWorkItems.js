@@ -30,7 +30,7 @@ function baseUrl() {
 }
 
 function commandStreamName(project) {
-  return `aigang:workitems:${registry.normalizeProjectName(project)}`;
+  return `vertair:workitems:${registry.normalizeProjectName(project)}`;
 }
 
 // Direct read. `client` is axios by default, injectable for testing.

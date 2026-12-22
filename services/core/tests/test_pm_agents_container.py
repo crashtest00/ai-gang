@@ -133,7 +133,7 @@ def _sudoers_rules() -> list[str]:
     """The rules the Dockerfile writes, by running its own loop over the
     agents list (the printf lines are taken from the Dockerfile verbatim)."""
     dockerfile = (PM_AGENTS / 'Dockerfile').read_text()
-    (root_rule,) = re.findall(r"printf ('aigang ALL=\(root\)[^']*') ", dockerfile)
+    (root_rule,) = re.findall(r"printf ('vertair ALL=\(root\)[^']*') ", dockerfile)
     (agent_rule,) = re.findall(r"printf ('Defaults>[^']*') ", dockerfile)
     # v8.2 Shovel Ready Audit Story REQ-05's precondition: each agent's user
     # may run the code mirrors' fetch as root.
@@ -152,12 +152,12 @@ def test_the_agent_user_may_run_only_the_install_as_root_and_only_the_launcher_a
     # code mirrors' fetch (v8.2 Shovel Ready Audit Story REQ-05's
     # precondition).
     assert _sudoers_rules() == [
-        'aigang ALL=(root) NOPASSWD: /usr/local/lib/pm-agents/install-credentials ""',
+        'vertair ALL=(root) NOPASSWD: /usr/local/lib/pm-agents/install-credentials ""',
         'Defaults>pm-drafting-agent !env_reset',
-        'aigang ALL=(pm-drafting-agent) NOPASSWD: /usr/local/lib/pm-agents/session',
+        'vertair ALL=(pm-drafting-agent) NOPASSWD: /usr/local/lib/pm-agents/session',
         'pm-drafting-agent ALL=(root) NOPASSWD: /usr/local/lib/pm-agents/fetch-code ""',
         'Defaults>pm-adjudicating-agent !env_reset',
-        'aigang ALL=(pm-adjudicating-agent) NOPASSWD: /usr/local/lib/pm-agents/session',
+        'vertair ALL=(pm-adjudicating-agent) NOPASSWD: /usr/local/lib/pm-agents/session',
         'pm-adjudicating-agent ALL=(root) NOPASSWD: /usr/local/lib/pm-agents/fetch-code ""',
     ]
 
@@ -176,7 +176,7 @@ def test_each_agent_has_a_user_and_a_directory_only_it_can_enter():
     assert ('mkdir "$state/sessions/$agent" && chown "$agent" "$state/sessions/$agent" '
             '&& chmod 0700 "$state/sessions/$agent"') in dockerfile
     assert re.search(r'^ENTRYPOINT \["/usr/local/lib/pm-agents/entrypoint"\]$', dockerfile, re.M)
-    assert re.search(r'^USER aigang$', dockerfile, re.M)
+    assert re.search(r'^USER vertair$', dockerfile, re.M)
 
 
 # ------------------------------------------------------------ the entrypoint
@@ -231,7 +231,7 @@ def test_the_entrypoint_starts_one_subscriber_per_project_enabling_a_pm_agent(tm
         env = call['env']
         assert env['PROJECT_NAME'] == project
         assert env['AGENT_CHANNEL_SUFFIXES'] == SUFFIXES
-        assert env['AIGANG_SESSION_LAUNCHER'] == str(PM_AGENTS / 'session')
+        assert env['VERTAIR_SESSION_LAUNCHER'] == str(PM_AGENTS / 'session')
         assert env['PM2_HOME'] == str(state / 'pm2')
         assert env['HOME'] == str(state / 'subscribers' / project / 'home')
         assert env['TMPDIR'] == str(state / 'subscribers' / project / 'tmp')
@@ -334,7 +334,7 @@ snapshot.createSnapshot = (options = {}) => createSnapshot({ source: process.env
 HARNESS_STAND_IN = """#!/usr/bin/env bash
 # Records what the session was started with, as one JSON line.
 prompt="$(cat)"
-dispatch_dir="$(dirname "$AIGANG_COMMONS_DIR")"
+dispatch_dir="$(dirname "$VERTAIR_COMMONS_DIR")"
 node -e '
   const fs = require("fs");
   const [record, prompt, dispatchDir] = process.argv.slice(1);
@@ -407,7 +407,7 @@ class Subscriber:
             'PM_AGENTS_AGENT_DOCS': str(SETUP),
         }
         if launcher:
-            env['AIGANG_SESSION_LAUNCHER'] = str(PM_AGENTS / 'session')
+            env['VERTAIR_SESSION_LAUNCHER'] = str(PM_AGENTS / 'session')
         # The umask the entrypoint gives every subscriber.
         self.proc = subprocess.Popen(['node', '-r', str(preload), str(SETUP / 'subscriber.js')], env=env,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -438,14 +438,14 @@ class Subscriber:
             'payload': {'kind': 'message', 'messageId': str(uuid.uuid4()), 'taskId': task_id, 'role': 'user',
                         'parts': [{'kind': 'text', 'text': prompt}]},
         }
-        self.redis.xadd(f'aigang:agent:{self.project}:{suffix}', {'data': json.dumps(envelope)})
+        self.redis.xadd(f'vertair:agent:{self.project}:{suffix}', {'data': json.dumps(envelope)})
         return task_id
 
     def status(self, task_id: str, timeout: float = 60) -> dict:
         found: list[dict] = []
 
         def seen():
-            for _, fields in self.redis.xrange(f'aigang:gateway:{self.project}'):
+            for _, fields in self.redis.xrange(f'vertair:gateway:{self.project}'):
                 envelope = json.loads(fields['data'])
                 if envelope['taskId'] == task_id and envelope['kind'] == 'task_status':
                     found.append(envelope['payload'])
@@ -467,9 +467,9 @@ class Subscriber:
             self.proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
             self.proc.kill()
-        keys = [f'aigang:gateway:{self.project}'] + [
+        keys = [f'vertair:gateway:{self.project}'] + [
             key for suffix in SUFFIXES.split(',')
-            for key in (f'aigang:agent:{self.project}:{suffix}', f'aigang:agent:{self.project}:{suffix}:dead')]
+            for key in (f'vertair:agent:{self.project}:{suffix}', f'vertair:agent:{self.project}:{suffix}:dead')]
         self.redis.delete(*keys)
 
 
@@ -509,7 +509,7 @@ def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_subscri
     ]
 
     calls = pm_subscriber.harness_calls()
-    assert [call['env']['AIGANG_AGENT_ID'] for call in calls] == ['pm-drafting-agent', 'pm-adjudicating-agent']
+    assert [call['env']['VERTAIR_AGENT_ID'] for call in calls] == ['pm-drafting-agent', 'pm-adjudicating-agent']
     homes = set()
     for call, agent in zip(calls, ['pm-drafting-agent', 'pm-adjudicating-agent']):
         env = call['env']
@@ -523,7 +523,7 @@ def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_subscri
         skills = Path(env['HOME']) / '.claude' / 'skills'
         assert sorted(p.name for p in skills.iterdir()) == sorted(
             p.name for p in (SETUP / 'commons' / 'skills').iterdir())
-        assert env['PATH'].split(':')[0] == env['AIGANG_COMMONS_DIR'] + '/tools'
+        assert env['PATH'].split(':')[0] == env['VERTAIR_COMMONS_DIR'] + '/tools'
         assert env['HARNESS_CREDENTIAL'] == 'harness-value'
         assert call['umask'] == '2'
         # The block is removed and the definition's path is the snapshot's.
@@ -550,7 +550,7 @@ def test_a_dispatch_naming_no_agent_starts_no_session_in_the_pm_agents_container
 
 
 def test_a_project_container_starts_the_harness_directly_as_before(project_subscriber):
-    """Without AIGANG_SESSION_LAUNCHER (every project container), nothing
+    """Without VERTAIR_SESSION_LAUNCHER (every project container), nothing
     changes: the harness starts directly, as the subscriber's own user, with
     the subscriber's home."""
     task = project_subscriber.dispatch('pm-drafting', 'A prompt with no dispatch block.')
@@ -559,4 +559,4 @@ def test_a_project_container_starts_the_harness_directly_as_before(project_subsc
     (call,) = project_subscriber.harness_calls()
     assert call['argv'] == ['--print', '--dangerously-skip-permissions', '-']
     assert call['env']['HOME'] == str(project_subscriber.home)
-    assert 'AIGANG_AGENT_ID' not in call['env']
+    assert 'VERTAIR_AGENT_ID' not in call['env']

@@ -5,7 +5,7 @@
 # no artifact (an empty artifact id).
 #
 # No parameter. One row, or none before Memory has first read Core.
-PREFIX aig: <urn:aigang:ontology:>
+PREFIX aig: <urn:vertair:ontology:>
 
 SELECT ?count ?category ?source ?artifact ?coreRecord
 WHERE {

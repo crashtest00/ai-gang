@@ -2,7 +2,7 @@
 # Step 4 — create the Django admin account the operator writes stories
 # with, from the platform .env.
 #
-# The core service is where an operator meets AI Gang, and until this
+# The core service is where an operator meets Vertair, and until this
 # account exists there is no way in. `manage.py ensure_admin` (added with
 # this flow) is the idempotent form: it creates the account the first time
 # and, on every run after that, leaves the existing account's password
@@ -26,20 +26,20 @@ source "$STARTUP_DIR/lib.sh"
 begin_step create-admin
 require_command docker
 
-admin_user="$(env_value AIGANG_ADMIN_USER)"
-admin_email="$(env_value AIGANG_ADMIN_EMAIL)"
-admin_password="$(env_value AIGANG_ADMIN_PASSWORD)"
+admin_user="$(env_value VERTAIR_ADMIN_USER)"
+admin_email="$(env_value VERTAIR_ADMIN_EMAIL)"
+admin_password="$(env_value VERTAIR_ADMIN_PASSWORD)"
 
 [[ -n "$admin_user" && -n "$admin_email" && -n "$admin_password" ]] \
-  || die "AIGANG_ADMIN_USER, AIGANG_ADMIN_EMAIL and AIGANG_ADMIN_PASSWORD must all be set in $AIGANG_ENV_FILE"
+  || die "VERTAIR_ADMIN_USER, VERTAIR_ADMIN_EMAIL and VERTAIR_ADMIN_PASSWORD must all be set in $VERTAIR_ENV_FILE"
 
 env_file="$(mktemp)"
 trap 'rm -f "$env_file"' EXIT
 chmod 600 "$env_file"
 {
-  printf 'AIGANG_ADMIN_USER=%s\n' "$admin_user"
-  printf 'AIGANG_ADMIN_EMAIL=%s\n' "$admin_email"
-  printf 'AIGANG_ADMIN_PASSWORD=%s\n' "$admin_password"
+  printf 'VERTAIR_ADMIN_USER=%s\n' "$admin_user"
+  printf 'VERTAIR_ADMIN_EMAIL=%s\n' "$admin_email"
+  printf 'VERTAIR_ADMIN_PASSWORD=%s\n' "$admin_password"
 } > "$env_file"
 
 docker exec --env-file "$env_file" \

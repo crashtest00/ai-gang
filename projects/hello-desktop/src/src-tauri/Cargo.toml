@@ -1,8 +1,8 @@
 [package]
 name = "hello-desktop"
 version = "0.1.0"
-description = "AI Gang Tauri desktop template"
-authors = ["AI Gang"]
+description = "Vertair Tauri desktop template"
+authors = ["Vertair"]
 edition = "2021"
 
 [lib]

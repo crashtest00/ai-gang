@@ -24,7 +24,7 @@ def test_two_reads_are_byte_identical_and_each_step_carries_its_iri():
     first, second = client.get('/lifecycle'), client.get('/lifecycle')
     assert first.status_code == 200 and first['Content-Type'] == 'application/json'
     assert first.content == second.content
-    assert all(step['iri'].startswith('urn:aigang:ontology:') for step in read_view(client)['steps'])
+    assert all(step['iri'].startswith('urn:vertair:ontology:') for step in read_view(client)['steps'])
 
 
 @pytest.mark.parametrize('method', ['post', 'put', 'delete', 'patch'])

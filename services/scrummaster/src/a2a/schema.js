@@ -1,6 +1,6 @@
 'use strict';
 
-// Canonical A2A-aligned schema validation for AI Gang.
+// Canonical A2A-aligned schema validation for Vertair.
 //
 // This is a hand-rolled validator rather than a JSON Schema library: the
 // object model is small and fixed (Part, Message, Task, Artifact, AgentCard,

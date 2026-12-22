@@ -13,7 +13,7 @@ const { startDispatchConsumers, stopDispatchConsumers } = require('./dispatchCon
 const PORT = process.env.PORT || 9000;
 
 // core's own consumer group on its command channel
-// (aigang:workitems:{project}), matching
+// (vertair:workitems:{project}), matching
 // services/core/workitems/stream_topology.py's COMMAND_GROUP exactly — a
 // local literal rather than a cross-service require, for the same reason
 // canonicalWorkItems.js keeps its own copy of the stream-naming contract
@@ -48,7 +48,7 @@ async function bootstrapStreams() {
 // Every stream + group this deployment addresses, for retention trimming.
 // Includes core's command stream (BF-08 finding 2): core's own
 // trim_acknowledged/trim_dead_letters have no caller, so without this entry
-// aigang:workitems:{project} is never trimmed. Same defaults as every other
+// vertair:workitems:{project} is never trimmed. Same defaults as every other
 // entry here — no separate schedule.
 function everyStreamGroup() {
   const targets = [];

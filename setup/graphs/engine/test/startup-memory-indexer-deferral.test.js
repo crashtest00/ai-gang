@@ -46,7 +46,7 @@ function stubDocker(dir, stopped, failing, arch) {
   const stub = path.join(bin, 'docker');
   fs.writeFileSync(stub, [
     '#!/usr/bin/env bash',
-    'printf "%s|%s\\n" "${PWD#$AIGANG_TEST_ROOT/}" "$*" >> "$AIGANG_TEST_ARGV"',
+    'printf "%s|%s\\n" "${PWD#$VERTAIR_TEST_ROOT/}" "$*" >> "$VERTAIR_TEST_ARGV"',
     ...(failing ? [`if [[ "$*" == "${failing}"* ]]; then exit 1; fi`] : []),
     ...(arch ? [`if [[ "$1" == "version" ]]; then printf "${arch}\\n"; exit 0; fi`] : []),
     'if [[ "$1" == "inspect" ]]; then',
@@ -62,8 +62,8 @@ function stubDocker(dir, stopped, failing, arch) {
 }
 
 function makeEnv({ stopped = [], failing = null, arch = null } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-indexer-deferral-'));
-  fs.writeFileSync(path.join(root, 'ai-gang.config.json'), JSON.stringify(CONFIG));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-indexer-deferral-'));
+  fs.writeFileSync(path.join(root, 'vertair.config.json'), JSON.stringify(CONFIG));
   fs.mkdirSync(path.join(root, 'projects', PROJECT), { recursive: true });
   fs.writeFileSync(path.join(root, 'projects', PROJECT, 'Dockerfile'), 'FROM node:22-alpine\n');
   for (const service of ['scrummaster', 'core', 'memory']) {
@@ -75,17 +75,17 @@ function makeEnv({ stopped = [], failing = null, arch = null } = {}) {
     path.join(REPO_ROOT, 'setup', 'graphs', 'engine', 'lib', 'config'),
     path.join(root, 'setup', 'graphs', 'engine', 'lib', 'config')
   );
-  const stateDir = path.join(root, '.ai-gang');
+  const stateDir = path.join(root, '.vertair');
   fs.mkdirSync(stateDir, { recursive: true });
   const env = {
     ...process.env,
     PATH: `${stubDocker(root, stopped, failing, arch)}:${process.env.PATH}`,
-    AIGANG_ROOT: root,
-    AIGANG_STATE_DIR: stateDir,
-    AIGANG_TEST_ROOT: root,
-    AIGANG_TEST_ARGV: path.join(root, 'argv'),
-    AIGANG_WAIT_ATTEMPTS: '3',
-    AIGANG_WAIT_INTERVAL: '0',
+    VERTAIR_ROOT: root,
+    VERTAIR_STATE_DIR: stateDir,
+    VERTAIR_TEST_ROOT: root,
+    VERTAIR_TEST_ARGV: path.join(root, 'argv'),
+    VERTAIR_WAIT_ATTEMPTS: '3',
+    VERTAIR_WAIT_INTERVAL: '0',
   };
   const init = spawnSync('bash', [path.join(STARTUP_DIR, 'status.sh'), 'init'], {
     env, encoding: 'utf8', timeout: 15000,
@@ -99,8 +99,8 @@ function runStep(script, env) {
 }
 
 function calls(env) {
-  if (!fs.existsSync(env.AIGANG_TEST_ARGV)) return [];
-  return fs.readFileSync(env.AIGANG_TEST_ARGV, 'utf8').trim().split('\n').filter(Boolean)
+  if (!fs.existsSync(env.VERTAIR_TEST_ARGV)) return [];
+  return fs.readFileSync(env.VERTAIR_TEST_ARGV, 'utf8').trim().split('\n').filter(Boolean)
     .map((line) => {
       const [cwd, ...rest] = line.split('|');
       return { cwd, command: rest.join('|') };
@@ -159,12 +159,12 @@ const PUBLISHED = 'ghcr.io/crashtest00/ai-gang/memory-proposer';
 function commitProposer(env) {
   const git = (...args) => {
     const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
-      cwd: env.AIGANG_ROOT, encoding: 'utf8',
+      cwd: env.VERTAIR_ROOT, encoding: 'utf8',
     });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   };
-  const dir = path.join(env.AIGANG_ROOT, 'services', 'memory', 'proposer');
+  const dir = path.join(env.VERTAIR_ROOT, 'services', 'memory', 'proposer');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'Dockerfile'), 'FROM scratch\n');
   git('init', '-q');
@@ -288,7 +288,7 @@ test('step 9 fails, by name, when the proposal model does not come up, and does 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /memory-proposer is not running/);
   assert.ok(!calls(env).some((c) => c.command === 'compose up -d memory-semantics'));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(env.AIGANG_STATE_DIR, 'status.json'), 'utf8')).state, 'failed');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(env.VERTAIR_STATE_DIR, 'status.json'), 'utf8')).state, 'failed');
 });
 
 test('step 9 fails, by name, when the indexer does not come up', () => {
@@ -296,7 +296,7 @@ test('step 9 fails, by name, when the indexer does not come up', () => {
   const result = runStep('start-project.sh', env);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /memory-indexer is not running/);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(env.AIGANG_STATE_DIR, 'status.json'), 'utf8')).state, 'failed');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(env.VERTAIR_STATE_DIR, 'status.json'), 'utf8')).state, 'failed');
 });
 
 test('step 9 fails, by name, when the semantic layer does not come up', () => {
@@ -304,7 +304,7 @@ test('step 9 fails, by name, when the semantic layer does not come up', () => {
   const result = runStep('start-project.sh', env);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /memory-semantics is not running/);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(env.AIGANG_STATE_DIR, 'status.json'), 'utf8')).state, 'failed');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(env.VERTAIR_STATE_DIR, 'status.json'), 'utf8')).state, 'failed');
 });
 
 // ---- the contract ----

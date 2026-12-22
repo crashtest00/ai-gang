@@ -34,7 +34,7 @@
 # services/core/run_tests.sh's caller does
 # (flock /tmp/v4-wis-suite.lock ./run_tests.sh -q) rather than relying on
 # the caller to remember it: this file's tests write to the real
-# aigang:librarian:requests/:responses stream names a live librarian
+# vertair:librarian:requests/:responses stream names a live librarian
 # consumer also reads, so it must never run concurrently with that suite
 # against the same shared test Redis container (V4 audit Pass 2 row 35).
 set -euo pipefail

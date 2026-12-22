@@ -92,7 +92,7 @@ def _request(artifact_id, path):
 def _follow_the_switch_procedure(redis) -> list:
     """``librarian/README.md``'s steps 2 and 3, command for command.
     Returns the entry ids it acknowledged."""
-    # Step 2: XPENDING aigang:librarian:requests librarian - + <count>,
+    # Step 2: XPENDING vertair:librarian:requests librarian - + <count>,
     # <count> at least the summary form's total.
     total = redis.xpending(REQUEST_STREAM, REQUEST_GROUP)['pending']
     pending = redis.xpending_range(REQUEST_STREAM, REQUEST_GROUP, min='-', max='+', count=max(total, 1))

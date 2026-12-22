@@ -17,14 +17,14 @@ const STATUS = path.join(STARTUP_DIR, 'status.sh');
 const STEPS = path.join(STARTUP_DIR, 'steps.sh');
 
 function makeStateDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-status-'));
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-status-'));
 }
 
 function status(stateDir, ...args) {
   return spawnSync('bash', [STATUS, ...args], {
     encoding: 'utf8',
     timeout: 15000,
-    env: { ...process.env, AIGANG_STATE_DIR: stateDir },
+    env: { ...process.env, VERTAIR_STATE_DIR: stateDir },
   });
 }
 
@@ -197,14 +197,14 @@ test('a step logs to stdout when nothing is tailing the log file', () => {
   const result = spawnSync('bash', ['-c',
     `source "${path.join(STARTUP_DIR, 'lib.sh')}"; log "a message"`], {
     encoding: 'utf8', timeout: 15000,
-    env: { ...process.env, AIGANG_STATE_DIR: dir },
+    env: { ...process.env, VERTAIR_STATE_DIR: dir },
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), '[startup] a message');
 });
 
 test('a step logs only to the file when the container is tailing it, so nothing prints twice', () => {
-  // The AI Gang container tails .ai-gang/startup.log to its own stdout,
+  // The Vertair container tails .vertair/startup.log to its own stdout,
   // because the agent's tool output never reaches it. Printing directly
   // as well would show the operator every line of the run twice.
   const dir = makeStateDir();
@@ -212,7 +212,7 @@ test('a step logs only to the file when the container is tailing it, so nothing 
   const result = spawnSync('bash', ['-c',
     `source "${path.join(STARTUP_DIR, 'lib.sh')}"; log "a message"; warn "a warning"`], {
     encoding: 'utf8', timeout: 15000,
-    env: { ...process.env, AIGANG_STATE_DIR: dir, AIGANG_LOG_TAILED: '1' },
+    env: { ...process.env, VERTAIR_STATE_DIR: dir, VERTAIR_LOG_TAILED: '1' },
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, '');

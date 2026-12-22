@@ -33,7 +33,7 @@ const { fromStreamFields } = require('./envelope');
 
 const REDIS_URL = process.env.REDIS_TEST_URL || 'redis://localhost:16399';
 const PROJECT = 'v5-constructor-test';
-const STREAM = `aigang:gateway:${PROJECT}`;
+const STREAM = `vertair:gateway:${PROJECT}`;
 const TASK_ID = 'HW-1';
 const CONTEXT_ID = 'HW-CTX-1';
 const DISPATCH_MESSAGE_ID = 'msg-dispatch-abc';
@@ -90,7 +90,7 @@ function submit(dispatch, args, { env = {}, unset = [], taskId = TASK_ID } = {})
     A2A_TASK_ID: taskId,
     A2A_CONTEXT_ID: CONTEXT_ID,
     A2A_LAST_MESSAGE_ID: DISPATCH_MESSAGE_ID,
-    AIGANG_COMMONS_DIR: dispatch.commonsDir,
+    VERTAIR_COMMONS_DIR: dispatch.commonsDir,
     CLAUDE_CODE_SESSION_ID: SESSION_ID,
     ...env,
   };
@@ -709,7 +709,7 @@ test('the per-dispatch snapshot marks the constructor executable, and it runs by
         env: {
           ...process.env,
           PATH: `${snapshot.toolsDir}:${process.env.PATH}`,
-          AIGANG_COMMONS_DIR: snapshot.commonsDir,
+          VERTAIR_COMMONS_DIR: snapshot.commonsDir,
         },
       }, (err, stdout, stderr) => resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }));
     });
@@ -778,10 +778,10 @@ const PM_CASES = [
   },
   {
     name: 'create-work-item (a step item)',
-    args: ['create-work-item', '--type', 'urn:aigang:ontology:lifecycleStep2', '--parent', 'version-1',
+    args: ['create-work-item', '--type', 'urn:vertair:ontology:lifecycleStep2', '--parent', 'version-1',
       '--display-name', '2 Draft the PRD', '--status', 'proposed'],
     data: {
-      operation: 'create_work_item', type: 'urn:aigang:ontology:lifecycleStep2', parentId: 'version-1',
+      operation: 'create_work_item', type: 'urn:vertair:ontology:lifecycleStep2', parentId: 'version-1',
       displayName: '2 Draft the PRD', status: 'proposed',
     },
   },

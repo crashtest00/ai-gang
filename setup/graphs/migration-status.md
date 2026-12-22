@@ -65,7 +65,7 @@ guide's "Phases 1 and 2 have skip conditions; always check them" implies a
 skip decision beyond 1.0/1.1's already-idempotent internal steps ("skip any
 step already done for this Jira instance," the "linear steps... but that's
 not the same as branching on detected state" already noted here). The
-document never asks whether this AI Gang deployment wants Jira integration
+document never asks whether this Vertair deployment wants Jira integration
 at all before doing that setup — it's simply assumed. Given the product
 owner's own framing that "Jira isn't required," whether to do Phase 1's
 instance-level setup at all (create the service account, create the custom

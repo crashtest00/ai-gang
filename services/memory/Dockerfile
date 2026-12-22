@@ -1,4 +1,4 @@
-# AI Gang Memory — one image (aigang-memory) for memory-api, memory-copier,
+# Vertair Memory — one image (vertair-memory) for memory-api, memory-copier,
 # memory-extraction, memory-indexer, memory-semantics and the one-shot
 # migrate (Durable Agent Session Record §4), selected by the command each
 # docker-compose.yml service passes. Packaged the way services/core/ is.

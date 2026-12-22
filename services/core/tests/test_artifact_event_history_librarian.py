@@ -3,7 +3,7 @@ Durable Artifact Event History REQ-04 — the librarian's one answer per
 request is durable before the request is acknowledged.
 
 Every request here travels the real path: a real envelope on the real
-``aigang:librarian:requests`` stream in the test Redis, read by the real
+``vertair:librarian:requests`` stream in the test Redis, read by the real
 consumer (``librarian_env``, the same subscriber ``manage.py run_librarian``
 starts), with its answer committed to the outbox and relayed by the real
 ``workitems.relay.relay_once``. A second handling of one request is a real
@@ -249,7 +249,7 @@ def test_the_partial_unique_index_refuses_a_second_answer_for_one_request_only(c
     assert responses.is_answer_refusal(refused.value)
 
     with transaction.atomic():
-        store.write_outbox_event(stream='aigang:artifacts:events', envelope=_answer_envelope(correlation_id))
+        store.write_outbox_event(stream='vertair:artifacts:events', envelope=_answer_envelope(correlation_id))
     assert OutboxEvent.objects.count() == 2
 
 

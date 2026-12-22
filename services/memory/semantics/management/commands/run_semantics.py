@@ -1,7 +1,7 @@
 """``memory-semantics``'s process: the derived store's one owner (Ontology
 Profile REQ-07).
 
-It loads AI Gang's built-in profile and refuses to start on a refused one,
+It loads Vertair's built-in profile and refuses to start on a refused one,
 so nothing is derived from it (REQ-01). It opens the store on Memory's
 ``memory-semantics`` volume, rebuilds it when the shipped profile changed
 since the store was derived (build brief I-75), and then loops: each pass

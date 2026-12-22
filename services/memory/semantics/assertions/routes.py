@@ -17,7 +17,7 @@ A relayed call names its actor, the person Core authenticated, in
 ``X-Assertion-Actor``; a relayed call without one is refused
 ``actor-required`` and recorded nowhere. Every other relayed call is recorded
 with its result in the call record, and its response carries the call's id in
-``AIGang-Assertion-Call``. A call that changes the record returns once its
+``Vertair-Assertion-Call``. A call that changes the record returns once its
 assertion's node is in the store, or out of it (``Semantics.write_claims``),
 so a query sent after it sees it.
 """
@@ -39,7 +39,7 @@ log = logging.getLogger('memory.semantics')
 
 JSON = 'application/json'
 ACTOR_HEADER = 'X-Assertion-Actor'
-CALL_HEADER = 'AIGang-Assertion-Call'
+CALL_HEADER = 'Vertair-Assertion-Call'
 ACTOR_REQUIRED = 'actor-required'
 _SERVED = SEMANTICS + 'graph:'
 

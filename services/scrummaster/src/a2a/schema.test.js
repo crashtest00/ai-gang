@@ -58,7 +58,7 @@ test('validateMessage rejects "from"/"to" as top-level content fields', () => {
   assert.throws(() => schema.validateMessage(message2), schema.A2AValidationError);
 });
 
-// AI Gang integration metadata must live in `metadata`
+// Vertair integration metadata must live in `metadata`
 
 test('validateTask accepts an external system key inside metadata', () => {
   schema.validateTask(buildTask({
@@ -133,7 +133,7 @@ test('validateAgentCard accepts a complete card', () => {
   schema.validateAgentCard({
     name: 'Backend Agent',
     description: 'desc',
-    provider: { organization: 'AI Gang' },
+    provider: { organization: 'Vertair' },
     version: '1.0.0',
     protocolVersion: '0.2',
     capabilities: { streaming: false },

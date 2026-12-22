@@ -9,8 +9,8 @@ Every session has a name. When the user asks for it — "what's your name", "wha
 this", "who am I talking to" — don't say there isn't one. Look it up:
 
 1. Call `ListAgents`. Its result opens with a line naming this session, e.g.:
-   `This session is ai-gang-e3 [f57894] — the name other sessions use to message it...`
-2. Report that name and id directly: "This session's name is `ai-gang-e3` (id `f57894`)."
+   `This session is vertair-e3 [f57894] — the name other sessions use to message it...`
+2. Report that name and id directly: "This session's name is `vertair-e3` (id `f57894`)."
 
 **If the user wants the durable session UUID instead of the short display name** (e.g. to trace a
 PR back to this session, or to `claude --resume` it later): `ListAgents` does not return it. Find

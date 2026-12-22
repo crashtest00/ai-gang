@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The startup status record: .ai-gang/status.json in the operator's
+# The startup status record: .vertair/status.json in the operator's
 # checkout, outside every container, so it can be read while the run is in
 # progress and after it ends — from a second shell on the host, without
 # attaching to anything.
@@ -23,9 +23,9 @@
 set -euo pipefail
 
 STARTUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-AIGANG_ROOT="${AIGANG_ROOT:-$(cd "$STARTUP_DIR/../.." && pwd)}"
-AIGANG_STATE_DIR="${AIGANG_STATE_DIR:-$AIGANG_ROOT/.ai-gang}"
-STATUS_FILE="$AIGANG_STATE_DIR/status.json"
+VERTAIR_ROOT="${VERTAIR_ROOT:-$(cd "$STARTUP_DIR/../.." && pwd)}"
+VERTAIR_STATE_DIR="${VERTAIR_STATE_DIR:-$VERTAIR_ROOT/.vertair}"
+STATUS_FILE="$VERTAIR_STATE_DIR/status.json"
 ADMIN_URL="http://127.0.0.1:9100/django-admin/"
 
 command -v jq >/dev/null 2>&1 || { echo "status.sh requires 'jq' on PATH" >&2; exit 1; }
@@ -34,7 +34,7 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 write_json() {
   local tmp
-  tmp="$(mktemp "$AIGANG_STATE_DIR/.status.XXXXXX")"
+  tmp="$(mktemp "$VERTAIR_STATE_DIR/.status.XXXXXX")"
   cat > "$tmp"
   mv "$tmp" "$STATUS_FILE"
 }
@@ -49,7 +49,7 @@ edit() {
 }
 
 cmd_init() {
-  mkdir -p "$AIGANG_STATE_DIR"
+  mkdir -p "$VERTAIR_STATE_DIR"
   local steps_json
   steps_json="$("$STARTUP_DIR/steps.sh" list | jq -R -s '
     split("\n") | map(select(length > 0)) | map(split("|")) |

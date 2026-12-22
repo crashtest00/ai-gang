@@ -1,7 +1,7 @@
-# AI Gang - DevOps Handbook
+# Vertair - DevOps Handbook
 ## Continuous Integration & Delivery for Containerized Workspaces
 
-**Purpose**: Reference guide for the AI Gang DevOps agent. Covers CI/CD architecture, tooling decisions, and operational procedures for maintaining the AI Gang development lifecycle.
+**Purpose**: Reference guide for the Vertair DevOps agent. Covers CI/CD architecture, tooling decisions, and operational procedures for maintaining the Vertair development lifecycle.
 
 **Date**: March 19, 2026
 **Version**: 1.0 - Jenkins CI/CD Foundation
@@ -22,12 +22,12 @@
 
 ### Guiding Principles
 
-The AI Gang DevOps layer is designed around the same core value as the development layer: **isolation without friction**. Each project container is self-contained during development; the CI/CD pipeline must honor that boundary while still providing centralized visibility and control.
+The Vertair DevOps layer is designed around the same core value as the development layer: **isolation without friction**. Each project container is self-contained during development; the CI/CD pipeline must honor that boundary while still providing centralized visibility and control.
 
 Key principles:
 
 **1. One Project, One Droplet**
-Each project runs on its own droplet with its own Jenkins instance. There is no shared CI/CD infrastructure between projects. The `ai-gang` repo is the canonical source — cloning it on a fresh droplet and running the bootstrap scripts is all that is needed to stand up a fully working project. Zero external dependencies on other projects or shared services.
+Each project runs on its own droplet with its own Jenkins instance. There is no shared CI/CD infrastructure between projects. The `vertair` repo is the canonical source — cloning it on a fresh droplet and running the bootstrap scripts is all that is needed to stand up a fully working project. Zero external dependencies on other projects or shared services.
 
 **2. Tickets Drive Everything**
 Work originates as a canonical work item in Django/`core`, the platform's record of all work. The Refinement Agent interprets work items and breaks them into subtasks. Nothing gets built that doesn't trace back to a work item.
@@ -74,7 +74,7 @@ Each project lives entirely on its own droplet. There is no shared CI/CD infrast
 │                                                             │
 │  ┌──────────────────────────────────────┐                   │
 │  │ Jenkins Container                    │                   │
-│  │  - Config generated from ai-gang     │                   │
+│  │  - Config generated from vertair     │                   │
 │  │  - Receives GitHub PR webhooks       │                   │
 │  │  - Auto-merges on green tests        │                   │
 │  │  - Reports failures to core, no Jira │                   │
@@ -106,7 +106,7 @@ Each project lives entirely on its own droplet. There is no shared CI/CD infrast
 | Shared Jenkins across projects | ❌ Creates cross-project dependency — one droplet failure affects all projects |
 | **Jenkins per project droplet** | ✅ **Chosen** — fully self-contained, zero external dependencies |
 
-The core constraint is that each project must be bootstrappable from a fresh droplet by cloning `ai-gang` and running the init scripts. A shared Jenkins would break that guarantee. Jenkins config lives in `ai-gang` at `jenkins/`, and `init-jenkins.sh` builds and runs it from there on each droplet — the codebase stays DRY but each deployment is independent.
+The core constraint is that each project must be bootstrappable from a fresh droplet by cloning `vertair` and running the init scripts. A shared Jenkins would break that guarantee. Jenkins config lives in `vertair` at `jenkins/`, and `init-jenkins.sh` builds and runs it from there on each droplet — the codebase stays DRY but each deployment is independent.
 
 ### Repo Count: Decide at Project Initiation
 
@@ -127,7 +127,7 @@ Jenkins runs as its own persistent container on the project droplet, alongside t
 
 **Directory layout:**
 ```
-~/ai-gang/
+~/vertair/
 ├── setup/                    # Agent definitions (read-only mounts)
 ├── jenkins/                  # The one Jenkins config; init-jenkins.sh builds and runs from here
 │   ├── Dockerfile
@@ -145,7 +145,7 @@ Jenkins runs as its own persistent container on the project droplet, alongside t
     └── init-repo.sh          # Per-repo: branches, protection, webhook, Jenkinsfile
 ```
 
-There is one Jenkins config, at `~/ai-gang/jenkins/`, and no per-project copy.
+There is one Jenkins config, at `~/vertair/jenkins/`, and no per-project copy.
 `init-jenkins.sh` builds the image and starts the master straight from that
 directory: `Dockerfile`, `docker-compose.yml`, `plugins.txt` and `jenkins.yaml`
 are all used as they are, with nothing project-specific to fill in. The one
@@ -280,7 +280,7 @@ see The Full Lifecycle and Production Promotion below for the full flow.
    - Reads the work item's full context from `core` — it never calls Jira;
      Django/`core` is the platform's only Jira client (V5.1 REQ-01)
    - Constructs prompt including agent definition path
-   - Durably dispatches to the agent's Redis Stream (aigang:agent:{project}:{suffix})
+   - Durably dispatches to the agent's Redis Stream (vertair:agent:{project}:{suffix})
 
 4. SPECIALIST AGENTS WORK
    - Container's Streams consumer (setup/subscriber.js) invokes Claude Code with prompt
@@ -291,7 +291,7 @@ see The Full Lifecycle and Production Promotion below for the full flow.
      /agent-docs on the host takes effect at the next dispatch and never
      inside a running session — nothing an agent reads changes under it
      mid-session. Each session logs the snapshot's content hash as
-     AIGANG_COMMONS_VERSION, which is the record of what it actually read.
+     VERTAIR_COMMONS_VERSION, which is the record of what it actually read.
    - Creates branch: feature/GANG-42-password-reset
    - Writes code inside project container
    - Opens PR on GitHub
@@ -588,19 +588,19 @@ docker system prune -a
 
 | File | Location | Purpose |
 |------|----------|---------|
-| `Dockerfile` | `~/ai-gang/jenkins/` | Jenkins image definition |
-| `docker-compose.yml` | `~/ai-gang/jenkins/` | Jenkins container config |
-| `jenkins.yaml` | `~/ai-gang/jenkins/` | JCasC — credentials, job DSL |
-| `plugins.txt` | `~/ai-gang/jenkins/` | Plugins baked into image at build time |
-| `init-jenkins.sh` | `~/ai-gang/scripts/` | One-time: build and start the Jenkins master from `~/ai-gang/jenkins/` |
-| `init-project.sh` | `~/ai-gang/scripts/` | Bootstrap: project folder and registration (Jira only with `--connect-jira`) |
-| `init-repo.sh` | `~/ai-gang/scripts/` | Per-repo: branches, protection, webhook, Jenkinsfile |
+| `Dockerfile` | `~/vertair/jenkins/` | Jenkins image definition |
+| `docker-compose.yml` | `~/vertair/jenkins/` | Jenkins container config |
+| `jenkins.yaml` | `~/vertair/jenkins/` | JCasC — credentials, job DSL |
+| `plugins.txt` | `~/vertair/jenkins/` | Plugins baked into image at build time |
+| `init-jenkins.sh` | `~/vertair/scripts/` | One-time: build and start the Jenkins master from `~/vertair/jenkins/` |
+| `init-project.sh` | `~/vertair/scripts/` | Bootstrap: project folder and registration (Jira only with `--connect-jira`) |
+| `init-repo.sh` | `~/vertair/scripts/` | Per-repo: branches, protection, webhook, Jenkinsfile |
 | `Jenkinsfile` | Each repo root (generated) | Per-repo pipeline definition |
-| This handbook | `~/ai-gang/setup/` | DevOps agent reference |
+| This handbook | `~/vertair/setup/` | DevOps agent reference |
 
 ---
 
-**Author**: AI Gang - DevOps Team
+**Author**: Vertair - DevOps Team
 **Version**: 1.0 - Jenkins CI/CD Foundation
 **Date**: March 19, 2026
 **Status**: Draft — Jenkins topology decided, implementation pending

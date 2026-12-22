@@ -1,6 +1,6 @@
 # Release Strategy
 
-**Purpose**: Define how AI Gang moves software from agent development through human testing to production.
+**Purpose**: Define how Vertair moves software from agent development through human testing to production.
 
 ---
 
@@ -30,7 +30,7 @@
 
 ### Development
 
-Each project has a private development VM. It hosts AI Gang, the source workspaces, agent containers, and development services. Agents implement Jira tickets on feature branches, run tests, and open pull requests from this VM.
+Each project has a private development VM. It hosts Vertair, the source workspaces, agent containers, and development services. Agents implement Jira tickets on feature branches, run tests, and open pull requests from this VM.
 
 The application itself is not publicly exposed from development. Only narrowly scoped integration endpoints, such as the authenticated Jira webhook, may be reachable through a tunnel. Redis, CI administration, development servers, workspaces, and SSH remain private or access-controlled.
 

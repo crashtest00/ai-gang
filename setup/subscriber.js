@@ -27,7 +27,7 @@
  * Optional env vars:
  *   AGENT_CHANNEL_SUFFIX   — scope this container to one agent role (e.g.
  *                            "backend"). Consumes exactly
- *                            aigang:agent:{project}:{suffix}.
+ *                            vertair:agent:{project}:{suffix}.
  *   AGENT_CHANNEL_SUFFIXES — comma-separated list of roles for a single
  *                            container handling multiple roles (e.g.
  *                            "refinement,backend,frontend,devops"). Each
@@ -40,7 +40,7 @@
  *                            (defaults to PROJECT_NAME).
  *   AGENT_MAX_ATTEMPTS     — must match ScrumMaster's per-stream maxAttempts
  *                            default (default 3).
- *   AIGANG_SESSION_LAUNCHER — set only in the PM Agents container
+ *   VERTAIR_SESSION_LAUNCHER — set only in the PM Agents container
  *                            (services/pm-agents/entrypoint): each session runs
  *                            as its agent's own user, through this launcher
  *                            (sessionCommand below; PM Agents REQ-23).
@@ -57,9 +57,9 @@
  * agent reads can change under it. The whole dispatch context is in the
  * session's environment rather than only in its prompt — seven variables:
  * PROJECT_NAME, REDIS_HOST, A2A_TASK_ID, A2A_CONTEXT_ID, A2A_LAST_MESSAGE_ID,
- * AIGANG_COMMONS_DIR and AIGANG_COMMONS_VERSION — with the snapshot's `tools/`
+ * VERTAIR_COMMONS_DIR and VERTAIR_COMMONS_VERSION — with the snapshot's `tools/`
  * first on PATH, so a tool is invoked by name. A PM Agent dispatch adds an
- * eighth, AIGANG_AGENT_ID, and may name the session's model (sessionLaunch
+ * eighth, VERTAIR_AGENT_ID, and may name the session's model (sessionLaunch
  * below; PM Agents REQ-20, REQ-21).
  *
  * A kind=TASK envelope's `payload` is a canonical A2A Message ({ kind:
@@ -98,10 +98,10 @@ if (!PROJECT_NAME) {
 
 const NORMALIZED_PROJECT = PROJECT_NAME.toLowerCase();
 const REDIS_URL = `redis://${REDIS_HOST}:${REDIS_PORT}`;
-const GATEWAY_STREAM = `aigang:gateway:${NORMALIZED_PROJECT}`;
+const GATEWAY_STREAM = `vertair:gateway:${NORMALIZED_PROJECT}`;
 
 function agentStreamName(suffix) {
-  return `aigang:agent:${NORMALIZED_PROJECT}:${suffix}`;
+  return `vertair:agent:${NORMALIZED_PROJECT}:${suffix}`;
 }
 
 // Extract the Claude Code prompt text from a kind=TASK envelope's payload —
@@ -129,7 +129,7 @@ const DISPATCH_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:\/@+-]*$/;
 
 // The session's launch, from the dispatch prompt: the prompt the session is
 // given (the block removed), the harness's arguments, and the environment the
-// block adds. The session's agent id is AIGANG_AGENT_ID; its session id is the
+// block adds. The session's agent id is VERTAIR_AGENT_ID; its session id is the
 // harness's own, which the harness exports to the commands a session runs
 // (CLAUDE_CODE_SESSION_ID, the value the submit tool already sends as
 // metadata.sessionId) — this subscriber neither mints nor chooses it. The
@@ -156,7 +156,7 @@ function sessionLaunch(prompt) {
   return {
     prompt: lines.slice(end + 1).join('\n'),
     args: [...args, ...(model ? ['--model', model] : []), '-'],
-    env: { AIGANG_AGENT_ID: fields.agentId },
+    env: { VERTAIR_AGENT_ID: fields.agentId },
     agentId: fields.agentId,
     model,
   };
@@ -169,7 +169,7 @@ function sessionLaunch(prompt) {
 // own user, which may run the launcher as each agent, never runs a session,
 // so a dispatch that names no agent is not launched. Without the variable, as
 // in every project container, the harness starts directly, as before.
-const SESSION_LAUNCHER = process.env.AIGANG_SESSION_LAUNCHER || '';
+const SESSION_LAUNCHER = process.env.VERTAIR_SESSION_LAUNCHER || '';
 
 // The command that starts the session for a launch (sessionLaunch above).
 // Throws when this container runs sessions as their agents and the dispatch
@@ -308,9 +308,9 @@ function runClaude(envelope) {
     );
 
     // Pass the prompt via stdin to avoid shell escaping issues with complex prompts
-    // Only a dispatch that names its agent gives the session AIGANG_AGENT_ID:
+    // Only a dispatch that names its agent gives the session VERTAIR_AGENT_ID:
     // a value this process inherited is never passed on to another session.
-    const { AIGANG_AGENT_ID: _inherited, ...inheritedEnv } = process.env;
+    const { VERTAIR_AGENT_ID: _inherited, ...inheritedEnv } = process.env;
     const child = execFile(
       command.file,
       command.args,
@@ -328,8 +328,8 @@ function runClaude(envelope) {
           // payload.messageId — not envelope.messageId, which is the
           // transport id envelope.js mints for the stream entry.
           A2A_LAST_MESSAGE_ID: envelope.payload?.messageId,
-          // PATH (snapshot tools first), AIGANG_COMMONS_DIR and
-          // AIGANG_COMMONS_VERSION. Spread last so its PATH wins.
+          // PATH (snapshot tools first), VERTAIR_COMMONS_DIR and
+          // VERTAIR_COMMONS_VERSION. Spread last so its PATH wins.
           ...sessionEnv(snapshot),
         },
         timeout: 30 * 60 * 1000, // 30 minute timeout per task

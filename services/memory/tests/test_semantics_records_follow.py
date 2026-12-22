@@ -21,7 +21,7 @@ from tests.test_semantics_records_support import (  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-WI = 'urn:aigang:work-item:'
+WI = 'urn:vertair:work-item:'
 
 
 def _store_text(layer) -> str:
@@ -38,7 +38,7 @@ def test_the_record_graph_is_derived_without_v6s_index_and_without_a_connection_
     core.task(wi, [('m', None)])
     IndexUnit.objects.all().delete()                  # V6's index holds nothing, and its indexer is not running
     rlayer.settle()
-    assert rlayer.objects(WI + wi, 'hasComment') == {f'urn:aigang:comment:{comment}'}
+    assert rlayer.objects(WI + wi, 'hasComment') == {f'urn:vertair:comment:{comment}'}
     assert len(rlayer.objects(WI + wi, 'hasTask')) == 1
     assert IndexUnit.objects.count() == 0
     # Memory holds one database connection configuration, its own, and no module of the record graph opens one.
@@ -116,8 +116,8 @@ def test_after_downtime_the_follow_reads_on_from_the_cursor_it_last_completed(rl
     rlayer.url = f'http://127.0.0.1:{rlayer.endpoint.port}'
     rlayer.follower.catch_up()
     rlayer.derive()
-    assert f'urn:aigang:comment:{comment}' in rlayer.objects(WI + wi, 'hasComment')
-    assert f'urn:aigang:commit:{SQUASH}' in rlayer.objects(WI + wi, 'produced')
+    assert f'urn:vertair:comment:{comment}' in rlayer.objects(WI + wi, 'hasComment')
+    assert f'urn:vertair:commit:{SQUASH}' in rlayer.objects(WI + wi, 'produced')
     work_item_reads = [cursor for path, cursor in core.reads if path == '/work-items/changes']
     assert work_item_reads and all(cursor != '' for cursor in work_item_reads), core.reads
     assert RecordMirror.objects.filter(kind='delivery_artifact', key=row).exists()
@@ -132,7 +132,7 @@ def test_a_cursor_the_session_listing_refuses_is_read_in_full(rlayer):
     fresh = archive.session('fresh')
     rlayer.settle()
     assert set(RecordMirror.objects.filter(kind='session').values_list('key', flat=True)) == {fresh}
-    assert rlayer.rows('SELECT ?s WHERE { ?s a aig:Session }') == [{'s': f'urn:aigang:session:{fresh}'}]
+    assert rlayer.rows('SELECT ?s WHERE { ?s a aig:Session }') == [{'s': f'urn:vertair:session:{fresh}'}]
 
 
 def test_while_derivation_is_paused_a_query_reports_possible_incompleteness(rlayer):
@@ -143,19 +143,19 @@ def test_while_derivation_is_paused_a_query_reports_possible_incompleteness(rlay
     assert rlayer.sparql(ask).incomplete is False
     comment = core.comment(wi)           # derivation (the loop's step) does not run, and nothing has read it
     lagging = rlayer.sparql(ask)
-    assert lagging.incomplete is True and 'not read yet' in lagging.headers['AIGang-Incomplete-Reasons']
+    assert lagging.incomplete is True and 'not read yet' in lagging.headers['Vertair-Incomplete-Reasons']
     rlayer.follower.catch_up()           # read into the mirror, still not derived
     assert rlayer.sparql(ask).incomplete is True
     rlayer.derive()
     assert rlayer.sparql(ask).incomplete is False
-    assert rlayer.objects(WI + wi, 'hasComment') == {f'urn:aigang:comment:{comment}'}
+    assert rlayer.objects(WI + wi, 'hasComment') == {f'urn:vertair:comment:{comment}'}
 
 
 def test_an_owner_that_cannot_be_read_makes_results_possibly_incomplete(rlayer):
     rlayer.settle()
     rlayer.loopback.down = True
     reply = rlayer.sparql('ASK { ?s ?p ?o }')
-    assert reply.incomplete is True and 'cannot be read' in reply.headers['AIGang-Incomplete-Reasons']
+    assert reply.incomplete is True and 'cannot be read' in reply.headers['Vertair-Incomplete-Reasons']
     rlayer.loopback.down = False
     assert rlayer.sparql('ASK { ?s ?p ?o }').incomplete is False
 
@@ -205,8 +205,8 @@ def test_a_deleted_comment_and_delivery_artifact_leave_the_graph_even_when_their
     core.delete_artifact(row)
     rlayer.settle()                                   # no event was read: the work item's read says they are gone
     assert _names(rlayer, comment, row, 'job/app/1') == []
-    assert rlayer.objects(WI + wi, 'hasComment') == {f'urn:aigang:comment:{other}'}
-    assert rlayer.trace(WI + wi) and all(r['to'] != f'urn:aigang:comment:{comment}'
+    assert rlayer.objects(WI + wi, 'hasComment') == {f'urn:vertair:comment:{other}'}
+    assert rlayer.trace(WI + wi) and all(r['to'] != f'urn:vertair:comment:{comment}'
                                                 for r in rlayer.trace(WI + wi))
 
 
@@ -255,7 +255,7 @@ def test_an_event_asks_for_a_catch_up_of_the_classes_it_can_have_changed(rlayer,
     assert wait_for(lambda: consumer.poll(block_ms=100) or RecordMirror.objects.filter(
         kind='comment', key=comment).exists(), 10)
     rlayer.derive()
-    assert rlayer.objects(WI + wi, 'hasComment') == {f'urn:aigang:comment:{comment}'}
+    assert rlayer.objects(WI + wi, 'hasComment') == {f'urn:vertair:comment:{comment}'}
     assert catch_ups_for('a2a.message_recorded') == {'core:a2a_tasks'}
     assert catch_ups_for('something.new') == set(records.follow.CORE_READS)
 
@@ -302,18 +302,18 @@ def test_run_semantics_derives_the_records_and_rebuild_semantics_restores_them(r
         store = Store.read_only(str(tmp_path / 'command-store'))
         try:
             return {(q.subject.value, q.predicate.value, q.object.value) for q in store
-                    if q.graph_name.value.startswith('urn:aigang:semantics:graph:')}
+                    if q.graph_name.value.startswith('urn:vertair:semantics:graph:')}
         finally:
             del store
 
-    expected = (f'urn:aigang:work-item:{wi}', aig('hasComment'), f'urn:aigang:comment:{comment}')
+    expected = (f'urn:vertair:work-item:{wi}', aig('hasComment'), f'urn:vertair:comment:{comment}')
     assert expected in holds()
     # Downtime: a comment is written, the process runs again and catches up from the stored cursor.
     again = core.comment(wi)
     core.reads.clear()
     call_command('run_semantics', '--once')
     reset_core_cache()
-    assert (expected[0], expected[1], f'urn:aigang:comment:{again}') in holds()
+    assert (expected[0], expected[1], f'urn:vertair:comment:{again}') in holds()
     assert all(cursor != '' for path, cursor in core.reads if path == '/work-items/changes')
     before = holds()
     call_command('rebuild_semantics', stdout=type('W', (), {'write': lambda self, s: None})())
@@ -357,7 +357,7 @@ def test_run_semantics_follows_events_while_it_runs(records_env, tmp_path, setti
     assert not runner.is_alive()
     store = Store.read_only(str(tmp_path / 'live-store'))
     try:
-        found = {q.object.value for q in store if q.graph_name.value.startswith('urn:aigang:semantics:graph:')}
+        found = {q.object.value for q in store if q.graph_name.value.startswith('urn:vertair:semantics:graph:')}
     finally:
         del store
-    assert f'urn:aigang:comment:{comment}' in found
+    assert f'urn:vertair:comment:{comment}' in found

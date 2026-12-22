@@ -1,4 +1,4 @@
-# AI Gang - docker-compose.yml Template
+# Vertair - docker-compose.yml Template
 # Save this as: docker-compose.yml
 
 version: '3.8'
@@ -33,13 +33,13 @@ services:
       # to the project name, as scripts/init-project.sh does.
       - type: volume
         source: harness
-        target: /home/aigang/.claude/projects
+        target: /home/vertair/.claude/projects
         volume:
           subpath: my-app
       
       # Optional: Mount SSH keys for git operations
       # Uncomment if you need to push/pull from inside container
-      # - ~/.ssh:/home/aigang/.ssh:ro
+      # - ~/.ssh:/home/vertair/.ssh:ro
     
     environment:
       # Set environment variables here
@@ -76,7 +76,7 @@ services:
   #   container_name: my-app-db
   #   environment:
   #     POSTGRES_DB: myapp
-  #     POSTGRES_USER: aigang
+  #     POSTGRES_USER: vertair
   #     POSTGRES_PASSWORD: devpassword
   #   volumes:
   #     - db-data:/var/lib/postgresql/data
@@ -89,6 +89,6 @@ services:
 volumes:
   harness:
     external: true
-    name: aigang-harness
+    name: vertair-harness
   # Uncomment if using database or other persistent services
   # db-data:

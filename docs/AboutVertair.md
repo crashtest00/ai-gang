@@ -1,8 +1,8 @@
-# About AI Gang
+# About Vertair
 
 ## Version 2.1
 
-AI Gang is a self-hosted platform for running Claude Code agents as a software development team. You describe what to build as a work item; agents design, code, test, and ship — with humans in the loop at the right moments. Jira is an optional front end for those work items, off by default.
+Vertair is a self-hosted platform for running Claude Code agents as a software development team. You describe what to build as a work item; agents design, code, test, and ship — with humans in the loop at the right moments. Jira is an optional front end for those work items, off by default.
 
 ---
 
@@ -38,7 +38,7 @@ Each subtask's event → ScrumMaster dispatches the right dev agent
 Dev agent works in /workspace
   → reads agent definition from this dispatch's own snapshot of /agent-docs
   → writes code, runs tests, opens a pull request
-  → reports back via the gateway Redis Stream, aigang:gateway:{project}
+  → reports back via the gateway Redis Stream, vertair:gateway:{project}
     (ScrumMaster publishes the comment and status commands to core)
         ↓
 Jenkins picks up the PR
@@ -64,7 +64,7 @@ five roles:
 | **DevOps Agent**     | Jenkins setup and maintenance; not on the automated path                        |
 | **Desktop Agent**    | Parked — no project enables it yet, and `setup/agents/` has no definition file for it; `agents.json`'s entry stays until a project turns the role on |
 
-Agent definitions live in `~/ai-gang/setup/agents/` and are mounted read-only into every container at `/agent-docs`. Updating an agent definition is a `git pull`, and it takes effect at the next dispatch and never inside a running session: every dispatch copies the definitions, the role handbooks and the agent commons into a snapshot of its own and points the session at that copy, so no file an agent reads can change under it mid-session.
+Agent definitions live in `~/vertair/setup/agents/` and are mounted read-only into every container at `/agent-docs`. Updating an agent definition is a `git pull`, and it takes effect at the next dispatch and never inside a running session: every dispatch copies the definitions, the role handbooks and the agent commons into a snapshot of its own and points the session at that copy, so no file an agent reads can change under it mid-session.
 
 ---
 
@@ -82,7 +82,7 @@ Every container sets an `AGENT_CHANNEL_SUFFIX` (e.g. `backend`, `frontend`) that
 
 The platform automates code → test → PR → merge → deploy. Humans handle the parts that require judgement or external access:
 
-- Writing stories (the PM's job — AI Gang doesn't write requirements)
+- Writing stories (the PM's job — Vertair doesn't write requirements)
 - One-time setup, if you connect Jira: Jira service account and custom fields (done once per Jira instance)
 - Per-project setup: Cloudflare tunnel, infrastructure services, containers (guided by `ClaudeInstructions.md`)
 - Filling in `/workspace/CLAUDE.md` — the project map agents use to navigate the codebase

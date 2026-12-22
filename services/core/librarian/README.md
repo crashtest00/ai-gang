@@ -23,25 +23,25 @@ request and blocks for the reply is written against it.
 
 | | Stream | Consumer group |
 | --- | --- | --- |
-| Request (in) | `aigang:librarian:requests` | `librarian` |
-| Response (out) | `aigang:librarian:responses` | none — see below |
-| Failed request | `aigang:librarian:requests:dead` | operator/replay tooling only |
+| Request (in) | `vertair:librarian:requests` | `librarian` |
+| Response (out) | `vertair:librarian:responses` | none — see below |
+| Failed request | `vertair:librarian:requests:dead` | operator/replay tooling only |
 
 Defined in `librarian/stream_topology.py`; nothing else names them.
 
 Three naming decisions, each load-bearing:
 
-- **Not `aigang:gateway:{project}`.** That stream has two consumer groups,
+- **Not `vertair:gateway:{project}`.** That stream has two consumer groups,
   ScrumMaster's `scrummaster` and Core's `core-a2a-archive`; ScrumMaster
   dead-letters kinds it does not know, so a delivery
   request published there would be destroyed rather than delivered.
-- **Not under `aigang:workitems:`.** Delivery is not a work-item command,
+- **Not under `vertair:workitems:`.** Delivery is not a work-item command,
   and that service's command consumer would reject it the same way. The
   Django instance holds more than work items now; this app has its own
   name, its own table and its own stream namespace.
 - **No `{project}` segment.** One librarian serves every repository on
   the machine, and a request names its destination repository in the
-  payload. `aigang:<domain>` with the project segment absent is the shape
+  payload. `vertair:<domain>` with the project segment absent is the shape
   `redis-streams.md`'s topology table leaves for a stream that is not
   per-project, and it is what `artifacts/events.py` already does.
 
@@ -121,11 +121,11 @@ Correlation is by `correlationId`, which carries the **request envelope's
 look for before it publishes.
 
 1. Record the response stream's current last entry id:
-   `XINFO STREAM aigang:librarian:responses` → `last-generated-id`, or
+   `XINFO STREAM vertair:librarian:responses` → `last-generated-id`, or
    `0-0` if the stream does not exist yet. **Before** publishing, so an
    answer that arrives immediately cannot be missed.
-2. `XADD aigang:librarian:requests * data '<the request envelope JSON>'`.
-3. `XREAD BLOCK <ms> STREAMS aigang:librarian:responses <the recorded id>`
+2. `XADD vertair:librarian:requests * data '<the request envelope JSON>'`.
+3. `XREAD BLOCK <ms> STREAMS vertair:librarian:responses <the recorded id>`
    in a loop, advancing the id past every entry read, until one arrives
    whose `correlationId` equals your `messageId`. That is your answer; it
    is the only one, and in the two cases named under "Every request that
@@ -148,14 +148,14 @@ dedupe key and appends in one atomic script, so a committed answer is never
 marked published without a stream entry.) An entry that is
 not a librarian request envelope at all carries no correlation id and no
 requester, so there is nobody to answer: it goes to
-`aigang:librarian:requests:dead` through the same machinery
+`vertair:librarian:requests:dead` through the same machinery
 `workitems/streams.py` uses for every other stream in this service.
 
 ### How the answer reaches the stream
 
 The librarian does not publish its answer to Redis itself. It commits the
 answer to Core's transactional outbox (`outbox_event`, naming
-`aigang:librarian:responses` as the row's destination stream and storing the
+`vertair:librarian:responses` as the row's destination stream and storing the
 envelope verbatim), and the outbox relay — `python manage.py relay`, the
 `relay` service — publishes it. The request is acknowledged only after that
 commit, so an answer survives a Redis outage and a crash between the commit
@@ -189,7 +189,7 @@ and the acknowledgement (V6 `durable-artifact-event-history.md` REQ-04):
 
 A repository is named by **one directory name directly under
 `settings.PROJECTS_ROOT`** (environment variable `PROJECTS_ROOT`, default
-`/var/lib/aigang/projects`). That is what `destinationRepo` names. A name
+`/var/lib/vertair/projects`). That is what `destinationRepo` names. A name
 that is not a directory there is `unknown_destination_repo`; there are no
 per-repository volumes and no registry lookup.
 
@@ -360,10 +360,10 @@ which the next request would simply correct.
 | --- | --- |
 | Service | `librarian` (container `core-librarian`) |
 | Command | `python manage.py run_librarian` |
-| User | `${AIGANG_PROJECTS_UID}:${AIGANG_PROJECTS_GID}` — the owner of the host's `projects/`, which `scripts/startup/derive-env.sh` reads from that directory into this stack's `.env` on every startup. Project images' agent user runs as the owner of its checkout too (`scripts/init-project.sh` passes it to `Docker Templates/Dockerfile-node.template` as build args). A delivered file has to be one the agent can edit, delete and `git clean`; as root, or as another uid, it would not be. |
-| `artifact-data:/var/lib/aigang/artifacts` | **read-only** — the librarian only ever copies out of it. Upload is the admin's, on `api` (PRD §7.1, "upload is the only way in"). |
-| `library-main:/var/lib/aigang/artifacts/git:ro` | **read-only** — the git portion's `main` checkout at the fixed subpath `git/` of the artifact root, seen by the librarian at the same path `api` sees it (Agent Document Access REQ-02), so a git document is delivered as any other artifact. |
-| `../../projects:/var/lib/aigang/projects` | read-write — delivery writes into `<project>/src`, the repository's working tree. |
+| User | `${VERTAIR_PROJECTS_UID}:${VERTAIR_PROJECTS_GID}` — the owner of the host's `projects/`, which `scripts/startup/derive-env.sh` reads from that directory into this stack's `.env` on every startup. Project images' agent user runs as the owner of its checkout too (`scripts/init-project.sh` passes it to `Docker Templates/Dockerfile-node.template` as build args). A delivered file has to be one the agent can edit, delete and `git clean`; as root, or as another uid, it would not be. |
+| `artifact-data:/var/lib/vertair/artifacts` | **read-only** — the librarian only ever copies out of it. Upload is the admin's, on `api` (PRD §7.1, "upload is the only way in"). |
+| `library-main:/var/lib/vertair/artifacts/git:ro` | **read-only** — the git portion's `main` checkout at the fixed subpath `git/` of the artifact root, seen by the librarian at the same path `api` sees it (Agent Document Access REQ-02), so a git document is delivered as any other artifact. |
+| `../../projects:/var/lib/vertair/projects` | read-write — delivery writes into `<project>/src`, the repository's working tree. |
 | `PROJECTS_REPO_SUBDIR=src` | The working-tree subdirectory of each project directory — see "Repositories". |
 | `depends_on` | `api` (condition: `service_started`) — the librarian starts after `api`, which creates the git mount point on the read-only artifact volume (this is why `library-main` is usable in this service). Also depends on `migrate` (condition: `service_completed_successfully`). |
 
@@ -371,7 +371,7 @@ Its own container because it is the one service that mounts the project
 repositories, which is a privilege the rest of the instance does not need
 (PRD §14: "the librarian and the repositories must share a machine").
 
-Its answers reach `aigang:librarian:responses` only through the outbox
+Its answers reach `vertair:librarian:responses` only through the outbox
 relay, so the `relay` service (container `core-relay`, `python manage.py
 relay`) must be running for any requester to be answered.
 
@@ -382,7 +382,7 @@ directories, and the subscriber running in the test process.
 ### Switching from a librarian that published its answers directly (V6.0)
 
 Before V6.0 the librarian published each answer straight to
-`aigang:librarian:responses` and then acknowledged the request. A request it
+`vertair:librarian:responses` and then acknowledged the request. A request it
 answered but had not yet acknowledged when it stopped has no answer row in
 the outbox, so the new librarian's lookup finds nothing and it would answer
 the request a second time when it reclaims it. Close that set before the new
@@ -390,17 +390,17 @@ librarian starts (`durable-artifact-event-history.md` §4, "Deployment"):
 
 1. **Stop the pre-change librarian:** `docker compose stop librarian`.
 2. **List its pending requests:**
-   `XPENDING aigang:librarian:requests librarian - + <count>`, with
+   `XPENDING vertair:librarian:requests librarian - + <count>`, with
    `<count>` at least the total the summary form
-   `XPENDING aigang:librarian:requests librarian` reports.
+   `XPENDING vertair:librarian:requests librarian` reports.
 3. **Acknowledge only the ones already answered.** For each entry id
    listed, read the request with
-   `XRANGE aigang:librarian:requests <id> <id>` and take the `messageId`
+   `XRANGE vertair:librarian:requests <id> <id>` and take the `messageId`
    from the envelope JSON in its `data` field. If
-   `aigang:librarian:responses` — which no deployed job trims — already
+   `vertair:librarian:responses` — which no deployed job trims — already
    carries an entry whose envelope's `correlationId` equals that
-   `messageId` (`XRANGE aigang:librarian:responses - +`), acknowledge the
-   request: `XACK aigang:librarian:requests librarian <id>`. Leave every
+   `messageId` (`XRANGE vertair:librarian:responses - +`), acknowledge the
+   request: `XACK vertair:librarian:requests librarian <id>`. Leave every
    other pending entry alone.
 4. **Deploy the new Core and start the new librarian.** Apply migration
    `workitems` `0008` (`python manage.py migrate`), run the `relay` service

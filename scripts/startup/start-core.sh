@@ -17,7 +17,7 @@ source "$STARTUP_DIR/lib.sh"
 begin_step start-core
 require_command docker
 
-[[ -f "$AIGANG_ROOT/services/core/.env" ]] \
+[[ -f "$VERTAIR_ROOT/services/core/.env" ]] \
   || die "services/core/.env is missing — scripts/startup/derive-env.sh has not run"
 
 compose_in services/core up -d --build \

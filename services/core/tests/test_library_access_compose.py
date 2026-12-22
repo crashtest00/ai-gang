@@ -19,9 +19,9 @@ CORE_COMPOSE = SOURCE_ROOT / 'services' / 'core' / 'docker-compose.yml'
 PM_AGENTS = SOURCE_ROOT / 'services' / 'pm-agents'
 NODE_TEMPLATE = SOURCE_ROOT / 'Docker Templates' / 'Dockerfile-node.template'
 
-ARTIFACT_ROOT = '/var/lib/aigang/artifacts'
+ARTIFACT_ROOT = '/var/lib/vertair/artifacts'
 GIT_SUBPATH = f'{ARTIFACT_ROOT}/git'
-WORK_ROOT = '/var/lib/aigang/library-work'
+WORK_ROOT = '/var/lib/vertair/library-work'
 
 
 def _services() -> dict[str, str]:
@@ -66,7 +66,7 @@ def test_no_other_compose_file_or_project_template_mounts_the_library():
     volume."""
     offenders = [str(p.relative_to(SOURCE_ROOT)) for p in _compose_like_files()
                  if 'node_modules' not in p.parts and p != CORE_COMPOSE
-                 and re.search(r'artifact-data|library-main|library-work|/var/lib/aigang/artifacts', p.read_text())]
+                 and re.search(r'artifact-data|library-main|library-work|/var/lib/vertair/artifacts', p.read_text())]
     assert offenders == []
 
 
@@ -130,8 +130,8 @@ def test_pm_agents_runs_as_interpolated_ids_that_api_shares_the_library_with():
     (user,) = re.findall(r'^    user: "(.*)"$', block, re.M)
     uid_var, gid_var = re.findall(r'\$\{([A-Z_]+)(?::\?[^}]*)?\}', user)
     assert re.fullmatch(r'\$\{[^}]+\}:\$\{[^}]+\}', user)
-    assert re.search(rf'AIGANG_UID: "\$\{{{uid_var}[:?}}]', block)
-    assert re.search(rf'AIGANG_GID: "\$\{{{gid_var}[:?}}]', block)
+    assert re.search(rf'VERTAIR_UID: "\$\{{{uid_var}[:?}}]', block)
+    assert re.search(rf'VERTAIR_GID: "\$\{{{gid_var}[:?}}]', block)
     assert re.search(rf'^      - LIBRARY_GID=\$\{{{gid_var}[:?}}]', services['api'], re.M)
     assert re.search(rf'^      - LIBRARY_WORK_ROOT={WORK_ROOT}$', services['api'], re.M)
     assert re.search(r'^      context: \.\./pm-agents$', block, re.M)
@@ -149,7 +149,7 @@ def test_the_image_is_the_node_template_with_its_own_entrypoint():
     template = NODE_TEMPLATE.read_text()
 
     assert re.search(r'^FROM (\S+)$', image, re.M).group(1) == re.search(r'^FROM (\S+)$', template, re.M).group(1)
-    user_block = re.compile(r'^ARG AIGANG_UID\nARG AIGANG_GID\nRUN [^\n]*\n(?: [^\n]*\n)*', re.M)
+    user_block = re.compile(r'^ARG VERTAIR_UID\nARG VERTAIR_GID\nRUN [^\n]*\n(?: [^\n]*\n)*', re.M)
     strip_messages = re.compile(r'\(the [^)]*\) ')
     assert strip_messages.sub('', user_block.search(image).group(0)) == \
         strip_messages.sub('', user_block.search(template).group(0))
@@ -158,7 +158,7 @@ def test_the_image_is_the_node_template_with_its_own_entrypoint():
     # v8.1 PM Agents REQ-02: the subscribers run here, so the image installs
     # what the template installs for its subscriber.
     assert set(image_install.split()) == set(template_install.split())
-    assert re.search(r'^USER aigang$', image, re.M)
+    assert re.search(r'^USER vertair$', image, re.M)
     # Its own entrypoint, which starts one subscriber per enabled project
     # (tests/test_pm_agents_container.py), not the template's one.
     (entrypoint,) = re.findall(r'^ENTRYPOINT (.*)$', image, re.M)

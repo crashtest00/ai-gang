@@ -9,8 +9,8 @@ envelope is reimplemented here against that shared wire contract instead.
 Kept deliberately narrow: only KIND.WORK_ITEM_COMMAND / WORK_ITEM_EVENT and
 KIND.WEBHOOK_EVENT (the kind ScrumMaster's server.js already publishes Jira
 webhooks as, and which webhook_consumer.py reads) are meaningful to this
-service, but every kind is listed so an envelope produced by any other AI
-Gang component still validates here if it ever needs to (mirrors
+service, but every kind is listed so an envelope produced by any other
+Vertair component still validates here if it ever needs to (mirrors
 envelope.js's own VALID_KINDS covering kinds this service doesn't use).
 
 V4's three kinds — artifact_event (artifacts/events.py) and the librarian's

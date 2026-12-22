@@ -13,7 +13,7 @@
 # row of a promoted fact any of whose evidence changed, and ?changed on the
 # row of each changed reference. The evidence of a promoted fact is as it
 # stood at promotion: the extraction stamp and the digest of the cited text.
-PREFIX aig: <urn:aigang:ontology:>
+PREFIX aig: <urn:vertair:ontology:>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 
 SELECT DISTINCT ?node ?assertion ?category ?text ?promotedBy ?promotedAt ?evidenceChanged ?evidence ?changed

@@ -61,7 +61,7 @@ for name in "${names[@]}"; do
 done
 
 run_id="g0-$(date -u +%Y%m%dT%H%M%SZ)-$$"
-label="aigang.proposer.proof=$run_id"
+label="vertair.proposer.proof=$run_id"
 
 base_was_present=false
 docker image inspect "$BASE_IMAGE" >/dev/null 2>&1 && base_was_present=true
@@ -124,8 +124,8 @@ for name in "${names[@]}"; do
   work="$out/.work/$name"
   rm -rf "$work" && mkdir -p "$work" || harness_fail "cannot create $work"
   cp "$out/.work/base_layers" "$out/.work/base_history" "$work/" || harness_fail "cannot write $work"
-  tag="aigang-proposer-proof:$name-$run_id"
-  container="aigang-proposer-proof-$name-$run_id"
+  tag="vertair-proposer-proof:$name-$run_id"
+  container="vertair-proposer-proof-$name-$run_id"
 
   log "$name: building"
   if docker build --label "$label" --build-arg "MODEL=$name" -t "$tag" "$here" > "$work/build.log" 2>&1; then

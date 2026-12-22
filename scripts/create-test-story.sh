@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Load HQ env without exporting sensitive vars to shell output
-JIRA_URL=$(grep ^JIRA_URL ~/ai-gang/.env | cut -d= -f2-)
-JIRA_EMAIL=$(grep ^JIRA_EMAIL ~/ai-gang/.env | cut -d= -f2-)
-JIRA_TOKEN=$(grep ^JIRA_TOKEN ~/ai-gang/.env | cut -d= -f2-)
+JIRA_URL=$(grep ^JIRA_URL ~/vertair/.env | cut -d= -f2-)
+JIRA_EMAIL=$(grep ^JIRA_EMAIL ~/vertair/.env | cut -d= -f2-)
+JIRA_TOKEN=$(grep ^JIRA_TOKEN ~/vertair/.env | cut -d= -f2-)
 
 SUMMARY="${1:-[TEST] Hello World static page}"
 

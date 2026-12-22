@@ -53,7 +53,7 @@ def test_a_current_extraction_is_derived_with_its_source_reference(tmp_path):
     store = semantics.store
     assert has(store, doc_iri(artifact), AIG_IDENTIFIER, Literal('A-ID'))
     rows = select(store, f'''
-        PREFIX aig: <urn:aigang:ontology:>
+        PREFIX aig: <urn:vertair:ontology:>
         SELECT ?artifact ?updated ?sha ?start ?end ?category WHERE {{
           GRAPH ?g {{ {doc_iri(artifact)} aig:documentIdentifier "A-ID" }}
           ?g aig:category ?category ; aig:sourceReference ?r .
@@ -156,7 +156,7 @@ def test_a_change_to_one_document_re_resolves_and_re_infers_the_others_in_the_sa
 
 
 def _statements(quads):
-    return {(s, p, o) for s, p, o, g in quads if g.startswith('<urn:aigang:semantics:graph:')}
+    return {(s, p, o) for s, p, o, g in quads if g.startswith('<urn:vertair:semantics:graph:')}
 
 
 # --- REQ-07: catch-up after downtime, and the lag -------------------------------
@@ -295,13 +295,13 @@ aig:recognition a rec:Recognition ;
 DOCUMENTED_SHAPES = [
     # Shaped like the documented queries: an entity with its declarations
     # and sources; what cites it, with category and source; the diagnostics.
-    '''PREFIX aig: <urn:aigang:ontology:>
+    '''PREFIX aig: <urn:vertair:ontology:>
        SELECT ?doc ?p ?v ?artifact ?line WHERE { GRAPH ?g { ?doc ?p ?v } ?g aig:sourceReference ?r .
          ?r aig:artifactId ?artifact . OPTIONAL { ?r aig:lineStart ?line } } ORDER BY ?doc ?p ?v ?artifact ?line''',
-    '''PREFIX aig: <urn:aigang:ontology:>
+    '''PREFIX aig: <urn:vertair:ontology:>
        SELECT ?from ?to ?category ?artifact ?line WHERE { GRAPH ?g { ?from aig:cites ?to } ?g aig:category ?category ;
          aig:sourceReference ?r . ?r aig:artifactId ?artifact ; aig:lineStart ?line } ORDER BY ?from ?to ?line''',
-    '''PREFIX aig: <urn:aigang:ontology:>
+    '''PREFIX aig: <urn:vertair:ontology:>
        SELECT ?d ?level ?message WHERE { ?d a aig:Diagnostic ; aig:level ?level ; aig:message ?message }
        ORDER BY ?message''',
 ]
@@ -360,7 +360,7 @@ def test_run_semantics_derives_under_the_built_in_profile_and_rebuild_semantics_
     store = Store.read_only(str(tmp_path / 'store'))
     internal = {(q.subject.value, q.predicate.value, q.object.value)
                 for q in store.quads_for_pattern(None, None, None, INTERNAL_GRAPH)}
-    assert ('urn:aigang:semantics:state', 'urn:aigang:semantics:profileDigest',
+    assert ('urn:vertair:semantics:state', 'urn:vertair:semantics:profileDigest',
             profile.load(profile.BUILT_IN).digest) in internal
     # Under the production registry the extraction record is followed, and
     # so is Core's metadata (Document Declarations): its table of types and
@@ -420,4 +420,4 @@ def test_what_a_deriver_keeps_for_resolvers_is_never_served(tmp_path):
     assert has(store, doc_iri(b), AIG_CITES, doc_iri(a))
     assert not any(p == str(RAW_CITATION) for _s, p, _o in statements(store))
     kept = [q for q in store if q.predicate == RAW_CITATION]
-    assert len(kept) == 1 and kept[0].graph_name.value.startswith('urn:aigang:semantics:stash:')
+    assert len(kept) == 1 and kept[0].graph_name.value.startswith('urn:vertair:semantics:stash:')

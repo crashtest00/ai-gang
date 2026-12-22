@@ -3,11 +3,11 @@
 // scripts/startup/entrypoint.sh's one job before anything else: find the
 // checkout.
 //
-// The entrypoint is the only file baked into the AI Gang container's
+// The entrypoint is the only file baked into the Vertair container's
 // image; every step it runs comes from the checkout mounted at the
 // working directory. So it must resolve the steps relative to that
 // working directory and not relative to itself — a copy of this file at
-// /opt/ai-gang must still run the steps in the operator's own checkout.
+// /opt/vertair must still run the steps in the operator's own checkout.
 // Resolving them next to itself instead fails at the first step, which is
 // how this was found on a real run.
 
@@ -23,7 +23,7 @@ const ENTRYPOINT = path.join(REPO_ROOT, 'scripts', 'startup', 'entrypoint.sh');
 
 // The image's own copy: the entrypoint, alone, somewhere else entirely.
 function installedCopy() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-image-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-image-'));
   const copy = path.join(dir, 'entrypoint.sh');
   fs.copyFileSync(ENTRYPOINT, copy);
   fs.chmodSync(copy, 0o755);
@@ -38,10 +38,10 @@ function run(entrypoint, cwd) {
     input: '',
     env: {
       ...process.env,
-      HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-home-')),
+      HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-home-')),
       // The run is real, so its records go to a temp directory rather
       // than into the checkout it is pointed at.
-      AIGANG_STATE_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-state-')),
+      VERTAIR_STATE_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-state-')),
     },
   });
 }
@@ -49,11 +49,11 @@ function run(entrypoint, cwd) {
 test('a copy of the entrypoint outside the checkout still finds the checkout it is run in', () => {
   const result = run(installedCopy(), REPO_ROOT);
   assert.equal(
-    result.stderr.includes('does not look like an AI Gang checkout'),
+    result.stderr.includes('does not look like a Vertair checkout'),
     false,
     `the entrypoint failed to locate the checkout: ${result.stderr}`
   );
-  assert.match(result.stdout, /\[startup\] AI Gang platform startup/);
+  assert.match(result.stdout, /\[startup\] Vertair platform startup/);
   assert.ok(
     result.stdout.includes(`checkout: ${REPO_ROOT}`),
     `expected the working directory to be reported as the checkout: ${result.stdout}`
@@ -61,11 +61,11 @@ test('a copy of the entrypoint outside the checkout still finds the checkout it 
 });
 
 test('run somewhere that is not a checkout, it says so instead of failing obscurely', () => {
-  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-not-a-checkout-'));
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-not-a-checkout-'));
   const result = run(installedCopy(), elsewhere);
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /does not look like an AI Gang checkout/);
-  assert.match(result.stderr, /from the root of the AI Gang repository/);
+  assert.match(result.stderr, /does not look like a Vertair checkout/);
+  assert.match(result.stderr, /from the root of the Vertair repository/);
 });
 
 test('it names every command the flow depends on', () => {
@@ -99,7 +99,7 @@ test('it exits on the status record rather than on the agent\'s own exit code', 
 
 // ---- the pre-flight diagnostic reaching the operator's terminal ----
 //
-// While the container is tailing .ai-gang/startup.log to its own stdout,
+// While the container is tailing .vertair/startup.log to its own stdout,
 // that tail is the only path to it: lib.sh's log/warn stop printing
 // directly (startup-status-record.test.js covers that rule). So a
 // validation failure's diagnostic reaches the operator only if the tail
@@ -111,7 +111,7 @@ test('it exits on the status record rather than on the agent\'s own exit code', 
 // validating the configuration; neither is invoked before the failure
 // under test, so stubs are enough and the test needs no Docker.
 function stubBin() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-stub-bin-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-stub-bin-'));
   for (const name of ['docker', 'claude']) {
     const file = path.join(dir, name);
     fs.writeFileSync(file, '#!/bin/sh\nexit 0\n');
@@ -123,8 +123,8 @@ function stubBin() {
 const STUB_BIN = stubBin();
 
 function invalidConfig() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-bad-config-'));
-  const file = path.join(dir, 'ai-gang.config.json');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-bad-config-'));
+  const file = path.join(dir, 'vertair.config.json');
   fs.writeFileSync(file, JSON.stringify({
     schemaVersion: 2,
     authMethod: 'api-key',
@@ -145,9 +145,9 @@ function runPreflight(configFile, stateDir) {
       env: {
         ...process.env,
         PATH: `${STUB_BIN}:${process.env.PATH}`,
-        HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-home-')),
-        AIGANG_STATE_DIR: stateDir,
-        AIGANG_CONFIG_FILE: configFile,
+        HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-home-')),
+        VERTAIR_STATE_DIR: stateDir,
+        VERTAIR_CONFIG_FILE: configFile,
       },
     });
     let stdout = '';
@@ -159,7 +159,7 @@ function runPreflight(configFile, stateDir) {
 }
 
 function freshStateDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-preflight-'));
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-preflight-'));
 }
 
 test('a pre-flight failure names the field on stdout every single time', async () => {
@@ -202,7 +202,7 @@ test("a second run keeps the previous run's record and log rather than deleting 
   const first = await runPreflight(invalidConfig(), stateDir);
   assert.notEqual(first.code, 0);
 
-  const secondConfig = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-bad-config-')), 'ai-gang.config.json');
+  const secondConfig = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-bad-config-')), 'vertair.config.json');
   fs.writeFileSync(secondConfig, JSON.stringify({
     schemaVersion: 2,
     authMethod: 'api-key',
@@ -231,8 +231,8 @@ test('a root-owned checkout is reported in the run log rather than passing silen
   // its absence is checked by running: an unprivileged run must not
   // print the warning.
   const text = fs.readFileSync(ENTRYPOINT, 'utf8');
-  assert.match(text, /AIGANG_ROOT_CHECKOUT=1/);
-  assert.match(text, /if \[\[ "\$\{AIGANG_ROOT_CHECKOUT:-0\}" == "1" \]\]; then\n\s+warn /);
+  assert.match(text, /VERTAIR_ROOT_CHECKOUT=1/);
+  assert.match(text, /if \[\[ "\$\{VERTAIR_ROOT_CHECKOUT:-0\}" == "1" \]\]; then\n\s+warn /);
   assert.match(text, /warn "this checkout is owned by root/);
 
   const result = await runPreflight(invalidConfig(), freshStateDir());
@@ -247,7 +247,7 @@ test('a root-owned checkout is reported in the run log rather than passing silen
 // mid-step, exit status 0, the record still saying in-progress — left
 // nothing in the checkout saying why: not its last message, not an
 // error, no indication of whether it hit a failure at all. So the
-// entrypoint keeps everything it prints in .ai-gang/agent.log, and when
+// entrypoint keeps everything it prints in .vertair/agent.log, and when
 // the record says the run did not finish it puts the end of that capture
 // into the step log, where an operator is already looking.
 //
@@ -263,9 +263,9 @@ const SM_ENV_EXAMPLE = path.join(REPO_ROOT, 'services', 'scrummaster', '.env.exa
 const PLATFORM_ENV = [
   'ANTHROPIC_API_KEY=sk-ant-test-not-a-real-key',
   'GH_TOKEN=github_pat_test_not_a_real_token',
-  'AIGANG_ADMIN_USER=operator',
-  'AIGANG_ADMIN_EMAIL=operator@example.invalid',
-  'AIGANG_ADMIN_PASSWORD=a-test-only-password',
+  'VERTAIR_ADMIN_USER=operator',
+  'VERTAIR_ADMIN_EMAIL=operator@example.invalid',
+  'VERTAIR_ADMIN_PASSWORD=a-test-only-password',
   'PGPASSWORD=a-test-only-pg-password',
   'DJANGO_SECRET_KEY=a-test-only-django-key',
   'MEMORY_PGPASSWORD=a-test-only-memory-pg-password',
@@ -278,7 +278,7 @@ const PLATFORM_ENV = [
 // two directories derive-env.sh writes into are this temporary tree's,
 // not the repository's.
 function runnableCheckout() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-agent-run-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-agent-run-'));
   fs.symlinkSync(path.join(REPO_ROOT, 'scripts'), path.join(root, 'scripts'));
   fs.symlinkSync(path.join(REPO_ROOT, 'setup'), path.join(root, 'setup'));
   fs.mkdirSync(path.join(root, 'services', 'core'), { recursive: true });
@@ -287,7 +287,7 @@ function runnableCheckout() {
   fs.copyFileSync(SM_ENV_EXAMPLE, path.join(root, 'services', 'scrummaster', '.env.example'));
   fs.copyFileSync(ENV_TEMPLATE, path.join(root, '.env.template'));
   fs.writeFileSync(path.join(root, '.env'), PLATFORM_ENV);
-  fs.writeFileSync(path.join(root, 'ai-gang.config.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'vertair.config.json'), JSON.stringify({
     schemaVersion: 2,
     authMethod: 'api-key',
     project: { name: 'a-project', type: 'web', stack: 'node-express' },
@@ -299,7 +299,7 @@ function runnableCheckout() {
 // A stand-in for the Initialization Agent: whatever script body is given,
 // with docker alongside it so the entrypoint's command check passes.
 function agentBin(body) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-agent-bin-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-agent-bin-'));
   fs.writeFileSync(path.join(dir, 'docker'), '#!/bin/sh\nexit 0\n');
   fs.chmodSync(path.join(dir, 'docker'), 0o755);
   fs.writeFileSync(path.join(dir, 'claude'), body);
@@ -315,12 +315,12 @@ function runToAgent(root, binDir) {
       env: {
         ...process.env,
         PATH: `${binDir}:${process.env.PATH}`,
-        HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-home-')),
+        HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-home-')),
         // Exported, not just set for the entrypoint: the stub agent runs
         // status.sh, which must address this checkout's record and not
         // the repository's.
-        AIGANG_ROOT: root,
-        AIGANG_STATE_DIR: path.join(root, '.ai-gang'),
+        VERTAIR_ROOT: root,
+        VERTAIR_STATE_DIR: path.join(root, '.vertair'),
       },
     });
     let stdout = '';
@@ -351,8 +351,8 @@ exit 0
 // complete and the entrypoint exits 0.
 const COMPLETES = `#!/bin/sh
 set -e
-steps="$AIGANG_ROOT/scripts/startup/steps.sh"
-status="$AIGANG_ROOT/scripts/startup/status.sh"
+steps="$VERTAIR_ROOT/scripts/startup/steps.sh"
+status="$VERTAIR_ROOT/scripts/startup/status.sh"
 "$steps" list | while IFS='|' read -r number id script description; do
   "$status" step-start "$id"
   "$status" step-done "$id"
@@ -367,7 +367,7 @@ test("an agent that stops before the last step leaves its output in the checkout
   const result = await runToAgent(root, agentBin(STOPS_EARLY));
   assert.notEqual(result.code, 0, 'a run whose record is not complete must exit nonzero');
 
-  const stateDir = path.join(root, '.ai-gang');
+  const stateDir = path.join(root, '.vertair');
   const agentLog = path.join(stateDir, 'agent.log');
   assert.ok(fs.existsSync(agentLog), `nothing captured the agent's output: ${result.stderr}`);
   const captured = fs.readFileSync(agentLog, 'utf8');
@@ -398,7 +398,7 @@ test('a completed run leaves the capture and keeps the step log free of a tail',
   const result = await runToAgent(root, agentBin(COMPLETES));
   assert.equal(result.code, 0, `a completed run must exit 0: ${result.stderr}`);
 
-  const stateDir = path.join(root, '.ai-gang');
+  const stateDir = path.join(root, '.vertair');
   const captured = fs.readFileSync(path.join(stateDir, 'agent.log'), 'utf8');
   assert.ok(captured.includes(LAST_WORDS), "a completed run must keep the agent's output too");
 
@@ -419,7 +419,7 @@ test("a second run keeps the previous run's capture alongside its record and log
   const second = await runToAgent(root, agentBin(COMPLETES));
   assert.equal(second.code, 0, second.stderr);
 
-  const kept = fs.readFileSync(path.join(root, '.ai-gang', 'previous', 'agent.log'), 'utf8');
+  const kept = fs.readFileSync(path.join(root, '.vertair', 'previous', 'agent.log'), 'utf8');
   assert.ok(kept.includes(LAST_WORDS), "the first run's capture must be kept");
 });
 
@@ -435,7 +435,7 @@ test("a second run keeps the previous run's capture alongside its record and log
 // in-progress. So the prompt has to say that the turn is the run.
 //
 // And the agent must not be reading the checkout's own developer
-// instructions. A checkout of AI Gang is a software project: its
+// instructions. A checkout of Vertair is a software project: its
 // CLAUDE.md and .claude/settings.json are addressed to the people and
 // agents who work on it, and ask for branches, pull requests, a closing
 // next-step line and long commands put in the background. Claude Code
@@ -449,7 +449,7 @@ test("a second run keeps the previous run's capture alongside its record and log
 // many lines; everything before it is the argv.
 const RECORDS_ITS_INVOCATION = `#!/bin/sh
 set -e
-argv="$AIGANG_ROOT/agent-argv.txt"
+argv="$VERTAIR_ROOT/agent-argv.txt"
 : > "$argv"
 n=$#
 i=1
@@ -457,13 +457,13 @@ for a in "$@"; do
   if [ "$i" -lt "$n" ]; then
     printf 'arg[%s]\\n' "$a" >> "$argv"
   else
-    printf '%s' "$a" > "$AIGANG_ROOT/agent-prompt.txt"
+    printf '%s' "$a" > "$VERTAIR_ROOT/agent-prompt.txt"
   fi
   i=$((i + 1))
 done
 printf 'cwd[%s]\\n' "$(pwd)" >> "$argv"
-steps="$AIGANG_ROOT/scripts/startup/steps.sh"
-status="$AIGANG_ROOT/scripts/startup/status.sh"
+steps="$VERTAIR_ROOT/scripts/startup/steps.sh"
+status="$VERTAIR_ROOT/scripts/startup/status.sh"
 "$steps" list | while IFS='|' read -r number id script description; do
   "$status" step-start "$id"
   "$status" step-done "$id"

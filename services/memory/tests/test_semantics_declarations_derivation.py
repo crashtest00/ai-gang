@@ -15,7 +15,7 @@ from tests.test_semantics_declarations_support import (  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.django_db
 
-IDENT = 'urn:aigang:ontology:documentIdentifier'
+IDENT = 'urn:vertair:ontology:documentIdentifier'
 
 
 def _typed(meta_core, layer, doc_type='Feature Specification', identifier='FEATURE-X', title='Feature X',
@@ -36,7 +36,7 @@ def test_a_typed_documents_declarations_are_recorded_against_the_extractions_sta
     assert declared(layer, artifact, 'targetVersion') == ['7.0']
     rows = layer.query(f'''
         SELECT ?p ?updated ?sha ?start ?end ?category WHERE {{
-          GRAPH ?g {{ <urn:aigang:artifact:{artifact}> ?p ?o }}
+          GRAPH ?g {{ <urn:vertair:artifact:{artifact}> ?p ?o }}
           ?g aig:category ?category ; aig:sourceReference ?r .
           ?r aig:artifactId "{artifact}" ; aig:sourceUpdatedAt ?updated ; aig:sourceSha256 ?sha ;
              aig:lineStart ?start ; aig:lineEnd ?end
@@ -53,7 +53,7 @@ def test_every_reference_leads_to_the_extracted_line_that_declares_it(meta_core,
     lines = ExtractionRecord.objects.get(artifact_id=artifact).text.split('\n')
     rows = layer.query(f'''
         SELECT ?o ?start WHERE {{
-          GRAPH ?g {{ <urn:aigang:artifact:{artifact}> ?p ?o }} ?g aig:sourceReference ?r .
+          GRAPH ?g {{ <urn:vertair:artifact:{artifact}> ?p ?o }} ?g aig:sourceReference ?r .
           ?r aig:lineStart ?start
           FILTER(?p IN (aig:documentIdentifier, aig:title, aig:targetVersion)) }}''')
     assert len(rows) == 3
@@ -162,15 +162,15 @@ def test_a_typed_document_links_to_its_rows_concept_whatever_its_text_names(meta
     layer.cache.catch_up()
     layer.settle()
     rows = layer.query(f'''SELECT ?label ?scheme WHERE {{
-        <urn:aigang:artifact:{artifact}> dcterms:type ?c . ?c skos:prefLabel ?label ; skos:inScheme ?scheme }}''')
-    assert rows == [{'label': 'Major-version PRD', 'scheme': 'urn:aigang:ontology:documentTypes'}]
+        <urn:vertair:artifact:{artifact}> dcterms:type ?c . ?c skos:prefLabel ?label ; skos:inScheme ?scheme }}''')
+    assert rows == [{'label': 'Major-version PRD', 'scheme': 'urn:vertair:ontology:documentTypes'}]
 
 
 def test_a_typed_document_with_no_extraction_still_has_its_type(meta_core, layer):
     artifact = meta_core.upload('Build Brief')
     layer.cache.catch_up()
     layer.settle()
-    assert layer.query(f'SELECT ?c WHERE {{ <urn:aigang:artifact:{artifact}> dcterms:type ?c }}')
+    assert layer.query(f'SELECT ?c WHERE {{ <urn:vertair:artifact:{artifact}> dcterms:type ?c }}')
 
 
 def test_every_row_of_cores_table_is_a_concept_in_one_scheme_with_its_own_source(meta_core, layer):
@@ -187,12 +187,12 @@ def test_a_document_is_a_specification_document_only_if_its_row_is_a_specificati
     layer.cache.catch_up()
     layer.settle()
     members = {r['d'] for r in layer.query('SELECT ?d WHERE { ?d a aig:SpecificationDocument }')}
-    assert members == {f'urn:aigang:artifact:{spec}'}
+    assert members == {f'urn:vertair:artifact:{spec}'}
     typed = {r['d'] for r in layer.query('SELECT ?d WHERE { ?d a aig:Document }')}
-    assert typed == {f'urn:aigang:artifact:{spec}', f'urn:aigang:artifact:{brief}'}
+    assert typed == {f'urn:vertair:artifact:{spec}', f'urn:vertair:artifact:{brief}'}
     # The class statement names the type row's flag it derives from, not the artifact's own field.
     refs = layer.query(f'''SELECT ?a ?core WHERE {{
-        GRAPH ?g {{ <urn:aigang:artifact:{spec}> a aig:SpecificationDocument }}
+        GRAPH ?g {{ <urn:vertair:artifact:{spec}> a aig:SpecificationDocument }}
         ?g aig:sourceReference ?r . ?r aig:artifactId ?a ; aig:coreRecord ?core }}''')
     assert refs == [{'a': spec, 'core': 'document_type:Feature Specification.specificationType'}]
 
@@ -205,7 +205,7 @@ def test_a_new_type_row_becomes_a_concept_and_a_document_of_it_is_no_specificati
     artifact = meta_core.upload('Runbook')
     layer.cache.refresh_artifact(artifact)
     layer.settle()
-    assert layer.query(f'''SELECT ?l WHERE {{ <urn:aigang:artifact:{artifact}> dcterms:type ?c . ?c skos:prefLabel ?l }}''') \
+    assert layer.query(f'''SELECT ?l WHERE {{ <urn:vertair:artifact:{artifact}> dcterms:type ?c . ?c skos:prefLabel ?l }}''') \
         == [{'l': 'Runbook'}]
     assert layer.query('SELECT ?d WHERE { ?d a aig:SpecificationDocument }') == []
 
@@ -215,7 +215,7 @@ def test_type_statements_carry_the_artifact_and_the_core_field(meta_core, layer)
     layer.cache.catch_up()
     layer.settle()
     rows = layer.query(f'''SELECT ?a ?core WHERE {{
-        GRAPH ?g {{ <urn:aigang:artifact:{artifact}> dcterms:type ?c }}
+        GRAPH ?g {{ <urn:vertair:artifact:{artifact}> dcterms:type ?c }}
         ?g aig:sourceReference ?r . ?r aig:artifactId ?a ; aig:coreRecord ?core }}''')
     assert rows == [{'a': artifact, 'core': 'artifact.document_type'}]
 
@@ -228,10 +228,10 @@ def test_a_link_is_a_supersedes_relation_and_the_reverse_is_inferred(meta_core, 
     layer.cache.catch_up()
     layer.settle()
     assert has(layer.store, doc_iri(b), NamedNode(AIG + 'supersedes'), doc_iri(a))
-    assert layer.query(f'SELECT ?x WHERE {{ <urn:aigang:artifact:{a}> aig:supersededBy ?x }}') \
-        == [{'x': f'urn:aigang:artifact:{b}'}]
+    assert layer.query(f'SELECT ?x WHERE {{ <urn:vertair:artifact:{a}> aig:supersededBy ?x }}') \
+        == [{'x': f'urn:vertair:artifact:{b}'}]
     rows = layer.query(f'''SELECT ?a ?core WHERE {{
-        GRAPH ?g {{ <urn:aigang:artifact:{b}> aig:supersedes <urn:aigang:artifact:{a}> }}
+        GRAPH ?g {{ <urn:vertair:artifact:{b}> aig:supersedes <urn:vertair:artifact:{a}> }}
         ?g aig:sourceReference ?r . ?r aig:artifactId ?a ; aig:coreRecord ?core
         FILTER NOT EXISTS {{ ?g aig:inferredBy ?rule }} }}''')
     assert rows == [{'a': b, 'core': f'artifact_supersession:{link}'}]
@@ -245,7 +245,7 @@ def test_an_untyped_end_of_a_link_is_a_node_named_by_its_canonical_id(meta_core,
     layer.settle()
     assert has(layer.store, doc_iri(untyped), NamedNode(AIG + 'supersedes'), doc_iri(typed))
     assert has(layer.store, doc_iri(typed), NamedNode(AIG + 'supersedes'), doc_iri(untyped))
-    assert not any('Document' in s[2] for s in statements(layer.store) if s[0] == f'urn:aigang:artifact:{untyped}'
+    assert not any('Document' in s[2] for s in statements(layer.store) if s[0] == f'urn:vertair:artifact:{untyped}'
                    and 'type' in s[1])
 
 

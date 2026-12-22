@@ -18,7 +18,7 @@ if [ "${#SUFFIXES[@]}" -eq 0 ]; then
   SUFFIXES=(refinement backend frontend devops)
 fi
 
-REDIS_CONTAINER="${REDIS_CONTAINER:-ai-gang-redis}"
+REDIS_CONTAINER="${REDIS_CONTAINER:-vertair-redis}"
 PROJECT_LC=$(echo "$PROJECT" | tr '[:upper:]' '[:lower:]')
 
 rcli() {
@@ -42,11 +42,11 @@ inspect_stream() {
 echo "Redis Streams health for project: $PROJECT_LC"
 echo
 
-inspect_stream "aigang:webhooks:$PROJECT_LC" "scrummaster"
-inspect_stream "aigang:gateway:$PROJECT_LC" "scrummaster"
+inspect_stream "vertair:webhooks:$PROJECT_LC" "scrummaster"
+inspect_stream "vertair:gateway:$PROJECT_LC" "scrummaster"
 
 for suffix in "${SUFFIXES[@]}"; do
-  inspect_stream "aigang:agent:$PROJECT_LC:$suffix" "agent-$suffix"
+  inspect_stream "vertair:agent:$PROJECT_LC:$suffix" "agent-$suffix"
 done
 
 cat <<'EOF'

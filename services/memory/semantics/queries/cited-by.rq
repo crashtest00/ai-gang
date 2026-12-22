@@ -8,7 +8,7 @@
 # identity as a string literal. ?ambiguous marks an identifier two artifacts
 # declare (Document Declarations REQ-06). ?form is the citation's form, a
 # recognition term (rec:Qualified, rec:LinkIds, rec:Anchor, rec:Bare).
-PREFIX aig: <urn:aigang:ontology:>
+PREFIX aig: <urn:vertair:ontology:>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 
 SELECT DISTINCT ?node ?ambiguous ?from ?fromIdentity ?to ?toIdentity ?form ?category ?inferredBy

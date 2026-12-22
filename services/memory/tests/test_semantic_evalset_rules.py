@@ -230,7 +230,7 @@ class Corpus:
             self.entities[node] = {'doc': in_doc[node].value.rsplit(':', 1)[1], 'local': lit.value,
                                    'line': int(line[node].value), 'parent': parent[node].value}
         for key in project:
-            node = f'urn:aigang:artifact:{key}'
+            node = f'urn:vertair:artifact:{key}'
             self.entities[node] = {'doc': key, 'local': None, 'line': 1, 'parent': None}
         self.lengths = {k: len(_lines(d)) for k, d in project.items()}
         self.spans = {node: self._span(node) for node in self.entities}
@@ -433,7 +433,7 @@ def seeds(item):
             found.append(('entity', node))
     for identifier, key in corpus.document_of_identifier.items():
         if re.search(rf'(?<![\w#-]){re.escape(identifier)}(?![\w#-])', text):
-            found.append(('entity', f'urn:aigang:artifact:{key}'))
+            found.append(('entity', f'urn:vertair:artifact:{key}'))
     return found
 
 

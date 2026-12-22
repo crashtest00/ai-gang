@@ -1,6 +1,6 @@
 # Hello Web
 
-AI Gang's web deployment-target boilerplate — a minimal, real,
+Vertair's web deployment-target boilerplate — a minimal, real,
 independently runnable and deployable Express web app, generalizing the
 pattern V1's `hello-desktop` proved for desktop.
 

@@ -7,7 +7,7 @@ These tests run the semantic layer end to end, as far as Memory's suite can:
   metadata over HTTP in Core's response shapes, and V6's real extraction
   (``jobs.enqueue``, the job store, the spool and the extractor process)
   turns each upload into a current ``ExtractionRecord``;
-- derivation is ``memory-semantics``'s: the real driver and store, AI Gang's
+- derivation is ``memory-semantics``'s: the real driver and store, Vertair's
   built-in profile, and the production registry ``SemanticsConfig.ready``
   fills (``derivation.REGISTRY``), reading Core's metadata through the
   production cache (``declarations.CORE``) and its notifications through the
@@ -18,9 +18,9 @@ These tests run the semantic layer end to end, as far as Memory's suite can:
 Core itself is not run: Memory's suite cannot. ``AcceptanceCore`` answers
 Core's calls in the shapes ``services/core/artifacts/views.py`` returns and
 applies the rules ``apply_metadata`` applies, without Core's session login
-and CSRF. The run against real Core is the orchestrator's, on ``aigang-env``.
+and CSRF. The run against real Core is the orchestrator's, on ``vertair-env``.
 
-Fixtures are written for Source. Nothing here is copied from AI Gang
+Fixtures are written for Source. Nothing here is copied from Vertair
 Management's documents.
 """
 
@@ -59,8 +59,8 @@ STATUSES = ('Draft', 'WIP', 'Ready for Audit', 'Audited', 'In Progress', 'Delive
 # (semantics/__init__.py), measured at gate G2.
 FRESHNESS_BOUND_SECONDS = 60
 
-PREFIXES = '''PREFIX aig: <urn:aigang:ontology:>
-PREFIX rec: <urn:aigang:recognition:>
+PREFIXES = '''PREFIX aig: <urn:vertair:ontology:>
+PREFIX rec: <urn:vertair:recognition:>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 PREFIX dcterms: <http://purl.org/dc/terms/>
 PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
@@ -408,12 +408,12 @@ def acc(tmp_path, acore, spool_dir, extractor):
 
 
 def make_profile(tmp_path: Path, extra: str, name: str = 'profile') -> Path:
-    """A test profile: AI Gang's built-in files, and one more holding
+    """A test profile: Vertair's built-in files, and one more holding
     ``extra``, run through the same loader."""
     target = tmp_path / name
     shutil.copytree(PROFILE_DIR, target)
     (target / 'test-extra.ttl').write_text(
-        '@prefix aig: <urn:aigang:ontology:> .\n@prefix rec: <urn:aigang:recognition:> .\n'
+        '@prefix aig: <urn:vertair:ontology:> .\n@prefix rec: <urn:vertair:recognition:> .\n'
         '@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n'
         '@prefix sh: <http://www.w3.org/ns/shacl#> .\n@prefix dcterms: <http://purl.org/dc/terms/> .\n' + extra)
     return target
@@ -453,12 +453,12 @@ def line_of(text: str, needle: str) -> int:
 
 
 def ent(artifact_id, local):
-    """An entity's IRI: ``urn:aigang:artifact:<id>#<local identifier>``."""
-    return f'urn:aigang:artifact:{artifact_id}#{local}'
+    """An entity's IRI: ``urn:vertair:artifact:<id>#<local identifier>``."""
+    return f'urn:vertair:artifact:{artifact_id}#{local}'
 
 
 def doc(artifact_id):
-    return f'urn:aigang:artifact:{artifact_id}'
+    return f'urn:vertair:artifact:{artifact_id}'
 
 
 def sources(layer, s, p, o) -> set:

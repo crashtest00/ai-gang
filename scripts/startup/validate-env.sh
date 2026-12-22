@@ -15,7 +15,7 @@ STARTUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$STARTUP_DIR/lib.sh"
 
-[[ -f "$AIGANG_ENV_FILE" ]] || die "no environment file at $AIGANG_ENV_FILE — copy .env.template to .env and fill it in"
+[[ -f "$VERTAIR_ENV_FILE" ]] || die "no environment file at $VERTAIR_ENV_FILE — copy .env.template to .env and fill it in"
 
 # The configured authentication method, read through the same validator that
 # gated the run (the entrypoint ran validate-config.sh before this step).
@@ -34,7 +34,7 @@ while read -r kind first second; do
     *) continue ;;
   esac
   value=""
-  if ! value="$(env_file_get "$AIGANG_ENV_FILE" "$name")"; then
+  if ! value="$(env_file_get "$VERTAIR_ENV_FILE" "$name")"; then
     missing+=("$name")
     continue
   fi
@@ -45,7 +45,7 @@ while read -r kind first second; do
   # "Still at its placeholder" is decided against .env.template's own
   # value for the same variable, so the rule needs no second list to
   # maintain: whatever the template ships is what counts as unfilled.
-  if template_value="$(env_file_get "$AIGANG_ENV_TEMPLATE" "$name")"; then
+  if template_value="$(env_file_get "$VERTAIR_ENV_TEMPLATE" "$name")"; then
     if [[ -n "$template_value" && "$value" == "$template_value" ]]; then
       placeholder+=("$name")
     fi
@@ -54,12 +54,12 @@ done < <("$STARTUP_DIR/env-contract.sh")
 
 if (( ${#missing[@]} > 0 )) || (( ${#placeholder[@]} > 0 )); then
   for name in "${missing[@]:-}"; do
-    [[ -n "$name" ]] && warn "ERROR: required variable $name is missing or empty in $AIGANG_ENV_FILE"
+    [[ -n "$name" ]] && warn "ERROR: required variable $name is missing or empty in $VERTAIR_ENV_FILE"
   done
   for name in "${placeholder[@]:-}"; do
-    [[ -n "$name" ]] && warn "ERROR: required variable $name is still at its .env.template placeholder in $AIGANG_ENV_FILE"
+    [[ -n "$name" ]] && warn "ERROR: required variable $name is still at its .env.template placeholder in $VERTAIR_ENV_FILE"
   done
-  die "$AIGANG_ENV_FILE is incomplete — see the variables named above"
+  die "$VERTAIR_ENV_FILE is incomplete — see the variables named above"
 fi
 
-log "environment file $AIGANG_ENV_FILE is complete"
+log "environment file $VERTAIR_ENV_FILE is complete"

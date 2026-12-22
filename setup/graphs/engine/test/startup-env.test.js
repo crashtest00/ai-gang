@@ -2,7 +2,7 @@
 
 // The platform .env contract, driven through the real scripts:
 // scripts/startup/env-contract.sh (the list), scripts/startup/validate-env.sh
-// (what the AI Gang container's entrypoint runs before any service
+// (what the Vertair container's entrypoint runs before any service
 // container can exist), and .env.template (what an operator copies).
 //
 // The three are checked against each other here, not against a restated
@@ -51,9 +51,9 @@ const FILLED = {
   ANTHROPIC_API_KEY: 'sk-ant-test-not-a-real-key',
   CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-test-not-a-real-token',
   GH_TOKEN: 'github_pat_test_not_a_real_token',
-  AIGANG_ADMIN_USER: 'operator',
-  AIGANG_ADMIN_EMAIL: 'operator@example.invalid',
-  AIGANG_ADMIN_PASSWORD: 'a-test-only-password',
+  VERTAIR_ADMIN_USER: 'operator',
+  VERTAIR_ADMIN_EMAIL: 'operator@example.invalid',
+  VERTAIR_ADMIN_PASSWORD: 'a-test-only-password',
   PGPASSWORD: 'a-test-only-pg-password',
   DJANGO_SECRET_KEY: 'a-test-only-django-key',
   MEMORY_PGPASSWORD: 'a-test-only-memory-pg-password',
@@ -63,9 +63,9 @@ const FILLED = {
 
 // The platform configuration validate-env.sh reads the method from, through
 // load_decisions and validate-config.sh. That script runs the validator out of
-// $AIGANG_ROOT/setup, so the fixture root links the real one.
+// $VERTAIR_ROOT/setup, so the fixture root links the real one.
 function writeConfig(root, authMethod) {
-  fs.writeFileSync(path.join(root, 'ai-gang.config.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'vertair.config.json'), JSON.stringify({
     schemaVersion: 2,
     authMethod,
     project: { name: 'acceptance-project', type: 'web', stack: 'node-express' },
@@ -75,7 +75,7 @@ function writeConfig(root, authMethod) {
 }
 
 function makeRoot(envOverrides = {}, { omit = [], authMethod = 'api-key' } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-startup-env-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-startup-env-'));
   writeConfig(root, authMethod);
   const values = { ...FILLED, ...envOverrides };
   const lines = Object.entries(values)
@@ -92,8 +92,8 @@ function runValidateEnv(root) {
     timeout: 20000,
     env: {
       ...process.env,
-      AIGANG_ROOT: root,
-      AIGANG_STATE_DIR: path.join(root, 'nonexistent-state'),
+      VERTAIR_ROOT: root,
+      VERTAIR_STATE_DIR: path.join(root, 'nonexistent-state'),
     },
   });
 }
@@ -161,7 +161,7 @@ test("every OPTIONAL variable's default matches what .env.template ships", () =>
 // ---- the variables the contract deliberately does not list ----
 
 // Every variable derive-env.sh copies out of the platform .env by name, rather
-// than through the contract's env_value: the `env_file_get "$AIGANG_ENV_FILE"
+// than through the contract's env_value: the `env_file_get "$VERTAIR_ENV_FILE"
 // <NAME>` calls, plus the loops over JIRA_FIELD_ID_VARS and, since V5.1's Jira
 // client, JIRA_CREDENTIAL_VARS, and MEMORY_INDEXER_VARS (the memory-indexer's
 // CPU limit and embedding threads). Read out of the script so this is the real set,
@@ -169,7 +169,7 @@ test("every OPTIONAL variable's default matches what .env.template ships", () =>
 function copiedThroughVariables() {
   const text = fs.readFileSync(DERIVE_ENV, 'utf8');
   const names = new Set();
-  for (const m of text.matchAll(/env_file_get "\$AIGANG_ENV_FILE" ([A-Z][A-Z0-9_]*)/g)) {
+  for (const m of text.matchAll(/env_file_get "\$VERTAIR_ENV_FILE" ([A-Z][A-Z0-9_]*)/g)) {
     names.add(m[1]);
   }
   for (const arrayName of ['JIRA_FIELD_ID_VARS', 'JIRA_CREDENTIAL_VARS', 'MEMORY_INDEXER_VARS']) {
@@ -207,9 +207,9 @@ test('a copied-through variable is omitted from the derived .env when the platfo
   // The property that makes a contract entry wrong for these: unset is a
   // meaningful state, not a missing value to default.
   const text = fs.readFileSync(DERIVE_ENV, 'utf8');
-  assert.match(text, /if webhook_secret="\$\(env_file_get "\$AIGANG_ENV_FILE" WEBHOOK_SECRET\)" && \[\[ -n "\$webhook_secret" \]\]; then/);
-  assert.match(text, /if jira_value="\$\(env_file_get "\$AIGANG_ENV_FILE" "\$jira_var"\)" && \[\[ -n "\$jira_value" \]\]; then/);
-  assert.match(text, /if memory_indexer_value="\$\(env_file_get "\$AIGANG_ENV_FILE" "\$memory_indexer_var"\)" && \[\[ -n "\$memory_indexer_value" \]\]; then/);
+  assert.match(text, /if webhook_secret="\$\(env_file_get "\$VERTAIR_ENV_FILE" WEBHOOK_SECRET\)" && \[\[ -n "\$webhook_secret" \]\]; then/);
+  assert.match(text, /if jira_value="\$\(env_file_get "\$VERTAIR_ENV_FILE" "\$jira_var"\)" && \[\[ -n "\$jira_value" \]\]; then/);
+  assert.match(text, /if memory_indexer_value="\$\(env_file_get "\$VERTAIR_ENV_FILE" "\$memory_indexer_var"\)" && \[\[ -n "\$memory_indexer_value" \]\]; then/);
 });
 
 // ---- the reverse direction: .env.template -> the contract ----
@@ -325,14 +325,14 @@ test('a required variable still holding the template value is refused as a place
   // .env.template ships every required variable empty, so the placeholder
   // rule is exercised against a template that does not — proving the rule
   // is the comparison, not a coincidence of emptiness.
-  const root = makeRoot({ AIGANG_ADMIN_EMAIL: 'you@example.com' });
+  const root = makeRoot({ VERTAIR_ADMIN_EMAIL: 'you@example.com' });
   fs.writeFileSync(
     path.join(root, '.env.template'),
-    fs.readFileSync(ENV_TEMPLATE, 'utf8').replace(/^AIGANG_ADMIN_EMAIL=$/m, 'AIGANG_ADMIN_EMAIL=you@example.com')
+    fs.readFileSync(ENV_TEMPLATE, 'utf8').replace(/^VERTAIR_ADMIN_EMAIL=$/m, 'VERTAIR_ADMIN_EMAIL=you@example.com')
   );
   const result = runValidateEnv(root);
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /AIGANG_ADMIN_EMAIL is still at its \.env\.template placeholder/);
+  assert.match(result.stderr, /VERTAIR_ADMIN_EMAIL is still at its \.env\.template placeholder/);
 });
 
 // ---- the method-conditional credential ----
@@ -387,7 +387,7 @@ for (const { authMethod, credential, other } of METHODS) {
 
 test('validate-env.sh cannot read a method from a configuration that is not valid, and stops', () => {
   const root = makeRoot();
-  fs.writeFileSync(path.join(root, 'ai-gang.config.json'), '{}');
+  fs.writeFileSync(path.join(root, 'vertair.config.json'), '{}');
   const result = runValidateEnv(root);
   assert.notEqual(result.status, 0);
 });
@@ -401,14 +401,14 @@ test('optional variables may be absent entirely', () => {
 });
 
 test('a missing .env is reported, naming the file', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-startup-env-empty-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-startup-env-empty-'));
   const result = runValidateEnv(root);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /no environment file at/);
 });
 
 test('no secret value is echoed by a passing or failing run', () => {
-  const secrets = [FILLED.ANTHROPIC_API_KEY, FILLED.CLAUDE_CODE_OAUTH_TOKEN, FILLED.GH_TOKEN, FILLED.AIGANG_ADMIN_PASSWORD,
+  const secrets = [FILLED.ANTHROPIC_API_KEY, FILLED.CLAUDE_CODE_OAUTH_TOKEN, FILLED.GH_TOKEN, FILLED.VERTAIR_ADMIN_PASSWORD,
     FILLED.PGPASSWORD, FILLED.DJANGO_SECRET_KEY, FILLED.MEMORY_PGPASSWORD, FILLED.MEMORY_DJANGO_SECRET_KEY, FILLED.ASSERTION_RELAY_SECRET];
   for (const root of [makeRoot(), makeRoot({}, { omit: ['GH_TOKEN'] })]) {
     const result = runValidateEnv(root);

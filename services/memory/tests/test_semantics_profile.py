@@ -1,10 +1,10 @@
 """Ontology Profile REQ-01, REQ-02, REQ-03 and REQ-10: loading the built-in
-profile whole or not at all, the recognition vocabulary, AI Gang's profile,
+profile whole or not at all, the recognition vocabulary, Vertair's profile,
 and its standard-vocabulary mappings with no network fetch.
 
 REQ-01's acceptance: three test profiles are refused with file, line and
 reason (the second pointed to SHACL), nothing is derived from any of them,
-and AI Gang's profile loads. They go through ``driver.open_store``, which
+and Vertair's profile loads. They go through ``driver.open_store``, which
 ``run_semantics`` and ``rebuild_semantics`` call.
 """
 
@@ -96,7 +96,7 @@ def test_nothing_is_derived_from_a_refused_profile(tmp_path, text):
     assert not store_path.exists()
 
 
-def test_ai_gangs_profile_loads_without_refusal():
+def test_vertairs_profile_loads_without_refusal():
     loaded = profile.load(profile.BUILT_IN)
     assert loaded.files == ('ontology.ttl', 'recognition.ttl', 'shapes.ttl', 'standard-terms.ttl')
     assert loaded.has_shapes
@@ -264,9 +264,9 @@ aig:r a rec:Recognition ;
     assert r.target_version_field is None and r.path_field is None
 
 
-# --- REQ-03: AI Gang's profile -------------------------------------------------
+# --- REQ-03: Vertair's profile -------------------------------------------------
 
-def test_ai_gangs_profile_declares_its_recognition():
+def test_vertairs_profile_declares_its_recognition():
     r = profile.load(profile.BUILT_IN).recognition
     assert r.identifier_field == 'Document ID'
     assert r.title_from_first_heading and r.title_field is None
@@ -290,14 +290,14 @@ def test_ai_gangs_profile_declares_its_recognition():
     assert path.findall('README.md, a/b, 1x/y.py, https://example.com/a.html') == []
 
 
-def test_ai_gangs_specification_class_is_a_document_class():
+def test_vertairs_specification_class_is_a_document_class():
     rules = profile.load(profile.BUILT_IN).rules
     assert NamedNode(AIG + 'Document') in rules.superclasses[NamedNode(AIG + 'SpecificationDocument')]
     for kind in ('Document', 'Section', 'Item'):
         assert NamedNode(AIG + 'Entity') in rules.superclasses[NamedNode(AIG + kind)]
 
 
-def test_ai_gangs_profile_holds_conventions_not_documents():
+def test_vertairs_profile_holds_conventions_not_documents():
     for path in profile.BUILT_IN.glob('*.ttl'):
         text = path.read_text()
         # No document's identifier, and nothing of a management corpus.
@@ -309,7 +309,7 @@ def test_ai_gangs_profile_holds_conventions_not_documents():
 
 # --- REQ-10: standard vocabularies, and nothing fetched -------------------------
 
-def test_ai_gangs_profile_maps_its_terms_to_dublin_core():
+def test_vertairs_profile_maps_its_terms_to_dublin_core():
     rules = profile.load(profile.BUILT_IN).rules
     for term, standard in (('cites', 'references'), ('supersedes', 'replaces'),
                            ('documentIdentifier', 'identifier'), ('title', 'title')):
@@ -317,7 +317,7 @@ def test_ai_gangs_profile_maps_its_terms_to_dublin_core():
     assert rules.inverses[NamedNode(AIG + 'supersedes')] == {NamedNode(AIG + 'supersededBy'): 'prp-inv2'}
 
 
-def test_ai_gangs_profile_declares_every_standard_term_it_uses():
+def test_vertairs_profile_declares_every_standard_term_it_uses():
     loaded = profile.load(profile.BUILT_IN)
     used = {term.value for t in loaded.triples for term in (t.subject, t.predicate, t.object)
             if isinstance(term, NamedNode) and term.value.startswith((DCTERMS, SKOS))}
