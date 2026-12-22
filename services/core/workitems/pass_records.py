@@ -234,6 +234,13 @@ def start_pass(task_id, agent_id: str, body: dict):
         raise PassRefused('task-not-in-progress', f'{task.id} is {task.status}, not in-progress')
     if _baseline(story) == 'done':
         raise PassRefused('story-done', f'the audit story {story.id} is done')
+    # REQ-14: each pass is a new task, so a task whose pass has a verdict (or
+    # was refused) does not start again; only an open record is retried.
+    recorded = PassRecord.objects.filter(
+        task_id=task.id, outcome__in=[PassRecord.PASS, PassRecord.FAIL, PassRecord.REFUSED]).first()
+    if recorded is not None:
+        raise PassRefused('pass-already-recorded',
+                          f'{task.id} already has pass record {recorded.id} with outcome {recorded.outcome}')
     record_artifact, audited = _story_links(story)
     model = _model(body)
 

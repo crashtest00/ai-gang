@@ -193,6 +193,34 @@ def _remediation_with_session(env, story, document, session_id):
     return task
 
 
+def test_req06_a_task_with_a_verdict_is_refused_a_second_start_while_an_open_record_still_retries(audit_env):
+    story = audit_story(audit_env)
+    task = first_pass_task(story)
+    _, response = run_pass(audit_env, task, 'p', 'Fail')
+    assert response.status_code == 200
+    assert item(task).status == 'in-progress'  # the failed task stays until its session completes it
+
+    response = start(audit_env, task, 'p-again')
+    assert response.status_code == 409 and error(response) == 'pass-already-recorded'
+    assert [r.outcome for r in records(story)] == ['Fail']
+
+    # An open record of the same task is still a retry.
+    retry_task = pass_tasks(story)[-1].id
+    move(retry_task, 'in-progress')
+    started(audit_env, retry_task, 'attempt-1')
+    assert started(audit_env, retry_task, 'attempt-2')['outcome'] == 'open'
+
+
+def test_req06_a_task_with_a_refused_record_is_refused_a_second_start(audit_env):
+    story = audit_story(audit_env)
+    _remediation_with_session(audit_env, story, audit_env.prd, 'remediator')
+    task = first_pass_task(story)
+    assert error(start(audit_env, task, 'remediator')) == 'session-authored-document'
+    move(task, 'in-progress')  # a cancelled task put back in progress by hand
+    response = start(audit_env, task, 'independent')
+    assert response.status_code == 409 and error(response) == 'pass-already-recorded'
+
+
 def test_req08_a_session_that_remediated_an_audited_document_is_refused(audit_env):
     story = audit_story(audit_env)
     remediation = _remediation_with_session(audit_env, story, audit_env.feature, 'remediator')
