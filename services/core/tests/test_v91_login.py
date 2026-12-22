@@ -50,6 +50,7 @@ LOGOUT = '/accounts/logout/'
 AUTHENTICATE = '/accounts/2fa/authenticate/'
 ENROL = '/accounts/2fa/totp/activate/'
 RECOVERY_CODES = '/accounts/2fa/recovery-codes/'
+REAUTHENTICATE = '/accounts/reauthenticate/'
 PASSWORD = 'pw-correct-horse-1'
 
 # REQ-01's table: the only paths Core serves under /accounts/.
@@ -119,11 +120,25 @@ def enrolment_secret(page: bytes) -> str:
     return re.search(rb'value="([A-Z2-7=]+)"', tag.group(0)).group(1).decode()
 
 
+def open_enrolment(client: Client, password=PASSWORD):
+    """The activation page, as a person reaches it after logging in.
+    allauth asks for the password again before a second factor is added
+    (its ``reauthenticate/`` page, in REQ-01's table), even straight after a
+    login; then the page shows the secret."""
+    page = client.get(ENROL)
+    assert page.status_code == 302, page
+    assert urlsplit(page['Location']).path == REAUTHENTICATE
+    confirmed = client.post(page['Location'], {'password': password})
+    assert confirmed.status_code == 302 and confirmed['Location'] == ENROL, confirmed
+    page = client.get(ENROL)
+    assert page.status_code == 200, page
+    return page
+
+
 def enrol(client: Client, clock) -> tuple[str, list[str]]:
     """Enrol through the activation page, as a person does; returns the
     secret and the recovery codes the page that follows shows."""
-    page = client.get(ENROL)
-    assert page.status_code == 200, page
+    page = open_enrolment(client)
     secret = enrolment_secret(page.content)
     response = client.post(ENROL, {'code': totp(secret, clock.now)})
     assert response.status_code == 302 and response['Location'] == RECOVERY_CODES, response
@@ -239,8 +254,7 @@ def test_req02_a_fresh_admin_logs_in_and_is_sent_to_enrolment(db):
     assert response.json()['enrol'] == ENROL
 
     # The activation page shows the secret in the input Management's agent reads.
-    page = client.get(ENROL)
-    assert page.status_code == 200
+    page = open_enrolment(client)
     assert enrolment_secret(page.content)
     assert b'name="code"' in page.content
 
