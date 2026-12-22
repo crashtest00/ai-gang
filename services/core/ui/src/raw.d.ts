@@ -8,4 +8,3 @@ declare module '*.svg' {
   export default url;
 }
 
-declare const __APP_VERSION__: string;
