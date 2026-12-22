@@ -1,42 +1,26 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { openDocument } from '../testing/mockApi';
 import { vi } from 'vitest';
 import { at, caretAt, docText, editorView, select as selectRange, selectText } from '../testing/editor';
-import App from './../App';
+import App from '../App';
 import { isCommentableAt } from './newThread';
 import { parseCommentThreads } from '../comment-threads';
-import type { FileAccess, OpenedDocument } from '../platform/files';
 
 vi.setConfig({ testTimeout: 30000 });
 
 const ID = /c\d{14}[0-9a-f]{12}/;
 
-function setup(text: string) {
-  const saved: string[] = [];
-  const doc: OpenedDocument = { name: 'a.md', path: '/d/a.md', text };
-  const files: FileAccess = {
-    pickDocument: async () => ({ ...doc, text: (saved.length ? saved[saved.length - 1] : text) }),
-    saveDocument: async (d) => {
-      saved.push(d.text);
-      return { name: d.name, path: d.path };
-    },
-    saveDocumentAs: async (d) => ({ name: d.name, path: null }),
-  };
-  return { files, saved };
-}
-
-async function openFile(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Open…/ }));
-  await screen.findByTestId('editor');
-}
-
 async function openDoc(text: string) {
-  const user = userEvent.setup();
-  const env = setup(text);
-  render(<App files={env.files} />);
-  await openFile(user);
-  return { user, ...env };
+  const { user, api, ref } = await openDocument(text, { username: 'User' });
+  return { user, saved: api.texts, api, ref };
+}
+
+/** Saves with the Save button and waits for Core's mock to receive it. */
+async function save(user: ReturnType<typeof userEvent.setup>, saved: string[]) {
+  const before = saved.length;
+  await user.click(screen.getByRole('button', { name: 'Save document' }));
+  await vi.waitFor(() => expect(saved.length).toBeGreaterThan(before));
 }
 
 const view = () => screen.getByTestId('editor');
@@ -125,8 +109,7 @@ test('submitting a selection thread writes marker and block, opens the thread an
 
   // Unsaved until saved.
   expect(screen.getByLabelText('unsaved changes')).toBeInTheDocument();
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Save(?! As)/ }));
+  await save(user, saved);
   const text = saved[saved.length - 1];
   expect(text).toMatch(new RegExp(`holds through Q3\\[💬\\]\\(#md-thread-${ID.source}\\) but not beyond\\.`));
   const [thread] = parseCommentThreads(text);
@@ -160,30 +143,29 @@ test('undo removes marker and block in one step', async () => {
   await user.type(screen.getByRole('textbox', { name: 'Comment' }), 'note');
   await user.click(screen.getByRole('button', { name: 'Submit' }));
   expect(docText()).toContain('💬');
-  await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
-  await user.click(await screen.findByRole('menuitem', { name: /Undo/ }));
+  await user.click(screen.getByRole('button', { name: 'Undo' }));
   expect(docText()).not.toContain('💬');
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Save(?! As)/ }));
+  await save(user, saved);
   expect(saved[saved.length - 1]).toBe('Hello brave world.\n');
 });
 
 test('saved thread reopens as the same thread', async () => {
-  const { user, files, saved } = await openDoc('Hello brave world.\n');
+  const { user, saved, ref } = await openDoc('Hello brave world.\n');
   selectText('brave');
   await user.click(selButton()!);
   await user.type(screen.getByRole('textbox', { name: 'Comment' }), 'multi{enter}line');
   await user.click(screen.getByRole('button', { name: 'Submit' }));
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Save(?! As)/ }));
+  await save(user, saved);
   expect(saved).toHaveLength(1);
 
-  document.body.innerHTML = '';
+  // A fresh page reads the document back from Core.
+  cleanup();
+  window.location.hash = `#/documents?ref=${encodeURIComponent(ref)}`;
   const user2 = userEvent.setup();
-  render(<App files={files} />);
-  await openFile(user2);
+  render(<App />);
+  await screen.findByTestId('editor');
   await user2.click(screen.getByRole('button', { name: 'Comments' }));
-  const row = within(screen.getByRole('list')).getByRole('button');
+  const row = within(within(screen.getByRole('complementary', { name: 'Comments' })).getByRole('list')).getByRole('button');
   expect(row).toHaveTextContent('brave');
   expect(row).toHaveTextContent('multi line');
   await user2.click(row);
@@ -197,8 +179,7 @@ test('a body containing --> and a bare --> line round-trips', async () => {
   const body = 'a --> b\n-->\nend';
   fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: body } });
   await user.click(screen.getByRole('button', { name: 'Submit' }));
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Save(?! As)/ }));
+  await save(user, saved);
   const [thread] = parseCommentThreads(saved[saved.length - 1]);
   expect(thread.messages[0].body).toBe(body);
 });
@@ -233,8 +214,7 @@ describe('Add comment at the cursor', () => {
     expect(screen.queryByText(/^On:/)).toBeNull();
     await user.type(screen.getByRole('textbox', { name: 'Comment' }), 'general remark');
     await user.click(screen.getByRole('button', { name: 'Submit' }));
-    await user.click(screen.getByRole('menuitem', { name: 'File' }));
-    await user.click(await screen.findByRole('menuitem', { name: /^Save(?! As)/ }));
+    await save(user, saved);
     const text = saved[saved.length - 1];
     expect(text).toMatch(new RegExp(`Second paragraph\\.\\[💬\\]\\(#md-thread-${ID.source}\\)`));
     expect(text).not.toContain('@anchor');
@@ -255,8 +235,7 @@ describe('marker placement', () => {
     await user.click(selButton()!);
     await user.type(screen.getByRole('textbox', { name: 'Comment' }), 'c');
     await user.click(screen.getByRole('button', { name: 'Submit' }));
-    await user.click(screen.getByRole('menuitem', { name: 'File' }));
-    await user.click(await screen.findByRole('menuitem', { name: /^Save(?! As)/ }));
+    await save(user, saved);
     return saved[saved.length - 1];
   }
 
@@ -297,8 +276,7 @@ describe('marker placement', () => {
         await user.type(screen.getByRole('textbox', { name: 'Comment' }), 'x');
         await user.click(screen.getByRole('button', { name: 'Submit' }));
       }
-      await user.click(screen.getByRole('menuitem', { name: 'File' }));
-      await user.click(await screen.findByRole('menuitem', { name: /^Save(?! As)/ }));
+      await save(user, saved);
       const ids = parseCommentThreads(saved[saved.length - 1]).map((t) => t.id);
       expect(new Set(ids).size).toBe(2);
       for (const id of ids) expect(id).toMatch(new RegExp(`^${ID.source}$`));

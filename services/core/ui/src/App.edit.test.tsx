@@ -1,23 +1,17 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
-import App from './App';
-import type { FileAccess, OpenedDocument } from './platform/files';
+import { openDocument } from './testing/mockApi';
 import { at, caretAt, docText, editorView, queryEditor, select, selectText, shownText, type as typeText } from './testing/editor';
 
 // Each test drives the whole app through user-event; on slow CI they run close to the 5s default.
 vi.setConfig({ testTimeout: 30000 });
 
-// The window-close hook is captured so tests can play the native close request (the native side is in lifecycle.test.ts).
-const closeGuard = vi.hoisted(() => ({ confirm: null as null | (() => Promise<boolean>), destroyed: 0 }));
+// The page-leave guard is captured so tests can ask whether leaving would be held up.
+const closeGuard = vi.hoisted(() => ({ isDirty: null as null | (() => boolean) }));
 vi.mock('./platform/lifecycle', () => ({
-  guardClose: (isDirty: () => boolean, confirm: () => Promise<boolean>) => {
-    closeGuard.confirm = async () => {
-      if (!isDirty()) return true;
-      const ok = await confirm();
-      if (ok) closeGuard.destroyed++;
-      return ok;
-    };
+  guardClose: (isDirty: () => boolean) => {
+    closeGuard.isDirty = isDirty;
     return () => {};
   },
 }));
@@ -25,30 +19,25 @@ vi.mock('./platform/lifecycle', () => ({
 // Deliberately unusual Markdown: none of it may be normalised by editing elsewhere.
 const ORIGINAL = '*  odd bullet\n*  second\n\nSetext Title\n===\n\ntrailing spaces here  \nnext line\n\n+ plus list\n\nlast paragraph';
 
-beforeEach(() => localStorage.clear());
+let pending: ReturnType<typeof openDocument>;
+let env: Awaited<ReturnType<typeof openDocument>>;
 
-function setup(text = ORIGINAL, path: string | null = '/d/a.md') {
-  const doc: OpenedDocument = { name: 'a.md', path, text };
-  const saveDocument = vi.fn(async (d: { name: string; path: string | null }) => ({ name: d.name, path: d.path ?? '/d/new.md' }));
-  const saveDocumentAs = vi.fn(async () => ({ name: 'copy.md', path: '/d/copy.md' }));
-  const files: FileAccess = { pickDocument: async () => doc, saveDocument, saveDocumentAs };
-  const user = userEvent.setup();
-  render(<App files={files} />);
-  return { user, saveDocument, saveDocumentAs };
+/** Starts opening `text` in the document view against the mock library API; `openDoc` waits for the editor. */
+function setup(text = ORIGINAL) {
+  pending = openDocument(text, { username: 'User' });
+  return { user: userEvent.setup(), saveDocument: { calls: () => env.api.texts.length } };
 }
 
-async function menu(user: ReturnType<typeof userEvent.setup>, bar: string, item: RegExp) {
-  await user.click(screen.getByRole('menuitem', { name: bar }));
-  await user.click(await screen.findByRole('menuitem', { name: item }));
+async function openDoc(_user: ReturnType<typeof userEvent.setup>) {
+  env = await pending;
 }
 
-async function openDoc(user: ReturnType<typeof userEvent.setup>) {
-  await menu(user, 'File', /^Open…/);
-  await screen.findByTestId('editor');
-}
-
-const save = (user: ReturnType<typeof userEvent.setup>) => menu(user, 'File', /^Save(?! As)/);
-const lastSaved = (saveDocument: { mock: { calls: any[][] } }) => saveDocument.mock.calls[saveDocument.mock.calls.length - 1]?.[0].text as string;
+/** Saves with the Save button and waits until Core's mock has the bytes. */
+const save = async (_user: ReturnType<typeof userEvent.setup>) => {
+  await env.save();
+};
+/** The bytes Core's mock last received for the document. */
+const lastSaved = (_?: unknown) => env.api.texts[env.api.texts.length - 1];
 
 test('the document is one continuous editor: no append area, no per-block field', async () => {
   const { user } = setup();
@@ -59,10 +48,9 @@ test('the document is one continuous editor: no append area, no per-block field'
   expect(docText()).toBe(ORIGINAL);
 });
 
-test('a new document: click the canvas, type a heading and bold text; ** shows only while the caret is in the bold', async () => {
-  const { user } = setup();
-  await menu(user, 'File', /New/);
-  expect(screen.getByRole('tab')).toHaveTextContent('Untitled.md');
+test('an empty document: click the canvas, type a heading and bold text; ** shows only while the caret is in the bold', async () => {
+  const { user } = setup('');
+  await openDoc(user);
   expect(shownText()).toContain('Click here to start writing.');
   // A click on the canvas (outside the text) puts the caret in the empty document.
   fireEvent.mouseDown(screen.getByTestId('editor'));
@@ -112,7 +100,7 @@ test('an unedited document saves byte-identical, whatever its line endings', asy
     await openDoc(user);
     await save(user);
     expect(lastSaved(saveDocument)).toBe(text);
-    document.body.innerHTML = '';
+    cleanup();
   }
 });
 
@@ -152,27 +140,6 @@ test('save clears the unsaved mark and undo brings it back', async () => {
   expect(screen.getByLabelText('unsaved changes')).toBeInTheDocument();
 });
 
-test('a document with no path asks where to save; Save As always asks', async () => {
-  const { user, saveDocument, saveDocumentAs } = setup(ORIGINAL, null);
-  await openDoc(user);
-  await save(user);
-  expect(saveDocument).toHaveBeenCalledWith({ name: 'a.md', path: null, text: ORIGINAL }, expect.any(Function));
-  await menu(user, 'File', /Save As/);
-  expect(saveDocumentAs).toHaveBeenCalledWith({ name: 'a.md', text: ORIGINAL }, expect.any(Function));
-  expect(screen.getByRole('tab')).toHaveTextContent('copy.md');
-});
-
-test('File > New starts an empty document that can be typed into and saved', async () => {
-  const { user, saveDocument } = setup();
-  await menu(user, 'File', /New/);
-  typeText('# Hello');
-  editorView().focus();
-  await user.keyboard('{Enter}{Enter}');
-  typeText('More');
-  await save(user);
-  expect(saveDocument).toHaveBeenCalledWith({ name: 'Untitled.md', path: null, text: '# Hello\n\nMore' }, expect.any(Function));
-});
-
 test('lang-markdown continues a list on Enter', async () => {
   const { user } = setup('- one');
   await openDoc(user);
@@ -204,11 +171,11 @@ describe('Edit menu and shortcuts', () => {
     return ctx;
   }
 
-  test('Edit > Undo and Edit > Redo act on the editor', async () => {
+  test('the toolbar Undo and Redo act on the editor', async () => {
     const { user } = await edited();
-    await menu(user, 'Edit', /^Undo/);
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
     expect(docText()).toBe(ORIGINAL);
-    await menu(user, 'Edit', /^Redo/);
+    await user.click(screen.getByRole('button', { name: 'Redo' }));
     expect(docText()).toBe(ORIGINAL + '!');
   });
 
@@ -230,7 +197,8 @@ describe('Edit menu and shortcuts', () => {
     await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
     expect(docText()).toBe(ORIGINAL + '!');
     await user.keyboard('{Control>}s{/Control}');
-    expect(saveDocument).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(saveDocument.calls()).toBe(1));
+    expect(lastSaved()).toBe(ORIGINAL + '!');
   });
 
   test('Ctrl+Z outside the editor undoes the editor too', async () => {
@@ -242,41 +210,16 @@ describe('Edit menu and shortcuts', () => {
   });
 });
 
-describe('closing the window with unsaved changes', () => {
-  async function dirtyThenClose() {
-    const ctx = setup();
-    closeGuard.destroyed = 0;
-    await openDoc(ctx.user);
+describe('leaving the page with unsaved changes', () => {
+  test('the page-leave guard holds while the document is unsaved, and lets go once it is saved', async () => {
+    const { user } = setup();
+    await openDoc(user);
+    expect(closeGuard.isDirty!()).toBe(false);
     caretAt('last paragraph');
     typeText('!');
-    let result: Promise<boolean> = Promise.resolve(false);
-    act(() => {
-      result = closeGuard.confirm!();
-    });
-    return { ...ctx, result, dialog: await screen.findByRole('dialog') };
-  }
-
-  test('Cancel keeps the window open', async () => {
-    const { user, dialog, result } = await dirtyThenClose();
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    expect(await result).toBe(false);
-    expect(closeGuard.destroyed).toBe(0);
-  });
-
-  test("Don't save closes without writing", async () => {
-    const { user, dialog, result, saveDocument } = await dirtyThenClose();
-    await user.click(within(dialog).getByRole('button', { name: /Don.t save/ }));
-    expect(await result).toBe(true);
-    expect(saveDocument).not.toHaveBeenCalled();
-    expect(closeGuard.destroyed).toBe(1);
-  });
-
-  test('Save writes, then closes', async () => {
-    const { user, dialog, result, saveDocument } = await dirtyThenClose();
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(await result).toBe(true);
-    expect(lastSaved(saveDocument)).toBe(ORIGINAL + '!');
-    expect(closeGuard.destroyed).toBe(1);
+    expect(closeGuard.isDirty!()).toBe(true);
+    await save(user);
+    expect(closeGuard.isDirty!()).toBe(false);
   });
 });
 
@@ -299,8 +242,7 @@ describe('task checkboxes', () => {
   });
 
   test('a checked item reads as done', async () => {
-    setup('- [x] done thing\n');
-    await menu(userEvent.setup(), 'File', /^Open…/);
+    await openDoc(setup('- [x] done thing\n').user);
     await screen.findByTestId('editor');
     expect(document.querySelector('.cm-task-done')?.textContent).toBe(' done thing');
   });

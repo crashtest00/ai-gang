@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import * as lib from './index'
-import { AGENT_SKILL, AGENT_SKILL_BODY, stripFrontMatter } from '../agent-skill/skill'
 import agentEdited from '../agent-skill/fixtures/agent-edited.md?raw'
 
 // Converted in the test so the result does not depend on how git checked the files out.
@@ -55,15 +54,4 @@ describe('CRLF documents', () => {
       })
     })
   }
-})
-
-describe('stripFrontMatter', () => {
-  it('strips front matter from a CRLF skill, matching the LF result', () => {
-    const crlf = toCrlf(AGENT_SKILL)
-    expect(crlf).toContain('\r\n')
-    expect(AGENT_SKILL.startsWith('---')).toBe(true)
-    const body = stripFrontMatter(crlf)
-    expect(body.startsWith('---')).toBe(false)
-    expect(body).toBe(toCrlf(AGENT_SKILL_BODY))
-  })
 })

@@ -1,12 +1,10 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { openDocument } from '../testing/mockApi';
 import { vi } from 'vitest';
 import { docText, editorView, select, type as typeText, shownText } from '../testing/editor';
-import App from '../App';
-import type { FileAccess, OpenedDocument } from '../platform/files';
 
 vi.setConfig({ testTimeout: 30000 });
-vi.mock('../platform/lifecycle', () => ({ guardClose: () => () => {} }));
 
 const ID = 'c20260910143022a3f9c1';
 const THREAD = `<!--\n@thread ${ID}\n@status open\n\n[User | 2026-09-10T14:30:22+02:00]\nWhy?\n-->`;
@@ -18,29 +16,25 @@ const DOC =
   THREAD +
   '\n';
 
+let pending: Promise<Awaited<ReturnType<typeof openDocument>>>;
+
+/** Starts opening `text`; `openDoc` waits for it. Saves are checked as the bytes Core received. */
 function setup(text = DOC) {
-  const doc: OpenedDocument = { name: 'a.md', path: '/d/a.md', text };
-  const saveDocument = vi.fn(async (d: { name: string; path: string | null }) => ({ name: d.name, path: d.path }));
-  const files: FileAccess = {
-    pickDocument: async () => doc,
-    saveDocument,
-    saveDocumentAs: async (d) => ({ name: d.name, path: null }),
-  };
-  const user = userEvent.setup();
-  render(<App files={files} />);
-  return { user, saveDocument };
+  pending = openDocument(text, { username: 'User' });
+  const texts: string[] = [];
+  const saveDocument = { texts };
+  return { user: userEvent.setup(), saveDocument };
 }
 
-async function openDoc(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Open…/ }));
-  await screen.findByTestId('editor');
+async function openDoc(_user: ReturnType<typeof userEvent.setup>) {
+  await pending;
 }
 
-async function save(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Save(?! As)/ }));
+async function save(_user: ReturnType<typeof userEvent.setup>) {
+  await (await pending).save();
 }
+
+const lastWritten = async () => (await pending).api.texts.at(-1);
 
 const sw = () => screen.getByRole('switch', { name: /Raw Markdown/ });
 const raw = () => document.querySelector('.cm-raw') !== null;
@@ -76,7 +70,7 @@ test('an edit made in Raw is kept in Formatted and in the saved file', async () 
   await user.click(sw());
   expect(docText()).toBe('one! two\n');
   await save(user);
-  expect(saveDocument).toHaveBeenCalledWith({ name: 'a.md', path: '/d/a.md', text: 'one! two\n' });
+  expect(await lastWritten()).toBe('one! two\n');
 });
 
 test('raw view shows thread markers literally, as Unicode glyphs', async () => {
@@ -94,7 +88,7 @@ test('toggling without editing leaves the document byte-identical and clean', as
   await user.click(sw());
   expect(screen.queryByLabelText('unsaved changes')).toBeNull();
   await save(user);
-  expect(saveDocument).toHaveBeenCalledWith({ name: 'a.md', path: '/d/a.md', text: DOC });
+  expect(await lastWritten()).toBe(DOC);
 });
 
 test('Undo and Redo work across the switch', async () => {
@@ -109,7 +103,7 @@ test('Undo and Redo work across the switch', async () => {
   await user.click(screen.getByRole('button', { name: /Redo/ }));
   expect(docText().startsWith('!# Title')).toBe(true);
   await save(user);
-  expect(saveDocument).toHaveBeenCalledWith({ name: 'a.md', path: '/d/a.md', text: `!${DOC}` });
+  expect(await lastWritten()).toBe(`!${DOC}`);
 });
 
 test('the editor keeps focus (and so its caret and keys) after the switch is clicked', async () => {
@@ -121,19 +115,4 @@ test('the editor keeps focus (and so its caret and keys) after the switch is cli
   expect(editorView().hasFocus).toBe(true);
   await user.keyboard('{Control>}{End}{/Control}{Backspace}');
   expect(docText()).toBe('a **b** c');
-});
-
-test('View > Raw Markdown toggles the same mode as the footer switch', async () => {
-  const { user } = setup();
-  await openDoc(user);
-  expect(raw()).toBe(false);
-  await user.click(screen.getByRole('menuitem', { name: 'View' }));
-  await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Raw Markdown' }));
-  expect(raw()).toBe(true);
-  expect(sw().getAttribute('aria-checked')).toBe('true');
-  await user.click(sw());
-  expect(raw()).toBe(false);
-  await user.click(screen.getByRole('menuitem', { name: 'View' }));
-  await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Raw Markdown' }));
-  expect(raw()).toBe(true);
 });

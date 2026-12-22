@@ -21,7 +21,7 @@ const block = (id: string, status = 'open', body = 'Why?') =>
 
 function show(text: string, raw = false, host: Partial<EditorHost> = {}) {
   const parent = document.body.appendChild(document.createElement('div'));
-  const hostExt = editorHost.of({ docPath: () => '/d/doc.md', openThread: () => {}, ...host });
+  const hostExt = editorHost.of({ docPath: () => 'git/library/d/doc.md', openThread: () => {}, ...host });
   const view = new EditorView({ state: createEditorState(text, raw, hostExt), parent });
   return {
     view,
@@ -193,7 +193,7 @@ describe('images', () => {
     expect(img.getAttribute('src')).toBe('blob:cat.png');
     expect(img.alt).toBe('a cat');
     expect(e.shown()).not.toContain('![a cat]');
-    expect(vi.mocked(loadImage)).toHaveBeenCalledWith('cat.png', '/d/doc.md');
+    expect(vi.mocked(loadImage)).toHaveBeenCalledWith('cat.png', 'git/library/d/doc.md');
     e.view.dispatch({ selection: { anchor: 12 } });
     expect(e.shown()).toContain('![a cat](cat.png)');
     expect(e.q('.cm-image')).toHaveLength(1);

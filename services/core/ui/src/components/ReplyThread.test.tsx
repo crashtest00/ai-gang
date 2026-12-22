@@ -1,10 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { openDocument } from '../testing/mockApi';
 import { vi } from 'vitest';
 import { selectText } from '../testing/editor';
-import App from './../App';
 import { AGENT_GUIDANCE, AGENT_GUIDANCE_TITLE, parseCommentThreads } from '../comment-threads';
-import type { FileAccess } from '../platform/files';
 
 vi.setConfig({ testTimeout: 30000 });
 
@@ -16,27 +15,15 @@ const NO_MARKER = `Para one here.\n\n${block(A, 'User', 'First?')}\n`;
 const guidanceCount = (t: string) => t.split(AGENT_GUIDANCE_TITLE).length - 1;
 
 async function openDoc(text: string) {
-  const saved: string[] = [];
-  const files: FileAccess = {
-    pickDocument: async () => ({ name: 'a.md', path: '/d/a.md', text }),
-    saveDocument: async (d) => {
-      saved.push(d.text);
-      return { name: d.name, path: d.path };
-    },
-    saveDocumentAs: async (d) => ({ name: d.name, path: null }),
-  };
-  const user = userEvent.setup();
-  render(<App files={files} />);
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Open…/ }));
-  await screen.findByTestId('editor');
-  return { user, saved };
+  const { user, api, save } = await openDocument(text, { username: 'User' });
+  saveNow = save;
+  return { user, saved: api.texts };
 }
 
-async function save(user: ReturnType<typeof userEvent.setup>, saved: string[]) {
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Save(?! As)/ }));
-  return saved[saved.length - 1];
+let saveNow: () => Promise<string>;
+
+async function save(_user: ReturnType<typeof userEvent.setup>, _saved: string[]) {
+  return saveNow();
 }
 
 async function openThread(user: ReturnType<typeof userEvent.setup>) {
@@ -75,8 +62,7 @@ describe('replying', () => {
     const { user, saved } = await openDoc(WITH_THREAD);
     await openThread(user);
     await reply(user, 'Thanks');
-    await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
-    await user.click(await screen.findByRole('menuitem', { name: /Undo/ }));
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
     expect(await save(user, saved)).toBe(WITH_THREAD);
   });
 
@@ -90,9 +76,9 @@ describe('replying', () => {
   });
 
   test('an agent message shows its own signature', async () => {
-    const { user } = await openDoc(`${WITH_THREAD}\n`.replace('First?\n-->', 'First?\n\n[claude:7 | 2026-09-10T14:31:05+02:00]\nAnswer\n-->'));
+    const { user } = await openDoc(`${WITH_THREAD}\n`.replace('First?\n-->', 'First?\n\n[review-agent:7 | 2026-09-10T14:31:05+02:00]\nAnswer\n-->'));
     await openThread(user);
-    expect(screen.getByText('claude:7')).toBeInTheDocument();
+    expect(screen.getByText('review-agent:7')).toBeInTheDocument();
     expect(screen.queryByText('You')).toBeNull();
   });
 

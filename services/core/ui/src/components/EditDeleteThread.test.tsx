@@ -1,9 +1,8 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { openDocument } from '../testing/mockApi';
 import { vi } from 'vitest';
-import App from './../App';
 import { parseCommentThreads } from '../comment-threads';
-import type { FileAccess } from '../platform/files';
 
 vi.setConfig({ testTimeout: 30000 });
 
@@ -33,22 +32,12 @@ const A = 'c20260910143022a3f9c1';
 const DOC = `Para one [💬](#md-thread-${A}) here.\n\n<!--\n@thread ${A}\n@status open\n\n[User | 2026-09-10T14:30:22+02:00]\nFirst?\n\n[bot | 2026-09-10T14:31:00+02:00]\nAnswer.\n-->\n`;
 
 async function openDoc(text: string) {
-  const saved: string[] = [];
-  const files: FileAccess = {
-    pickDocument: async () => ({ name: 'a.md', path: '/d/a.md', text }),
-    saveDocument: async (d) => {
-      saved.push(d.text);
-      return { name: d.name, path: d.path };
-    },
-    saveDocumentAs: async (d) => ({ name: d.name, path: null }),
-  };
-  const user = userEvent.setup();
-  render(<App files={files} />);
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Open…/ }));
-  await screen.findByTestId('editor');
-  return { user, saved };
+  const { user, api, save } = await openDocument(text, { username: 'User' });
+  saveNow = save;
+  return { user, saved: api.texts };
 }
+
+let saveNow: () => Promise<string>;
 
 async function setup() {
   const env = await openDoc(DOC);
@@ -59,10 +48,8 @@ async function setup() {
 
 const inSidebar = () => within(screen.getByRole('complementary', { name: 'Comments' }));
 
-async function save(user: ReturnType<typeof userEvent.setup>, saved: string[]) {
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Save(?! As)/ }));
-  return saved[saved.length - 1];
+async function save(_user: ReturnType<typeof userEvent.setup>, _saved: string[]) {
+  return saveNow();
 }
 
 describe('edit and delete', () => {
@@ -125,8 +112,7 @@ const blk = (id: string, body: string, author = 'User', stamp = '2026-09-10T14:3
 
 type U = ReturnType<typeof userEvent.setup>;
 async function undo(user: U) {
-  await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
-  await user.click(await screen.findByRole('menuitem', { name: /Undo/ }));
+  await user.click(screen.getByRole('button', { name: 'Undo' }));
 }
 async function openThread(user: U, name: RegExp) {
   await user.click(screen.getByRole('button', { name: 'Comments' }));

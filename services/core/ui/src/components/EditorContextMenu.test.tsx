@@ -1,10 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { openDocument } from '../testing/mockApi';
 import { vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { caretAt, docText, editorView, selectText } from '../testing/editor';
-import App from './../App';
-import type { FileAccess } from '../platform/files';
 
 vi.setConfig({ testTimeout: 30000 });
 
@@ -15,16 +14,7 @@ async function openDoc() {
   vi.spyOn(EditorView.prototype, 'posAtCoords').mockImplementation(function (this: EditorView) {
     return this.state.selection.main.head;
   } as never);
-  const user = userEvent.setup();
-  const files: FileAccess = {
-    pickDocument: async () => ({ name: 'a.md', path: '/d/a.md', text: DOC }),
-    saveDocument: async (d) => ({ name: d.name, path: d.path }),
-    saveDocumentAs: async (d) => ({ name: d.name, path: null }),
-  };
-  render(<App files={files} />);
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Open…/ }));
-  await screen.findByTestId('editor');
+  const { user } = await openDocument(DOC, { username: 'User' });
   return user;
 }
 

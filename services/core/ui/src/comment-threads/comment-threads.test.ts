@@ -312,7 +312,7 @@ describe('comment-threads', () => {
     const o = m.openThread(d, sel, 'User', 'Where from?')
     assert.strictEqual(o.thread.anchor, 'holds through Q3')
     assert.ok(o.doc.startsWith('The estimate holds through Q3[\u{1F4AC}](#md-thread-'), 'marker after selection')
-    d = m.appendToThread(o.doc, { id: o.thread.id }, 'claude', 'Q2 actuals.')
+    d = m.appendToThread(o.doc, { id: o.thread.id }, 'review-agent', 'Q2 actuals.')
     d = m.setThreadStatus(d, { id: o.thread.id }, 'resolved')
     d = m.editThreadMessage(d, { id: o.thread.id }, 'Where does this come from?')
     assert.strictEqual(m.parseCommentThreads(d)[0].anchor, 'holds through Q3', 'anchor survives append, resolve, edit')
@@ -321,7 +321,7 @@ describe('comment-threads', () => {
     const c = m.openThread('Alpha beta.\n', 5, 'User', 'Here.')
     assert.ok(c.doc.startsWith('Alpha[\u{1F4AC}](#md-thread-'), 'marker at cursor')
     assert.strictEqual(c.thread.anchor, undefined)
-    const cr = m.setThreadStatus(m.appendToThread(c.doc, { id: c.thread.id }, 'claude', 'Ok.'), { id: c.thread.id }, 'resolved')
+    const cr = m.setThreadStatus(m.appendToThread(c.doc, { id: c.thread.id }, 'review-agent', 'Ok.'), { id: c.thread.id }, 'resolved')
     assert.strictEqual(m.parseCommentThreads(cr)[0].anchor, undefined, 'cursor thread stays unquoted')
     // an empty selection behaves as a cursor
     assert.strictEqual(m.openThread('Alpha beta.\n', { from: 5, to: 5 }, 'User', 'x').thread.anchor, undefined)

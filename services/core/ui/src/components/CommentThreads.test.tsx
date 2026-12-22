@@ -1,10 +1,9 @@
 import { EditorView } from '@codemirror/view';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { openDocument } from '../testing/mockApi';
 import { vi } from 'vitest';
-import App from './../App';
 import { preview, relativeTime } from './threads';
-import type { FileAccess, OpenedDocument } from '../platform/files';
 
 const block = (id: string, status: string, body: string, opts: { anchor?: string; author?: string; indent?: string } = {}) =>
   [
@@ -23,18 +22,8 @@ const block = (id: string, status: string, body: string, opts: { anchor?: string
 const A = 'c20260910143022a3f9c1';
 const B = 'c20260910143022a3f9c2';
 
-function open(text: string) {
-  const d: OpenedDocument = { name: 'a.md', path: '/d/a.md', text };
-  const files: FileAccess = { pickDocument: async () => d, saveDocument: async (x) => ({ name: x.name, path: x.path }), saveDocumentAs: async (x) => ({ name: x.name, path: null }) };
-  return files;
-}
-
 async function openDoc(text: string) {
-  const user = userEvent.setup();
-  render(<App files={open(text)} />);
-  await user.click(screen.getByRole('menuitem', { name: 'File' }));
-  await user.click(await screen.findByRole('menuitem', { name: /^Open…/ }));
-  await screen.findByTestId('editor');
+  const { user } = await openDocument(text, { username: 'User' });
   return user;
 }
 
@@ -79,7 +68,7 @@ test('toggle shows/hides the sidebar and reopening shows All threads', async () 
   await user.click(within(within(side).getByRole('list')).getAllByRole('button')[0]);
   expect(screen.getByRole('button', { name: 'Close thread' })).toBeInTheDocument();
   await user.click(toggle);
-  expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  expect(screen.queryByRole('complementary', { name: 'Comments' })).not.toBeInTheDocument();
   await user.click(toggle);
   expect(screen.getByRole('heading', { name: 'Comments' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Close thread' })).not.toBeInTheDocument();
@@ -88,7 +77,7 @@ test('toggle shows/hides the sidebar and reopening shows All threads', async () 
 test('list shows every thread in document order with badge, anchor only if present, preview', async () => {
   const user = await openDoc(DOC);
   await user.click(screen.getByRole('button', { name: 'Comments' }));
-  const rows = within(screen.getByRole('list')).getAllByRole('listitem');
+  const rows = within(within(screen.getByRole('complementary', { name: 'Comments' })).getByRole('list')).getAllByRole('listitem');
   expect(rows).toHaveLength(2);
   expect(rows[0]).toHaveTextContent('Open');
   expect(rows[0]).toHaveTextContent('holds through Q3');
@@ -108,7 +97,7 @@ test('opening a thread from the list scrolls its marker into view', async () => 
   const user = await openDoc(DOC);
   const scroll = vi.spyOn(EditorView, 'scrollIntoView');
   await user.click(screen.getByRole('button', { name: 'Comments' }));
-  await user.click(within(screen.getByRole('list')).getAllByRole('button')[1]);
+  await user.click(within(within(screen.getByRole('complementary', { name: 'Comments' })).getByRole('list')).getAllByRole('button')[1]);
   expect(scroll).toHaveBeenCalledWith(DOC.indexOf(`[✅](#md-thread-${B})`), expect.anything());
   scroll.mockRestore();
   const side = screen.getByRole('complementary', { name: 'Comments' });
@@ -118,7 +107,7 @@ test('opening a thread from the list scrolls its marker into view', async () => 
 
 const openFirst = async (user: ReturnType<typeof userEvent.setup>, n = 0) => {
   await user.click(screen.getByRole('button', { name: 'Comments' }));
-  await user.click(within(screen.getByRole('list')).getAllByRole('button')[n]);
+  await user.click(within(within(screen.getByRole('complementary', { name: 'Comments' })).getByRole('list')).getAllByRole('button')[n]);
 };
 
 test('thread view shows author as written, anchor, and closes back to the list', async () => {
@@ -135,7 +124,7 @@ test('thread view shows author as written, anchor, and closes back to the list',
 test('list row click opens the thread', async () => {
   const user = await openDoc(DOC);
   await user.click(screen.getByRole('button', { name: 'Comments' }));
-  await user.click(within(screen.getByRole('list')).getAllByRole('button')[1]);
+  await user.click(within(within(screen.getByRole('complementary', { name: 'Comments' })).getByRole('list')).getAllByRole('button')[1]);
   expect(screen.getByRole('button', { name: 'Close thread' })).toBeInTheDocument();
   expect(within(screen.getByRole('complementary', { name: 'Comments' })).getByText(/Second thread body/)).toBeInTheDocument();
 });
@@ -154,19 +143,19 @@ test('edit and delete controls are offered; only a reply box is open for typing'
 test('malformed block is skipped and the file still opens', async () => {
   const user = await openDoc(`Text [💬](#md-thread-${A}).\n\n<!--\n@thread ${B}\n\n[User | x]\nno status\n-->\n\n${block(A, 'open', 'ok')}\n`);
   await user.click(screen.getByRole('button', { name: 'Comments' }));
-  expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(1);
+  expect(within(within(screen.getByRole('complementary', { name: 'Comments' })).getByRole('list')).getAllByRole('listitem')).toHaveLength(1);
 });
 
 test('dangling marker is plain source and the sidebar stays closed', async () => {
   await openDoc(`Text [💬](#md-thread-${A}) end.\n`);
-  expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+  expect(screen.queryByRole('complementary', { name: 'Comments' })).not.toBeInTheDocument();
   expect(screen.getByTestId('editor').textContent).toContain('💬');
 });
 
 test('thread without a marker is listed and opens without moving the caret', async () => {
   const user = await openDoc(`No marker here.\n\n${block(A, 'open', 'orphan body')}\n`);
   await user.click(screen.getByRole('button', { name: 'Comments' }));
-  await user.click(within(screen.getByRole('list')).getByRole('button'));
+  await user.click(within(within(screen.getByRole('complementary', { name: 'Comments' })).getByRole('list')).getByRole('button'));
   expect(within(screen.getByRole('complementary', { name: 'Comments' })).getByText('orphan body')).toBeInTheDocument();
 });
 
@@ -178,7 +167,7 @@ test('same-id blocks pair with markers by ordinal', async () => {
   await openFirst(user, 1);
   expect(side().getByText('second body')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Close thread' }));
-  await user.click(within(screen.getByRole('list')).getAllByRole('button')[0]);
+  await user.click(within(within(screen.getByRole('complementary', { name: 'Comments' })).getByRole('list')).getAllByRole('button')[0]);
   expect(side().getByText('first body')).toBeInTheDocument();
 });
 
@@ -209,7 +198,7 @@ test('a CRLF document lists its threads as the LF one does', async () => {
   const user = await openDoc(DOC.replace(/\r?\n/g, '\r\n'));
   expect(screen.getByTestId('editor').textContent).toContain('💬');
   await user.click(screen.getByRole('button', { name: 'Comments' }));
-  const rows = within(screen.getByRole('list')).getAllByRole('listitem');
+  const rows = within(within(screen.getByRole('complementary', { name: 'Comments' })).getByRole('list')).getAllByRole('listitem');
   expect(rows).toHaveLength(2);
   expect(rows[0]).toHaveTextContent('holds through Q3');
   expect(rows[0]).toHaveTextContent('Where does this number come from?');
