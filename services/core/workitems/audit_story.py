@@ -157,6 +157,10 @@ def create_scope_task(story: WorkItem) -> Optional[WorkItem]:
 
     if not is_audit_story(story) or not records_in_local_mode(story.project):
         return None
+    if responsible_agent_for(story.project) is None:
+        # No project without pm-drafting-agent gets an unassignable task (the
+        # rule delivery_check.py applies to the Delivered task).
+        return None
     return create_work_item({
         'id': uuid.uuid4(), 'project': story.project, 'type': TASK_TYPE,
         'displayName': kind_name(KIND_SCOPE, story.display_name), 'status': 'proposed',
@@ -175,6 +179,8 @@ def create_next_pass_task(story: WorkItem) -> Optional[WorkItem]:
 
     story = WorkItem.objects.filter(id=story.id).first()
     if story is None or _baseline(story, story.status) in status_vocabulary.TERMINAL_STATUSES:
+        return None
+    if responsible_agent_for(story.project) is None:
         return None
     tasks = story_tasks(story)
     blockers = [t for t in tasks if _baseline(t, t.status) != 'done' and kind_of(t.display_name) != KIND_PASS]
