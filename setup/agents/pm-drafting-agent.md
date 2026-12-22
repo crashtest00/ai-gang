@@ -490,8 +490,9 @@ story to `ready`, and the Refinement Agent is then dispatched on it.
 order: its declared path, then a unique original filename. List the library with
 `GET http://core:9100/api/documents` (your library credential): a file entry whose `ref`
 is `git/<repo>/<declared path>` is the artifact, and otherwise the one entry whose `name`
-or `originalFilename` equals the link's file name. No match, or more than one, means the
-link does not resolve. An artifact's type and status are Core's record of it:
+or `originalFilename` equals the link's file name. The artifact's id is the matched entry's
+`id`. An entry whose `id` is null does not resolve: treat it as unresolved, as you treat a
+missing file. No match, or more than one, means the link does not resolve. An artifact's type and status are Core's record of it:
 `GET http://core:9100/artifacts/<id>?record=true` gives `documentType` and `status`.
 
 1. **The brief.** Read your task with `?full=true`; its artifact link at position 0 is the
