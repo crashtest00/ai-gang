@@ -637,6 +637,7 @@ async function handleA2ASubmission(envelope, projectName) {
         case 'create_person_task':
         case 'record_decision':
         case 'update_open_decision':
+        case 'create_link':
           // PM Agents REQ-25 (and REQ-12, REQ-14, REQ-15, REQ-17): accepted
           // only from a PM Agent task, as REQ-24 recognises one. From any other
           // agent each is reported exactly as an unsupported operation is.
@@ -915,15 +916,16 @@ async function flagForAttention(ticketKey, actor, ctx) {
 }
 
 // Every operation the gateway carries out, as the unsupported-operation
-// comment lists them (PM Agents REQ-25). The last five are accepted from a PM
-// Agent task only.
+// comment lists them (PM Agents REQ-25; Shovel Ready Audit Story REQ-01's
+// `create_link`). The last six are accepted from a PM Agent task only.
 const SUPPORTED_OPERATIONS = [
   'comment', 'reassign', 'create_subtask',
   'create_work_item', 'add_artifact_link', 'create_person_task', 'record_decision', 'update_open_decision',
+  'create_link',
 ];
 const SUPPORTED_OPERATIONS_TEXT =
   `${SUPPORTED_OPERATIONS.slice(0, -1).join(', ')} and ${SUPPORTED_OPERATIONS[SUPPORTED_OPERATIONS.length - 1]}` +
-  ' (the last five from a PM Agent task only)';
+  ' (the last six from a PM Agent task only)';
 
 // Report an operation request that cannot be acted on because required data
 // was missing, mode-aware. A dropped request used to leave the parent work
@@ -1263,20 +1265,55 @@ async function handlePmOperation(operation, data, body, op) {
     case 'create_person_task': return handleCreatePersonTask(data, op);
     case 'record_decision': return handleRecordDecision(data, op);
     case 'update_open_decision': return handleUpdateOpenDecision(data, body, op);
+    case 'create_link': return handleCreateLink(data, op);
     default: throw new Error(`handlePmOperation has no handler for "${operation}"`);
   }
 }
 
+// The statuses `create_work_item` accepts: a proposal, a ready item, and one
+// that waits on its `blocks` links (Shovel Ready Audit Story REQ-01, step 4).
+const CREATE_WORK_ITEM_STATUSES = ['proposed', 'ready', 'waiting-on-dependency'];
+
+// The fields of Core's `create` command `storyDetail` (store.py, create_work_item).
+// Only these are forwarded, each a string; an empty one is allowed, since
+// Story Foundry REQ-06 leaves a field empty when the sources give no value.
+const STORY_DETAIL_FIELDS = [
+  'behavior', 'acceptanceCriteria', 'constraints', 'edgeCases', 'outOfScope', 'valueHypothesis', 'testMeasurement',
+];
+
+// Phrases for what is wrong with a present `storyDetail`, in the voice
+// validateReferenceShape uses: reasons a present field was refused.
+function validateStoryDetailShape(storyDetail) {
+  if (storyDetail === undefined) return [];
+  if (!storyDetail || typeof storyDetail !== 'object' || Array.isArray(storyDetail)) {
+    return ['a well-formed storyDetail (present, but not an object)'];
+  }
+  const bad = STORY_DETAIL_FIELDS.filter(field => storyDetail[field] !== undefined && typeof storyDetail[field] !== 'string');
+  return bad.length > 0 ? [`a well-formed storyDetail (present, but ${bad.join(', ')} not a string)`] : [];
+}
+
 // PM Agents REQ-25: Core's `create` command, for a step item (no assignee) or
-// a task (`agentFieldValue`). The assignee is forwarded unchecked: Core
-// validates it, as on every assignment write.
+// a task or story (`agentFieldValue`). The assignee is forwarded unchecked:
+// Core validates it, as on every assignment write. v8.2 widens it (Story
+// Foundry REQ-01, REQ-05, REQ-07, E6; Shovel Ready Audit Story REQ-01,
+// Escalation 10): a story's create needs no `parentId`, the status may be
+// `waiting-on-dependency`, and `storyDetail` and `specificationLink` are
+// forwarded to Core's `create`.
 async function handleCreateWorkItem(data, { workItemId, project, pmActor, ctx }) {
   const missing = [];
-  for (const field of ['type', 'parentId', 'displayName']) {
+  for (const field of ['type', 'displayName']) {
     if (!nonEmpty(data[field])) missing.push(field);
   }
-  if (data.status !== 'proposed' && data.status !== 'ready') missing.push('a status of "proposed" or "ready"');
+  // Only a story may be created without a parent (Story Foundry REQ-01).
+  if (data.parentId !== undefined || data.type !== 'story') {
+    if (!nonEmpty(data.parentId)) missing.push('parentId');
+  }
+  if (!CREATE_WORK_ITEM_STATUSES.includes(data.status)) {
+    missing.push('a status of "proposed", "ready" or "waiting-on-dependency"');
+  }
   if (data.agentFieldValue !== undefined && !nonEmpty(data.agentFieldValue)) missing.push('a non-empty agentFieldValue');
+  missing.push(...validateStoryDetailShape(data.storyDetail));
+  missing.push(...validateReferenceShape({ specificationLink: data.specificationLink }));
   if (missing.length > 0) {
     await reportMissingFields(workItemId, 'create_work_item', missing, [], ctx);
     return null;
@@ -1287,15 +1324,28 @@ async function handleCreateWorkItem(data, { workItemId, project, pmActor, ctx })
     id,
     project,
     type: data.type,
-    parentId: data.parentId,
     displayName: data.displayName,
     description: typeof data.description === 'string' ? data.description : '',
     status: data.status,
   };
+  if (data.parentId !== undefined) input.parentId = data.parentId;
   if (data.agentFieldValue !== undefined) input.assigneeAgentId = data.agentFieldValue;
+  if (data.storyDetail !== undefined) {
+    input.storyDetail = Object.fromEntries(
+      STORY_DETAIL_FIELDS.filter(field => data.storyDetail[field] !== undefined).map(field => [field, data.storyDetail[field]])
+    );
+  }
+  if (data.specificationLink !== undefined && data.specificationLink !== null) {
+    input.specificationLink = {
+      artifactId: data.specificationLink.artifactId, requirementId: data.specificationLink.requirementId,
+    };
+  }
   await canonicalWorkItems.publishCommand(ctx.projectName, { command: 'create', actor: pmActor, input },
     { dedupeKey: `${ctx.messageId}:create` });
-  console.log(`[gateway] create_work_item from ${workItemId}: published ${id} (${data.type}) under ${data.parentId}`);
+  console.log(
+    `[gateway] create_work_item from ${workItemId}: published ${id} (${data.type})` +
+    (data.parentId !== undefined ? ` under ${data.parentId}` : ' with no parent')
+  );
   return { workItemId: id };
 }
 
@@ -1312,6 +1362,23 @@ async function handleAddArtifactLink(data, { workItemId, pmActor, ctx }) {
   }, { dedupeKey: `${ctx.messageId}:add-artifact-link` });
   console.log(`[gateway] add_artifact_link from ${workItemId}: ${data.artifactId} on ${data.workItemId}`);
   return { workItemId: data.workItemId, artifactId: data.artifactId };
+}
+
+// Shovel Ready Audit Story REQ-01 (Escalation 10): Core's `createLink`, with
+// the PM Agent as actor. Core validates both items and applies it once per
+// (from, to, type), so a redelivery changes nothing more.
+async function handleCreateLink(data, { workItemId, pmActor, ctx }) {
+  const missing = ['fromWorkItemId', 'toWorkItemId', 'linkType'].filter(field => !nonEmpty(data[field]));
+  if (missing.length > 0) {
+    await reportMissingFields(workItemId, 'create_link', missing, [], ctx);
+    return null;
+  }
+  await canonicalWorkItems.publishCommand(ctx.projectName, {
+    command: 'createLink', actor: pmActor,
+    fromWorkItemId: data.fromWorkItemId, toWorkItemId: data.toWorkItemId, linkType: data.linkType,
+  }, { dedupeKey: `${ctx.messageId}:create-link` });
+  console.log(`[gateway] create_link from ${workItemId}: ${data.fromWorkItemId} ${data.linkType} ${data.toWorkItemId}`);
+  return { fromWorkItemId: data.fromWorkItemId, toWorkItemId: data.toWorkItemId, linkType: data.linkType };
 }
 
 // The record task's display name, built from the open decision's.
