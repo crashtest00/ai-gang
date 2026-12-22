@@ -1,0 +1,17 @@
+# The code repositories the PM Agents read at the pins their documents name
+# (Shovel Ready Audit Story REQ-05's precondition). Two files, both the
+# operator's:
+#   repositories  one line per repository: <name> <URL>, where <name> is how
+#                 the documents name it (<name> or <owner>/<name>) and the URL
+#                 is an https URL git fetches it from;
+#   credentials   the read credential, in git's credential-store format
+#                 (https://<user>:<token>@<host>), for a token that can read
+#                 these repositories and cannot push to them. Optional for a
+#                 repository anyone can read.
+# Core's docker-compose.yml mounts this directory read-only under
+# /run/pm-agents-source, which only root in the container can enter; only
+# fetch-code, as root, reads it. Write both readable only by the owner of
+# projects/. Never committed, and never copied into the image
+# (../.dockerignore).
+*
+!.gitignore
