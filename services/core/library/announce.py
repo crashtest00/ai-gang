@@ -17,6 +17,11 @@ back together (the outbox, ``artifacts.events.record_upload``).
   event ``replaced``. No actor is kept: the record's ``uploaded_by`` is left
   as it is.
 
+``announce_change`` also returns an Audited document to Ready for Audit when
+it records a different commit (Definition Work Tracking REQ-15,
+``artifacts.audited.revert_if_audited``); a record ``register_git_file``
+creates has no status to return.
+
 Each of the two then runs the In Progress trigger (Definition Work Tracking
 REQ-14, ``artifacts.in_progress``): when the document is a Build Brief that a
 step item links, the specifications that step item links are set In Progress.
@@ -29,7 +34,7 @@ import uuid
 
 from django.utils import timezone
 
-from artifacts import events, in_progress
+from artifacts import audited, events, in_progress
 from artifacts.models import SOURCE_GIT, Artifact, DocumentType
 
 
@@ -48,10 +53,17 @@ def register_git_file(record_path: str, *, commit: str, actor: str, document_typ
 def announce_change(artifact: Artifact, *, commit: str | None = None) -> None:
     artifact.updated_at = timezone.now()
     fields = ['updated_at']
+    previous_commit = artifact.latest_commit
     if commit is not None:
         artifact.latest_commit = commit
         fields.append('latest_commit')
     artifact.save(update_fields=fields)
+    if commit is not None:
+        # Definition Work Tracking REQ-15: a new commit returns an Audited
+        # document to Ready for Audit, in this transaction. Every path that
+        # records a commit (merge, library_reconcile, library_import)
+        # reaches here.
+        audited.revert_if_audited(artifact, previous_commit=previous_commit)
     events.record_upload(artifact, created=False)
     in_progress.trigger(artifact)
 
