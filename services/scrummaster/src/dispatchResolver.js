@@ -55,9 +55,8 @@ const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
 // The binding's tables, read fresh. `tools` maps each Vertair tool name to the
 // harness tools that provide it (an empty list is a script tool); `models`
-// maps each model reference to a harness model; `turnLimit: false` says the
-// harness has no turn-limit flag. ScrumMaster reads only the names and the
-// shape, never a harness term's meaning.
+// maps each model reference to a harness model. ScrumMaster reads only the
+// names and the shape, never a harness term's meaning.
 function readTables() {
   const file = path.join(agentDocsPath(), 'binding', 'tables.json');
   let tables;
@@ -71,7 +70,7 @@ function readTables() {
   if (!tools || typeof tools !== 'object' || Array.isArray(tools) || !models || typeof models !== 'object' || Array.isArray(models)) {
     refuse(`the binding's tables (${file}) hold no "tools" and "models" tables`);
   }
-  return { tools, models, turnLimit: tables.turnLimit !== false };
+  return { tools, models };
 }
 
 const hasRow = (tables, name) => typeof name === 'string'
@@ -271,9 +270,6 @@ function resolveOrRefuse({ agent, projectName, description, stepModel }) {
     refuse(`the model reference "${terms.modelReference}" of ${id} resolves to no harness model in the binding's model table`);
   }
   const harnessModel = stepModel || mapped;
-  if (terms.maxSteps !== undefined && !tables.turnLimit) {
-    refuse(`the definition of ${id} sets \`maxSteps\`, and the harness has no turn-limit flag`);
-  }
 
   // Skills (REQ-06): the base's, then the profile's (composed in the prompt),
   // then the assignment's; a duplicate keeps its first position.
