@@ -206,6 +206,9 @@ function parseModules(found, root, initialProblems) {
     const declared = m.standardagent && m.standardagent.entryAgents;
     const entryAgents = isStringList(declared) && declared.length > 0 ? declared : [];
     if (entryAgents.length === 0) problem('"standardagent.entryAgents" must be a non-empty array of agent ids');
+    if (m.standardagent && m.standardagent.parentHooks !== undefined) {
+      problem('"standardagent.parentHooks" must be absent: this binding applies no parent hooks');
+    }
 
     const block = m.vertair;
     if (!block || typeof block !== 'object' || Array.isArray(block)) {

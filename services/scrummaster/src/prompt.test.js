@@ -20,7 +20,7 @@ const path = require('node:path');
 
 const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt } = require('./prompt');
 
-const AGENT = { displayName: 'Backend Agent', definitionPath: '/agent-docs/agents/backend-agent.md' };
+const AGENT = { displayName: 'Backend Agent', instructionPaths: ['/agent-docs/modules/core/instructions/backend-agent.md'] };
 const TASK = { id: 'task-1', contextId: 'ctx-1' };
 const MESSAGE = { messageId: 'msg-1' };
 

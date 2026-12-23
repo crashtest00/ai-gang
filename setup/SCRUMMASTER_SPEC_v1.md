@@ -238,12 +238,17 @@ whose status is `ready` and which has an assigned agent (`dispatchConsumer.js`'s
 **Action:**
 
 1. Read the full canonical work item from `core`'s read API
-2. Look up the assigned agent's definition path from the agent catalog
-3. Construct Claude Code prompt (see Prompt Construction) from the work
+2. Claim the work item's arrival at `ready`, so one arrival is one dispatch
+3. Prepare the dispatch (`dispatchConsumer.js`'s `prepareDispatch`, the same
+   on every dispatch path; see Dispatch Preparation): look up the assigned
+   agent in the module index, resolve its definition, and compare the
+   versions it will run with its Task's previous dispatch
+4. Construct Claude Code prompt (see Prompt Construction) from the work
    item's own canonical fields — behavior, acceptance criteria, comment
-   thread, parent, external key if any
-4. Durably dispatch prompt to `vertair:agent:{project}:{suffix}`
-5. Log event
+   thread, parent, external key if any — opened by the `## DISPATCH` block
+5. Durably dispatch prompt to `vertair:agent:{project}:{suffix}`, with the
+   effective configuration in the dispatch message's `metadata`
+6. Log event
 
 **A person's task.** A work item with a User Assignee (`assignee_user`, a
 person's username) and no assigned agent is a person's task: nothing
@@ -260,13 +265,14 @@ accountable for it and finds it in their own view.
 `pm-drafting-agent` or `pm-adjudicating-agent` (PM Agents REQ-01) is
 dispatched on this handler, and on Handler 2, the rework redispatch and the
 pipeline retry, with four additions that no other agent's dispatch gets
-(`dispatchConsumer.js`'s `preparePmDispatch`, `prompt.js`):
+(`dispatchConsumer.js`'s `preparePmDispatch`, called by `prepareDispatch`;
+`prompt.js`):
 
 - **Its step.** A task named `Open version` or `Open feature` whose parent is a
   `version` is an Open task (REQ-25). Any other task's step is the `type` of
   the first item above it whose type is in the step namespace
   (`urn:vertair:ontology:`). A task with no step item above it that is not an
-  Open task reads no lifecycle and runs on the deployment's default model.
+  Open task reads no lifecycle and runs on its definition's model.
 - **Its lifecycle entry** (REQ-22), read fresh from memory-api's
   `GET {MEMORY_API_URL}/lifecycle` for this dispatch and kept nowhere after it:
   an Open task gets the step list (each step's IRI, order, label, `storiesPer`
@@ -281,25 +287,74 @@ pipeline retry, with four additions that no other agent's dispatch gets
   work item gets that item's id, summary, status, User Assignee, description
   and every comment, under `## OPEN DECISION THIS TASK RECORDS`.
 
-The session's identity rides in a leading block of the prompt, before
-anything taken from a work item and ended by the first blank line:
-
-```
-## DISPATCH
-Agent id: pm-drafting-agent
-Model: <model, only when the step names one>
-```
-
-The container's `subscriber.js` removes the block, gives the session its
-agent id as `VERTAIR_AGENT_ID` and passes the harness's model argument only
-when a `Model:` line is present (REQ-20, REQ-21). The session id is the
-harness's own, which the submit tool sends as `message.metadata.sessionId`.
+A PM Agent's `## DISPATCH` block (see Dispatch Preparation) carries the
+step's model as its `Model` when the step names one, and its definition's
+model otherwise; the recorded configuration keeps the definition's model
+reference either way (Agent Definitions REQ-07, REQ-11). The session id is
+the harness's own, which the submit tool sends as `message.metadata.sessionId`.
 
 A PM Agent task is not dispatched when the lifecycle view does not answer,
 when its step is not in the loaded lifecycle, or when its step names a model
 not in `RUNNABLE_MODELS`. It then gets one `[system] Not dispatched to <agent>:
 <reason>` comment, keyed on the dispatch so a redelivery posts it once, and
 its status is left as it is; nothing reaches an agent stream.
+
+### Dispatch Preparation
+
+Every dispatch — Handler 1, Handler 2, the rework redispatch and the
+gateway's pipeline retry — is prepared by `dispatchConsumer.js`'s
+`prepareDispatch`, before the Task is read:
+
+1. **The agent.** The assignee is looked up in the module index. An agent no
+   installed module offers is refused with "no installed module offers agent
+   `<id>`" (Agent Discovery REQ-07).
+2. **A PM Agent's step** (above).
+3. **The definition** (`dispatchResolver.js`, Agent Definitions REQ-06 to
+   REQ-12). The binding's tables are read from
+   `/agent-docs/binding/tables.json` at this dispatch. The resolver checks the
+   definition against the properties the binding accepts, resolves the model
+   reference to a harness model, the effective skills (the definition's,
+   then any on the description's first `Skills:` line) against the approved
+   set (`/agent-docs/commons/skills/` and each module's `skills/`), the
+   requested tools (the definition's, then each skill's `requests-tools`) and
+   the grant (the requested tools the project's `tools` policy allows; all of
+   them when the project has none). A term the binding cannot apply is
+   refused: an unaccepted property, a tool or `requests-tools` entry with no
+   row in the tool table, an unmapped model reference, an unknown or
+   ambiguous skill, `maxSteps` where the harness has no turn limit, or a grant
+   holding a script tool but not `run-shell`.
+4. **The versions** (REQ-07). The Task's previous record is read from
+   `core`'s `GET /a2a/tasks/<task id>`; each part (the definition file, each
+   instruction file, each skill) whose version changed, or that was added or
+   removed, gets one `[system] Redispatched <agent> on changed versions:`
+   comment. When the archive cannot be read, one comment says the versions
+   could not be compared, and the dispatch still runs.
+
+A refused dispatch gets one `[system] Not dispatched to <agent>: <reason>`
+comment, keyed on the dispatch (the arrival at `ready`, the triggering
+event's `messageId`, or `pipeline-retry:<id>:<build>`) so a redelivery posts
+it once; its status is left as it is, and nothing reaches an agent stream.
+
+Every prompt opens with the resolved terms, before anything taken from a work
+item and ended by the first blank line. One `Name: value` line per field;
+lists are comma-separated with no spaces, and an empty list is the field's
+name, a colon and a space; `Max steps` is present only when the working side
+sets `maxSteps`:
+
+```
+## DISPATCH
+Agent id: backend-agent
+Model: <harness model the definition's reference resolves to>
+Tools: read-file,edit-file,write-file,search-files,run-shell,fetch-web,search-web,a2a-submit,request-artifact
+Skills: a2a-submit,comment-threads
+Max steps: <n, only when set>
+```
+
+The dispatch message's `metadata.effectiveConfiguration` records the agent
+id, definition and profile (`none` on a non-standard agent), the model
+reference and harness model, the effective skills in order, the requested
+and granted tools, the stop rules, and a version for each part, so `core`'s
+archive holds it with the message.
 
 ### Handler 2: Blocked side effect cleared
 
@@ -310,7 +365,7 @@ record that a dev-agent ticket's block was lifted (`dispatchConsumer.js`'s
 **Action:**
 
 1. Read the full canonical work item from `core`'s read API
-2. Look up the assigned agent's definition path from the agent catalog
+2. Prepare the dispatch, as Handler 1 does (see Dispatch Preparation)
 3. Search project codebase for a `BLOCKED {work item id}` marker, keyed on
    the work item's own canonical id, to identify the resume point
 4. Construct Claude Code prompt (see Prompt Construction) including the
@@ -513,9 +568,10 @@ continuation — ticket context, schema fields, comment thread, the Task's own
 and instructions are all embedded in that prompt text. The container-side
 `subscriber.js` extracts the text Part(s) and pipes them to `claude --print
 --dangerously-skip-permissions -` via stdin; it parses nothing else of the
-message but a PM Agent prompt's leading `## DISPATCH` block (see Handler 1),
-which it removes, adding `--model <model>` when the block names one and
-exporting the agent id as `VERTAIR_AGENT_ID`. On completion, `subscriber.js` durably publishes a terminal
+message but the prompt's leading `## DISPATCH` block (see Dispatch
+Preparation), which it removes and applies to the session's launch: the
+agent id as `VERTAIR_AGENT_ID`, and the model, tools, skills and step limit
+through the binding (`setup/binding/`). On completion, `subscriber.js` durably publishes a terminal
 `task_status` envelope (`completed` or, after retries are exhausted,
 `failed`) back on the gateway stream; this is a
 Streams-level execution-outcome signal, not agent-authored A2A content.
@@ -626,9 +682,12 @@ agent-authored, so neither follows the A2A envelope contract described above.
 Every prompt ScrumMaster constructs for Claude Code invocation must include the following sections in order:
 
 ```
+0. DISPATCH
+   The resolved terms (see Dispatch Preparation), ended by a blank line.
+
 1. ROLE
    "You are the {agent name}. Read your full agent definition before taking any action:
-   /agent-docs/agents/{agent-definition-file}.md"
+   /agent-docs/modules/{module}/{instruction file}.md"   (one line per instruction file)
 
 2. TICKET CONTEXT
    Ticket: {canonical work item id} — {work item title}
@@ -695,8 +754,9 @@ Every prompt ScrumMaster constructs for Claude Code invocation must include the 
    which task dispatches do and continuations and retries do not)
    - {agent id}: {agent card description}   (one line per permitted agent)
 
-   Project data for delegation, rendered from the canonical catalog filtered
-   to what the project enables, less every entry marked
+   Project data for delegation, rendered from the module index filtered
+   to what the project enables and an installed module offers, less every
+   entry marked
    `"assignableByRefinement": false` — not an instruction about messaging. The
    Refinement Agent names one of these ids as the agent a subtask is for.
 
@@ -725,35 +785,50 @@ Tooling REQ-04, Agent Commons REQ-02, REQ-03).
 
 ## Agent Catalog and Assignment Validation
 
-ScrumMaster loads two version-controlled configuration files at startup,
-failing fast if either is malformed (`src/registry.js`):
+ScrumMaster loads its roster and its projects at startup, failing fast with
+one message naming every problem if either is malformed (`src/registry.js`):
 
-- `config/agents.json` — the canonical catalog of registered agent identities:
-  a stable `id`, `displayName`, `definitionPath`, `routing.channelSuffix`, and
-  `agentCard` (name + description) per entry, plus an optional
-  `retiredAgents` list for formally retired ids whose historical Jira values
-  must remain readable. An entry may carry `"assignableByRefinement": false`
-  (true or false only); such an agent is left out of the Refinement Agent's
+- The module manifests (Agent Discovery REQ-01 to REQ-04). Each directory
+  under `VERTAIR_MODULES_PATH` (default `/agent-docs/modules`, which is
+  `setup/modules`) with a `package.json` is a module; a directory without one
+  is skipped with one log line. Its `package.json` is its manifest: `name`
+  (the packageId), `version`, `keywords` including `standardagent`,
+  `standardagent.entryAgents`, and a `vertair` block with `specVersion`
+  `0.2.0` and one `agents.<id>` entry per entry agent: `displayName`,
+  `routing.channelSuffix`, `agentCard` and, where present,
+  `"assignableByRefinement": false`, plus either `definition` (a
+  module-relative TypeScript file whose `agents` export holds the agent) and
+  an optional `profile`, or, for a non-standard agent, `exception`,
+  `instructions`, `model`, `tools` and an optional `skills`. An agent marked
+  `"assignableByRefinement": false` is left out of the Refinement Agent's
   `ALLOWED AGENTS`, though it stays in the project's effective set for every
   other purpose. The two PM Agents, `pm-drafting-agent` (stream suffix
   `pm-drafting`) and `pm-adjudicating-agent` (suffix `pm-adjudicating`),
   carry it (PM Agents REQ-01, REQ-03).
-- `config/projects.json` — each project's effective allowed-agent subset,
-  referencing `agents.json` ids only; an unknown id fails startup validation.
+- `config/projects.json` — each project's allowed agents and its optional
+  `tools` policy (Agent Definitions REQ-08). A project naming an agent no
+  installed module offers still loads, with one log line per absent agent
+  and project; every reader of the list skips it (Agent Discovery REQ-05).
 
 ```json
-// config/agents.json
+// setup/modules/core/package.json (abridged)
 {
-  "agents": [
-    {
-      "id": "backend-agent",
-      "displayName": "Backend Agent",
-      "definitionPath": "/agent-docs/agents/backend-agent.md",
-      "routing": { "channelSuffix": "backend" },
-      "agentCard": { "name": "Backend Agent", "description": "Implements APIs, business logic, and data persistence." }
+  "name": "vertair-core-agents",
+  "version": "1.0.0",
+  "keywords": ["standardagent"],
+  "standardagent": { "entryAgents": ["backend-agent"] },
+  "vertair": {
+    "specVersion": "0.2.0",
+    "agents": {
+      "backend-agent": {
+        "displayName": "Backend Agent",
+        "routing": { "channelSuffix": "backend" },
+        "agentCard": { "name": "Backend Agent", "description": "Implements APIs, business logic, and data persistence." },
+        "definition": "definitions.ts",
+        "profile": "backend"
+      }
     }
-  ],
-  "retiredAgents": []
+  }
 }
 ```
 
@@ -766,18 +841,18 @@ failing fast if either is malformed (`src/registry.js`):
 }
 ```
 
-Each registry entry also carries a nested `agentCard` block (name, description,
+Each manifest entry also carries a nested `agentCard` block (name, description,
 version, skills, and so on) from which ScrumMaster derives an A2A AgentCard —
 see `services/scrummaster/src/a2a/agentCard.js`. Registry load
-fails fast if any entry cannot produce a valid AgentCard, or if the catalog or
-project configuration itself is malformed.
+fails fast if any entry cannot produce a valid AgentCard, or if a manifest or
+the project configuration itself is malformed.
 
 `core` is the only assignment validator (`services/core/workitems/assignment.py`,
-reading these same two files). Every write that sets an assignee — the `assign`
+reading the same manifests and project configuration). Every write that sets an assignee — the `assign`
 command, item creation, a decomposition's subtasks and the admin's save — is
 checked there, so ScrumMaster checks nothing: the gateway's `reassign` and
 `create_subtask` forward the requested agent as they received it. ScrumMaster
-still reads the catalog to route a dispatch, and `src/summaryAgent.js` infers
+still reads the module index to route a dispatch, and `src/summaryAgent.js` infers
 an omitted `create_subtask` agent from the summary's `<Role>: ...` prefix,
 which is inference, not validation. An invalid assignment is never silently
 dropped: `core` refuses the command and leaves exactly one rejection comment
@@ -807,8 +882,9 @@ in that group. On `core`'s command channel:
 `assigneeAgentId` and `previous`; ScrumMaster ignores that event. `GET
 /work-items?assigneeUser=<username>` lists a person's items.
 
-When a new agent type is added to the system, add an entry to `agents.json`
-(including its `agentCard`), a definition file in `setup/`, and (if
+When a new agent type is added to the system, add it to a module under
+`setup/modules/` (its `entryAgents` id, its `vertair.agents` entry including
+its `agentCard`, and its definition or instruction file), and (if
 applicable) the agent's id to the relevant project's entry in
 `projects.json` — no ScrumMaster code changes are required. See Agent
 Catalog and Assignment
@@ -828,7 +904,7 @@ ScrumMaster runs as a persistent container on the HQ droplet alongside Jenkins a
 
 ```
 ~/vertair/
-├── setup/          # Agent definitions
+├── setup/          # Modules (setup/modules), commons, the binding
 ├── projects/       # Project containers
 ├── jenkins/        # Jenkins master
 └── services/
@@ -837,7 +913,6 @@ ScrumMaster runs as a persistent container on the HQ droplet alongside Jenkins a
         ├── Dockerfile
         ├── docker-compose.yml
         ├── config/
-        │   ├── agents.json
         │   └── projects.json
         └── src/
 ```
@@ -848,6 +923,8 @@ ScrumMaster runs as a persistent container on the HQ droplet alongside Jenkins a
   canonical work-item events and destination for canonical commands
 - Network access to Redis container (Docker network)
 - Read access to project container workspaces (for BLOCKED marker search)
+- Read access to `setup/` at `/agent-docs`: the modules, the commons skills,
+  the binding's tables and the snapshot module
 - No network access to Atlassian Cloud and no exposed port: Django/`core` is
   the platform's only Jira client and its only externally-reachable surface
   (V5.1 REQ-01)
@@ -857,11 +934,13 @@ ScrumMaster runs as a persistent container on the HQ droplet alongside Jenkins a
 ```
 REDIS_HOST           # Redis container hostname on Docker network
 REDIS_PORT           # Default 6379
-AGENTS_CATALOG_PATH   # Path to agents.json (canonical agent catalog)
-PROJECTS_CONFIG_PATH  # Path to projects.json (per-project allowed-agent set)
+VERTAIR_MODULES_PATH  # Where the installed modules are; default /agent-docs/modules
+VERTAIR_AGENT_DOCS_PATH # The setup/ mount; default /agent-docs (skills, binding tables, snapshot module)
+PROJECTS_CONFIG_PATH  # Path to projects.json (per-project allowed agents and tool policy)
 PROJECTS_BASE_PATH    # Path to ~/vertair/projects/ for BLOCKED marker search
 RUNNABLE_MODELS       # Comma-separated models the agent harness can run; empty by default.
                       # A PM Agent step naming a model not listed here is not dispatched.
+WORKITEM_SERVICE_URL  # core's HTTP API; default http://core:9100 (work items, A2A archive)
 
 # Redis Streams tuning
 STREAM_RETENTION_DAYS      # Default 7 — acknowledged stream history retention
@@ -883,7 +962,7 @@ DEAD_LETTER_RETENTION_DAYS # Default 30 — dead-letter entry retention
 **ScrumMaster assumes:**
 
 - `core` is reachable and publishing canonical work-item events
-- The agent catalog (agents.json) and project configuration (projects.json) are accurate and up to date
+- The module manifests and project configuration (projects.json) are accurate and up to date
 
 ScrumMaster has no Jira prerequisite of any kind: no custom field and no
 registered webhook. The instance webhook is registered on `core`, not here

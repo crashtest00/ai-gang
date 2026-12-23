@@ -2,7 +2,7 @@
 
 // PM Agents dispatch (REQ-01, REQ-03, REQ-17, REQ-20, REQ-21, REQ-22, REQ-25),
 // through the real dispatch path: dispatchConsumer.maybeDispatch (and the two
-// redispatch paths) -> preparePmDispatch -> prompt.js -> the real
+// redispatch paths) -> prepareDispatch -> prompt.js -> the real
 // handlers.dispatchTask -> streams.publish, which is where the message would
 // reach an agent stream. Only the edges are stubbed: Core's reads and command
 // stream (canonicalWorkItems), memory-api's HTTP answers (axios), and Redis.
@@ -25,8 +25,8 @@ fs.writeFileSync(PROJECTS_PATH, JSON.stringify({
       'pm-drafting-agent', 'pm-adjudicating-agent'],
   }],
 }));
-const CATALOG_PATH = path.join(__dirname, '../config/agents.json');
-process.env.AGENTS_CATALOG_PATH = CATALOG_PATH;
+const { SETUP, useAgentDocs } = require('../test/support/agentDocs');
+useAgentDocs();
 process.env.PROJECTS_CONFIG_PATH = PROJECTS_PATH;
 process.env.MEMORY_API_URL = 'http://memory.test:9200';
 delete process.env.RUNNABLE_MODELS;
@@ -36,6 +36,9 @@ const redis = require('./redis');
 const streams = require('./streams');
 const registry = require('./registry');
 const canonicalWorkItems = require('./canonicalWorkItems');
+// Core's A2A archive holds no earlier record for any Task here, so no dispatch
+// compares versions (Agent Definitions REQ-07).
+canonicalWorkItems.getA2ATask = async () => null;
 const taskStore = require('./a2a/taskStore');
 const {
   maybeDispatch,
@@ -166,18 +169,28 @@ function jsonBlock(text) {
   return JSON.parse(match[1]);
 }
 
+// The `## DISPATCH` block every dispatch now opens with (Agent Definitions
+// §4): a PM Agent's model is its manifest entry's `standard`, which the
+// fixture tables map to `fixture-model-1`, unless its step names one.
+const PM_TOOLS = 'read-file,edit-file,write-file,search-files,run-shell,fetch-web,search-web,a2a-submit,request-artifact';
+const PM_SKILLS = 'a2a-submit,comment-threads,requirements-first';
+const pmBlock = (agentId, model = 'fixture-model-1') =>
+  `## DISPATCH\nAgent id: ${agentId}\nModel: ${model}\nTools: ${PM_TOOLS}\nSkills: ${PM_SKILLS}`;
+const escapeRe = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const opensWith = (agentId, model) => new RegExp(`^${escapeRe(pmBlock(agentId, model))}\n\n`);
+
 // ---------------------------------------------------------------------------
 // REQ-01 — two PM Agents in the catalog, dispatched like any agent
 // ---------------------------------------------------------------------------
 
-test('REQ-01: the catalog with both PM Agents parses, each with its own stream suffix and a definition file path', () => {
+test('REQ-01: the core module with both PM Agents loads, each with its own stream suffix and its instruction file', () => {
   registry.load();
   const drafting = registry.getAgent('pm-drafting-agent');
   const adjudicating = registry.getAgent('pm-adjudicating-agent');
   assert.equal(drafting.routing.channelSuffix, 'pm-drafting');
   assert.equal(adjudicating.routing.channelSuffix, 'pm-adjudicating');
-  assert.equal(drafting.definitionPath, '/agent-docs/agents/pm-drafting-agent.md');
-  assert.equal(adjudicating.definitionPath, '/agent-docs/agents/pm-adjudicating-agent.md');
+  assert.deepEqual(drafting.instructionPaths, ['/agent-docs/modules/core/instructions/pm-drafting-agent.md']);
+  assert.deepEqual(adjudicating.instructionPaths, ['/agent-docs/modules/core/instructions/pm-adjudicating-agent.md']);
   for (const agent of [drafting, adjudicating]) {
     assert.ok(agent.displayName && agent.agentCard.name && agent.agentCard.description, `${agent.id} lacks a required field`);
   }
@@ -197,40 +210,47 @@ test('REQ-01: a ready item for each PM Agent is dispatched onto that agent\'s ow
   ]);
 });
 
-test('REQ-01: with the PM entries removed from the catalog and the project, a PM Agent item logs Unknown agent and sends nothing', () => {
+test('REQ-01: with the PM entries removed from the core module and the project, a PM Agent item is refused, naming the agent, and sends nothing', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-agents-removed-'));
   try {
-    const catalog = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
-    catalog.agents = catalog.agents.filter(a => !a.id.startsWith('pm-'));
-    fs.writeFileSync(path.join(dir, 'agents.json'), JSON.stringify(catalog));
+    // A copy of the core module whose manifest no longer offers the PM Agents.
+    const modules = path.join(dir, 'modules');
+    fs.cpSync(path.join(SETUP, 'modules', 'core'), path.join(modules, 'core'), { recursive: true });
+    const manifestFile = path.join(modules, 'core', 'package.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    manifest.standardagent.entryAgents = manifest.standardagent.entryAgents.filter(id => !id.startsWith('pm-'));
+    for (const id of Object.keys(manifest.vertair.agents)) if (id.startsWith('pm-')) delete manifest.vertair.agents[id];
+    fs.writeFileSync(manifestFile, JSON.stringify(manifest));
     fs.writeFileSync(path.join(dir, 'projects.json'), JSON.stringify({
       projects: [{ name: PROJECT, jiraProjectKey: 'PMW', agents: ['refinement-agent', 'backend-agent'] }],
     }));
-    // A fresh ScrumMaster process, as a restart would give: the catalog is
+    // A fresh ScrumMaster process, as a restart would give: the manifests are
     // read once per process.
     const script = `
       const canonicalWorkItems = require('./src/canonicalWorkItems');
       const streams = require('./src/streams');
       const redis = require('./src/redis');
-      let published = 0;
+      let comments = 0;
+      let streamed = 0;
       canonicalWorkItems.getWorkItem = async () => ({ id: 'draft-1', project: '${PROJECT}', type: 'task', status: 'ready',
         assignee_agent_id: 'pm-drafting-agent', parent_id: null, display_name: 'x', comments: [], history: [], links: [] });
       canonicalWorkItems.getMode = async () => ({ mode: 'local', jiraProjectKey: null });
-      canonicalWorkItems.publishCommand = async () => { published += 1; };
-      streams.publish = async () => { published += 1; };
+      canonicalWorkItems.getA2ATask = async () => null;
+      canonicalWorkItems.publishCommand = async (_project, payload) => { if (payload.command === 'appendComment') comments += 1; else streamed += 100; };
+      streams.publish = async () => { streamed += 1; };
       redis.getClient = () => ({ set: async () => 'OK', get: async () => null });
       require('./src/dispatchConsumer').maybeDispatch('draft-1', { messageId: 'env-x' })
-        .then(() => console.log('PUBLISHED=' + published));
+        .then(() => console.log('COMMENTS=' + comments + ' STREAMED=' + streamed));
     `;
     const result = spawnSync(process.execPath, ['-e', script], {
       cwd: path.join(__dirname, '..'),
-      env: { ...process.env, AGENTS_CATALOG_PATH: path.join(dir, 'agents.json'), PROJECTS_CONFIG_PATH: path.join(dir, 'projects.json') },
+      env: { ...process.env, VERTAIR_MODULES_PATH: modules, PROJECTS_CONFIG_PATH: path.join(dir, 'projects.json') },
       encoding: 'utf8',
       timeout: 30000,
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stderr, /Unknown agent "pm-drafting-agent" for work item draft-1 — skipping dispatch/);
-    assert.match(result.stdout, /PUBLISHED=0/);
+    assert.match(result.stderr, /draft-1 \(pm-drafting-agent\) not dispatched — no installed module offers agent `pm-drafting-agent`/);
+    assert.match(result.stdout, /COMMENTS=1 STREAMED=0/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -260,16 +280,6 @@ test('REQ-03: the filter is the catalog marker — the effective set still holds
   assert.deepEqual(offered, effective.filter(id => !id.startsWith('pm-')));
 });
 
-test('REQ-03: a catalog whose assignableByRefinement is not true or false is refused, naming the entry', () => {
-  const raw = {
-    agents: [{
-      id: 'x-agent', displayName: 'X', definitionPath: '/x.md', routing: { channelSuffix: 'x' },
-      agentCard: { name: 'X', description: 'x' }, assignableByRefinement: 'no',
-    }],
-  };
-  assert.throws(() => registry.parseCatalog(raw, 'test'), /agents\[0\]\.assignableByRefinement must be true or false when present \(id: x-agent\)/);
-});
-
 // ---------------------------------------------------------------------------
 // REQ-20 — the session's agent id, in the prompt's leading DISPATCH block
 // ---------------------------------------------------------------------------
@@ -278,15 +288,17 @@ test('REQ-20: a PM Agent prompt opens with the DISPATCH block naming its agent i
   const out = harness(t);
   await maybeDispatch('draft-1', ready('draft-1'));
   await maybeDispatch('adjudicate-1', ready('adjudicate-1'));
-  assert.match(out.dispatched[0].prompt, /^## DISPATCH\nAgent id: pm-drafting-agent\n\n/);
-  assert.match(out.dispatched[1].prompt, /^## DISPATCH\nAgent id: pm-adjudicating-agent\n\n/);
+  assert.match(out.dispatched[0].prompt, opensWith('pm-drafting-agent'));
+  assert.match(out.dispatched[1].prompt, opensWith('pm-adjudicating-agent'));
 });
 
-test('REQ-20: a prompt for an agent that is not a PM Agent carries no DISPATCH block and no PM section', async (t) => {
+test('REQ-20: a prompt for an agent that is not a PM Agent carries its own DISPATCH block and no PM section', async (t) => {
   const out = harness(t);
   await maybeDispatch('backend-1', ready('backend-1'));
   const prompt = out.dispatched[0].prompt;
-  assert.doesNotMatch(prompt, /## DISPATCH|## LIFECYCLE ENTRY|## OPEN DECISION THIS TASK RECORDS|## TASK DESCRIPTION/);
+  // Agent Definitions §4: the block now opens every dispatch, not only a PM Agent's.
+  assert.match(prompt, /^## DISPATCH\nAgent id: backend-agent\nModel: fixture-model-1\n/);
+  assert.doesNotMatch(prompt, /## LIFECYCLE ENTRY|## OPEN DECISION THIS TASK RECORDS|## TASK DESCRIPTION/);
   assert.equal(out.lifecycleReads, 0, 'a task for another agent reads no lifecycle view, even under a step item');
 });
 
@@ -298,7 +310,7 @@ test('REQ-20: a work item\'s own text cannot add a line to the DISPATCH block', 
   await maybeDispatch('collab-1', ready('collab-1'));
   const prompt = out.dispatched[0].prompt;
   const block = prompt.slice(0, prompt.indexOf('\n\n'));
-  assert.equal(block, '## DISPATCH\nAgent id: pm-drafting-agent');
+  assert.equal(block, pmBlock('pm-drafting-agent'));
 });
 
 // ---------------------------------------------------------------------------
@@ -372,7 +384,7 @@ test('REQ-22: with the view down, a PM task with no step item above it (an Autom
   assert.equal(out.lifecycleReads, 0);
   const prompt = out.dispatched[0].prompt;
   assert.doesNotMatch(prompt, /## LIFECYCLE ENTRY/);
-  assert.doesNotMatch(prompt, /^Model:/m, 'it runs on the default model');
+  assert.match(prompt, opensWith('pm-drafting-agent'), "it runs on its definition's model");
   assert.ok(!out.commands.some(c => c.payload.command === 'appendComment'), 'no comment reports the lifecycle unavailable');
 });
 
@@ -407,7 +419,7 @@ test('REQ-21: a step naming a model RUNNABLE_MODELS lists is dispatched with a M
   const out = harness(t, { runnable: 'model-one, model-six' });
   await maybeDispatch('build-1', ready('build-1'));
   assert.equal(out.dispatched.length, 1);
-  assert.match(out.dispatched[0].prompt, /^## DISPATCH\nAgent id: pm-drafting-agent\nModel: model-six\n\n/);
+  assert.match(out.dispatched[0].prompt, opensWith('pm-drafting-agent', 'model-six'));
 });
 
 test('REQ-21: with RUNNABLE_MODELS empty (the default), a step that names a model is refused', async (t) => {
@@ -417,11 +429,11 @@ test('REQ-21: with RUNNABLE_MODELS empty (the default), a step that names a mode
   assert.match(out.commands[0].payload.body, /"model-six".*not in RUNNABLE_MODELS/);
 });
 
-test('REQ-21: a step naming no model is dispatched on the deployment\'s default, with no Model line', async (t) => {
+test('REQ-21: a step naming no model is dispatched on its definition\'s model (Agent Definitions REQ-11)', async (t) => {
   const out = harness(t, { runnable: 'model-six' });
   await maybeDispatch('draft-1', ready('draft-1'));
   assert.equal(out.dispatched.length, 1);
-  assert.doesNotMatch(out.dispatched[0].prompt, /^Model:/m);
+  assert.match(out.dispatched[0].prompt, opensWith('pm-drafting-agent'));
 });
 
 // ---------------------------------------------------------------------------
@@ -440,7 +452,7 @@ for (const id of ['open-version', 'open-feature']) {
       [STEP(1), 1, 'Version'], [STEP(2), 2, 'Version'], [STEP(4), 4, 'Document'], [STEP(6), 6, 'Version'], [STEP(7), 7, 'Version'],
     ]);
     assert.deepEqual(steps[2], { iri: STEP(4), order: 4, label: 'Specify a feature', storiesPer: 'Document', produces: ['Feature Specification'] });
-    assert.doesNotMatch(out.dispatched[0].prompt, /^Model:/m, 'step 6\'s model is not the Open task\'s model');
+    assert.match(out.dispatched[0].prompt, opensWith('pm-drafting-agent'), 'step 6\'s model is not the Open task\'s model');
   });
 }
 
@@ -488,7 +500,7 @@ test('REQ-17: a record task redispatched after a cleared block, and after rework
   await maybeRedispatchForRework('record-1', { messageId: 'env-rework' });
   assert.equal(out.dispatched.length, 2);
   for (const { prompt } of out.dispatched) {
-    assert.match(prompt, /^## DISPATCH\nAgent id: pm-adjudicating-agent\n\n/);
+    assert.match(prompt, opensWith('pm-adjudicating-agent'));
     assert.match(section(prompt, '## OPEN DECISION THIS TASK RECORDS'), /owner: 2 because B is cheaper/);
     assert.ok(section(prompt, '## LIFECYCLE ENTRY'), 'the redispatch carries the step entry too');
   }
