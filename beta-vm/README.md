@@ -52,11 +52,19 @@ themselves, for reference or manual fallback:
    ```
    PREVIEW_DOMAIN=preview.yourdomain.com
    BETA_DOMAIN=beta.yourdomain.com
+   BETA_VM_TRAEFIK_PORT=8181
+   BETA_TUNNEL_INGRESS=no
    ```
    (bare domains, no leading `*.` — matches what `setup-cloudflare-tunnel.sh`
-   writes to `~/vertair/.env` on the Dev VM). `forced-command.sh` sources
-   this before dispatching to `deploy.sh`/`preview-deploy.sh`, since an SSH
-   forced-command session has no login shell to pick it up from otherwise.
+   writes to `~/vertair/.env` on the Dev VM). `BETA_VM_TRAEFIK_PORT` is the
+   port Traefik publishes (`8181` by default), and `BETA_TUNNEL_INGRESS` is
+   `yes` only when a Cloudflare Tunnel's HTTPS edge routes the two domains to
+   Traefik, otherwise `no` (the default). `deploy.sh` and `preview-deploy.sh`
+   derive the links they report from these two values: with no tunnel, the
+   link is Traefik's own `http://<host>:<BETA_VM_TRAEFIK_PORT>`.
+   `forced-command.sh` sources this file before dispatching to
+   `deploy.sh`/`preview-deploy.sh`, since an SSH forced-command session has no
+   login shell to pick it up from otherwise.
 3. Add a read-only, repo-scoped GitHub deploy key for `beta-deploy` (checkout
    only — this account never pushes). **Not automated** — this is per-project
    (done during each repo's Phase 3 setup), not part of the one-time VM
@@ -65,7 +73,18 @@ themselves, for reference or manual fallback:
    `github-token` credential) and add its public half to
    `~beta-deploy/.ssh/authorized_keys` using the `command=` forced-command
    pattern in `deploy/authorized_keys.example` — this is what stops the key
-   from ever being usable as an unrestricted shell.
+   from ever being usable as an unrestricted shell. Then give Jenkins the
+   key and this VM's host key. Record the VM's SSH host keys (the lines of
+   `/etc/ssh/ssh_host_*_key.pub`, each prefixed with `BETA_VM_HOST`) in a
+   known_hosts file on the Dev VM, which defaults to `deploy-known-hosts`
+   beside `~/vertair/.env`. Set `DEPLOY_SSH_KEY_FILE` (the private key,
+   readable by the group that owns the Docker socket, since Jenkins reads it as
+   a member of that group) and `DEPLOY_KNOWN_HOSTS_FILE` in `~/vertair/.env`,
+   then recreate the Jenkins container so `jenkins/docker-compose.yml` mounts
+   both and `jenkins/jenkins.yaml` creates the `deploy-ssh-key` credential.
+   Jenkins checks the VM's host key against that file and fails the deploy
+   step on an unknown or changed key. See `setup/JenkinsConfig.md`, "How the
+   deploy key reaches Jenkins".
 5. `cd traefik && docker compose up -d` (as `beta-deploy`, under its rootless
    Docker context). Requires the `beta` Docker network to already exist
    (`docker network create beta`) — Traefik's compose file declares it
