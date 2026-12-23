@@ -8,6 +8,7 @@ services:
     volumes:
       - ./src:/workspace
       - ../../setup:/agent-docs:ro
+      - ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro
     command: sh -c "gh auth setup-git && tail -f /dev/null"
     restart: unless-stopped
     networks:

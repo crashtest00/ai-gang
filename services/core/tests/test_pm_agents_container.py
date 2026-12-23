@@ -83,9 +83,12 @@ def test_no_project_container_lists_a_pm_agent_suffix():
     """REQ-02: project containers never consume a PM Agent stream. Their
     subscriber's default suffixes name neither, and no project template or
     generator sets a suffix list naming one."""
-    subscriber = (SETUP / 'subscriber.js').read_text()
-    (defaults,) = re.findall(r"^const DEFAULT_SUFFIXES = \[(.*)\];$", subscriber, re.M)
-    assert not re.search(r'pm-', defaults)
+    resolved = subprocess.run(
+        ['node', '-e', 'console.log(JSON.stringify(require(process.argv[1]).resolveSuffixes({}, process.argv[2])))',
+         str(SETUP / 'channel-suffixes.js'), str(CATALOG)],
+        check=True, capture_output=True, text=True).stdout
+    defaults = json.loads(resolved)
+    assert defaults and not [s for s in defaults if s.startswith('pm-')]
     offenders = [str(p.relative_to(SOURCE_ROOT))
                  for p in [*(SOURCE_ROOT / 'Docker Templates').iterdir(),
                            SOURCE_ROOT / 'scripts' / 'init-project.sh',

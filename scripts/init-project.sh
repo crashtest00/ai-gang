@@ -901,6 +901,9 @@ services:
     volumes:
       - ./src:/workspace
       - ../../setup:/agent-docs:ro
+      # ScrumMaster's agent catalog, read-only: setup/channel-suffixes.js
+      # reads the role suffixes this container consumes from it.
+      - ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro
       # The agent harness's session folder, and nothing else of its
       # configuration: this project's subdirectory of the shared harness
       # volume, which Memory copies every session from.
