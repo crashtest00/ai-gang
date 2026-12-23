@@ -3,13 +3,25 @@ The library API — Agent Document Access REQ-09, REQ-11, REQ-12, REQ-16,
 REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
 
   GET  /api/me                        the session's person and CSRF token (REQ-23)
-  GET  /api/documents                 the git portion as a tree, the other
-                                      artifacts by original filename (REQ-09)
+  GET  /api/documents                 the git portion as a tree, each file with a
+                                      record carrying its ``id``, ``documentType``
+                                      and ``status`` and each repository its
+                                      ``unmerged`` count, and the other artifacts
+                                      by original filename (REQ-09; UI Core Views
+                                      REQ-05, ``library.documents.listing``)
   GET  /api/documents/<ref>           a document's bytes, with its ETag (REQ-09)
   PUT  /api/documents/<ref>           save; If-Match required (REQ-09, REQ-15)
   GET  /api/documents/<id>/status     status, history, type and content hint (REQ-24)
   POST /api/documents/<id>/status     set a status as the session's person (REQ-24)
   POST /api/merge                     Merge to main (REQ-16, REQ-17)
+
+``library/urls.py`` routes two more groups, each listed in its own module:
+
+  GET  /api/work-items                work items, filtered by ``project``, ``type``,
+                                      ``status`` and ``assignee=me`` (UI Core Views
+                                      REQ-04; ``library.work_items``)
+  /api/chat/sessions...               the six chat routes (Chat Panel REQ-02;
+                                      ``library.chat`` lists them)
 
 ``<ref>`` is an artifact id or ``git/<repo>/<path>``. Every call needs a
 person's session (``library.auth``) except the merge, which an agent token

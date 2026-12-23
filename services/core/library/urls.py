@@ -1,4 +1,5 @@
-"""URL routing for the library API (``library/views.py`` lists the routes).
+"""URL routing for the library API (``library/views.py`` lists every route,
+naming the modules that list the work-item and chat routes in detail).
 
 The last route takes every other path under ``/api``, so a request there
 with neither a session nor a token is answered 401, not 404 (REQ-11)."""
