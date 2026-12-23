@@ -223,6 +223,7 @@ export function ChatPanel({ repos }: { repos: string[] }) {
                 </span>
                 <button type="button" className={button} aria-label={`Open session in ${s.repo} started ${s.startedAt}`} aria-pressed={current} disabled={current} onClick={() => {
                     setEndedNote(null);
+                    setRefusal(null);
                     setOpen(s);
                   }}>
                   Open
