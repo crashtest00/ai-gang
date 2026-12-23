@@ -685,7 +685,7 @@ test('the per-dispatch snapshot marks the constructor executable, and it runs by
   const { createSnapshot, removeSnapshot } = require('../../dispatch-snapshot');
 
   // A stand-in for the mounted /agent-docs, holding the real tools. Every entry
-  // the snapshot carries has to be there, definitions and handbooks included:
+  // the snapshot carries has to be there, modules and handbooks included:
   // a dispatch that cannot carry one fails rather than leaving it on the mount
   // (Agent Commons REQ-02, Amendment 1).
   const source = fs.mkdtempSync(path.join(root, 'agent-docs-source-'));
@@ -694,8 +694,8 @@ test('the per-dispatch snapshot marks the constructor executable, and it runs by
     filter: src => !src.endsWith('.test.js'),
   });
   fs.mkdirSync(path.join(source, 'commons', 'skills'));
-  fs.mkdirSync(path.join(source, 'agents'));
-  fs.writeFileSync(path.join(source, 'agents', 'devops-agent.md'), '# DevOps Agent\n');
+  fs.mkdirSync(path.join(source, 'modules', 'core', 'instructions'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'modules', 'core', 'instructions', 'devops-agent.md'), '# DevOps Agent\n');
   fs.writeFileSync(path.join(source, 'DEVOPS_HANDBOOK_v1.md'), '# DevOps handbook\n');
   fs.writeFileSync(path.join(source, 'DESKTOP_HANDBOOK_v1.md'), '# Desktop handbook\n');
 

@@ -34,15 +34,14 @@
  *                            listed stream is consumed explicitly — there is
  *                            no wildcard/pattern subscription.
  *                            With neither this nor AGENT_CHANNEL_SUFFIX set, the
- *                            container consumes every agent in
- *                            services/scrummaster/config/agents.json except those
+ *                            container consumes every entry agent the module
+ *                            manifests under setup/modules/ name, except those
  *                            marked "assignableByRefinement": false
  *                            (setup/channel-suffixes.js). A suffix no agent there
  *                            owns makes the container exit at start.
- *   AGENTS_CONFIG_PATH     — where agents.json is read from; by default
- *                            /agent-config/agents.json (project container),
- *                            /app/config/agents.json (PM Agents container),
- *                            or the repository checkout.
+ *   VERTAIR_MODULES_PATH   — the directory of modules whose manifests are
+ *                            read; by default the modules/ directory beside
+ *                            this file (/agent-docs/modules in a container).
  *   AGENT_DISPLAY_NAME     — label used in terminal task-status reports
  *                            (defaults to PROJECT_NAME).
  *   AGENT_MAX_ATTEMPTS     — must match ScrumMaster's per-stream maxAttempts
@@ -58,16 +57,18 @@
  * queue, now backed by pending Streams entries instead of process memory).
  *
  * Each dispatch runs from a per-dispatch snapshot of everything an agent reads
- * during its session — the commons, the per-role definitions and the two role
- * handbooks (see setup/dispatch-snapshot.js) — with every mount path the
+ * during its session — the commons, holding only the dispatch's effective
+ * skills, the modules with their instruction files, and the two role handbooks
+ * (see setup/dispatch-snapshot.js) — with every mount path the
  * session is given for one of them rewritten onto that snapshot, so no file an
  * agent reads can change under it. The whole dispatch context is in the
  * session's environment rather than only in its prompt — seven variables:
  * PROJECT_NAME, REDIS_HOST, A2A_TASK_ID, A2A_CONTEXT_ID, A2A_LAST_MESSAGE_ID,
  * VERTAIR_COMMONS_DIR and VERTAIR_COMMONS_VERSION — with the snapshot's `tools/`
- * first on PATH, so a tool is invoked by name. A PM Agent dispatch adds an
- * eighth, VERTAIR_AGENT_ID, and may name the session's model (sessionLaunch
- * below; PM Agents REQ-20, REQ-21).
+ * first on PATH, so a tool is invoked by name — and an eighth,
+ * VERTAIR_AGENT_ID, from the dispatch's `## DISPATCH` block, which also names
+ * the session's model, its granted tools and its skills (sessionLaunch below;
+ * Agent Definitions REQ-09).
  *
  * A kind=TASK envelope's `payload` is a canonical A2A Message ({ kind:
  * "message", messageId, taskId, contextId, role, parts, ... }). This
@@ -123,31 +124,73 @@ function extractPrompt(payload) {
   return text || null;
 }
 
-// A PM Agent dispatch (PM Agents REQ-20, REQ-21) opens with ScrumMaster's
-// `## DISPATCH` block (services/scrummaster/src/prompt.js): its first line is
-// exactly the heading, and it ends at the first blank line, so nothing taken
-// from a work item can be part of it. It carries the agent's catalog id and,
-// when the task's step names one, the model to run it on. Every other dispatch
-// has no such block and starts exactly as before.
+// Every dispatch opens with ScrumMaster's `## DISPATCH` block
+// (services/scrummaster/src/prompt.js): its first line is exactly the heading,
+// and it ends at the first blank line, so nothing taken from a work item can be
+// part of it. It carries the terms ScrumMaster resolved from the agent's
+// definition (Agent Definitions REQ-09): the agent's id, the harness model, the
+// granted tools, the effective skills and, when the working side sets one, the
+// step limit. One `Name: value` line per field; a list is comma-separated.
 const DISPATCH_HEADING = '## DISPATCH';
-const DISPATCH_FIELDS = { 'Agent id': 'agentId', Model: 'model' };
+const DISPATCH_FIELDS = {
+  'Agent id': 'agentId',
+  Model: 'model',
+  Tools: 'tools',
+  Skills: 'skills',
+  'Max steps': 'maxSteps',
+};
+// The two list fields. An empty list is the field's name, a colon and a
+// space, then nothing (`Tools: `).
+const DISPATCH_LISTS = new Set(['tools', 'skills']);
+// Every block carries these, so an absent field is never read as "no
+// restriction" or as "the harness's default model" (REQ-09, REQ-11).
+const DISPATCH_REQUIRED = ['agentId', 'model', 'tools', 'skills'];
 // A value goes into an environment variable and a command-line argument, so
-// it is one token that cannot be read as an option.
+// each value, and each name of a list, is one token that cannot be read as an
+// option.
 const DISPATCH_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:\/@+-]*$/;
+const STEP_LIMIT = /^[1-9][0-9]*$/;
 
-// The session's launch, from the dispatch prompt: the prompt the session is
-// given (the block removed), the harness's arguments, and the environment the
-// block adds. The session's agent id is VERTAIR_AGENT_ID; its session id is the
-// harness's own, which the harness exports to the commands a session runs
-// (CLAUDE_CODE_SESSION_ID, the value the submit tool already sends as
-// metadata.sessionId) — this subscriber neither mints nor chooses it. The
-// model argument is passed only when the block names a model; without one the
-// harness runs the deployment's default. Throws when the block is malformed.
-function sessionLaunch(prompt) {
-  const args = ['--print', '--dangerously-skip-permissions'];
+// The binding's tables (setup/binding/tables.json): the tool table maps each
+// Vertair tool name to the harness tools that provide it, and is read at every
+// launch, so an edit to it takes effect on the next dispatch.
+const BINDING_TABLES = path.join(__dirname, 'binding', 'tables.json');
+
+function readToolTable(file = BINDING_TABLES) {
+  const tables = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!tables.tools || typeof tables.tools !== 'object') throw new Error(`${file} has no tool table`);
+  return tables.tools;
+}
+
+// The harness tools a session runs without: every harness tool the tool table
+// maps to a Vertair name the grant does not hold. A harness tool the table
+// does not map stays (REQ-08).
+function removedHarnessTools(granted, toolTable) {
+  const removed = [];
+  for (const [name, harnessTools] of Object.entries(toolTable)) {
+    if (granted.includes(name)) continue;
+    for (const tool of harnessTools) if (!removed.includes(tool)) removed.push(tool);
+  }
+  return removed;
+}
+
+// The binding's launch (Agent Definitions REQ-09; Agent Migration REQ-12):
+// from the dispatch prompt, the prompt the session is given (the block
+// removed), the harness's arguments, the environment the block adds, and the
+// skills the session's snapshot installs. The session's agent id is
+// VERTAIR_AGENT_ID; its session id is the harness's own, which the harness
+// exports to the commands a session runs (CLAUDE_CODE_SESSION_ID, the value the
+// submit tool already sends as metadata.sessionId) — this subscriber neither
+// mints nor chooses it. The model is passed on every launch, so a change to the
+// harness's default changes no agent's model; a tool the grant lacks is
+// removed by the harness's --disallowedTools, in its `=` form so the list
+// cannot swallow the arguments after it; a step limit becomes --max-turns.
+// Throws, and nothing is launched, when the prompt has no block or the block
+// is malformed.
+function sessionLaunch(prompt, toolTable = readToolTable()) {
   const lines = prompt.split('\n');
   if (lines[0] !== DISPATCH_HEADING) {
-    return { prompt, args: [...args, '-'], env: {}, agentId: null, model: null };
+    throw new Error(`the prompt does not open with a ${DISPATCH_HEADING} block, so its session has no definition to run`);
   }
   const fields = {};
   let end = 1;
@@ -155,18 +198,43 @@ function sessionLaunch(prompt) {
     const match = /^([^:]+): (.*)$/.exec(lines[end]);
     const key = match && DISPATCH_FIELDS[match[1]];
     if (!key || fields[key] !== undefined) throw new Error(`malformed ${DISPATCH_HEADING} line: "${lines[end]}"`);
-    if (!DISPATCH_VALUE.test(match[2])) throw new Error(`malformed ${DISPATCH_HEADING} value for "${match[1]}": "${match[2]}"`);
-    fields[key] = match[2];
+    if (DISPATCH_LISTS.has(key)) {
+      const names = match[2] === '' ? [] : match[2].split(/ *, */);
+      if (!names.every(name => DISPATCH_VALUE.test(name))) {
+        throw new Error(`malformed ${DISPATCH_HEADING} value for "${match[1]}": "${match[2]}"`);
+      }
+      fields[key] = names;
+    } else {
+      const valid = key === 'maxSteps' ? STEP_LIMIT : DISPATCH_VALUE;
+      if (!valid.test(match[2])) throw new Error(`malformed ${DISPATCH_HEADING} value for "${match[1]}": "${match[2]}"`);
+      fields[key] = match[2];
+    }
   }
   if (end >= lines.length) throw new Error(`${DISPATCH_HEADING} block is not followed by a prompt`);
-  if (!fields.agentId) throw new Error(`${DISPATCH_HEADING} block names no agent id`);
-  const model = fields.model || null;
+  for (const key of DISPATCH_REQUIRED) {
+    if (fields[key] === undefined) {
+      const name = Object.keys(DISPATCH_FIELDS).find(field => DISPATCH_FIELDS[field] === key);
+      throw new Error(`${DISPATCH_HEADING} block has no "${name}" line`);
+    }
+  }
+  const removed = removedHarnessTools(fields.tools, toolTable);
+  const maxSteps = fields.maxSteps ? Number(fields.maxSteps) : null;
   return {
     prompt: lines.slice(end + 1).join('\n'),
-    args: [...args, ...(model ? ['--model', model] : []), '-'],
+    args: [
+      '--print',
+      '--dangerously-skip-permissions',
+      '--model', fields.model,
+      ...(removed.length ? [`--disallowedTools=${removed.join(',')}`] : []),
+      ...(maxSteps ? ['--max-turns', String(maxSteps)] : []),
+      '-',
+    ],
     env: { VERTAIR_AGENT_ID: fields.agentId },
     agentId: fields.agentId,
-    model,
+    model: fields.model,
+    tools: fields.tools,
+    skills: fields.skills,
+    maxSteps,
   };
 }
 
@@ -174,19 +242,15 @@ function sessionLaunch(prompt) {
 // own, named for its id, and only that user can read the agent's library
 // credential. A session there runs as its agent's user, through the launcher
 // this variable names (services/pm-agents/session), by sudo; this process's
-// own user, which may run the launcher as each agent, never runs a session,
-// so a dispatch that names no agent is not launched. Without the variable, as
-// in every project container, the harness starts directly, as before.
+// own user, which may run the launcher as each agent, never runs a session;
+// every launch names its agent (sessionLaunch refuses a block without one).
+// Without the variable, as in every project container, the harness starts
+// directly, as before.
 const SESSION_LAUNCHER = process.env.VERTAIR_SESSION_LAUNCHER || '';
 
 // The command that starts the session for a launch (sessionLaunch above).
-// Throws when this container runs sessions as their agents and the dispatch
-// names none.
 function sessionCommand(launch) {
   if (!SESSION_LAUNCHER) return { file: 'claude', args: launch.args };
-  if (!launch.agentId) {
-    throw new Error('this container runs each session as its agent\'s own user, and the dispatch names no agent');
-  }
   return { file: 'sudo', args: ['-n', '-u', launch.agentId, '--', SESSION_LAUNCHER, 'claude', ...launch.args] };
 }
 
@@ -279,7 +343,11 @@ function runClaude(envelope) {
     // snapshot's content hash. See setup/dispatch-snapshot.js.
     let snapshot;
     try {
-      snapshot = createSnapshot();
+      // Only the dispatch's effective skills go into the snapshot's skills
+      // directory, before its version is taken, so both installers below
+      // (this one and the PM Agents container's session launcher) install
+      // exactly that set (Agent Definitions REQ-06).
+      snapshot = createSnapshot({ skills: launch.skills });
       installSkills(snapshot);
       if (SESSION_LAUNCHER) shareSnapshotWithSession(snapshot);
     } catch (snapshotErr) {
@@ -291,18 +359,19 @@ function runClaude(envelope) {
       return;
     }
 
-    // ScrumMaster's prompt opens with the role definition's path, a fixed
-    // `/agent-docs/agents/<role>.md` from its own config, and the definition it
-    // points at names its handbook the same way. Both are snapshotted, so both
-    // paths are rewritten onto this dispatch's snapshot — the definition and
-    // the handbook inside `createSnapshot`, the prompt here — and the session
-    // is given no path into the live mount for either (Agent Commons REQ-02,
-    // Amendment 1).
+    // ScrumMaster's prompt names the agent's instruction files under
+    // `/agent-docs/modules/`, and an instruction file names its handbook the
+    // same way. Both are snapshotted, so both paths are rewritten onto this
+    // dispatch's snapshot — the instruction files and the handbook inside
+    // `createSnapshot`, the prompt here — and the session is given no path
+    // into the live mount for either (Agent Commons REQ-02, Amendment 1;
+    // Agent Definitions REQ-09).
     const sessionPrompt = rewriteAgentPaths(prompt, snapshot);
 
     console.log(
       `[subscriber] Starting Claude for ticket ${envelope.taskId}` +
-      (launch.agentId ? ` as ${launch.agentId}, model ${launch.model || 'the deployment default'}` : '') +
+      ` as ${launch.agentId}, model ${launch.model}, tools ${launch.tools.join(', ') || 'none'}, `
+      + `skills ${launch.skills.join(', ') || 'none'}${launch.maxSteps ? `, at most ${launch.maxSteps} steps` : ''}` +
       (SESSION_LAUNCHER ? `, as that agent's own user through ${SESSION_LAUNCHER}` : '')
     );
     console.log(`[subscriber] Commons snapshot ${snapshot.commonsDir} version ${snapshot.version} for ${envelope.taskId}`);
