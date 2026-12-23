@@ -5,7 +5,7 @@
     "edit-file": ["Edit", "NotebookEdit"],
     "write-file": ["Write"],
     "search-files": ["Glob", "Grep"],
-    "run-shell": ["Bash"],
+    "run-shell": ["Bash", "Monitor", "PowerShell"],
     "fetch-web": ["WebFetch"],
     "search-web": ["WebSearch"],
     "a2a-submit": [],

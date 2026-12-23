@@ -73,6 +73,14 @@ test('REQ-08: a grant without fetch-web removes every harness tool mapped to it 
   assert.equal(ok.args.at(-1), '-', 'the removal list cannot swallow the prompt argument');
 });
 
+test('REQ-08: a grant without run-shell removes every harness tool mapped to it, so no shell-running tool stays', () => {
+  const granted = TOOL_NAMES.filter(name => name !== 'run-shell');
+  const { ok } = launch(`${block({ tools: granted })}\n\nprompt`);
+  assert.ok(harnessToolsOf(['run-shell']).length >= 2, 'the table maps run-shell to every shell-running harness tool');
+  assert.deepEqual(removedBy(ok.args).sort(), harnessToolsOf(['run-shell']).sort());
+  for (const tool of harnessToolsOf(granted)) assert.ok(!removedBy(ok.args).includes(tool), tool);
+});
+
 test('REQ-09: an empty grant is `Tools: ` and removes every mapped harness tool; an empty skill list installs none', () => {
   const { ok } = launch('## DISPATCH\nAgent id: backend-agent\nModel: model-one\nTools: \nSkills: \n\nprompt');
   assert.deepEqual(removedBy(ok.args).sort(), [...new Set(harnessToolsOf(TOOL_NAMES))].sort());

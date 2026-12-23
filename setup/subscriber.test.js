@@ -298,6 +298,16 @@ test('a dispatch launches with the block\'s model, its tool removals and turn li
   assert.ok(call.instructions[0].exists && call.instructions[0].inSnapshot, JSON.stringify(call.instructions));
 });
 
+test('a grant without run-shell launches with every harness tool the table maps to run-shell removed', async () => {
+  const granted = Object.keys(TABLES.tools).filter(name => name !== 'run-shell');
+  const before = harnessCalls().length;
+  const status = await dispatch(`## DISPATCH\nAgent id: backend-agent\nModel: model-one\nTools: ${granted.join(',')}\nSkills: \n\nprompt`);
+  assert.strictEqual(status.status, 'completed', JSON.stringify(status));
+  const call = harnessCalls()[before];
+  assert.ok(TABLES.tools['run-shell'].length >= 2, 'run-shell maps to every shell-running harness tool');
+  assert.deepStrictEqual(removed(call.argv), [...TABLES.tools['run-shell']].sort());
+});
+
 test('an empty grant and no skills launch with every mapped harness tool removed and an empty skills directory', async () => {
   const before = harnessCalls().length;
   const status = await dispatch('## DISPATCH\nAgent id: backend-agent\nModel: model-one\nTools: \nSkills: \n\nprompt');
