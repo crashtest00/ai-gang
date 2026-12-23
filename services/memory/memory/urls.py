@@ -1,6 +1,7 @@
 from django.urls import path
 
 from archive import views
+from lifecycle import profile as lifecycle_profile
 from lifecycle import views as lifecycle
 from retrieval import views as retrieval
 
@@ -14,6 +15,7 @@ urlpatterns = [
     path('notes/changes', views.note_changes),
     path('counts', views.counts),
     path('lifecycle', lifecycle.lifecycle),
+    path('profile', lifecycle_profile.profile),
     path('retrieve', retrieval.retrieve),
     path('retrieve/queries/<int:query_id>', retrieval.query_entry),
 ]
