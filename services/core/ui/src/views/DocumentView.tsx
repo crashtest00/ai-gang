@@ -6,6 +6,7 @@ import type { TableTarget } from '../editor/tables';
 import { CommentsSidebar } from '../components/CommentsSidebar';
 import { UnsavedChangesDialog, type UnsavedChoice } from '../components/UnsavedChangesDialog';
 import { ConflictDialog, type ConflictChoice } from '../components/ConflictDialog';
+import { ChatPanel } from '../chat/ChatPanel';
 import { FolderSidebar } from '../components/FolderSidebar';
 import { StatusPanel } from '../components/StatusPanel';
 import { MergePanel, type RepoMergeState } from '../components/MergePanel';
@@ -432,7 +433,7 @@ export function DocumentView({ username, openRef, go, active }: { username: stri
             <FolderSidebar listing={listing} currentRef={opened?.ref ?? null} onOpenFile={openFile} />
           </>
         )}
-        {/* Chat Panel REQ-01: the Chat panel mounts here, below the tree, in the same left panel. */}
+        <ChatPanel repos={listing === null ? [] : listing.git.map((g) => g.repo)} />
       </aside>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {opened !== null && (
