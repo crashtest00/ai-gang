@@ -56,32 +56,17 @@ def shipped_project(name):
     return entry
 
 
-def _agent_entry(agent_id, suffix):
-    return {'id': agent_id, 'displayName': agent_id, 'definitionPath': f'/agent-docs/agents/{agent_id}.md',
-            'routing': {'channelSuffix': suffix}, 'agentCard': {'name': agent_id, 'description': 'stand-in'}}
-
-
-def _known_agents_only(project, catalog):
-    """The project's entry with only the agents the test catalog holds, so
-    the registry loads it; which PM Agents it names is unchanged."""
-    known = {agent['id'] for agent in catalog['agents']}
-    return {**project, 'agents': [a for a in project['agents'] if a in known]}
-
-
 def configure_pm_agents(settings, tmp_path):
-    with open(settings.AGENTS_CATALOG_PATH) as fh:
-        catalog = json.load(fh)
-    catalog['agents'] += [_agent_entry(DRAFTING, 'pm-drafting'), _agent_entry(ADJUDICATING, 'pm-adjudicating')]
-    catalog_path, projects_path = tmp_path / 'agents-pm.json', tmp_path / 'projects-pm.json'
-    catalog_path.write_text(json.dumps(catalog))
+    # The core module (the default installed module) offers both PM Agents.
+    projects_path = tmp_path / 'projects-pm.json'
     projects_path.write_text(json.dumps({'projects': [
         {'name': PROJECT, 'jiraProjectKey': 'TP',
          'agents': ['refinement-agent', 'backend-agent', DRAFTING, ADJUDICATING]},
         {'name': BARE_PROJECT, 'jiraProjectKey': 'BP', 'agents': ['refinement-agent', 'backend-agent']},
-        _known_agents_only(shipped_project(HELLO_WORLD), catalog),
+        shipped_project(HELLO_WORLD),
     ]}))
-    original = settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH
-    settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH = str(catalog_path), str(projects_path)
+    original = settings.PROJECTS_CONFIG_PATH
+    settings.PROJECTS_CONFIG_PATH = str(projects_path)
     registry.load(force=True)
     return original
 
@@ -97,7 +82,7 @@ def audit_env(db, settings, tmp_path, redis_client, monkeypatch):
     env.prd = record_for(PRD_PATH)
     env.feature = record_for(FEATURE_PATH)
     yield env
-    settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH = original
+    settings.PROJECTS_CONFIG_PATH = original
     registry.load(force=True)
 
 

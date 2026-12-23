@@ -10,9 +10,8 @@ REQ-17: `store.append_comment` readies a `proposed` record task, linked to the
 commented item by a `records` link, when the comment's author is that item's
 User Assignee's username.
 
-The fixture catalog has no PM Agent entries (the catalog belongs to another
-track), so each test works from a temporary catalog and project list that add
-two stand-in entries under the PM Agents' ids.
+The core module (the installed module the suite points at) offers both PM
+Agents, so each test works from a temporary project list that enables them.
 """
 
 from __future__ import annotations
@@ -35,28 +34,20 @@ DRAFTING = 'pm-drafting-agent'
 ADJUDICATING = 'pm-adjudicating-agent'
 
 
-def _agent_entry(agent_id, suffix):
-    return {'id': agent_id, 'displayName': agent_id, 'definitionPath': f'/agent-docs/agents/{agent_id}.md',
-            'routing': {'channelSuffix': suffix}, 'agentCard': {'name': agent_id, 'description': 'stand-in'}}
-
-
 @pytest.fixture(autouse=True)
 def pm_agents_configured(settings, tmp_path):
-    with open(settings.AGENTS_CATALOG_PATH) as fh:
-        catalog = json.load(fh)
-    catalog['agents'] += [_agent_entry(DRAFTING, 'pm-drafting'), _agent_entry(ADJUDICATING, 'pm-adjudicating')]
-    catalog_path, projects_path = tmp_path / 'agents.json', tmp_path / 'projects.json'
-    catalog_path.write_text(json.dumps(catalog))
+    # The core module (the default installed module) offers both PM Agents.
+    projects_path = tmp_path / 'projects.json'
     projects_path.write_text(json.dumps({'projects': [
         {'name': PROJECT, 'jiraProjectKey': 'TP',
          'agents': ['refinement-agent', 'backend-agent', DRAFTING, ADJUDICATING]},
         {'name': BARE_PROJECT, 'jiraProjectKey': 'BP', 'agents': ['refinement-agent', 'backend-agent']},
     ]}))
-    original = settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH
-    settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH = str(catalog_path), str(projects_path)
+    original = settings.PROJECTS_CONFIG_PATH
+    settings.PROJECTS_CONFIG_PATH = str(projects_path)
     registry.load(force=True)
     yield
-    settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH = original
+    settings.PROJECTS_CONFIG_PATH = original
     registry.load(force=True)
 
 

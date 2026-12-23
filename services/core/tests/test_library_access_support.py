@@ -21,6 +21,7 @@ from django.core.management import call_command
 from django.test import Client
 
 from tests.artifacts_support import _build_env
+from tests.module_support import core_module_copy
 
 AGENT = 'refinement-agent'
 OTHER_AGENT = 'backend-agent'
@@ -97,12 +98,13 @@ def read_bytes(artifact_id) -> bytes:
     return b''.join(Client().get(f'/artifacts/{artifact_id}').streaming_content)
 
 
-def catalog_without(tmp_path, source_path: str, agent_id: str) -> str:
-    """A copy of the agents catalog with one id removed."""
-    with open(source_path, encoding='utf-8') as fh:
-        catalog = json.load(fh)
-    catalog['agents'] = [a for a in catalog['agents'] if a['id'] != agent_id]
-    path = os.path.join(tmp_path, 'agents-without.json')
-    with open(path, 'w', encoding='utf-8') as fh:
-        json.dump(catalog, fh)
-    return path
+def modules_without(tmp_path, agent_id: str) -> str:
+    """A modules directory holding a copy of the core module with one agent
+    removed from its manifest, as removing it from the module does."""
+    root = os.path.join(tmp_path, 'modules-without')
+    manifest_path = core_module_copy(root) / 'package.json'
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    del manifest['vertair']['agents'][agent_id]
+    manifest['standardagent']['entryAgents'].remove(agent_id)
+    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+    return root

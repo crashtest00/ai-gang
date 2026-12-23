@@ -16,11 +16,11 @@ from django.db import IntegrityError, connection, transaction
 
 from artifacts.models import LibraryCredential
 from tests.test_library_access_support import (  # noqa: F401 - library_env is a fixture
-    AGENT, catalog_without, issue, library_env, register, write_incoming,
+    AGENT, modules_without, issue, library_env, register, write_incoming,
 )
 
 
-def test_issue_for_a_catalog_agent_prints_the_token_once_and_keeps_only_its_hash(library_env):
+def test_issue_for_an_installed_agent_prints_the_token_once_and_keeps_only_its_hash(library_env):
     issued = issue(AGENT)
 
     row = LibraryCredential.objects.get(pk=issued.id)
@@ -40,7 +40,7 @@ def test_the_row_holds_class_agent_the_agent_id_and_exactly_the_three_scopes(lib
     assert row.issued_at is not None and row.revoked_at is None
 
 
-def test_issue_for_an_id_absent_from_the_catalog_is_refused(library_env):
+def test_issue_for_an_id_no_installed_module_offers_is_refused(library_env):
     with pytest.raises(CommandError, match='not an agent id'):
         issue('no-such-agent')
     assert LibraryCredential.objects.count() == 0
@@ -62,11 +62,11 @@ def test_the_database_refuses_a_stored_token_an_unknown_scope_and_an_unknown_cla
             LibraryCredential.objects.create(**{**good, **bad})
 
 
-def test_an_agent_removed_from_the_catalog_is_refused_at_its_next_call(library_env, settings, tmp_path):
+def test_an_agent_removed_with_its_module_is_refused_at_its_next_call(library_env, settings, tmp_path):
     issued = issue(AGENT)
     assert register(issued.token, write_incoming(library_env, AGENT, 'a.md')).status_code == 201
 
-    settings.AGENTS_CATALOG_PATH = catalog_without(tmp_path, settings.AGENTS_CATALOG_PATH, AGENT)
+    settings.VERTAIR_MODULES_PATH = modules_without(tmp_path, AGENT)
     response = register(issued.token, write_incoming(library_env, AGENT, 'b.md'))
 
     assert response.status_code == 401

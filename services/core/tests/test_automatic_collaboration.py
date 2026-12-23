@@ -61,18 +61,13 @@ def _reload_registry_after():
 
 @pytest.fixture(autouse=True)
 def catalog_with_the_agent(settings, tmp_path):
-    """The fixture catalog plus ``pm-drafting-agent``, and the projects: ``acme``
-    names the agent, ``bare`` does not. Nothing is named ``library``."""
-    catalog = json.loads(Path(settings.AGENTS_CATALOG_PATH).read_text())
-    catalog['agents'].append({'id': AGENT, 'displayName': 'PM Drafting Agent',
-                              'definitionPath': '/agent-docs/agents/pm-drafting-agent.md',
-                              'routing': {'channelSuffix': 'pm-drafting'}})
-    (tmp_path / 'agents.json').write_text(json.dumps(catalog))
+    """The installed modules (the core module offers ``pm-drafting-agent``), and
+    the projects: ``acme`` names the agent, ``bare`` does not. Nothing is named
+    ``library``."""
     (tmp_path / 'projects.json').write_text(json.dumps({'projects': [
         {'name': PROJECT, 'jiraProjectKey': 'AC', 'agents': [AGENT, OTHER_AGENT]},
         {'name': 'bare', 'jiraProjectKey': 'BA', 'agents': [OTHER_AGENT]},
     ]}))
-    settings.AGENTS_CATALOG_PATH = str(tmp_path / 'agents.json')
     settings.PROJECTS_CONFIG_PATH = str(tmp_path / 'projects.json')
     registry.load(force=True)
 

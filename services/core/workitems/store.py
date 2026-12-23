@@ -43,7 +43,7 @@ included.
 Assignment validation is workitems/assignment.py, the platform's only
 assignment validator (human-work-items.md REQ-03, REQ-12): every write here
 that sets either assignee — `create_work_item` and `assign_work_item` — calls
-it, for an agent (the catalog, read from the same on-disk files ScrumMaster's
+it, for an agent (the installed modules' manifests, read from the same on-disk files ScrumMaster's
 registry reads, not a runtime HTTP call) and for a User Assignee (the
 platform's user accounts). See assignment.py/registry.py's own module
 comments for the full tradeoff.
