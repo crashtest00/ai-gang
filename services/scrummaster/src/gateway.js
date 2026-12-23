@@ -407,10 +407,11 @@ async function handlePipelineRetry(msg, envelope, projectName) {
 // A person's task — a User Assignee and no agent — dispatches no one and is
 // logged once as a person's task (human-work-items.md REQ-05).
 //
-// A work item with no assignee, or an assignee the registry does not know, is
-// logged at error level as unresolved, naming the workItemId and the message,
-// and dispatches no one — the same shape an unresolved reference takes in
-// core (REQ-02).
+// A work item with no assignee is logged at error level as unresolved, naming
+// the workItemId and the message, and dispatches no one — the same shape an
+// unresolved reference takes in core (REQ-02). An assignee no installed
+// module offers is refused with a not-dispatched comment keyed by this retry
+// (Agent Discovery REQ-07).
 async function redispatchImplementationOwner(workItemId, evidence) {
   const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
   if (!full) {
@@ -437,26 +438,21 @@ async function redispatchImplementationOwner(workItemId, evidence) {
     return null;
   }
 
-  const agent = registry.getAgent(full.assignee_agent_id);
-  if (!agent) {
-    console.error(
-      `[gateway] Unresolved pipeline_retry for ${workItemId} — its assignee "${full.assignee_agent_id}" ` +
-      `is not a registered agent id, so no agent was redispatched (evidence: ${JSON.stringify(evidence)})`
-    );
-    return null;
-  }
-
   const { handlers, dispatchConsumer, buildRetryPrompt } = dispatchModules();
-  // A PM Agent task gets its identity, model and lifecycle entry here as on
-  // every dispatch path (PM Agents REQ-20 to REQ-22), or is not redispatched.
-  const pm = await dispatchConsumer.preparePmDispatch(full, `pipeline-retry:${workItemId}:${evidence?.build_number ?? ''}`);
-  if (pm === null) return null;
-  const issueLike = await dispatchConsumer.issueLikeFor(full);
-  if (pm) issueLike.pm = pm;
+  // Prepared as on every dispatch path: an assignee no installed module
+  // offers is refused (Agent Discovery REQ-07), a PM Agent task gets its
+  // identity, model and lifecycle entry (PM Agents REQ-20 to REQ-22), and the
+  // definition is resolved or refused (Agent Definitions REQ-06 to REQ-12),
+  // each refusal keyed by this retry.
+  const prepared = await dispatchConsumer.prepareDispatch(full, `pipeline-retry:${workItemId}:${evidence?.build_number ?? ''}`);
+  if (!prepared) return null;
+  const { agent, effectiveConfiguration } = prepared;
+  const issueLike = await dispatchConsumer.preparedIssueLike(full, prepared);
   const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
   await handlers.dispatchTask(issueLike, agent, {
     promptFactory: (task, message) => buildRetryPrompt(issueLike, agent, evidence, task, message, retrieved),
     memoryRecord,
+    effectiveConfiguration,
   });
   return { workItemId, agentId: agent.id };
 }
@@ -1029,14 +1025,19 @@ function validateReferenceShape(data) {
   return problems;
 }
 
+// The agents a project permits that an installed module offers, for a
+// refusal's text: an absent agent is left out (Agent Discovery REQ-06), as
+// getEffectiveAgents leaves it out.
+function permittedAgentsText(projectName) {
+  const ids = registry.getEffectiveAgents(projectName).map(agent => agent.id);
+  return ids.length > 0 ? ids.join(', ') : '(none configured for this project)';
+}
+
 // Report a create_subtask request that cannot be acted on — reportMissingFields
 // with the create_subtask-specific context (the requested summary, and, when
 // agentFieldValue is what's missing, the project's permitted agent ids).
 async function reportSubtaskRejection(parentTicketKey, summary, missingFields, ctx) {
-  const project = registry.getProject(ctx.projectName);
-  const permitted = project && project.agents.length > 0
-    ? project.agents.join(', ')
-    : '(none configured for this project)';
+  const permitted = permittedAgentsText(ctx.projectName);
 
   const detailLines = [`Requested summary: ${summary ? `"${summary}"` : '(none supplied)'}`];
   if (missingFields.includes('agentFieldValue')) {
@@ -1056,10 +1057,7 @@ async function reportSubtaskRejection(parentTicketKey, summary, missingFields, c
 async function handleReassign(record, agentFieldValue, agentName, ctx) {
   const ticketKey = record.id;
   if (!agentFieldValue) {
-    const project = registry.getProject(ctx.projectName);
-    const permitted = project && project.agents.length > 0
-      ? project.agents.join(', ')
-      : '(none configured for this project)';
+    const permitted = permittedAgentsText(ctx.projectName);
     await reportMissingFields(ticketKey, 'reassign', ['agentFieldValue'], [`Permitted agents for this project: ${permitted}`], ctx);
     return false;
   }
