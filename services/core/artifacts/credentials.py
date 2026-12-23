@@ -98,8 +98,8 @@ def authenticate(request) -> Optional[LibraryCredential]:
 
     None when the request carries no bearer token, when the token matches no
     credential, when the credential is revoked, and when an agent
-    credential's name is no longer in the catalog (or the catalog cannot be
-    read: the check fails closed)."""
+    credential's name is no longer an agent id an installed module offers (or
+    the manifests cannot be read: the check fails closed)."""
     token = bearer_token(request)
     if token is None:
         return None
@@ -110,7 +110,7 @@ def authenticate(request) -> Optional[LibraryCredential]:
         try:
             known = catalog_agent_ids()
         except (OSError, ValueError) as err:
-            logger.error('library credential %s refused: cannot read the agents catalog: %s', credential.id, err)
+            logger.error('library credential %s refused: cannot read the agent modules: %s', credential.id, err)
             return None
         if credential.name not in known:
             return None

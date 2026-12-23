@@ -27,7 +27,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--class', dest='credential_class', required=True, choices=sorted(CLASS_SCOPES),
                             help='The credential class.')
-        parser.add_argument('--name', required=True, help='For class agent, an agent id in the agents catalog.')
+        parser.add_argument('--name', required=True, help='For class agent, an agent id an installed module offers.')
 
     def handle(self, *args, **options):
         try:

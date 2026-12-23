@@ -10,9 +10,8 @@ REQ-17: `store.append_comment` readies a `proposed` record task, linked to the
 commented item by a `records` link, when the comment's author is that item's
 User Assignee's username.
 
-The fixture catalog has no PM Agent entries (the catalog belongs to another
-track), so each test works from a temporary catalog and project list that add
-two stand-in entries under the PM Agents' ids.
+The core module (the installed module the suite points at) offers both PM
+Agents, so each test works from a temporary project list that enables them.
 """
 
 from __future__ import annotations
