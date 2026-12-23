@@ -410,10 +410,11 @@ def events(request, caller, session_id):
 def _event_lines(session_id: str, after: str):
     """Relay the event stream after ``after`` until the session is gone.
 
-    The attached key is refreshed when the stream opens and then at
-    intervals of a third of ``LIBRARY_CHAT_IDLE_SECONDS``, each refresh
-    written as a comment line, so a closed connection is noticed on that
-    write and the refreshes stop (REQ-06)."""
+    A comment line is written when the stream opens and then at intervals
+    of a third of ``LIBRARY_CHAT_IDLE_SECONDS``, and the attached key is
+    refreshed only after that write succeeds: the server resumes this
+    generator only once the comment was written, so a closed connection is
+    noticed on that write and no refresh follows it (REQ-06)."""
     client = _client()
     idle = settings.LIBRARY_CHAT_IDLE_SECONDS
     refresh_every = idle / 3
@@ -424,11 +425,13 @@ def _event_lines(session_id: str, after: str):
         while True:
             now = time.monotonic()
             if now >= next_refresh:
+                # The write comes first: a closed connection fails it, the
+                # generator is closed at this yield, and no refresh follows.
+                yield ': attached\n\n'
                 # XX: an expired attached key means the session is ending;
                 # it is not brought back.
                 client.set(attached_key(session_id), '1', ex=idle, xx=True)
-                next_refresh = now + refresh_every
-                yield ': attached\n\n'
+                next_refresh = time.monotonic() + refresh_every
             entries = client.xread({stream: after}, block=block_ms)
             for _key, items in entries or ():
                 for entry_id, fields in items:

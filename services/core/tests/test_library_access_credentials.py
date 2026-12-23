@@ -46,7 +46,7 @@ def test_issue_for_an_id_absent_from_the_catalog_is_refused(library_env):
     assert LibraryCredential.objects.count() == 0
 
 
-def test_only_the_agent_class_exists(library_env):
+def test_issue_with_an_unknown_class_is_refused(library_env):
     with pytest.raises(CommandError):
         call_command('issue_library_credential', '--class', 'service', '--name', AGENT,
                      stdout=io.StringIO(), stderr=io.StringIO())

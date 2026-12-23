@@ -34,8 +34,10 @@ from tests.test_library_app_support import (  # noqa: F401 - lib and committed_l
 IDLE = 3
 LIVE = 2
 # REQ-06: an idle session has ended by four thirds of the idle bound; the
-# slack covers the stub's and the reader's polling.
-IDLE_BOUND = IDLE * 4 / 3 + 1.0
+# slack covers the stub's and the test's polling, and stays below a third of
+# IDLE, so one refresh after a close would exceed it.
+SLACK = 0.5
+IDLE_BOUND = IDLE * 4 / 3 + SLACK
 
 
 def _configure(settings, monkeypatch, env):
@@ -396,10 +398,17 @@ def test_req06_a_closed_events_stream_ends_the_session_within_four_thirds_of_the
     time.sleep(IDLE)  # held open past the idle bound: the session lives
     assert probe(chat_token) == 404
 
+    # Closed just after a refresh's comment, the worst case for a refresh
+    # that lands after the close; measured from the close call itself.
+    reader.wait_for_comment()
     closed_at = reader.close()
+    # No refresh after the close: the attached key expires within IDLE of it.
+    ttl_ms = redis_client.pttl(chat.attached_key(session_id))
+    assert ttl_ms == -2 or time.monotonic() + ttl_ms / 1000 <= closed_at + IDLE + 0.1
     assert probe(chat_token) == 404
 
-    assert process.wait_for(lambda: process.ended.get(session_id) == 'idle', IDLE_BOUND)
+    assert process.wait_for(lambda: process.ended.get(session_id) == 'idle',
+                            closed_at + IDLE_BOUND - time.monotonic())
     assert time.monotonic() - closed_at <= IDLE_BOUND
     assert probe(chat_token) == 401
     credential.refresh_from_db()

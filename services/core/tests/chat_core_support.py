@@ -165,12 +165,16 @@ class StubChatProcess:
 class EventReader:
     """Reads a server-sent-events response on a thread, as a browser's
     ``EventSource`` does. ``close()`` drops the connection the way a closed
-    tab does: the server notices on its next write."""
+    tab does: the server notices on its next write, because the reader
+    takes no chunk after that one and closes the response's generator at
+    the ``yield`` that produced it, as a WSGI server does when a write
+    fails."""
 
     def __init__(self, response):
         self.response = response
         self.events: 'queue.Queue[dict]' = queue.Queue()
         self.comments = 0
+        self.close_called_at: float | None = None
         self.closed_at: float | None = None
         self.finished = threading.Event()
         self._closing = threading.Event()
@@ -208,12 +212,21 @@ class EventReader:
     def take(self, count: int, timeout: float = 10.0) -> list[dict]:
         return [self.next(timeout) for _ in range(count)]
 
+    def wait_for_comment(self, timeout: float = 10.0) -> None:
+        """Wait until the next comment line arrives."""
+        seen = self.comments
+        deadline = time.monotonic() + timeout
+        while self.comments == seen:
+            assert time.monotonic() < deadline, 'no comment line arrived'
+            time.sleep(0.01)
+
     def close(self, timeout: float = 10.0) -> float:
-        """Drop the connection; returns when the server's generator has
-        been closed, with that time."""
+        """Drop the connection, as a closed tab does; returns the time the
+        close was asked for, once the server's generator has been closed."""
+        self.close_called_at = time.monotonic()
         self._closing.set()
         assert self.finished.wait(timeout), 'the events stream did not notice the closed connection'
-        return self.closed_at
+        return self.close_called_at
 
 
 # ----------------------------------------------------------------- the routes
