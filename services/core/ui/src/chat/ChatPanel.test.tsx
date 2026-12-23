@@ -238,6 +238,9 @@ describe('the Chat panel (REQ-01)', () => {
     await env.user.click(within(item).getByRole('button', { name: /^Open session/ }));
     expect(await screen.findByText('hello')).toBeInTheDocument();
     expect(env.chat.streams(session.sessionId)).toHaveLength(2);
+    // The retry worked, so the alert that asked for it is gone.
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText("The session's events could not be read. Open it again to retry.")).toBeNull();
   });
 
   it('keeps the session listed and shows both errors when the stream and the list read both fail', async () => {
