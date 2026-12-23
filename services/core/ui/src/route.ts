@@ -13,7 +13,9 @@ export type Route =
       /** The statuses whose columns show; undefined shows every column. */
       status?: string[];
     }
-  | { view: 'documents'; ref?: string };
+  | { view: 'documents'; ref?: string }
+  /** The ontology view (Ontology View REQ-04): the node it starts from, and the class its search is limited to (REQ-06). */
+  | { view: 'graph'; node?: string; class?: string };
 
 export type ViewName = Route['view'];
 
@@ -32,6 +34,7 @@ export function parseHash(hash: string): Route {
     return { view: 'tasks', project: one('project'), type: one('type'), mine: params.get('mine') === '1', status };
   }
   if (path === 'documents') return { view: 'documents', ref: one('ref') };
+  if (path === 'graph') return { view: 'graph', node: one('node'), class: one('class') };
   return { view: 'overview' };
 }
 
@@ -48,6 +51,9 @@ export function formatRoute(route: Route): string {
     }
   } else if (route.view === 'documents' && route.ref !== undefined) {
     params.set('ref', route.ref);
+  } else if (route.view === 'graph') {
+    if (route.node !== undefined) params.set('node', route.node);
+    if (route.class !== undefined) params.set('class', route.class);
   }
   const search = params.toString();
   return `#/${route.view}${search === '' ? '' : `?${search}`}`;
