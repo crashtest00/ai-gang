@@ -20,8 +20,9 @@
 #     agent session reads it;
 #   - runs the tool in the working tree, in a process group of its own, and
 #     on SIGTERM, SIGINT or SIGHUP, which sudo relays from the chat process,
-#     ends the session's processes: the tool and every child it started,
-#     whatever its process group or session (end-processes.js, REQ-06).
+#     ends the session's processes as `end-processes.js` finds them (REQ-06):
+#     those carrying the session id in their own environment, those in the
+#     tool's process group, and their descendants.
 #     When the tool exits by itself, whatever it left behind is ended too.
 #     The trap is set before the tool starts, so a signal that arrives as
 #     it starts still ends it.

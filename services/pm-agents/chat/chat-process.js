@@ -64,6 +64,7 @@ const liveKey = (id) => `vertair:chat:live:${id}`;
 
 const START_MAX_AGE_MS = 30 * 1000;
 const SWEEP_ATTEMPTS = 3;
+// The retries keep a failing run longer than pm2's default `min_uptime` (1 s), so pm2 keeps restarting it rather than stopping it as unstable; lowering the wait or removing the retries changes that.
 const SWEEP_RETRY_MS = 1000;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REPO = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
