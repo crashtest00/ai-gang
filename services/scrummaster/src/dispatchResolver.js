@@ -35,14 +35,17 @@ function agentDocsPath() {
 // The properties the binding accepts (Agent Definitions REQ-09), by name, on
 // the specification's 0.2.0 agent, side and prompt types. The list is the core
 // module's, written beside the 0.2.0 types it declares (`ACCEPTED_PROPERTIES`
-// in modules/core/define.ts on the agent docs mount). Every other property is
-// refused (REQ-04, REQ-10), whether the 0.2.0 types declare it or not.
+// in the core module's define.ts under the registry's modules directory).
+// Every other property is refused (REQ-04, REQ-10), whether the 0.2.0 types
+// declare it or not.
 // `hooks` is accepted only when empty, and `stopOnResponse` only when true.
 // ---------------------------------------------------------------------------
 const ACCEPTED_KEYS = ['agent', 'workingSide', 'humanSide', 'prompt'];
 
 function acceptedProperties() {
-  const file = path.join(agentDocsPath(), 'modules', 'core', 'define.ts');
+  // The core module's directory, under the modules directory the registry
+  // indexes (VERTAIR_MODULES_PATH; Agent Discovery REQ-02).
+  const file = path.join(registry.modulesPath(), 'core', 'define.ts');
   let accepted;
   try {
     accepted = require(file).ACCEPTED_PROPERTIES;
