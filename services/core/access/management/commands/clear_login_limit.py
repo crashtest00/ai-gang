@@ -51,4 +51,4 @@ class Command(BaseCommand):
             raise CommandError(
                 f'the failed-login count of {client} was not cleared, because a login from that address '
                 'held it at the time; run the command again')
-        self.stdout.write(f'cleared the failed-login count of {client}')
+        self.stdout.write(f'cleared the failed-login count of {client}; it is no longer at its limit')
