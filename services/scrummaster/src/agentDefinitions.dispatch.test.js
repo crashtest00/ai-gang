@@ -101,6 +101,13 @@ writeModule(MODULES, 'testmod', {
     'comment-threads': skillText('comment-threads'),
   },
 });
+// A directory under a module's skills/ with no SKILL.md is not a skill, and a
+// directory under modules/ with no package.json is not a module, so neither
+// adds to the approved set: the subscriber's snapshot applies the same rules.
+fs.mkdirSync(path.join(MODULES, 'testmod', 'skills', 'bareskill'), { recursive: true });
+fs.writeFileSync(path.join(MODULES, 'testmod', 'skills', 'bareskill', 'notes.md'), 'Not a skill: no SKILL.md.\n');
+fs.mkdirSync(path.join(MODULES, 'loose', 'skills', 'looseskill'), { recursive: true });
+fs.writeFileSync(path.join(MODULES, 'loose', 'skills', 'looseskill', 'SKILL.md'), skillText('looseskill'));
 const AGENT_DOCS = useAgentDocs({ modules: MODULES });
 const CONFIG = tempRoot('scrummaster-projects-');
 process.env.PROJECTS_CONFIG_PATH = writeProjects(CONFIG, [
@@ -245,6 +252,14 @@ test("REQ-06: the description's first Skills: line adds its skills after the def
 
 test('REQ-06: a Skills: line naming a skill that does not exist refuses the dispatch, naming the skill', async (t) => {
   await assertRefused(t, 'twice-agent', ['"no-such-skill"', 'approved set'], { description: 'Skills: no-such-skill' });
+});
+
+test('REQ-06: a skill directory with no SKILL.md is not in the approved set, so the dispatch is refused, naming it', async (t) => {
+  await assertRefused(t, 'twice-agent', ['"bareskill"', 'approved set'], { description: 'Skills: bareskill' });
+});
+
+test('REQ-06: a skill under a directory with no package.json is not in the approved set, so the dispatch is refused, naming it', async (t) => {
+  await assertRefused(t, 'twice-agent', ['"looseskill"', 'approved set'], { description: 'Skills: looseskill' });
 });
 
 test('REQ-06: a profile naming a skill that does not exist refuses the dispatch, naming the skill', async (t) => {

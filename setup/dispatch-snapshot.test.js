@@ -968,6 +968,30 @@ test('a skill in both the commons and a module fails the snapshot, naming both d
   assert.deepStrictEqual(fs.readdirSync(root), []);
 });
 
+test('a directory under modules/ with no package.json is not a module: its skills are neither found nor a second copy', () => {
+  const source = makeMount({
+    'modules/loose/skills/requirements-first/SKILL.md': '---\nname: requirements-first\n---\nloose\n',
+    'modules/loose/skills/looseskill/SKILL.md': '---\nname: looseskill\n---\nbody\n',
+  });
+  const snapshot = createSnapshot({ source, root: makeRoot(), skills: ['requirements-first'] });
+  assert.strictEqual(
+    fs.readFileSync(path.join(snapshot.commonsDir, 'skills', 'requirements-first', 'SKILL.md'), 'utf8'),
+    fs.readFileSync(path.join(source, 'modules/core/skills/requirements-first/SKILL.md'), 'utf8'));
+  assert.throws(() => createSnapshot({ source, root: makeRoot(), skills: ['looseskill'] }),
+    /the skill "looseskill" is in no skills directory of the snapshot/);
+});
+
+test('a directory with no SKILL.md is not a skill: it is neither found nor a second copy', () => {
+  const source = makeMount({
+    'modules/core/skills/a2a-submit/notes.md': 'not a skill\n',
+    'modules/core/skills/bareskill/notes.md': 'not a skill\n',
+  });
+  const snapshot = createSnapshot({ source, root: makeRoot(), skills: ['a2a-submit'] });
+  assert.deepStrictEqual(fs.readdirSync(path.join(snapshot.commonsDir, 'skills')), ['a2a-submit']);
+  assert.throws(() => createSnapshot({ source, root: makeRoot(), skills: ['bareskill'] }),
+    /the skill "bareskill" is in no skills directory of the snapshot/);
+});
+
 test('the version stamp describes the effective skills: a different set gives a different stamp', () => {
   const source = makeMount(COMMENT_THREADS);
   const one = createSnapshot({ source, root: makeRoot(), skills: ['a2a-submit'] });

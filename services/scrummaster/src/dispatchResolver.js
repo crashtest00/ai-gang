@@ -96,7 +96,11 @@ function skillDigest(parentDir, name) {
 // ---------------------------------------------------------------------------
 
 // The approved set: every skill directory under commons/skills/ and under each
-// installed module's skills/, name -> the directories that hold it.
+// installed module's skills/, name -> the directories that hold it. A skill
+// directory is one that holds a SKILL.md, and an installed module is one the
+// registry found (a directory with a package.json): the same two rules the
+// subscriber's snapshot applies, so a name this set resolves is one the
+// snapshot finds, and a name it refuses never reaches the subscriber.
 function approvedSkills() {
   const sources = [path.join(agentDocsPath(), 'commons', 'skills')];
   for (const mod of registry.getModules()) sources.push(path.join(mod.dir, 'skills'));
@@ -111,6 +115,7 @@ function approvedSkills() {
     }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
+      if (!fs.existsSync(path.join(source, entry.name, 'SKILL.md'))) continue;
       if (!byName.has(entry.name)) byName.set(entry.name, []);
       byName.get(entry.name).push(path.join(source, entry.name));
     }
