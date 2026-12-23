@@ -31,6 +31,8 @@ from django.db import IntegrityError, connection, transaction
 from django.db.models import ProtectedError
 from django.test import Client
 
+from tests.artifacts_support import give_second_factor
+
 from workitems import assignment, command_consumer, project_config, store, write_gate
 from workitems.envelope import Kind, build_envelope
 from workitems.models import OutboxEvent, WebhookFailure, WorkItem, WorkItemComment, WorkItemHistory
@@ -128,7 +130,7 @@ def change_form(item_id, overrides) -> dict:
 
 
 def superuser_client() -> Client:
-    get_user_model().objects.create_superuser('operator', 'operator@example.com', 'password123')
+    give_second_factor(get_user_model().objects.create_superuser('operator', 'operator@example.com', 'password123'))
     client = Client()
     assert client.login(username='operator', password='password123')
     return client
@@ -450,6 +452,7 @@ def test_req04_not_in_local_mode_an_item_without_an_external_key_posts_nothing_a
 def _signed_in_person(username, group) -> tuple:
     person = make_user(username, group=group, password='password123', staff=True)
     person.user_permissions.add(Permission.objects.get(codename='view_workitem'))
+    give_second_factor(person)
     client = Client()
     assert client.login(username=username, password='password123')
     return person, client

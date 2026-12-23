@@ -16,7 +16,7 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 
 from artifacts.models import LibraryCredential
-from tests.artifacts_support import MARKDOWN_BYTES, admin_client, upload
+from tests.artifacts_support import MARKDOWN_BYTES, admin_client, give_second_factor, upload
 from tests.test_library_access_support import (  # noqa: F401 - library_env is a fixture
     AGENT, agent_client, issue, library_env, record, status_call,
 )
@@ -127,7 +127,7 @@ def test_a_credential_without_the_status_scope_is_403(document):
 # ------------------------------------------------- REQ-11: CSRF follows the authentication
 
 def _strict_session(username='person'):
-    get_user_model().objects.create_superuser(username, f'{username}@example.com', 'password123')
+    give_second_factor(get_user_model().objects.create_superuser(username, f'{username}@example.com', 'password123'))
     client = Client(enforce_csrf_checks=True)
     assert client.login(username=username, password='password123')
     return client

@@ -27,6 +27,15 @@
 #     file entirely rather than written empty, same as an unset one is
 #     absent from .env itself.
 #
+#     It also carries the three settings that place Core behind a reverse
+#     proxy (Login and Remote Access REQ-05): CORE_PUBLIC_ORIGINS and
+#     CORE_TRUSTED_PROXIES, which core/settings.py reads, and
+#     CORE_PUBLISH_ADDRESS, which start-core.sh reads to publish Core's port
+#     on one more address. Each is copied only when set, as WEBHOOK_SECRET is,
+#     so an install that sets none gets the same file as before and Core
+#     answers on loopback only. validate-env.sh has already refused a value
+#     Core or Docker could not use.
+#
 #   services/memory/.env — generated in full, every run, like the core
 #     service's. Memory's database credential and Django secret key are its
 #     own (Durable Agent Session Record REQ-02): the platform .env's
@@ -192,6 +201,15 @@ WIS_TMP="$(mktemp)"
   echo "VERTAIR_PROJECTS_GID=$PROJECTS_GID"
   if webhook_secret="$(env_file_get "$VERTAIR_ENV_FILE" WEBHOOK_SECRET)" && [[ -n "$webhook_secret" ]]; then
     printf '%s=%s\n' WEBHOOK_SECRET "$webhook_secret"
+  fi
+  if core_public_origins="$(env_file_get "$VERTAIR_ENV_FILE" CORE_PUBLIC_ORIGINS)" && [[ -n "$core_public_origins" ]]; then
+    printf '%s=%s\n' CORE_PUBLIC_ORIGINS "$core_public_origins"
+  fi
+  if core_trusted_proxies="$(env_file_get "$VERTAIR_ENV_FILE" CORE_TRUSTED_PROXIES)" && [[ -n "$core_trusted_proxies" ]]; then
+    printf '%s=%s\n' CORE_TRUSTED_PROXIES "$core_trusted_proxies"
+  fi
+  if core_publish_address="$(env_file_get "$VERTAIR_ENV_FILE" CORE_PUBLISH_ADDRESS)" && [[ -n "$core_publish_address" ]]; then
+    printf '%s=%s\n' CORE_PUBLISH_ADDRESS "$core_publish_address"
   fi
   for jira_credential_var in "${JIRA_CREDENTIAL_VARS[@]}"; do
     if jira_credential_value="$(env_file_get "$VERTAIR_ENV_FILE" "$jira_credential_var")" && [[ -n "$jira_credential_value" ]]; then
