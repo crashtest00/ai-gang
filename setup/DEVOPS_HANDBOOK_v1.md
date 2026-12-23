@@ -224,7 +224,7 @@ Jira plugin, no `jira-token` credential and no JCasC site block in
 ### Branch Naming Convention
 
 Branch names carry a work item's `<reference>` — its `External key` when the
-prompt shows one, its `Work item id` otherwise (`setup/agents/devops-agent.md`
+prompt shows one, its `Work item id` otherwise (`setup/modules/core/instructions/devops-agent.md`
 §Key Conventions) — not a Jira-key regex. Jenkins extracts no key from a
 branch name for any tracker purpose: both sites that used to do so are
 removed, not relocated (REQ-01).
