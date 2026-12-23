@@ -73,18 +73,29 @@ def _is_node(image: str) -> bool:
     return image.split('@', 1)[0].rsplit('/', 1)[-1].split(':', 1)[0] == 'node'
 
 
-def _dockerfile() -> list[Stage]:
-    return _stages((CORE / 'Dockerfile').read_text())
+def _bases(stages: list[Stage]) -> list[str]:
+    """Each stage's base image, with a `FROM <earlier stage>` resolved to that stage's own base."""
+    out: list[str] = []
+    for i, stage in enumerate(stages):
+        earlier = {s.name.lower(): out[j] for j, s in enumerate(stages[:i]) if s.name}
+        out.append(earlier.get(stage.image.lower(), stage.image))
+    return out
 
 
-def test_only_the_ui_stage_is_based_on_a_node_image():
-    stages = _dockerfile()
-    assert [s.name for s in stages if _is_node(s.image)] == ['ui']
-    assert not _is_node(stages[-1].image)
+def _dockerfile(path: Path = CORE / 'Dockerfile') -> list[Stage]:
+    return _stages(path.read_text())
 
 
-def test_the_source_stage_copies_the_context_and_removes_ui():
-    sources = [s for s in _dockerfile() if s.name == 'source']
+def test_only_the_ui_stage_is_based_on_a_node_image(path: Path = CORE / 'Dockerfile'):
+    stages = _dockerfile(path)
+    bases = _bases(stages)
+    assert [s.name for s, base in zip(stages, bases) if _is_node(base)] == ['ui']
+    # The running stage is neither a Node image nor built on a stage that is (`FROM ui`).
+    assert not _is_node(bases[-1])
+
+
+def test_the_source_stage_copies_the_context_and_removes_ui(path: Path = CORE / 'Dockerfile'):
+    sources = [s for s in _dockerfile(path) if s.name == 'source']
     assert len(sources) == 1, 'the Dockerfile has no single `source` stage'
     (source,) = sources
     assert _copies(source) == [(None, ['.'], '/source/')]
@@ -98,8 +109,10 @@ def test_the_source_stage_copies_the_context_and_removes_ui():
     assert not any(k in ('COPY', 'ADD') for k, _ in source.instructions[removals[-1]:])
 
 
-def test_the_running_stage_takes_the_application_from_source_and_only_the_built_folder_from_ui():
-    stages = _dockerfile()
+def test_the_running_stage_takes_the_application_from_source_and_only_the_built_folder_from_ui(
+    path: Path = CORE / 'Dockerfile',
+):
+    stages = _dockerfile(path)
     running = stages[-1]
     assert running.name not in ('ui', 'source')
     copies = _copies(running)
