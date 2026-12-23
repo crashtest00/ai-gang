@@ -50,7 +50,7 @@ SPEC_VERSION = '0.2.0'
 DEFAULT_MODULES_PATH = '/agent-docs/modules'
 
 _lock = threading.Lock()
-_catalog: Optional[dict[str, Any]] = None   # {'by_id': {...}, 'ids': [...]}
+_catalog: Optional[dict[str, Any]] = None   # {'by_id': {...}}
 _projects: Optional[dict[str, Any]] = None  # {name: {'name', 'jiraProjectKey', 'agents': [...]}}
 
 
@@ -222,7 +222,7 @@ def _parse_modules(path: str) -> dict[str, Any]:
     if errors:
         joined = '\n  - '.join(errors)
         raise ValueError(f'Invalid agent modules at {path}:\n  - {joined}')
-    return {'by_id': by_id, 'ids': list(by_id.keys())}
+    return {'by_id': by_id}
 
 
 def _parse_projects(raw: dict, path: str, catalog: dict[str, Any]) -> dict[str, Any]:
