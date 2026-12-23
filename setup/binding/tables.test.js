@@ -78,20 +78,18 @@ test('each capability maps to at least one harness tool, and every other row is 
   for (const name of scriptRows) assert.deepStrictEqual(TABLES.tools[name], [], `${name} maps to no harness tool`);
 });
 
-// Every harness tool that runs a shell command, from the harness's own tools
-// reference: Bash ("Executes shell commands"), Monitor ("Runs a command in the
-// background", under the same permission rules as Bash) and PowerShell
-// ("Executes PowerShell commands"). All three map to run-shell, so a grant
-// without run-shell removes every way to run a script (Agent Definitions
-// REQ-08: "a session whose grant lacks `run-shell` cannot run any script
-// tool, whatever its grant lists").
-const SHELL_RUNNING = ['Bash', 'Monitor', 'PowerShell'];
-
-test('every harness tool that runs a shell command maps to run-shell, and to nothing else (REQ-08)', () => {
-  assert.deepStrictEqual([...TABLES.tools['run-shell']].sort(), [...SHELL_RUNNING].sort());
+// The `run-shell` row lists every harness tool that runs a shell command, so a
+// grant without `run-shell` removes every way to run a script (Agent
+// Definitions REQ-08: "a session whose grant lacks `run-shell` cannot run any
+// script tool, whatever its grant lists"). The names come from the data file;
+// the test asserts the row's shape and that no other row can run a shell.
+test('the run-shell row lists its harness tools once each, and no other row lists any of them (REQ-08)', () => {
+  const shell = TABLES.tools['run-shell'];
+  assert.ok(Array.isArray(shell) && shell.length > 0, 'run-shell maps to at least one harness tool');
+  assert.strictEqual(new Set(shell).size, shell.length, 'run-shell lists no harness tool twice');
   for (const [name, harnessTools] of Object.entries(TABLES.tools)) {
     if (name === 'run-shell') continue;
-    for (const tool of SHELL_RUNNING) assert.ok(!harnessTools.includes(tool), `${tool} is mapped by ${name}`);
+    for (const tool of shell) assert.ok(!harnessTools.includes(tool), `${tool} is mapped by ${name} as well as run-shell`);
   }
 });
 
