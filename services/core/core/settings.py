@@ -31,6 +31,12 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'django.contrib.postgres',
+    # Login and Remote Access REQ-01 … REQ-04. `access` comes before allauth so
+    # its template for the login page is the one Django finds first.
+    'access',
+    'allauth',
+    'allauth.account',
+    'allauth.mfa',
     'workitems',
     'artifacts',
     'library',
@@ -41,12 +47,20 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
+    # Answers 503 to a counted POST under /accounts/ while the login counts'
+    # Redis is unreachable (REQ-04). Ahead of the session middleware, so a
+    # refused request saves no session.
+    'access.middleware.LoginCountsStoreMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'allauth.account.middleware.AccountMiddleware',
+    # Every person with a session needs a second factor (REQ-02). After the
+    # authentication middleware, which gives it the session's user.
+    'access.middleware.SecondFactorMiddleware',
 ]
 
 ROOT_URLCONF = 'core.urls'
@@ -144,6 +158,52 @@ PROJECTS_CONFIG_PATH = os.environ.get('PROJECTS_CONFIG_PATH', '/app/config/proje
 
 WORKITEM_HTTP_PORT = int(os.environ.get('PORT', '9100'))
 WORKITEM_CONSUMER_ID = os.environ.get('WORKITEM_CONSUMER_ID') or os.uname().nodename
+
+# --- Login (Login and Remote Access REQ-01 … REQ-04) -------------------
+# django-allauth, mounted at /accounts/ (core/urls.py, which serves only the
+# paths access/urls.py lists). Users are created in the admin; there is no
+# signup, email management or password reset.
+AUTHENTICATION_BACKENDS = [
+    'django.contrib.auth.backends.ModelBackend',
+    'allauth.account.auth_backends.AuthenticationBackend',
+]
+LOGIN_URL = 'account_login'
+LOGIN_REDIRECT_URL = '/django-admin/'
+ACCOUNT_LOGIN_METHODS = {'username'}
+ACCOUNT_EMAIL_VERIFICATION = 'none'
+# REQ-04: failed logins (wrong passwords and wrong codes) are counted per
+# client address only, 5 in 300 seconds. allauth's default also counts per
+# username, which would let anyone lock a person out by typing their name.
+ACCOUNT_RATE_LIMITS = {'login_failed': '5/300s/ip'}
+# REQ-02: a TOTP authenticator and its recovery codes; nothing else.
+MFA_SUPPORTED_TYPES = ['totp', 'recovery_codes']
+# Logging in records the user's email address as unverified, and this
+# release sends no email to verify it; without this, nobody could enrol.
+MFA_ALLOW_UNVERIFIED_EMAIL = True
+
+# The login counts (REQ-04), and allauth's record of used codes, live in
+# Django's cache, which is the Redis Core already runs, so both gunicorn
+# workers share them. They use a logical database of their own:
+# `cache.clear()` empties a whole logical database, and Core's command and
+# event streams are in the one REDIS_URL names.
+LOGIN_COUNTS_REDIS_DB = 1
+
+
+def _redis_url_with_db(url: str, db: int) -> str:
+    from urllib.parse import urlsplit, urlunsplit
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, f'/{db}', parts.query, parts.fragment))
+
+
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': _redis_url_with_db(REDIS_URL, LOGIN_COUNTS_REDIS_DB),
+        # Bounded, so an unreachable Redis is a prompt 503 (REQ-04), not a
+        # request that hangs.
+        'OPTIONS': {'socket_connect_timeout': 2, 'socket_timeout': 2},
+    },
+}
 
 RELAY_POLL_INTERVAL_MS = int(os.environ.get('RELAY_POLL_INTERVAL_MS', '1000'))
 RELAY_BATCH_SIZE = int(os.environ.get('RELAY_BATCH_SIZE', '20'))

@@ -27,6 +27,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from library import collaboration, gitrepo
+from tests.artifacts_support import give_second_factor
 from tests.test_library_app_git import _host_commit
 from tests.test_library_app_support import csrf, git, lib, merge, person, read, reconcile, save  # noqa: F401
 from workitems import registry, store
@@ -285,7 +286,7 @@ def test_the_feature_is_off_by_default_and_for_a_project_with_no_row(lib):
 
 def test_a_person_turns_it_on_in_the_admin_and_the_mode_stays_read_only(lib):
     ProjectConfig.objects.create(project=PROJECT)
-    get_user_model().objects.create_superuser('root', 'root@example.com', 'pw-123456')
+    give_second_factor(get_user_model().objects.create_superuser('root', 'root@example.com', 'pw-123456'))
     client = Client()
     client.login(username='root', password='pw-123456')
     url = reverse('admin:workitems_projectconfig_change', args=[PROJECT])

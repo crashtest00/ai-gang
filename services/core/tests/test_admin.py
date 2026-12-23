@@ -14,6 +14,8 @@ import uuid
 from django.contrib.auth import get_user_model
 from django.test import Client
 
+from tests.artifacts_support import give_second_factor
+
 from workitems import admin as admin_module, project_config, store, write_gate
 from workitems.models import AccessLog, OutboxEvent, WorkItem, WorkItemHistory
 
@@ -22,7 +24,7 @@ PROJECT = 'admin-test-project'
 
 def _admin_client(db_dep) -> Client:
     User = get_user_model()
-    User.objects.create_superuser('admin', 'admin@example.com', 'password123')
+    give_second_factor(User.objects.create_superuser('admin', 'admin@example.com', 'password123'))
     client = Client()
     assert client.login(username='admin', password='password123')
     return client
