@@ -73,14 +73,14 @@ export class FakeEventSource {
   }
 }
 
-export interface MockChatOptions {
+interface MockChatOptions {
   /** The library's repository names, for the start's `repo` rules. */
   repos?: string[];
   /** How many live sessions a person may have before a start answers 409. */
   limit?: number;
 }
 
-export type MockChat = ReturnType<typeof mockChat>;
+type MockChat = ReturnType<typeof mockChat>;
 
 const UUID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
