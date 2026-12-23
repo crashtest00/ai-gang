@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { useAgentDocs, writeTables, FIXTURE_TABLES, SETUP } = require('../test/support/agentDocs');
+const { subscriberLaunch } = require('../test/support/subscriberLaunch');
 const { tempRoot, standardAgent, nonStandardAgent, writeModule, writeProjects, skillText } = require('../test/support/testModules');
 
 // ---------------------------------------------------------------------------
@@ -101,6 +102,18 @@ writeModule(MODULES, 'testmod', {
     'comment-threads': skillText('comment-threads'),
   },
 });
+// A directory under a module's skills/ with no SKILL.md is not a skill, and a
+// directory under modules/ with no package.json is not a module, so neither
+// adds to the approved set: the subscriber's snapshot applies the same rules.
+fs.mkdirSync(path.join(MODULES, 'testmod', 'skills', 'bareskill'), { recursive: true });
+fs.writeFileSync(path.join(MODULES, 'testmod', 'skills', 'bareskill', 'notes.md'), 'Not a skill: no SKILL.md.\n');
+fs.mkdirSync(path.join(MODULES, 'loose', 'skills', 'looseskill'), { recursive: true });
+fs.writeFileSync(path.join(MODULES, 'loose', 'skills', 'looseskill', 'SKILL.md'), skillText('looseskill'));
+// The accepted-property list ScrumMaster reads is the core module's, beside
+// its 0.2.0 types: this directory holds only the real define.ts, so it is no
+// module (no package.json) and adds no agent.
+fs.mkdirSync(path.join(MODULES, 'core'));
+fs.symlinkSync(path.join(SETUP, 'modules', 'core', 'define.ts'), path.join(MODULES, 'core', 'define.ts'));
 const AGENT_DOCS = useAgentDocs({ modules: MODULES });
 const CONFIG = tempRoot('scrummaster-projects-');
 process.env.PROJECTS_CONFIG_PATH = writeProjects(CONFIG, [
@@ -245,6 +258,14 @@ test("REQ-06: the description's first Skills: line adds its skills after the def
 
 test('REQ-06: a Skills: line naming a skill that does not exist refuses the dispatch, naming the skill', async (t) => {
   await assertRefused(t, 'twice-agent', ['"no-such-skill"', 'approved set'], { description: 'Skills: no-such-skill' });
+});
+
+test('REQ-06: a skill directory with no SKILL.md is not in the approved set, so the dispatch is refused, naming it', async (t) => {
+  await assertRefused(t, 'twice-agent', ['"bareskill"', 'approved set'], { description: 'Skills: bareskill' });
+});
+
+test('REQ-06: a skill under a directory with no package.json is not in the approved set, so the dispatch is refused, naming it', async (t) => {
+  await assertRefused(t, 'twice-agent', ['"looseskill"', 'approved set'], { description: 'Skills: looseskill' });
 });
 
 test('REQ-06: a profile naming a skill that does not exist refuses the dispatch, naming the skill', async (t) => {
@@ -421,6 +442,34 @@ test('REQ-09: an empty grant is written as "Tools: " with nothing after it', asy
   assert.ok(lines.includes('Skills: '), 'an empty skill list is written the same way');
 });
 
+// The contract between the two halves of the binding: the prompt ScrumMaster
+// really sends (prompt.js's block, through the dispatch path) is read by the
+// subscriber's real launch (setup/subscriber.js) into the same agent id,
+// model, tools, skills and step limit, with the block removed. A change to a
+// field name, a separator or the empty-list form on either side fails here.
+test('REQ-09: the block ScrumMaster sends is read by the subscriber\'s launch into the terms it resolved', async (t) => {
+  const cases = [
+    ['plain-agent', {}],
+    ['steps-agent', {}],
+    ['neither-agent', { project: 'nothing' }],
+  ];
+  for (const [agentId, options] of cases) {
+    const out = await dispatchOne(t, agentId, options);
+    assert.equal(out.dispatched.length, 1, agentId);
+    const sent = out.dispatched[0].prompt;
+    const resolved = out.dispatched[0].metadata.effectiveConfiguration;
+    const { ok, error } = subscriberLaunch(sent);
+    assert.equal(error, undefined, `${agentId}: the subscriber reads the block: ${error}`);
+    assert.equal(ok.agentId, agentId);
+    assert.deepEqual(ok.env, { VERTAIR_AGENT_ID: agentId });
+    assert.equal(ok.model, resolved.model.harnessModel);
+    assert.deepEqual(ok.tools, resolved.tools.granted);
+    assert.deepEqual(ok.skills, resolved.skills);
+    assert.equal(ok.maxSteps, resolved.stopRules.maxSteps === undefined ? null : resolved.stopRules.maxSteps);
+    assert.equal(ok.prompt, sent.slice(sent.indexOf('\n\n') + 2), `${agentId}: the session gets the prompt without the block`);
+  }
+});
+
 test("REQ-09: editing the model table's entry changes the next dispatch's Model, with no restart", async (t) => {
   t.after(() => writeTables(AGENT_DOCS, FIXTURE_TABLES));
   const items = { 'wi-1': item('wi-1', 'plain-agent'), 'wi-2': item('wi-2', 'plain-agent') };
@@ -502,6 +551,16 @@ for (const [agentId, named] of REFUSALS) {
     await assertRefused(t, agentId, named);
   });
 }
+
+test('REQ-09: the list of accepted properties beside the 0.2.0 types in the core module is the specification\'s', async () => {
+  const { ACCEPTED_PROPERTIES } = await import(path.join(SETUP, 'modules', 'core', 'define.ts'));
+  assert.deepEqual(structuredClone(ACCEPTED_PROPERTIES), {
+    agent: SPEC_ACCEPTED.AgentDefinition,
+    workingSide: SPEC_ACCEPTED.PromptSide,
+    humanSide: SPEC_ACCEPTED.HumanSide,
+    prompt: SPEC_ACCEPTED.PromptDefinition,
+  });
+});
 
 test('REQ-10: every property the 0.2.0 types declare and REQ-09 does not accept is refused', async (t) => {
   assert.ok(propertyAgents.length >= 22, `define.ts yielded only ${propertyAgents.length} unaccepted properties`);

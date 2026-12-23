@@ -273,7 +273,7 @@ test('an invalid manifest fails startup with one message naming every problem an
     /module hooks: "standardagent\.parentHooks" must be absent/,
     /module extra-entry: agent "e2-agent": has a "vertair\.agents" entry but is not in "standardagent\.entryAgents"/,
     /module neither: agent "k-agent": holds neither "exception" nor "definition"/,
-    /module no-exception-reason: agent "h-agent": "exception" must name the PRD §8 test/,
+    /module no-exception-reason: agent "h-agent": "exception" must say which standard-agent test the agent meets \(broad reach, or work that cannot be clearly defined in advance\) and why/,
     /module no-instructions: agent "i-agent": "instructions" \(its one instruction file\) is required/,
     /module no-keyword: "keywords" must be an array that includes "standardagent"/,
     /module no-name: "name" \(the packageId\) is required/,
