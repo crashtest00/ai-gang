@@ -90,11 +90,17 @@ def test_no_project_container_lists_a_pm_agent_suffix():
     """REQ-02: project containers never consume a PM Agent stream. Their
     subscriber's default suffixes name neither, and no project template or
     generator sets a suffix list naming one."""
-    # A project container with no suffix consumes every agent the manifests
-    # do not mark `assignableByRefinement: false` (the 9.0 brief's Decision 3
-    # filter); the subscriber's own resolution is tested in setup/subscriber.test.js.
-    defaults = [entry['routing']['channelSuffix'] for entry in _manifest_agents().values()
-                if entry.get('assignableByRefinement') is not False]
+    # A project container with no suffix consumes what the subscriber's own
+    # resolution returns for the real modules directory.
+    if shutil.which('node') is None:
+        pytest.skip('node is not installed on this host')
+    resolved = subprocess.run(
+        ['node', '-e',
+         'const {resolveSuffixes}=require(process.argv[1]);'
+         'console.log(JSON.stringify(resolveSuffixes({}, process.argv[2])))',
+         str(SETUP / 'channel-suffixes.js'), str(SETUP / 'modules')],
+        capture_output=True, text=True, check=True).stdout
+    defaults = json.loads(resolved)
     assert defaults and not [s for s in defaults if s.startswith('pm-')]
     offenders = [str(p.relative_to(SOURCE_ROOT))
                  for p in [*(SOURCE_ROOT / 'Docker Templates').iterdir(),
