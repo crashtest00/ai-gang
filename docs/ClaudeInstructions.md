@@ -56,8 +56,10 @@ Vertair in six steps and one command:
 5. Wait. Initialization streams to the terminal until it finishes, and the
    command's exit status is the Vertair container's: 0 means Vertair is up,
    anything else means a step failed and the log says which.
-6. Open Django admin at `http://127.0.0.1:9100/django-admin/` and write
-   stories.
+6. Open Django admin at `http://127.0.0.1:9100/django-admin/`, log in at
+   `/accounts/login/` (where it sends you) with the `VERTAIR_ADMIN_USER`
+   account's password, enrol an authenticator app at the first login
+   (a code from the app is part of every later login), and write stories.
 
 There is no command to run between steps 4 and 6.
 
@@ -141,7 +143,8 @@ Three things in the checkout, outside every container, and readable from
 a second shell while the run is in progress:
 
 - `.vertair/status.json` — the step in progress, every step's state, each
-  service's health, and, on completion, the Django admin address. No
+  service's health, and, on completion, the Django admin address (the
+  login at `/accounts/login/` follows it). No
   credential is ever written here.
 - `.vertair/startup.log` — each step's own progress lines, tailed live to
   the container's stdout. It is not the whole of what the container
@@ -938,8 +941,13 @@ Django admin reaches the project container's agent.
 
 ### Write the story
 
-Open `http://127.0.0.1:9100/django-admin/` and sign in as the
-`VERTAIR_ADMIN_USER` account from `.env`.
+Open `http://127.0.0.1:9100/django-admin/`. It sends you to
+`/accounts/login/`: log in as the `VERTAIR_ADMIN_USER` account from `.env`
+with its password. The first login leads to enrolment (confirm the
+password, add the secret to an authenticator app, give the code it shows,
+and keep the recovery codes); every later login takes the password and a
+current code. If you are locked out, `docs/UserGuide.md` ("Accounts")
+lists the host commands that restore access.
 
 Under **Workitems → Work items**, add a work item:
 

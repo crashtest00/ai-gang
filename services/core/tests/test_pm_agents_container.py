@@ -46,7 +46,10 @@ SOURCE_ROOT = Path(__file__).resolve().parents[3]
 PM_AGENTS = SOURCE_ROOT / 'services' / 'pm-agents'
 SETUP = SOURCE_ROOT / 'setup'
 CORE_COMPOSE = SOURCE_ROOT / 'services' / 'core' / 'docker-compose.yml'
-CATALOG = SOURCE_ROOT / 'services' / 'scrummaster' / 'config' / 'agents.json'
+CORE_MODULE = SOURCE_ROOT / 'setup' / 'modules' / 'core'
+MANIFEST = CORE_MODULE / 'package.json'
+# A role's instruction file, as the dispatch prompt names it under `/agent-docs`.
+BACKEND_INSTRUCTIONS = 'modules/core/instructions/backend-agent.md'
 
 PM_AGENTS_LIST = [('pm-drafting-agent', 'pm-drafting'), ('pm-adjudicating-agent', 'pm-adjudicating')]
 SUFFIXES = 'pm-drafting,pm-adjudicating'
@@ -70,24 +73,28 @@ def _pm_agents_block() -> str:
 
 # ------------------------------------------------------------ the agents list
 
-def test_the_agents_list_is_the_two_pm_agents_with_their_catalog_suffixes():
+def _manifest_agents() -> dict:
+    return json.loads(MANIFEST.read_text())['vertair']['agents']
+
+
+def test_the_agents_list_is_the_two_pm_agents_with_their_manifest_suffixes():
     lines = [line.split() for line in (PM_AGENTS / 'agents').read_text().splitlines()
              if line.strip() and not line.startswith('#')]
     assert [tuple(line) for line in lines] == PM_AGENTS_LIST
-    catalog = {entry['id']: entry for entry in json.loads(CATALOG.read_text())['agents']}
+    manifest = _manifest_agents()
     for agent, suffix in PM_AGENTS_LIST:
-        assert catalog[agent]['routing']['channelSuffix'] == suffix
+        assert manifest[agent]['routing']['channelSuffix'] == suffix
 
 
 def test_no_project_container_lists_a_pm_agent_suffix():
     """REQ-02: project containers never consume a PM Agent stream. Their
     subscriber's default suffixes name neither, and no project template or
     generator sets a suffix list naming one."""
-    resolved = subprocess.run(
-        ['node', '-e', 'console.log(JSON.stringify(require(process.argv[1]).resolveSuffixes({}, process.argv[2])))',
-         str(SETUP / 'channel-suffixes.js'), str(CATALOG)],
-        check=True, capture_output=True, text=True).stdout
-    defaults = json.loads(resolved)
+    # A project container with no suffix consumes every agent the manifests
+    # do not mark `assignableByRefinement: false` (the 9.0 brief's Decision 3
+    # filter); the subscriber's own resolution is tested in setup/subscriber.test.js.
+    defaults = [entry['routing']['channelSuffix'] for entry in _manifest_agents().values()
+                if entry.get('assignableByRefinement') is not False]
     assert defaults and not [s for s in defaults if s.startswith('pm-')]
     offenders = [str(p.relative_to(SOURCE_ROOT))
                  for p in [*(SOURCE_ROOT / 'Docker Templates').iterdir(),
@@ -345,7 +352,7 @@ node -e '
   fs.appendFileSync(record, JSON.stringify({
     argv: process.argv.slice(4), prompt, env: process.env, umask: process.umask().toString(8),
     dispatchDirMode: mode(dispatchDir), stateMode: mode(dispatchDir + "/state"),
-    definitionMode: mode(dispatchDir + "/agents/backend-agent.md"),
+    definitionMode: mode(dispatchDir + "/modules/core/instructions/backend-agent.md"),
   }) + "\\n");
 ' "$TEST_RECORD" "$prompt" "$dispatch_dir" "$@"
 """
@@ -491,7 +498,9 @@ def project_subscriber(tmp_path):
 
 
 def _dispatch_prompt(agent: str) -> str:
-    return f'## DISPATCH\nAgent id: {agent}\n\nRead /agent-docs/agents/backend-agent.md and do the task.'
+    # The subscriber refuses a block that lacks any of the four required fields.
+    return (f'## DISPATCH\nAgent id: {agent}\nModel: standard-model\nTools: \nSkills: \n\n'
+            f'Read /agent-docs/{BACKEND_INSTRUCTIONS} and do the task.')
 
 
 def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_subscriber):

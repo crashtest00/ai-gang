@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the Django/pytest test suite against the real Postgres+Redis test
-# containers (docker-compose.test.yml) and the same scrummaster fixture
-# catalog scrummaster's own tests use. Mirrors the Node reference
+# containers (docker-compose.test.yml) and the installed modules under
+# setup/modules (the core module's manifest is the roster). Mirrors the Node reference
 # implementation's `npm test` invocation environment
 # (test/helpers/testDb.js) — see conftest.py for the equivalent env-var
 # defaults this script makes explicit instead of relying on.
@@ -15,7 +15,7 @@ export PGPASSWORD="${PGPASSWORD:-workitem}"
 export PGDATABASE="${PGDATABASE:-workitem}"
 export REDIS_TEST_URL="${REDIS_TEST_URL:-redis://localhost:16399}"
 export REDIS_URL="${REDIS_URL:-$REDIS_TEST_URL}"
-export AGENTS_CATALOG_PATH="${AGENTS_CATALOG_PATH:-$(pwd)/../scrummaster/test/fixtures/agents.json}"
+export VERTAIR_MODULES_PATH="${VERTAIR_MODULES_PATH:-$(pwd)/../../setup/modules}"
 export PROJECTS_CONFIG_PATH="${PROJECTS_CONFIG_PATH:-$(pwd)/../scrummaster/test/fixtures/projects.json}"
 
 # Refuses the run with a named error, before pytest, when this worktree has not

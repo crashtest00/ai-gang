@@ -45,18 +45,15 @@ def _reload_registry_after():
 
 @pytest.fixture(autouse=True)
 def two_projects(settings, tmp_path):
-    """The fixture catalog's agents, and a second project beside
+    """The installed modules' agents, and a second project beside
     `test-project`. Core's registry and the ScrumMaster driver read the same
-    two files."""
-    with open(settings.AGENTS_CATALOG_PATH) as fh:
-        catalog = json.load(fh)
-    catalog_path, projects_path = tmp_path / 'agents.json', tmp_path / 'projects.json'
-    catalog_path.write_text(json.dumps(catalog))
+    modules and the same projects file."""
+    projects_path = tmp_path / 'projects.json'
     projects_path.write_text(json.dumps({'projects': [
         {'name': PROJECT, 'jiraProjectKey': 'TP', 'agents': ['refinement-agent', 'backend-agent']},
         {'name': OTHER_PROJECT, 'jiraProjectKey': 'OP', 'agents': ['backend-agent']},
     ]}))
-    settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH = str(catalog_path), str(projects_path)
+    settings.PROJECTS_CONFIG_PATH = str(projects_path)
     registry.load(force=True)
 
 

@@ -27,6 +27,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from library import collaboration, gitrepo
+from tests.artifacts_support import give_second_factor
 from tests.test_library_app_git import _host_commit
 from tests.test_library_app_support import csrf, git, lib, merge, person, read, reconcile, save  # noqa: F401
 from workitems import registry, store
@@ -61,18 +62,13 @@ def _reload_registry_after():
 
 @pytest.fixture(autouse=True)
 def catalog_with_the_agent(settings, tmp_path):
-    """The fixture catalog plus ``pm-drafting-agent``, and the projects: ``acme``
-    names the agent, ``bare`` does not. Nothing is named ``library``."""
-    catalog = json.loads(Path(settings.AGENTS_CATALOG_PATH).read_text())
-    catalog['agents'].append({'id': AGENT, 'displayName': 'PM Drafting Agent',
-                              'definitionPath': '/agent-docs/agents/pm-drafting-agent.md',
-                              'routing': {'channelSuffix': 'pm-drafting'}})
-    (tmp_path / 'agents.json').write_text(json.dumps(catalog))
+    """The installed modules (the core module offers ``pm-drafting-agent``), and
+    the projects: ``acme`` names the agent, ``bare`` does not. Nothing is named
+    ``library``."""
     (tmp_path / 'projects.json').write_text(json.dumps({'projects': [
         {'name': PROJECT, 'jiraProjectKey': 'AC', 'agents': [AGENT, OTHER_AGENT]},
         {'name': 'bare', 'jiraProjectKey': 'BA', 'agents': [OTHER_AGENT]},
     ]}))
-    settings.AGENTS_CATALOG_PATH = str(tmp_path / 'agents.json')
     settings.PROJECTS_CONFIG_PATH = str(tmp_path / 'projects.json')
     registry.load(force=True)
 
@@ -285,7 +281,7 @@ def test_the_feature_is_off_by_default_and_for_a_project_with_no_row(lib):
 
 def test_a_person_turns_it_on_in_the_admin_and_the_mode_stays_read_only(lib):
     ProjectConfig.objects.create(project=PROJECT)
-    get_user_model().objects.create_superuser('root', 'root@example.com', 'pw-123456')
+    give_second_factor(get_user_model().objects.create_superuser('root', 'root@example.com', 'pw-123456'))
     client = Client()
     client.login(username='root', password='pw-123456')
     url = reverse('admin:workitems_projectconfig_change', args=[PROJECT])

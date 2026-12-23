@@ -430,8 +430,8 @@ def get_agent_field_options() -> list[dict[str, Any]]:
     """Read-only: fetch the current options on the Agent single-select
     field's first context. Used by the periodic Jira catalog-drift audit —
     never used to determine whether an agent identity is valid for
-    runtime assignment, which is decided solely by the agents.json
-    catalog."""
+    runtime assignment, which is decided solely by the installed modules'
+    manifests."""
     field_id = os.environ.get('JIRA_AGENT_FIELD_ID')
     if not field_id:
         raise ValueError('JIRA_AGENT_FIELD_ID not set')

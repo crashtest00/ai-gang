@@ -901,9 +901,6 @@ services:
     volumes:
       - ./src:/workspace
       - ../../setup:/agent-docs:ro
-      # ScrumMaster's agent catalog, read-only: setup/channel-suffixes.js
-      # reads the role suffixes this container consumes from it.
-      - ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro
       # The agent harness's session folder, and nothing else of its
       # configuration: this project's subdirectory of the shared harness
       # volume, which Memory copies every session from.
@@ -1148,10 +1145,28 @@ PROJECTS_CONFIG="${VERTAIR_PROJECTS_CONFIG:-$REPO_ROOT/services/scrummaster/conf
 if jq -e --arg name "$PROJECT_NAME" '.projects[] | select(.name == $name)' "$PROJECTS_CONFIG" >/dev/null 2>&1; then
   echo "  Already registered — skipping."
 else
+  # The agents the project enables: every installed agent whose manifest
+  # entry does not set assignableByRefinement to false (the two PM Agents),
+  # read from the module manifests (Roster Changes REQ-06). This script runs
+  # on the host, so it reads the checkout's setup/modules unless
+  # VERTAIR_MODULES_PATH names another directory (a test points it at a
+  # fixture); it never falls back to /agent-docs/modules, which exists only
+  # inside a container.
+  MODULES_PATH="${VERTAIR_MODULES_PATH:-$REPO_ROOT/setup/modules}"
+  shopt -s nullglob
+  MANIFESTS=("$MODULES_PATH"/*/package.json)
+  shopt -u nullglob
+  if [[ ${#MANIFESTS[@]} -eq 0 ]]; then
+    echo "ERROR: no module manifest (package.json) under $MODULES_PATH, so no agents to enable." >&2
+    exit 1
+  fi
+  PROJECT_AGENTS=$(jq -cn '[inputs | (.vertair.agents // {}) | to_entries[] | select(.value.assignableByRefinement != false) | .key]
+                           | reduce .[] as $id ([]; if index($id) then . else . + [$id] end)' "${MANIFESTS[@]}")
   TMP_PROJECTS_CONFIG=$(mktemp)
   jq --arg name "$PROJECT_NAME" \
      --arg key "$PROJECT_KEY" \
-     '.projects += [{name: $name, jiraProjectKey: (if $key == "" then null else $key end), agents: ["refinement-agent", "backend-agent", "frontend-agent", "devops-agent"]}]' \
+     --argjson agents "$PROJECT_AGENTS" \
+     '.projects += [{name: $name, jiraProjectKey: (if $key == "" then null else $key end), agents: $agents}]' \
      "$PROJECTS_CONFIG" > "$TMP_PROJECTS_CONFIG"
   mv "$TMP_PROJECTS_CONFIG" "$PROJECTS_CONFIG"
   echo "  Added."

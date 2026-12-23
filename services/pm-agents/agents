@@ -1,6 +1,9 @@
 # The PM Agents this container runs (PM Agents REQ-01, REQ-02): one line per
-# agent, its catalog id and its stream suffix (the catalog's
-# routing.channelSuffix, services/scrummaster/config/agents.json).
+# agent, its id and its stream suffix (the manifest entry's
+# routing.channelSuffix, in the core module's package.json under
+# setup/modules/core). The two ids are core-named (Roster Changes REQ-01), so
+# this list stays fixed; services/core/tests/test_pm_agents_container.py
+# compares it with the manifest so the two cannot drift.
 #
 # The image creates one user per id, named for it, and runs that agent's
 # sessions as it (REQ-23). The entrypoint starts each subscriber with every

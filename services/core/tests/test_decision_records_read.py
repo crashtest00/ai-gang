@@ -13,6 +13,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import Client
 
+from tests.artifacts_support import give_second_factor
+
 from workitems.models import (
     AccessLog, DecisionAccessLog, DecisionOption, DecisionPremise, DecisionRecord, DecisionWorkItem, OutboxEvent,
     WorkItem,
@@ -137,6 +139,7 @@ def staff_with_view(decision_db):
     user.user_permissions.set(Permission.objects.filter(
         codename__in=['view_decisionrecord', 'view_decisionpremise', 'view_decisionoption',
                       'view_decisionworkitem']))
+    give_second_factor(user)
     client = Client()
     assert client.login(username='viewer', password='password123')
     return client
@@ -173,7 +176,7 @@ def test_req12_no_add_form_no_change_save_and_no_delete_action(staff_with_view):
 def test_req12_a_direct_post_to_each_is_refused_and_changes_nothing(decision_db):
     """Even a superuser, who holds every permission, is refused: the
     registration itself denies add, change and delete."""
-    get_user_model().objects.create_superuser('root', 'root@example.com', 'password123')
+    give_second_factor(get_user_model().objects.create_superuser('root', 'root@example.com', 'password123'))
     client = Client()
     assert client.login(username='root', password='password123')
     payload = decision_payload()
@@ -211,7 +214,7 @@ def test_req06_the_admin_delete_of_a_linked_work_item_is_refused(decision_db):
     """REQ-06's last Acceptance clause through the admin's own delete (admin.py
     `delete_model`): the work item has no history, so only the PROTECT foreign
     key is in the way."""
-    get_user_model().objects.create_superuser('root', 'root@example.com', 'password123')
+    give_second_factor(get_user_model().objects.create_superuser('root', 'root@example.com', 'password123'))
     client = Client()
     assert client.login(username='root', password='password123')
     item = WorkItem.objects.create(id=uuid.uuid4(), project=PROJECT, type='task', display_name='bare',

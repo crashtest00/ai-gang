@@ -95,7 +95,9 @@ test('the admin address matches where the service is actually published and moun
   const adminUrl = run('status.sh', 'admin-url').trim();
   const compose = read(path.join(REPO_ROOT, 'services', 'core', 'docker-compose.yml'));
   const urls = read(path.join(REPO_ROOT, 'services', 'core', 'core', 'urls.py'));
-  assert.match(compose, /"127\.0\.0\.1:9100:9100"/);
+  // Host port 9100 on loopback maps to the published container port, 9101,
+  // which serves person routes only (Login and Remote Access REQ-07).
+  assert.match(compose, /"127\.0\.0\.1:9100:9101"/);
   assert.match(urls, /path\('django-admin\/', admin\.site\.urls\)/);
   assert.equal(adminUrl, 'http://127.0.0.1:9100/django-admin/');
 });

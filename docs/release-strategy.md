@@ -119,7 +119,7 @@ Done authorizes Jenkins to merge the frozen PR and perform
 
 ### The local release flow
 
-A project in local mode (the default) runs the same release flow with no tracker. The Release is a work item in the core service, and the human steps happen in its Django admin panel (`http://127.0.0.1:9100/django-admin/`) instead of in Jira:
+A project in local mode (the default) runs the same release flow with no tracker. The Release is a work item in the core service, and the human steps happen in its Django admin panel (`http://127.0.0.1:9100/django-admin/`, which leads to the login at `/accounts/login/`: the password, then a code from an authenticator app) instead of in Jira:
 
 ```text
 Human creates a Release work item (Target Project required) in the admin
