@@ -95,6 +95,10 @@ START_POLL_SECONDS = 0.1
 # still lives (it is shorter when the attached key's refresh is due sooner).
 EVENTS_POLL_SECONDS = 1.0
 
+# A backstop on the command stream's length: the chat process deletes each
+# entry it reads, so the stream holds only what it has not yet read.
+COMMAND_STREAM_MAXLEN = 10000
+
 START_KEYS = {'repo'}
 MESSAGE_KEYS = {'text'}
 STREAM_ID = re.compile(r'^\d+-\d+$')
@@ -235,7 +239,8 @@ def _not_found(session_id) -> JsonResponse:
 
 
 def _send(client: redis.Redis, command: str, session_id: str, **fields) -> str:
-    return client.xadd(COMMAND_STREAM, {'type': command, 'sessionId': session_id, **fields})
+    return client.xadd(COMMAND_STREAM, {'type': command, 'sessionId': session_id, **fields},
+                       maxlen=COMMAND_STREAM_MAXLEN, approximate=True)
 
 
 def _listed(record: dict) -> dict:
