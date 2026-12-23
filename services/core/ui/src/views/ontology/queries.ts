@@ -6,27 +6,27 @@
 // `?g aig:sourceReference`), so each query reaches a statement's category through its graph.
 
 export const AIG = 'urn:vertair:ontology:';
-export const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 export const RDF_TYPE = `${RDF}type`;
 
 /** How many neighbours one page reads. */
 export const PAGE_SIZE = 25;
 /** How many matches one search reads. */
-export const SEARCH_LIMIT = 25;
+const SEARCH_LIMIT = 25;
 /** How many rows a node's own read, or a statement's source references, may take. */
-export const NODE_LIMIT = 50;
-export const SOURCES_LIMIT = 100;
+const NODE_LIMIT = 50;
+const SOURCES_LIMIT = 100;
 
 const PREFIXES = `PREFIX aig: <${AIG}>\nPREFIX rdf: <${RDF}>\n`;
 
 /** An IRI written into a query, refused when it holds a character an IRI reference may not. */
-export function iriTerm(iri: string): string {
+function iriTerm(iri: string): string {
   if (iri === '' || /[\u0000- <>"{}|^`\\]/.test(iri)) throw new Error(`Not an IRI: ${iri}`);
   return `<${iri}>`;
 }
 
 /** A string literal written into a query, with its quotes, backslashes and line breaks escaped. */
-export function literalTerm(text: string): string {
+function literalTerm(text: string): string {
   return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}"`;
 }
 

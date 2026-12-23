@@ -10,7 +10,7 @@ import { compact, primaryTypes, termLabel } from './vocabulary';
 export type Selection = { kind: 'node'; iri: string } | { kind: 'edge'; key: string } | null;
 
 /** Each category's line: its colour, its dashes and its weight. */
-export const CATEGORY_STYLE: Record<Category, { stroke: string; dash?: string; width: number }> = {
+const CATEGORY_STYLE: Record<Category, { stroke: string; dash?: string; width: number }> = {
   derived: { stroke: 'var(--muted-foreground)', width: 1.5 },
   open: { stroke: 'var(--caution)', dash: '6 4', width: 2.5 },
   promoted: { stroke: 'var(--primary)', width: 3.5 },

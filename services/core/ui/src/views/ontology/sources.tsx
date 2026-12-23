@@ -59,7 +59,7 @@ function lines(ref: { lineStart?: number; lineEnd?: number }): string | null {
   return ref.lineEnd === undefined || ref.lineEnd === ref.lineStart ? `line ${ref.lineStart}` : `lines ${ref.lineStart}–${ref.lineEnd}`;
 }
 
-export function SourceLink({ source, documents }: { source: SourceRef; documents: ListedDocument[] }) {
+function SourceLink({ source, documents }: { source: SourceRef; documents: ListedDocument[] }) {
   if (source.kind === 'library') {
     const doc = documents.find((d) => d.id === source.artifactId);
     const at = lines(source);

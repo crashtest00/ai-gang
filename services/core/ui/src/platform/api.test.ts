@@ -73,3 +73,25 @@ test('a status the caller lets through comes back as the response', async () => 
   const response = await call('/api/merge', { method: 'POST' }, [409]);
   expect(response.status).toBe(409);
 });
+
+test("the assertion relay's three writes are the one exception to the library API, and only as POST", async () => {
+  const fetchMock = answer(200, {});
+  setCsrfToken('tok-2');
+  await postJson('/assertions', { text: 'x' });
+  await postJson('/assertions/12/promote', {});
+  await postJson('/assertions/12/reject', { reason: 'r' });
+  expect(fetchMock.mock.calls.map((c) => (c as unknown as [string])[0])).toEqual(['/assertions', '/assertions/12/promote', '/assertions/12/reject']);
+  for (const c of fetchMock.mock.calls) expect(new Headers((c as unknown as [string, RequestInit])[1].headers).get('X-CSRFToken')).toBe('tok-2');
+  fetchMock.mockClear();
+  for (const [method, path] of [
+    ['GET', '/assertions'],
+    ['GET', '/assertions/12/promote'],
+    ['POST', '/proposals'],
+    ['POST', '/assertions/12'],
+    ['POST', '/assertions/x/promote'],
+    ['POST', '/assertions/12/promote/more'],
+  ]) {
+    await expect(call(path, { method })).rejects.toThrow('only the library API');
+  }
+  expect(fetchMock).not.toHaveBeenCalled();
+});

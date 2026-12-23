@@ -79,7 +79,7 @@ export function startGraph(iri: string, rows: Row[]): Graph {
   return { start: iri, nodes: { [iri]: node }, edges: {}, paging: {} };
 }
 
-export const edgeKey = (subject: string, property: string, object: string, category: string) => `${subject}\u0000${property}\u0000${object}\u0000${category}`;
+const edgeKey = (subject: string, property: string, object: string, category: string) => `${subject}\u0000${property}\u0000${object}\u0000${category}`;
 
 /** Adds one page of `iri`'s neighbours read from `offset`. A node already drawn keeps what it had and gains a type or label. */
 export function addPage(graph: Graph, iri: string, offset: number, rows: Row[]): Graph {
