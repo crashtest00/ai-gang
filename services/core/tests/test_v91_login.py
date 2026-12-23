@@ -312,10 +312,17 @@ def test_req02_an_unenrolled_session_reaches_only_the_account_pages_static_files
     client = _unenrolled_session()
     assert client.get('/health').status_code == 200
     assert client.get('/static/admin/css/base.css').status_code == 200
-    for path in ('/accounts/2fa/', ENROL, '/accounts/password/change/', RECOVERY_CODES):
+    for path in ('/accounts/2fa/', ENROL, '/accounts/password/change/'):
         response = client.get(path)
         assert response.status_code in (200, 302), path
         assert response.get('Location') != ENROL, path
+    # The rule lets the recovery-codes page through too; allauth's own view
+    # answers 404 there until the person has recovery codes, which come with
+    # enrolment. It is not the rule's 403 or its redirect to enrolment.
+    response = client.get(RECOVERY_CODES)
+    assert response.status_code == 404
+    assert response.get('Location') is None
+    assert response.get('Content-Type', '').startswith('text/html')
     assert client.get('/accounts/signup/').status_code == 404
 
     # Pages are redirected to enrolment.
