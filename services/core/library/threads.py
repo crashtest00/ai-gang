@@ -118,7 +118,7 @@ def parse_threads(doc: str) -> list[Thread]:
 
 
 def is_agent_author(author: str) -> bool:
-    """``<agentId>:<sessionId>`` with ``agentId`` in the agent catalog; any
+    """``<agentId>:<sessionId>`` with ``agentId`` provided by an installed module; any
     other author is a person (Automatic Collaboration §1)."""
     agent_id, colon, session_id = author.partition(':')
     return bool(colon and agent_id and session_id and registry.get_agent(agent_id))
