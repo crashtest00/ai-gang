@@ -662,7 +662,7 @@ test('the real setup/ tree snapshots exactly the four entries, and the state der
   // row 89).
   const keptOnTheMount = ['SCRUMMASTER_SPEC_v1.md', 'JIRA_SPEC_v1.md', 'JenkinsConfig.md',
     'Jenkinsfile.template', 'graphs', 'binding', 'subscriber.js', 'dispatch-snapshot.js',
-    'dispatch-snapshot.test.js', 'channel-suffixes.js', 'subscriber.test.js'];
+    'dispatch-snapshot.test.js', 'channel-suffixes.js', 'subscriber.test.js', 'ROSTER_CHANGES.md'];
   for (const rel of keptOnTheMount) {
     assert.ok(fs.existsSync(path.join(__dirname, rel)), `${rel} is on the mount`);
     assert.ok(!fs.existsSync(path.join(snapshot.dispatchDir, rel)), `${rel} is not snapshotted`);
