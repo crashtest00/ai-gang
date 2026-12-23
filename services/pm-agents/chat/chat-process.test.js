@@ -98,8 +98,8 @@ function workspace(t) {
   return { root, bin, harness, chatRoot, workRoot, sudoLog };
 }
 
-// Starts the chat process and waits until it has purged and is reading.
-async function chatProcess(t, ws, extraEnv = {}) {
+// Starts the chat process, without waiting for it.
+function spawnChat(t, ws, extraEnv = {}) {
   const url = new URL(REDIS_URL);
   const env = {
     PATH: `${ws.bin}:${process.env.PATH}`,
@@ -128,6 +128,12 @@ async function chatProcess(t, ws, extraEnv = {}) {
     return proc.exit;
   };
   t.after(proc.stop);
+  return proc;
+}
+
+// Starts the chat process and waits until it has purged and is reading.
+async function chatProcess(t, ws, extraEnv = {}) {
+  const proc = spawnChat(t, ws, extraEnv);
   await until(() => proc.output.includes('[chat] ready') || proc.exited, 15000, 'the chat process to be ready');
   assert.ok(!proc.exited, proc.output);
   return proc;
@@ -222,6 +228,62 @@ test('on start it deletes every live key, ignores a start older than 30 s, and a
   assert.match(proc.output, new RegExp(`start for ${old} ignored: written 3\\d s before it was read`));
   // Both entries are deleted once read: a start's carries the token.
   await until(async () => (await redisClient.xLen(COMMANDS)) === 0, 5000, 'the command stream to empty');
+});
+
+// A launcher stand-in for the start's sweep (`launch --end-all`): it records
+// each call, fails the first `failures` of them, then runs the real launcher.
+function sweepLauncher(ws, failures) {
+  const calls = path.join(ws.root, 'launcher.log');
+  const file = path.join(ws.bin, 'sweep-launch');
+  fs.writeFileSync(file, `#!/bin/sh
+printf '%s\\n' "$*" >> "${calls}"
+if [ "$(wc -l < "${calls}")" -le ${failures} ]; then
+  echo "end-processes: 1 process(es) still running" >&2
+  exit 1
+fi
+exec "${LAUNCH}" "$@"
+`, { mode: 0o755 });
+  return { file, calls: () => fs.readFileSync(calls, 'utf8').trim().split('\n') };
+}
+
+test('a restart sweep that keeps failing stops the chat process before it purges a live key or reads a command', async (t) => {
+  const redisClient = await client();
+  const leftover = randomUUID();
+  await redisClient.set(liveKey(leftover), '1', { EX: 300 });
+  // A start Core wrote while the container was starting.
+  const waiting = await startSession();
+  t.after(() => cleanup([leftover, waiting.id]));
+
+  const ws = workspace(t);
+  // It fails every call.
+  const launcher = sweepLauncher(ws, 99);
+  const proc = spawnChat(t, ws, { VERTAIR_CHAT_LAUNCHER: launcher.file });
+  await until(() => proc.exited, 15000, 'the chat process to exit');
+  assert.deepEqual(proc.exited, { code: 1, signal: null }, proc.output);
+  // Three attempts, each the sweep, and nothing else.
+  assert.deepEqual(launcher.calls(), ['--end-all', '--end-all', '--end-all']);
+  assert.match(proc.output, /attempt 3 of 3 \(status 1: end-processes: 1 process\(es\) still running\)/);
+  assert.match(proc.output, /cannot start: the processes an earlier start left may still run/);
+  assert.doesNotMatch(proc.output, /\[chat\] ready/);
+  // No live key was purged, and no command was read.
+  assert.equal(await redisClient.exists(liveKey(leftover)), 1);
+  assert.deepEqual((await redisClient.xRange(COMMANDS, '-', '+')).map((entry) => entry.id), [waiting.entry]);
+  assert.equal(await redisClient.exists(liveKey(waiting.id)), 0);
+});
+
+test('a restart sweep that fails once is tried again, and the chat process becomes ready once it succeeds', async (t) => {
+  const redisClient = await client();
+  const leftover = randomUUID();
+  await redisClient.set(liveKey(leftover), '1', { EX: 300 });
+  t.after(() => cleanup([leftover]));
+
+  const ws = workspace(t);
+  const launcher = sweepLauncher(ws, 1);
+  const proc = await chatProcess(t, ws, { VERTAIR_CHAT_LAUNCHER: launcher.file });
+  assert.deepEqual(launcher.calls(), ['--end-all', '--end-all']);
+  assert.match(proc.output, /attempt 1 of 3/);
+  assert.doesNotMatch(proc.output, /attempt 2 of 3/);
+  assert.equal(await redisClient.exists(liveKey(leftover)), 0);
 });
 
 // ------------------------------------------------- the flow (REQ-04, REQ-07)
