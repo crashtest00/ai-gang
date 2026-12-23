@@ -25,7 +25,7 @@ from django.core.management import call_command
 from django.test import Client
 
 from artifacts.events import ARTIFACT_EVENT_STREAM
-from tests.artifacts_support import _build_env
+from tests.artifacts_support import _build_env, give_second_factor
 from tests.test_library_access_support import AGENT, bearer, issue, seed_document_types
 
 REPO = 'library'
@@ -64,6 +64,7 @@ def person(username: str = 'alice', *, permitted: bool = True, active: bool = Tr
     if permitted:
         user.user_permissions.add(Permission.objects.get(codename='change_artifact',
                                                          content_type__app_label='artifacts'))
+    give_second_factor(user)
     client = Client(enforce_csrf_checks=True)
     client.force_login(user)
     return client

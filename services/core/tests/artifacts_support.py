@@ -84,9 +84,22 @@ def committed_artifact_env(transactional_db, settings, tmp_path, redis_client):
     return _build_env(settings, tmp_path, redis_client)
 
 
+def give_second_factor(user) -> str:
+    """Enrol an authenticator app for ``user`` and return its secret.
+
+    Core refuses a logged-in person who has no second factor (Login and
+    Remote Access REQ-02), so a test that logs a user in directly
+    (``client.login``, ``force_login``) gives the user one first. The rule
+    itself stays on."""
+    from allauth.mfa.totp.internal.auth import TOTP, generate_totp_secret
+    secret = generate_totp_secret()
+    TOTP.activate(user, secret)
+    return secret
+
+
 def admin_client(username: str = 'artifact-admin') -> Client:
     User = get_user_model()
-    User.objects.create_superuser(username, f'{username}@example.com', 'password123')
+    give_second_factor(User.objects.create_superuser(username, f'{username}@example.com', 'password123'))
     client = Client()
     assert client.login(username=username, password='password123')
     return client

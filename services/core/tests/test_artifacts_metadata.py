@@ -21,7 +21,7 @@ from django.test import Client
 
 from artifacts.models import Artifact, ArtifactSupersession, DocumentType
 from tests.artifacts_support import (  # noqa: F401 - artifact_env is a fixture
-    MARKDOWN_BYTES, admin_client, artifact_env, change_url, post_upload, retrieve_url, upload,
+    MARKDOWN_BYTES, admin_client, artifact_env, change_url, give_second_factor, post_upload, retrieve_url, upload,
 )
 
 SIX_TYPES = [
@@ -287,7 +287,7 @@ def test_an_unauthenticated_call_is_refused_and_writes_nothing(env):
 
 def test_a_logged_in_user_without_the_change_permission_is_refused(env):
     artifact = new_artifact()
-    get_user_model().objects.create_user('reader', password='password123')
+    give_second_factor(get_user_model().objects.create_user('reader', password='password123'))
     client = Client()
     assert client.login(username='reader', password='password123')
 
@@ -297,7 +297,7 @@ def test_a_logged_in_user_without_the_change_permission_is_refused(env):
 
 def test_the_call_enforces_csrf_like_any_session_write(env):
     artifact = new_artifact()
-    get_user_model().objects.create_superuser('strict', 's@example.com', 'password123')
+    give_second_factor(get_user_model().objects.create_superuser('strict', 's@example.com', 'password123'))
     client = Client(enforce_csrf_checks=True)
     assert client.login(username='strict', password='password123')
 

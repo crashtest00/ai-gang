@@ -17,6 +17,7 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.urls import reverse
 
+from tests.artifacts_support import give_second_factor
 from workitems import project_config
 from workitems.models import ProjectConfig
 
@@ -25,7 +26,7 @@ PROJECT = 'test-project'
 
 @pytest.fixture
 def admin_client(clean_db):
-    User.objects.create_superuser('admin', 'admin@example.com', 'password')
+    give_second_factor(User.objects.create_superuser('admin', 'admin@example.com', 'password'))
     client = Client()
     client.force_login(User.objects.get(username='admin'))
     return client
