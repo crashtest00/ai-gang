@@ -28,18 +28,22 @@ Login (Login and Remote Access REQ-01): every person logs in through
 django-allauth at /accounts/, which serves only the paths access/urls.py
 lists. A login started from the admin goes through the same page
 (allauth's ``secure_admin_login``), so Django's own login form is never
-served, and ``/`` redirects to the admin.
+served.
+
+- / — the UI's page (UI Core Views REQ-01, ``library/page.py``). Every view
+  of the UI is reached inside it, by the URL's fragment.
 """
 
 from allauth.account.decorators import secure_admin_login
 from django.contrib import admin
 from django.urls import include, path
-from django.views.generic.base import RedirectView
+
+from library.page import page
 
 admin.site.login = secure_admin_login(admin.site.login)
 
 urlpatterns = [
-    path('', RedirectView.as_view(url='/django-admin/'), name='root'),
+    path('', page, name='root'),
     path('accounts/', include('access.urls')),
     path('django-admin/', admin.site.urls),
     # Artifact ingress (strategy/v4.0/features/artifact-ingress.md): a

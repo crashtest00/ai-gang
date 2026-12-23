@@ -460,7 +460,8 @@ def test_req07_every_route_outside_the_table_answers_404_on_the_published_port(d
 def test_req07_the_tables_routes_are_served_on_the_published_port(db, settings):
     settings.MEMORY_SEMANTICS_URL = 'http://127.0.0.1:9'
     client = published()
-    assert client.get('/')['Location'] == '/django-admin/'
+    root = client.get('/')  # The UI's page (UI Core Views REQ-01); logged out, its login link.
+    assert root.status_code == 200 and b'href="/accounts/login/?next=%2F"' in root.content
     assert client.get(LOGIN).status_code == 200
     signup = client.get('/accounts/signup/')  # REQ-01's own 404 under /accounts/, from Django's routing.
     assert signup.status_code == 404 and not refused_by_the_port_gate(signup)
@@ -483,7 +484,11 @@ def test_req07_the_tables_routes_are_served_on_the_published_port(db, settings):
 def test_req07_no_spelling_of_a_machine_route_reaches_it_through_the_published_port(db, path):
     for method in ('get', 'post'):
         response = getattr(published(), method)(path)
-        assert response.status_code in (302, 401, 404), (method, path, response)
+        # Django's test client reads '//work-items' as a host, so it asks for
+        # `/`, which serves the UI's page (UI Core Views REQ-01): 200 to GET
+        # and 405 to POST, where the redirect it replaced answered 302.
+        at_root = response.wsgi_request.path_info == '/' and response.status_code in (200, 405)
+        assert response.status_code in (302, 401, 404) or at_root, (method, path, response)
         assert b'"work_items"' not in response.content and b'"items"' not in response.content, (method, path)
 
 

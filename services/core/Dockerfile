@@ -10,6 +10,20 @@
 # (`manage.py run_consumers`) — kept as separate containers/processes so
 # the relay can be killed and restarted independently of the API and
 # consumers — this is also what the mid-batch-kill test suite exercises.
+#
+# Two stages. The first has Node only and builds the UI (ui/, UI Core Views
+# REQ-08) into the library app's static files. The second is the image that
+# runs: it copies those built files and nothing else from the first, so it
+# has no Node runtime, and collectstatic then serves them under /static/.
+
+FROM node:22-slim AS ui
+
+WORKDIR /build/ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci
+COPY ui/ ./
+# Writes ../library/static/library/ui/ and runs the bundle check.
+RUN npm run build
 
 FROM python:3.12-slim
 
@@ -23,6 +37,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
+COPY --from=ui /build/library/static/library/ui/ ./library/static/library/ui/
 
 ENV PYTHONUNBUFFERED=1
 
