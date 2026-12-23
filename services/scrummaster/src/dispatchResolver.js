@@ -11,8 +11,7 @@
 // tool or model appears only in the tables, and only the subscriber's launch
 // turns the resolved terms into the harness's arguments.
 //
-// What it reads, all under VERTAIR_AGENT_DOCS_PATH (default /agent-docs, where
-// setup/ is mounted read-only):
+// What it reads, all under /agent-docs, where setup/ is mounted read-only:
 //
 //   binding/tables.json   the binding's tool and model tables
 //   commons/skills/       the commons skills, part of the approved set
@@ -27,6 +26,7 @@ const fs = require('fs');
 const path = require('path');
 const registry = require('./registry');
 
+// VERTAIR_AGENT_DOCS_PATH is a test seam for fixture roots, not operator configuration.
 function agentDocsPath() {
   return path.resolve(process.env.VERTAIR_AGENT_DOCS_PATH || '/agent-docs');
 }

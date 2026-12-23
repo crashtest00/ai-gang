@@ -936,7 +936,6 @@ ScrumMaster runs as a persistent container on the HQ droplet alongside Jenkins a
 REDIS_HOST           # Redis container hostname on Docker network
 REDIS_PORT           # Default 6379
 VERTAIR_MODULES_PATH  # Where the installed modules are; default /agent-docs/modules
-VERTAIR_AGENT_DOCS_PATH # The setup/ mount; default /agent-docs (skills, binding tables, snapshot module)
 PROJECTS_CONFIG_PATH  # Path to projects.json (per-project allowed agents and tool policy)
 PROJECTS_BASE_PATH    # Path to ~/vertair/projects/ for BLOCKED marker search
 RUNNABLE_MODELS       # Comma-separated models the agent harness can run; empty by default.
