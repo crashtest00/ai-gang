@@ -11,7 +11,8 @@ Vertair HQ is a cloud VM that hosts isolated Docker containers — one for each 
 Four shared services run alongside the project containers, and platform
 startup brings up all four: **Redis** (message broker), the **core
 service** (the datastore and the Django admin panel you write stories in,
-at `http://127.0.0.1:9100/django-admin/`), **ScrumMaster** (work
+at `http://127.0.0.1:9100/django-admin/`, behind a login with a
+password and an authenticator-app code), **ScrumMaster** (work
 router), and **Memory** (keeps every agent session's record after its
 container is gone). **Jenkins** (CI/CD — auto-merges to `dev` on test pass, promotes
 `dev` to `beta` on every merge, and ships a release when its Release ticket moves to
@@ -162,8 +163,8 @@ your method requires, naming it. If `.env` carries both, Claude Code uses
 into that service's own `.env` (and the project's), each written
 owner-readable only; nothing else holds a copy.
 The first section of `.env.template` is what startup needs: your Anthropic
-key, the project's `GH_TOKEN`, the Django admin account you will sign in
-with, and two PostgreSQL passwords and two Django secret keys you invent —
+key, the project's `GH_TOKEN`, the Django admin account you will log in
+with (a password, then an authenticator-app code), and two PostgreSQL passwords and two Django secret keys you invent —
 one of each for the core service, one of each for Memory
 (`openssl rand -hex 24` four times). Everything below that first section
 belongs to Jira, Cloudflare, Jenkins and the Beta VM, which you add later
@@ -208,8 +209,18 @@ failed run to look at.
 
 ### Writing your first story
 
-Open <http://127.0.0.1:9100/django-admin/> and sign in with the
-`VERTAIR_ADMIN_USER` and `VERTAIR_ADMIN_PASSWORD` you put in `.env`.
+Open <http://127.0.0.1:9100/django-admin/>. It sends you to Core's login
+page at `/accounts/login/`. Log in with the `VERTAIR_ADMIN_USER` and
+`VERTAIR_ADMIN_PASSWORD` you put in `.env`.
+
+Every person needs a second factor, so the first login leads to
+enrolment: Core asks you to confirm your password once more, then shows a
+secret and a QR code. Add the secret to an authenticator app on your phone,
+type the six-digit code the app shows, and save the recovery codes Core
+then displays. Each recovery code works once. From then on a login takes
+the password and a current code, and until you have enrolled the admin
+stays closed to you. "Accounts" below covers further people and what to do
+when you are locked out.
 
 Under **Workitems → Work items**, add a work item with your project's
 name, **Type** `story`, an **Assignee agent id** of `refinement-agent`,
@@ -250,6 +261,116 @@ renamed one. To build something else, start from a fresh checkout.
 
 Pulling a later version and running `docker compose up --exit-code-from
 vertair` again is all an upgrade takes.
+
+---
+
+## Running Vertair behind a reverse proxy
+
+Out of the box Core answers only on this host's loopback, at
+`http://127.0.0.1:9100`, and a person on the host logs in there over plain
+HTTP. To let people reach Vertair from other machines, put it behind a
+reverse proxy you already run. Vertair ships no proxy and this guide does
+not explain how to install or configure one, a tunnel, a VPN or a firewall.
+
+### What Core expects from the proxy
+
+Core assumes the proxy does these four things:
+
+- It terminates TLS and forwards every request to Core's published port over plain HTTP.
+- It passes the browser's `Host` header unchanged.
+- It sets `X-Forwarded-Proto` to `https`.
+- It sets `X-Forwarded-For` so that the last entry is the client's address.
+
+### The three settings
+
+Put these in the platform `.env` (`.env.template` describes each). Startup
+copies each one that is set into `services/core/.env`, and stops before any
+container starts, naming the setting, when a value is unusable.
+
+| Setting | Example value | What it does |
+|---|---|---|
+| `CORE_PUBLIC_ORIGINS` | `https://vertair.example.com` | The HTTPS origins people use, comma-separated. Core trusts each one for posted forms and accepts its host name. Once it is set, the session and CSRF cookies are `Secure`, so logging in over plain HTTP on loopback no longer works on this install. |
+| `CORE_TRUSTED_PROXIES` | `192.0.2.10` or `192.0.2.0/28` | The proxies' addresses or CIDR ranges, comma-separated. The word `host` means a proxy on this same host. Core believes `X-Forwarded-For` and `X-Forwarded-Proto` only from these. |
+| `CORE_PUBLISH_ADDRESS` | `192.0.2.20` | One address of this host on which to publish Core's port 9100, in addition to loopback. Not a loopback address, and not `0.0.0.0` or `::`. |
+
+Startup refuses these faults:
+
+- a public origin that is not `https://` followed by a host and an optional port;
+- `CORE_PUBLIC_ORIGINS` set while `CORE_TRUSTED_PROXIES` is empty, because every person would then share one login limit;
+- a trusted proxy that is neither an address, a range nor `host`;
+- `CORE_PUBLISH_ADDRESS` set to a loopback or all-interfaces address.
+
+Core answers 400 for any host name other than `localhost`, `127.0.0.1`,
+`[::1]`, `core`, `core-api` and the host of each public origin. The
+published port serves only the login, the admin, the library API, static
+files, `/health` and a person's assertion calls. Every other path answers
+404 there; the machine routes that services and agents call are on Core's
+internal port, `core:9100` inside the Docker network, which is never
+published.
+
+The `CORE_PUBLISH_ADDRESS` mapping is added by platform startup. If you run
+`docker compose up` by hand in `services/core`, you get only the loopback
+mapping.
+
+### Which value of `CORE_TRUSTED_PROXIES`
+
+When the proxy's own address reaches Core unchanged, list that address (or
+its range). Docker can instead present a connection that arrives through a
+published port as coming from the Docker network's gateway, so that the
+proxy does not match its entry. Every person would then share one login
+limit. If that happens, list `host`.
+
+Listing `host` trusts every client that reaches the published port, so this remedy is safe only when the proxy is the only client that can reach it.
+
+Which of the two applies on your network has not been measured: the check,
+from another machine and from the host itself, comes with the live campaign
+of a later release (v9.3). Until then, start with the proxy's address and
+change to `host` if every person shares one login limit.
+
+### Keep the network between the proxy and Core private
+
+Passwords, authenticator codes and session cookies reach Core over plain
+HTTP. The network between the proxy and Core therefore has to be private,
+and only the proxy should be able to reach the published port. Core limits
+failed logins to 5 per client address in 300 seconds, but a client that
+keeps failing from one address is stopped only by keeping it off the
+published port.
+
+### Accounts
+
+**Create a user.** Log in to the admin as an administrator and open
+**Authentication and Authorization → Users → Add user**. Set a username and
+a password, then on the next page tick **Staff status** to let that person
+into the admin and grant the permissions they need. Core has no signup,
+email or password-reset page: an operator creates users and resets
+passwords.
+
+**Enrol.** A new person's first login leads to enrolment, as described under
+"Writing your first story". The password alone leaves the admin closed.
+
+**Regain access from the host.** An operator with root on Core's host can
+always recover an administrator's access without the login page, the
+second factor or the login limit. Run each command in the `core-api`
+container:
+
+```bash
+# Set a new password (asks for it at the terminal)
+docker exec -it core-api python manage.py changepassword <username>
+
+# Create another administrator
+docker exec -it core-api python manage.py createsuperuser
+
+# The person lost their phone: remove their authenticator and recovery
+# codes and end their sessions; they enrol again at their next login
+docker exec core-api python manage.py clear_second_factor <username>
+
+# A client address is at the login limit: clear its count so it can log in at once
+docker exec core-api python manage.py clear_login_limit <address>
+```
+
+`clear_second_factor` exits non-zero for an unknown username, and
+`clear_login_limit` exits non-zero for a value that is not an IP address.
+Without `clear_login_limit`, the limit clears by itself after five minutes.
 
 ---
 
@@ -295,7 +416,7 @@ The script will prompt for:
 
 It creates:
 
-- `projects/hello-world/docker-compose.yml` — pre-configured with the `vertair` network, env file, agent-docs mount, the `agents.json` mount (`/agent-config/agents.json`, which the subscriber reads to resolve its roles), and the harness mount (the project's subdirectory of Memory's shared `vertair-harness` volume at `/home/vertair/.claude/projects`, so agent sessions survive a recreate); container startup runs `gh auth setup-git` using `GH_TOKEN`
+- `projects/hello-world/docker-compose.yml` — pre-configured with the `vertair` network, env file, agent-docs mount (the subscriber reads the module manifests under `/agent-docs/modules` to resolve its roles), and the harness mount (the project's subdirectory of Memory's shared `vertair-harness` volume at `/home/vertair/.claude/projects`, so agent sessions survive a recreate); container startup runs `gh auth setup-git` using `GH_TOKEN`
 - `projects/hello-world/.env` — with `PROJECT_NAME`, `REDIS_HOST`, the Claude credential for the platform's `authMethod` (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`), `GITHUB_URL`, and `GH_TOKEN`
 - `projects/hello-world/src/CLAUDE.md` — project map stub; fill in before the first agent run
 - The Jira project (company-managed Kanban) with all custom fields applied to every screen
@@ -394,7 +515,7 @@ docker compose exec dev ls /agent-docs
 # - ../../setup:/agent-docs:ro
 ```
 
-With no `AGENT_CHANNEL_SUFFIX` set, the container consumes every agent in `agents.json` except those marked `assignableByRefinement: false` (refinement, backend, frontend, devops and desktop). It needs `- ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro` to know them, and a suffix no agent owns makes it exit at start with an error naming the suffix.
+With no `AGENT_CHANNEL_SUFFIX` set, the container consumes every agent in the installed modules' manifests except those marked `assignableByRefinement: false` (refinement, backend, frontend and devops). It reads the manifests through the agent-docs mount, and a suffix no agent owns makes it exit at start with an error naming the suffix.
 
 **Claude Code not found inside container**
 

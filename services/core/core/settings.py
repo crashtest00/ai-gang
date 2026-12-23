@@ -12,6 +12,8 @@ connection string is local to this settings module.
 import os
 from pathlib import Path
 
+from access import proxy_settings
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = os.environ.get(
@@ -21,7 +23,37 @@ SECRET_KEY = os.environ.get(
 
 DEBUG = os.environ.get('DJANGO_DEBUG', 'false').lower() in ('1', 'true', 'yes')
 
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get('DJANGO_ALLOWED_HOSTS', '*').split(',') if h.strip()]
+# --- Behind a reverse proxy (Login and Remote Access REQ-05 … REQ-07) ------
+# Three settings from the platform .env, which scripts/startup/derive-env.sh
+# copies into this service's .env when set; scripts/startup/validate-env.sh
+# refuses a bad value before any container exists, and access/proxy_settings.py
+# refuses it again here. The third, CORE_PUBLISH_ADDRESS, is a port mapping
+# only: scripts/startup/start-core.sh applies it, and nothing here reads it.
+#
+# CORE_PUBLIC_ORIGINS: the HTTPS origins people use. Each is trusted for
+# posted forms, and its host name is accepted.
+CORE_PUBLIC_ORIGINS = proxy_settings.public_origins(os.environ.get('CORE_PUBLIC_ORIGINS', ''))
+# CORE_TRUSTED_PROXIES: the reverse proxies' addresses or ranges, or `host`
+# (the gateway of Core's own default route). Only a request whose connection
+# comes from one of these has its X-Forwarded-For and X-Forwarded-Proto read
+# (access/forwarded.py).
+TRUSTED_PROXY_NETWORKS = proxy_settings.trusted_proxies(os.environ.get('CORE_TRUSTED_PROXIES', ''))
+
+# REQ-05: only these host names; any other answers 400.
+ALLOWED_HOSTS = proxy_settings.allowed_hosts(CORE_PUBLIC_ORIGINS)
+CSRF_TRUSTED_ORIGINS = CORE_PUBLIC_ORIGINS
+# With a public origin, people log in over HTTPS, so the session and CSRF
+# cookies are never sent over plain HTTP.
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = bool(CORE_PUBLIC_ORIGINS)
+# A request counts as HTTPS when X-Forwarded-Proto is `https`. Only a trusted
+# proxy's request still carries that header when Django reads it: every other
+# request has it removed first (REQ-06, access/forwarded.py).
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# REQ-07: the container port gunicorn listens on besides the internal 9100,
+# and the only one docker-compose.yml maps to the host (as host port 9100).
+# It serves only REQ-07's table (access/published_port.py).
+PUBLISHED_CONTAINER_PORT = 9101
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -31,6 +63,12 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'django.contrib.postgres',
+    # Login and Remote Access REQ-01 … REQ-04. `access` comes before allauth so
+    # its template for the login page is the one Django finds first.
+    'access',
+    'allauth',
+    'allauth.account',
+    'allauth.mfa',
     'workitems',
     'artifacts',
     'library',
@@ -39,14 +77,29 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # REQ-07: on the published port, a path outside the table answers 404
+    # first, before any credential, body, Host or X-Forwarded-For is read.
+    'access.published_port.PublishedPortMiddleware',
+    # REQ-06: forwarded headers count only from a trusted proxy and are
+    # removed from every other request before anything reads them; then
+    # REQ-05's host names. Outside T1's rules below, ahead of static files.
+    'access.forwarded.ForwardedHeadersMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
+    # Answers 503 to a counted POST under /accounts/ while the login counts'
+    # Redis is unreachable (REQ-04). Ahead of the session middleware, so a
+    # refused request saves no session.
+    'access.middleware.LoginCountsStoreMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'allauth.account.middleware.AccountMiddleware',
+    # Every person with a session needs a second factor (REQ-02). After the
+    # authentication middleware, which gives it the session's user.
+    'access.middleware.SecondFactorMiddleware',
 ]
 
 ROOT_URLCONF = 'core.urls'
@@ -144,6 +197,52 @@ PROJECTS_CONFIG_PATH = os.environ.get('PROJECTS_CONFIG_PATH', '/app/config/proje
 
 WORKITEM_HTTP_PORT = int(os.environ.get('PORT', '9100'))
 WORKITEM_CONSUMER_ID = os.environ.get('WORKITEM_CONSUMER_ID') or os.uname().nodename
+
+# --- Login (Login and Remote Access REQ-01 … REQ-04) -------------------
+# django-allauth, mounted at /accounts/ (core/urls.py, which serves only the
+# paths access/urls.py lists). Users are created in the admin; there is no
+# signup, email management or password reset.
+AUTHENTICATION_BACKENDS = [
+    'django.contrib.auth.backends.ModelBackend',
+    'allauth.account.auth_backends.AuthenticationBackend',
+]
+LOGIN_URL = 'account_login'
+LOGIN_REDIRECT_URL = '/django-admin/'
+ACCOUNT_LOGIN_METHODS = {'username'}
+ACCOUNT_EMAIL_VERIFICATION = 'none'
+# REQ-04: failed logins (wrong passwords and wrong codes) are counted per
+# client address only, 5 in 300 seconds. allauth's default also counts per
+# username, which would let anyone lock a person out by typing their name.
+ACCOUNT_RATE_LIMITS = {'login_failed': '5/300s/ip'}
+# REQ-02: a TOTP authenticator and its recovery codes; nothing else.
+MFA_SUPPORTED_TYPES = ['totp', 'recovery_codes']
+# Logging in records the user's email address as unverified, and this
+# release sends no email to verify it; without this, nobody could enrol.
+MFA_ALLOW_UNVERIFIED_EMAIL = True
+
+# The login counts (REQ-04), and allauth's record of used codes, live in
+# Django's cache, which is the Redis Core already runs, so both gunicorn
+# workers share them. They use a logical database of their own:
+# `cache.clear()` empties a whole logical database, and Core's command and
+# event streams are in the one REDIS_URL names.
+LOGIN_COUNTS_REDIS_DB = 1
+
+
+def _redis_url_with_db(url: str, db: int) -> str:
+    from urllib.parse import urlsplit, urlunsplit
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, f'/{db}', parts.query, parts.fragment))
+
+
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': _redis_url_with_db(REDIS_URL, LOGIN_COUNTS_REDIS_DB),
+        # Bounded, so an unreachable Redis is a prompt 503 (REQ-04), not a
+        # request that hangs.
+        'OPTIONS': {'socket_connect_timeout': 2, 'socket_timeout': 2},
+    },
+}
 
 RELAY_POLL_INTERVAL_MS = int(os.environ.get('RELAY_POLL_INTERVAL_MS', '1000'))
 RELAY_BATCH_SIZE = int(os.environ.get('RELAY_BATCH_SIZE', '20'))

@@ -88,4 +88,4 @@ fi
 end_step confirm-health
 status complete
 log "Vertair is up. Django admin: $VERTAIR_ADMIN_URL"
-log "Sign in as the VERTAIR_ADMIN_USER account from .env and write a story for '$PROJECT_NAME'."
+log "Log in as the VERTAIR_ADMIN_USER account from .env, enrol an authenticator app when asked (every later login needs its code), and write a story for '$PROJECT_NAME'."
