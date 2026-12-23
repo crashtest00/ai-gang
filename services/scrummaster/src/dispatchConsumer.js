@@ -36,6 +36,7 @@ const handlers = require('./handlers');
 const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt } = require('./prompt');
 const dispatchContext = require('./dispatchContext');
 const lifecycle = require('./lifecycle');
+const { resolveDispatch } = require('./dispatchResolver');
 
 const consumers = [];
 
@@ -296,6 +297,111 @@ async function preparePmDispatch(full, refusalKey) {
   return pm;
 }
 
+// The latest archived dispatch message of a Task that records an effective
+// configuration: undefined when Core holds none, null when the archive could
+// not be read.
+async function previousConfiguration(taskId) {
+  let record;
+  try {
+    record = await canonicalWorkItems.getA2ATask(taskId);
+  } catch (err) {
+    console.error(`[dispatch] ${taskId}: Core's A2A archive could not be read (${err.message})`);
+    return null;
+  }
+  const messages = (record && Array.isArray(record.messages)) ? record.messages : [];
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const configuration = messages[i] && messages[i].metadata && messages[i].metadata.effectiveConfiguration;
+    if (configuration && typeof configuration === 'object') return configuration;
+  }
+  return undefined;
+}
+
+// Agent Definitions REQ-07 and Decision 4: a redispatch runs the current
+// versions, and every part whose version changed, or that was added or
+// removed, since the Task's previous recorded dispatch is named on the work
+// item. Each comment is keyed by this dispatch's refusal key and the part, so
+// a redelivered event posts no second comment.
+async function reportVersionChanges(full, configuration, refusalKey) {
+  const agentId = configuration.agentId;
+  const previous = await previousConfiguration(String(full.id));
+  if (previous === undefined) return;
+  if (previous === null) {
+    await canonicalWorkItems.publishCommand(full.project, {
+      command: 'appendComment',
+      actor: 'system',
+      workItemId: full.id,
+      author: 'system',
+      body: `[system] Redispatched ${agentId}: the versions it runs could not be compared with its previous dispatch, because Core's A2A archive could not be read.\nTicket: ${full.id}`,
+      sourceMessageId: `${refusalKey}:version-change:unreadable`,
+    });
+    return;
+  }
+  const before = (previous.versions && typeof previous.versions === 'object') ? previous.versions : {};
+  const after = configuration.versions;
+  const parts = [...Object.keys(before), ...Object.keys(after).filter(part => !(part in before))];
+  for (const part of parts) {
+    const oldVersion = before[part] || '(none)';
+    const newVersion = after[part] || '(none)';
+    if (oldVersion === newVersion) continue;
+    await canonicalWorkItems.publishCommand(full.project, {
+      command: 'appendComment',
+      actor: 'system',
+      workItemId: full.id,
+      author: 'system',
+      body: `[system] Redispatched ${agentId} on changed versions: ${part} ${oldVersion}→${newVersion}\nTicket: ${full.id}`,
+      sourceMessageId: `${refusalKey}:version-change:${part}`,
+    });
+  }
+}
+
+// Everything a dispatch needs before its Task is read, on every one of the
+// four dispatch paths, or null when the task must not be dispatched (the
+// comment saying why is already posted, keyed by `refusalKey`):
+//
+//  - the assignee's index entry; an agent no installed module offers is
+//    refused (Agent Discovery REQ-07);
+//  - a PM Agent's lifecycle entry and step model (PM Agents REQ-20 to REQ-22);
+//  - the resolved definition: the `## DISPATCH` block's terms and the
+//    effective configuration the dispatch message records, or a refusal of a
+//    term the binding cannot apply (Agent Definitions REQ-06 to REQ-12);
+//  - the comparison with the Task's previous recorded versions (REQ-07).
+//
+// All of it is awaited here, before the caller reads the Task: nothing
+// awaited may sit between that read and dispatchTask's registration (I-07).
+async function prepareDispatch(full, refusalKey) {
+  const agent = registry.getAgent(full.assignee_agent_id);
+  if (!agent) {
+    await reportNotDispatched(full, refusalKey, `no installed module offers agent \`${full.assignee_agent_id}\`.`);
+    return null;
+  }
+
+  const pm = await preparePmDispatch(full, refusalKey);
+  if (pm === null) return null;
+
+  const resolution = resolveDispatch({
+    agent,
+    projectName: full.project,
+    description: full.description || '',
+    stepModel: pm ? pm.model : null,
+  });
+  if (resolution.refusal) {
+    await reportNotDispatched(full, refusalKey, `${resolution.refusal}.`);
+    return null;
+  }
+
+  await reportVersionChanges(full, resolution.effectiveConfiguration, refusalKey);
+  return { agent, pm, dispatch: resolution.dispatch, effectiveConfiguration: resolution.effectiveConfiguration };
+}
+
+// The issue-like object for a prepared dispatch: the work item's, with the
+// `## DISPATCH` block's terms and, for a PM Agent, its own sections.
+async function preparedIssueLike(full, prepared) {
+  const issueLike = await issueLikeFor(full);
+  issueLike.dispatch = prepared.dispatch;
+  if (prepared.pm) issueLike.pm = prepared.pm;
+  return issueLike;
+}
+
 async function maybeDispatch(workItemId, envelope) {
   if (!workItemId) return;
   const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
@@ -304,23 +410,18 @@ async function maybeDispatch(workItemId, envelope) {
   if (!full.assignee_agent_id) return;
   if (full.status !== 'ready') return;
 
-  const agent = registry.getAgent(full.assignee_agent_id);
-  if (!agent) {
-    console.error(`[dispatch] Unknown agent "${full.assignee_agent_id}" for work item ${workItemId} — skipping dispatch`);
-    return;
-  }
-
   const arrivalId = readyArrivalId(full, envelope);
   if (!(await claimArrival(arrivalId, envelope))) {
     console.log(`[dispatch] ${workItemId}'s arrival at ready (${arrivalId}) is already claimed by another event — not dispatching again`);
     return;
   }
 
-  const pm = await preparePmDispatch(full, arrivalId);
-  if (pm === null) return;
-
-  const issueLike = await issueLikeFor(full);
-  if (pm) issueLike.pm = pm;
+  // The assignee is looked up after the arrival is claimed, so an absent
+  // agent's refusal is keyed by the arrival (Agent Discovery REQ-07).
+  const prepared = await prepareDispatch(full, arrivalId);
+  if (!prepared) return;
+  const { agent, effectiveConfiguration } = prepared;
+  const issueLike = await preparedIssueLike(full, prepared);
   // Retrieved before the Task is read, and before dispatchTask is called: the
   // awaited retrieval must not sit between reading whether the work item has a
   // Task and dispatchTask registering or reopening it, or two consumers
@@ -354,7 +455,7 @@ async function maybeDispatch(workItemId, envelope) {
   // Keyed on the arrival, not the event: a retry of the claiming event then
   // finds its first attempt's publish already made and adds no second Task
   // message (streams.publish's dedupeKey).
-  await handlers.dispatchTask(issueLike, agent, { dispatchId: arrivalId, promptFactory, memoryRecord });
+  await handlers.dispatchTask(issueLike, agent, { dispatchId: arrivalId, promptFactory, memoryRecord, effectiveConfiguration });
 
   // Post-dispatch, the work item must stop reading as merely waiting to be
   // picked up: an agent now has it, and the only place an operator can see
@@ -393,18 +494,16 @@ async function maybeRedispatchForRework(workItemId, envelope) {
   const last = statusHistory[statusHistory.length - 1];
   if (!last || last.old_value !== 'in-review' || last.new_value !== 'in-progress') return;
 
-  const agent = registry.getAgent(full.assignee_agent_id);
-  if (!agent) return;
-
-  const pm = await preparePmDispatch(full, envelope.messageId);
-  if (pm === null) return;
-  const issueLike = await issueLikeFor(full);
-  if (pm) issueLike.pm = pm;
+  const prepared = await prepareDispatch(full, envelope.messageId);
+  if (!prepared) return;
+  const { agent, effectiveConfiguration } = prepared;
+  const issueLike = await preparedIssueLike(full, prepared);
   const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
   await handlers.dispatchTask(issueLike, agent, {
     dispatchId: envelope.messageId,
     promptFactory: (task, message) => buildRetryPrompt(issueLike, agent, { kind: 'human_rework' }, task, message, retrieved),
     memoryRecord,
+    effectiveConfiguration,
   });
 }
 
@@ -418,19 +517,17 @@ async function handleBlockedClearedSideEffect(workItemId, envelope) {
   if (full) logPersonsTask(full, 'the cleared block');
   if (!full || !full.assignee_agent_id) return;
 
-  const agent = registry.getAgent(full.assignee_agent_id);
-  if (!agent) return;
-
-  const pm = await preparePmDispatch(full, envelope.messageId);
-  if (pm === null) return;
-  const issueLike = await issueLikeFor(full);
-  if (pm) issueLike.pm = pm;
+  const prepared = await prepareDispatch(full, envelope.messageId);
+  if (!prepared) return;
+  const { agent, effectiveConfiguration } = prepared;
+  const issueLike = await preparedIssueLike(full, prepared);
   const blockedMarker = await handlers.findBlockedMarker(issueLike.key);
   const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
   await handlers.dispatchTask(issueLike, agent, {
     dispatchId: envelope.messageId,
     promptFactory: (task, message) => buildUnblockPrompt(issueLike, agent, task, message, blockedMarker, retrieved),
     memoryRecord,
+    effectiveConfiguration,
   });
 }
 
@@ -530,7 +627,9 @@ module.exports = {
   // its own issue-like object would need its own getMode call, which is
   // exactly the mode leak REQ-09's search forbids.
   issueLikeFor,
-  // Exported for the same caller: the pipeline-retry redispatch prepares a PM
-  // Agent task exactly as every dispatch path here does.
-  preparePmDispatch,
+  // Exported for the same caller: the pipeline-retry redispatch prepares its
+  // dispatch exactly as every dispatch path here does (the assignee's lookup,
+  // a PM Agent's entry, the resolved definition and the version comparison).
+  prepareDispatch,
+  preparedIssueLike,
 };

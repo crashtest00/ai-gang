@@ -4,13 +4,16 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-process.env.AGENTS_CATALOG_PATH = path.join(__dirname, '../config/agents.json');
+require('../test/support/agentDocs').useAgentDocs();
 process.env.PROJECTS_CONFIG_PATH = path.join(__dirname, '../config/projects.json');
 process.env.MEMORY_API_URL = '';
 
 const redis = require('./redis');
 const streams = require('./streams');
 const canonicalWorkItems = require('./canonicalWorkItems');
+// Core's A2A archive holds no earlier record for any Task here, so no dispatch
+// compares versions (Agent Definitions REQ-07); a test that needs one mocks it.
+canonicalWorkItems.getA2ATask = async () => null;
 const handlers = require('./handlers');
 const taskStore = require('./a2a/taskStore');
 const { buildTask } = require('./a2a/parts');

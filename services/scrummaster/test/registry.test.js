@@ -1,130 +1,357 @@
 'use strict';
 
+// ScrumMaster's registry builds its roster from module manifests (Agent
+// Discovery REQ-01 to REQ-05): the real core module under setup/modules, and
+// test modules written to a temporary directory.
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
 const path = require('node:path');
-const registry = require('../src/registry');
+const { SETUP } = require('./support/agentDocs');
+const { tempRoot, standardAgent, nonStandardAgent, writeModule, writeProjects } = require('./support/testModules');
 
-// --- parseCatalog: pure-function contract tests ---
+const CORE_MODULES = path.join(SETUP, 'modules');
+const SHIPPED_PROJECTS = path.join(__dirname, '..', 'config', 'projects.json');
 
-test('parseCatalog accepts a well-formed catalog', () => {
-  const result = registry.parseCatalog({
-    agents: [
-      {
-        id: 'backend-agent',
-        displayName: 'Backend Agent',
-        definitionPath: '/agent-docs/agents/backend-agent.md',
-        routing: { channelSuffix: 'backend' },
-        agentCard: { name: 'Backend Agent', description: 'Implements APIs.' },
-      },
-    ],
-  }, 'test.json');
-
-  assert.deepEqual(result.ids, ['backend-agent']);
-  assert.equal(result.byId.get('backend-agent').displayName, 'Backend Agent');
-});
-
-test('parseCatalog rejects duplicate agent ids', () => {
-  const raw = {
-    agents: [
-      { id: 'x', displayName: 'X', definitionPath: '/a.md', routing: { channelSuffix: 'x' }, agentCard: { name: 'X', description: 'd' } },
-      { id: 'x', displayName: 'X2', definitionPath: '/b.md', routing: { channelSuffix: 'x2' }, agentCard: { name: 'X2', description: 'd' } },
-    ],
-  };
-  assert.throws(() => registry.parseCatalog(raw, 'test.json'), /duplicate agent id "x"/);
-});
-
-test('parseCatalog rejects an entry missing required properties', () => {
-  const raw = { agents: [{ id: 'no-fields' }] };
-  assert.throws(() => registry.parseCatalog(raw, 'test.json'), /displayName is required/);
-});
-
-test('parseCatalog rejects invalid routing metadata', () => {
-  const raw = {
-    agents: [{
-      id: 'x', displayName: 'X', definitionPath: '/a.md',
-      routing: {}, // missing channelSuffix
-      agentCard: { name: 'X', description: 'd' },
-    }],
-  };
-  assert.throws(() => registry.parseCatalog(raw, 'test.json'), /routing\.channelSuffix is required/);
-});
-
-test('parseCatalog rejects an id that is both active and retired', () => {
-  const raw = {
-    agents: [{ id: 'x', displayName: 'X', definitionPath: '/a.md', routing: { channelSuffix: 'x' }, agentCard: { name: 'X', description: 'd' } }],
-    retiredAgents: [{ id: 'x' }],
-  };
-  assert.throws(() => registry.parseCatalog(raw, 'test.json'), /appears in both agents and retiredAgents/);
-});
-
-test('parseCatalog rejects a non-array "agents"', () => {
-  assert.throws(() => registry.parseCatalog({ agents: 'nope' }, 'test.json'), /must be a non-empty array/);
-});
-
-// --- parseProjects: pure-function contract tests ---
-
-const validCatalog = registry.parseCatalog({
-  agents: [
-    { id: 'backend-agent', displayName: 'Backend Agent', definitionPath: '/a.md', routing: { channelSuffix: 'backend' }, agentCard: { name: 'Backend Agent', description: 'd' } },
-  ],
-}, 'test.json');
-
-test('parseProjects accepts a project referencing only known agent ids', () => {
-  const result = registry.parseProjects({
-    projects: [{ name: 'proj', agents: ['backend-agent'] }],
-  }, 'test.json', validCatalog);
-  assert.deepEqual(result.get('proj').agents, ['backend-agent']);
-});
-
-test('parseProjects rejects a project referencing an unknown agent id', () => {
-  assert.throws(
-    () => registry.parseProjects({ projects: [{ name: 'proj', agents: ['ghost-agent'] }] }, 'test.json', validCatalog),
-    /unknown agent id "ghost-agent"/
-  );
-});
-
-test('parseProjects rejects a duplicate project name', () => {
-  assert.throws(
-    () => registry.parseProjects({
-      projects: [
-        { name: 'proj', agents: ['backend-agent'] },
-        { name: 'proj', agents: [] },
-      ],
-    }, 'test.json', validCatalog),
-    /duplicate project name "proj"/
-  );
-});
-
-// --- Singleton loader, against the fixture files ---
-
-test('load() reads the fixture catalog and project config; getEffectiveAgents/getAgent/agentStreamName behave', async (t) => {
-  process.env.AGENTS_CATALOG_PATH = path.join(__dirname, 'fixtures', 'agents.json');
-  process.env.PROJECTS_CONFIG_PATH = path.join(__dirname, 'fixtures', 'projects.json');
-
-  // Fresh module instance so this test's env vars are the ones load() sees,
-  // independent of any other file's (each node --test file already runs in
-  // its own process, but this keeps the test explicit about the dependency).
+// A registry instance of its own, loaded from `modulesRoot` and
+// `projectsFile`, with every line it logs while loading.
+function loadRegistry(modulesRoot, projectsFile) {
+  process.env.VERTAIR_MODULES_PATH = modulesRoot;
+  process.env.PROJECTS_CONFIG_PATH = projectsFile;
   delete require.cache[require.resolve('../src/registry')];
-  const freshRegistry = require('../src/registry');
+  const registry = require('../src/registry');
+  const logged = [];
+  const original = { log: console.log, error: console.error };
+  console.log = (...args) => logged.push(args.join(' '));
+  console.error = (...args) => logged.push(args.join(' '));
+  try {
+    registry.load();
+  } finally {
+    console.log = original.log;
+    console.error = original.error;
+  }
+  return { registry, logged };
+}
 
-  freshRegistry.load();
+function loadError(modulesRoot, projectsFile) {
+  try {
+    loadRegistry(modulesRoot, projectsFile);
+  } catch (err) {
+    return err;
+  }
+  return assert.fail('the registry loaded, but it should have failed');
+}
 
-  const effective = freshRegistry.getEffectiveAgents('test-project');
-  assert.deepEqual(effective.map(a => a.id), ['refinement-agent', 'backend-agent']);
+// --- The core module (REQ-01, REQ-03) ---
 
-  assert.equal(freshRegistry.getEffectiveAgents('no-such-project').length, 0);
+test('the core module loads its six entry agents with their manifest fields and packageId', () => {
+  const { registry } = loadRegistry(CORE_MODULES, SHIPPED_PROJECTS);
+  const ids = ['refinement-agent', 'backend-agent', 'frontend-agent', 'devops-agent', 'pm-drafting-agent', 'pm-adjudicating-agent'];
+  for (const id of ids) {
+    const agent = registry.getAgent(id);
+    assert.ok(agent, `${id} is indexed`);
+    assert.equal(agent.packageId, 'vertair-core-agents');
+    assert.ok(agent.displayName);
+    assert.ok(agent.routing.channelSuffix);
+    assert.ok(agent.agentCard.name);
+  }
+  assert.deepEqual(registry.getModules().map(m => m.packageId), ['vertair-core-agents']);
+});
 
-  // projectChannel/gatewayChannel (Pub/Sub channel naming) were removed when
-  // ScrumMaster<->agent messaging migrated to Redis Streams.
-  // agentStreamName/gatewayStreamName
-  // are the replacement, keyed by the same routing.channelSuffix.
-  assert.equal(
-    freshRegistry.agentStreamName('test-project', 'backend'),
-    'vertair:agent:test-project:backend'
-  );
-  assert.equal(
-    freshRegistry.gatewayStreamName('test-project'),
-    'vertair:gateway:test-project'
-  );
+// The catalog's entries at the base commit (ScrumMaster's catalog file at
+// 058ea63, deleted by Agent Migration REQ-07), less the retired
+// Desktop Agent (REQ-09): each id's display name, channel suffix and agent
+// card, copied here as data.
+const BASE_CATALOG = {
+  "refinement-agent": {
+    "displayName": "Refinement Agent",
+    "channelSuffix": "refinement",
+    "agentCard": {
+      "name": "Refinement Agent",
+      "description": "Decomposes an implementation-ready story into subtasks and assigns each to the agent role required to implement it.",
+      "version": "1.0.0",
+      "skills": [
+        {
+          "id": "decompose-story",
+          "name": "Decompose story",
+          "description": "Breaks a validated story down into self-contained subtasks, one per required agent role, and assigns each an owner."
+        }
+      ]
+    }
+  },
+  "backend-agent": {
+    "displayName": "Backend Agent",
+    "channelSuffix": "backend",
+    "agentCard": {
+      "name": "Backend Agent",
+      "description": "Implements APIs, business logic, and data persistence.",
+      "version": "1.0.0",
+      "skills": [
+        {
+          "id": "implement-backend-change",
+          "name": "Implement backend change",
+          "description": "Implements, verifies, and opens a pull request for a backend subtask's described behavior."
+        }
+      ]
+    }
+  },
+  "frontend-agent": {
+    "displayName": "Frontend Agent",
+    "channelSuffix": "frontend",
+    "agentCard": {
+      "name": "Frontend Agent",
+      "description": "Implements UI, components, styling, and client-side logic.",
+      "version": "1.0.0",
+      "skills": [
+        {
+          "id": "implement-frontend-change",
+          "name": "Implement frontend change",
+          "description": "Implements, verifies, and opens a pull request for a frontend subtask's described behavior."
+        }
+      ]
+    }
+  },
+  "devops-agent": {
+    "displayName": "DevOps Agent",
+    "channelSuffix": "devops",
+    "agentCard": {
+      "name": "DevOps Agent",
+      "description": "Owns pipelines, infrastructure, and deployment configuration.",
+      "version": "1.0.0",
+      "skills": [
+        {
+          "id": "operate-cicd-pipeline",
+          "name": "Operate CI/CD pipeline",
+          "description": "Maintains, triages, and troubleshoots the pipeline connecting GitHub and Jenkins for a project."
+        }
+      ]
+    }
+  },
+  "pm-drafting-agent": {
+    "displayName": "PM Drafting Agent",
+    "channelSuffix": "pm-drafting",
+    "agentCard": {
+      "name": "PM Drafting Agent",
+      "description": "Creates and edits PRDs, feature specifications, build briefs and remediations in the library, and opens a version's lifecycle steps.",
+      "version": "1.0.0",
+      "skills": [
+        {
+          "id": "draft-document",
+          "name": "Draft document",
+          "description": "Creates a document from its type's template, or edits one in place, filling only what cited sources support."
+        }
+      ]
+    }
+  },
+  "pm-adjudicating-agent": {
+    "displayName": "PM Adjudicating Agent",
+    "channelSuffix": "pm-adjudicating",
+    "agentCard": {
+      "name": "PM Adjudicating Agent",
+      "description": "Settles a question raised during definition work by an earlier answer, or turns it into an open decision a person answers, and records the answer.",
+      "version": "1.0.0",
+      "skills": [
+        {
+          "id": "adjudicate-question",
+          "name": "Adjudicate question",
+          "description": "Searches for an earlier answer and cites it as a finding, or puts an open decision in menu form for a person."
+        }
+      ]
+    }
+  }
+};
+
+test('with the core module as the only module, the index holds the base catalog\'s ids, display names, suffixes and cards, less the retired agent', () => {
+  const { registry } = loadRegistry(CORE_MODULES, SHIPPED_PROJECTS);
+  const { deriveAgentCard } = require('../src/a2a/agentCard');
+  const indexed = registry.getModules().flatMap(m => m.entryAgents).sort();
+  assert.deepEqual(indexed, Object.keys(BASE_CATALOG).sort(), 'the index holds exactly the base catalog\'s ids, less the retired one');
+  for (const [id, expected] of Object.entries(BASE_CATALOG)) {
+    const agent = registry.getAgent(id);
+    assert.equal(agent.displayName, expected.displayName, `${id}'s display name`);
+    assert.equal(agent.routing.channelSuffix, expected.channelSuffix, `${id}'s channel suffix`);
+    assert.deepEqual(agent.agentCard, expected.agentCard, `${id}'s agent card`);
+    assert.deepEqual(deriveAgentCard(agent), deriveAgentCard({ agentCard: expected.agentCard }), `${id}'s derived card`);
+  }
+});
+
+test("a standard agent's index entry carries its definition, its version and its instruction paths", () => {
+  const { registry } = loadRegistry(CORE_MODULES, SHIPPED_PROJECTS);
+  const backend = registry.getAgent('backend-agent');
+  const bytes = fs.readFileSync(path.join(CORE_MODULES, 'core', 'definitions.ts'));
+  assert.equal(backend.definitionFile.rel, 'core/definitions.ts');
+  assert.equal(backend.definitionFile.version, crypto.createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(backend.profile, 'backend');
+  assert.equal(backend.agentDefinition.name, 'backend-agent');
+  assert.deepEqual(backend.instructionPaths, ['/agent-docs/modules/core/instructions/backend-agent.md']);
+
+  const pm = registry.getAgent('pm-drafting-agent');
+  assert.equal(pm.definitionFile, undefined, 'a non-standard agent has no definition file');
+  assert.deepEqual(pm.instructionPaths, ['/agent-docs/modules/core/instructions/pm-drafting-agent.md']);
+});
+
+test('getEffectiveAgents and getRefinementAssignableAgents keep their results', () => {
+  const projectsFile = writeProjects(tempRoot(), [{
+    name: 'everything',
+    agents: ['refinement-agent', 'backend-agent', 'frontend-agent', 'devops-agent', 'pm-drafting-agent', 'pm-adjudicating-agent'],
+  }]);
+  const { registry } = loadRegistry(CORE_MODULES, projectsFile);
+  assert.equal(registry.getEffectiveAgents('everything').length, 6);
+  assert.deepEqual(registry.getRefinementAssignableAgents('everything').map(a => a.id),
+    ['refinement-agent', 'backend-agent', 'frontend-agent', 'devops-agent']);
+  assert.equal(registry.getEffectiveAgents('no-such-project').length, 0);
+  assert.equal(registry.isPmAgent('pm-drafting-agent'), true);
+  assert.equal(registry.isPmAgent('backend-agent'), false);
+});
+
+test('stream names keep their form', () => {
+  const { registry } = loadRegistry(CORE_MODULES, SHIPPED_PROJECTS);
+  assert.equal(registry.agentStreamName('test-project', 'backend'), 'vertair:agent:test-project:backend');
+  assert.equal(registry.gatewayStreamName('test-project'), 'vertair:gateway:test-project');
+});
+
+// --- Discovery (REQ-02) ---
+
+test('a directory with no package.json is skipped with one log line naming it', () => {
+  const root = tempRoot();
+  writeModule(root, 'alpha', { agents: [standardAgent('alpha-agent')] });
+  fs.mkdirSync(path.join(root, 'not-a-module'));
+  const projectsFile = writeProjects(tempRoot(), [{ name: 'p', agents: ['alpha-agent'] }]);
+  const { registry, logged } = loadRegistry(root, projectsFile);
+  assert.ok(registry.getAgent('alpha-agent'));
+  const skipped = logged.filter(line => line.includes('not-a-module'));
+  assert.equal(skipped.length, 1);
+  assert.match(skipped[0], /no package\.json/);
+});
+
+test("VERTAIR_MODULES_PATH set to another directory indexes that directory's modules only", () => {
+  const root = tempRoot();
+  writeModule(root, 'alpha', { agents: [standardAgent('alpha-agent')] });
+  const projectsFile = writeProjects(tempRoot(), [{ name: 'p', agents: ['alpha-agent'] }]);
+  const { registry } = loadRegistry(root, projectsFile);
+  assert.deepEqual(registry.getModules().map(m => m.packageId), ['test-alpha']);
+  assert.equal(registry.getAgent('backend-agent'), null);
+  assert.equal(registry.getAgent('alpha-agent').packageId, 'test-alpha');
+});
+
+// --- Validation (REQ-04) ---
+
+test('an invalid manifest fails startup with one message naming every problem and its module', () => {
+  const root = tempRoot();
+  writeModule(root, 'no-name', { agents: [standardAgent('a-agent')], manifest: { name: undefined } });
+  writeModule(root, 'old-spec', {
+    agents: [standardAgent('b-agent')],
+    manifest: { vertair: { specVersion: '0.1.0', agents: { 'b-agent': standardAgent('b-agent').entry } } },
+  });
+  writeModule(root, 'no-keyword', { agents: [standardAgent('c-agent')], manifest: { keywords: [] } });
+  writeModule(root, 'unlisted', {
+    agents: [standardAgent('d-agent')],
+    manifest: { standardagent: { entryAgents: ['d-agent', 'ghost-entry'] } },
+  });
+  writeModule(root, 'extra-entry', {
+    agents: [standardAgent('e-agent'), standardAgent('e2-agent')],
+    manifest: { standardagent: { entryAgents: ['e-agent'] } },
+  });
+  writeModule(root, 'dup-id', { agents: [standardAgent('a-agent')] });
+  writeModule(root, 'dup-package', { agents: [standardAgent('f-agent')], packageId: 'test-old-spec' });
+  writeModule(root, 'hooks', { agents: [standardAgent('g-agent')], manifest: { standardagent: { entryAgents: ['g-agent'], parentHooks: ['x'] } } });
+  writeModule(root, 'no-exception-reason', { agents: [nonStandardAgent('h-agent', { exception: '' })] });
+  writeModule(root, 'no-instructions', { agents: [nonStandardAgent('i-agent', { instructions: undefined })] });
+  writeModule(root, 'both', { agents: [nonStandardAgent('j-agent', { definition: 'definitions.js' })] });
+  writeModule(root, 'neither', { agents: [standardAgent('k-agent', { entry: { definition: undefined } })] });
+  writeModule(root, 'wrong-profile', { agents: [standardAgent('l-agent', { profile: 'backend', entry: { profile: 'frontend' } })] });
+
+  const err = loadError(root, writeProjects(tempRoot(), [{ name: 'p', agents: [] }]));
+  const message = err.message;
+  assert.match(message, /^Invalid module manifests under /);
+  // Modules are read in name order, so the second module to claim an agent id
+  // or a packageId is the one named with the problem.
+  const expected = [
+    /module both: agent "j-agent": holds "exception" and also "definition" or "profile"/,
+    /module hooks: "standardagent\.parentHooks" must be absent/,
+    /module extra-entry: agent "e2-agent": has a "vertair\.agents" entry but is not in "standardagent\.entryAgents"/,
+    /module neither: agent "k-agent": holds neither "exception" nor "definition"/,
+    /module no-exception-reason: agent "h-agent": "exception" must name the PRD §8 test/,
+    /module no-instructions: agent "i-agent": "instructions" \(its one instruction file\) is required/,
+    /module no-keyword: "keywords" must be an array that includes "standardagent"/,
+    /module no-name: "name" \(the packageId\) is required/,
+    /module no-name: agent "a-agent": is also offered by module dup-id/,
+    /module old-spec: packageId "test-old-spec" is also used by module dup-package/,
+    /module old-spec: "vertair\.specVersion" is "0\.1\.0"; it must be "0\.2\.0"/,
+    /module unlisted: entry agent "ghost-entry" has no "vertair\.agents" entry/,
+    /module wrong-profile: agent "l-agent": "profile" frontend is not a profile of its definition/,
+  ];
+  for (const pattern of expected) assert.match(message, pattern);
+  assert.equal(message.split('\n').length, expected.length + 1, 'one line per problem, under one heading');
+});
+
+test("a definition that exports no agent under the entry's id fails validation, naming the module", () => {
+  const root = tempRoot();
+  const agent = standardAgent('m-agent');
+  agent.definition = null;
+  writeModule(root, 'missing-export', { agents: [agent] });
+  const err = loadError(root, writeProjects(tempRoot(), [{ name: 'p', agents: [] }]));
+  assert.match(err.message, /module missing-export: agent "m-agent": its definition definitions\.js exports no agent under "m-agent"/);
+});
+
+// --- Absent agents (REQ-05) ---
+
+test('a project naming an absent agent loads, keeps the name, and logs one line naming the agent and the project', () => {
+  const root = tempRoot();
+  writeModule(root, 'alpha', { agents: [standardAgent('alpha-agent')] });
+  const projectsFile = writeProjects(tempRoot(), [
+    { name: 'with-ghost', agents: ['alpha-agent', 'ghost-agent'] },
+    { name: 'other', agents: ['ghost-agent'] },
+  ]);
+  const { registry, logged } = loadRegistry(root, projectsFile);
+
+  assert.deepEqual(registry.getProject('with-ghost').agents, ['alpha-agent', 'ghost-agent']);
+  assert.deepEqual(registry.getEffectiveAgents('with-ghost').map(a => a.id), ['alpha-agent']);
+  assert.deepEqual(registry.getRefinementAssignableAgents('with-ghost').map(a => a.id), ['alpha-agent']);
+  const lines = logged.filter(line => line.includes('ghost-agent'));
+  assert.deepEqual(lines, [
+    '[registry] Agent "ghost-agent" is absent from project "with-ghost": no installed module offers it',
+    '[registry] Agent "ghost-agent" is absent from project "other": no installed module offers it',
+  ]);
+});
+
+test("the Refinement Agent's ALLOWED AGENTS block does not name an absent agent", () => {
+  const projectsFile = writeProjects(tempRoot(), [{ name: 'p', agents: ['refinement-agent', 'backend-agent', 'ghost-agent'] }]);
+  const { registry } = loadRegistry(CORE_MODULES, projectsFile);
+  const { buildTaskPrompt } = require('../src/prompt');
+  const issue = { key: '1', summary: 's', comments: [] };
+  const prompt = buildTaskPrompt(issue, registry.getAgent('refinement-agent'), {
+    allowedAgents: registry.getRefinementAssignableAgents('p'),
+  });
+  const block = prompt.slice(prompt.indexOf('## ALLOWED AGENTS'));
+  assert.match(block, /- backend-agent:/);
+  assert.doesNotMatch(prompt, /ghost-agent/);
+});
+
+// --- Projects ---
+
+test("a project's tools list is its tool policy; a project without one has none", () => {
+  const projectsFile = writeProjects(tempRoot(), [
+    { name: 'limited', agents: ['backend-agent'], tools: ['read-file', 'run-shell'] },
+    { name: 'open', agents: ['backend-agent'] },
+  ]);
+  const { registry } = loadRegistry(CORE_MODULES, projectsFile);
+  assert.deepEqual(registry.getProject('limited').tools, ['read-file', 'run-shell']);
+  assert.equal(registry.getProject('open').tools, null);
+});
+
+test('a malformed project configuration still fails startup', () => {
+  const duplicate = writeProjects(tempRoot(), [{ name: 'p', agents: [] }, { name: 'p', agents: [] }]);
+  assert.match(loadError(CORE_MODULES, duplicate).message, /duplicate project name "p"/);
+  const badTools = writeProjects(tempRoot(), [{ name: 'p', agents: [], tools: 'read-file' }]);
+  assert.match(loadError(CORE_MODULES, badTools).message, /projects\[0\]\.tools must be a list of tool names/);
+});
+
+test('an assignableByRefinement marker that is not true or false fails validation, naming the module and the agent', () => {
+  const root = tempRoot();
+  writeModule(root, 'marker', { agents: [standardAgent('x-agent', { entry: { assignableByRefinement: 'no' } })] });
+  const err = loadError(root, writeProjects(tempRoot(), [{ name: 'p', agents: [] }]));
+  assert.match(err.message, /module marker: agent "x-agent": "assignableByRefinement" must be true or false when present/);
 });

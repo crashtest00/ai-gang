@@ -1,113 +1,287 @@
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
+const path = require('path');
 const { deriveAgentCard } = require('./a2a/agentCard');
 
-// Canonical agent catalog (services/scrummaster/config/agents.json) and per-project
-// available-agent configuration (services/scrummaster/config/projects.json).
+// The roster, built from the module manifests (Agent Discovery REQ-01 to
+// REQ-05), and the per-project available-agent configuration
+// (services/scrummaster/config/projects.json).
+//
+// Each module is a directory under VERTAIR_MODULES_PATH (default
+// /agent-docs/modules, where setup/modules is mounted read-only) whose
+// `package.json` is its manifest. Discovery reads that one level of
+// directories and nothing else: no node_modules, no registry.
 //
 // Both are loaded and validated once, at first use (effectively at process
-// startup — see index.js, which calls load() eagerly so a malformed catalog
-// or project config fails the process before it accepts any traffic).
+// startup — see index.js, which calls load() eagerly so a malformed manifest
+// or project config fails the process before it accepts any traffic). Each
+// standard-form agent's definition file is imported here, once: Node caches an
+// imported module for the life of the process, so a changed definition takes
+// effect when ScrumMaster restarts, as a changed manifest does, and its
+// recorded version (Agent Definitions REQ-07) is computed from the bytes
+// loaded at this moment.
 
-let catalog = null;   // { byId: Map<string, agent>, ids: string[] }
-let projects = null;  // Map<string, { name, jiraProjectKey, agents: string[] }>
+// The specification version every manifest must target (Agent Definitions
+// REQ-13).
+const SPEC_VERSION = '0.2.0';
 
-function catalogPath() {
-  return process.env.AGENTS_CATALOG_PATH || '/app/config/agents.json';
+// The path every session is given for a mounted file. A session reads an
+// instruction file under this prefix, which the subscriber's snapshot rewrites
+// onto its own copy; it stays `/agent-docs` whatever directory this process
+// reads the modules from.
+const AGENT_DOCS_MOUNT = '/agent-docs';
+
+let catalog = null;   // { byId: Map<string, agent>, ids: string[], modules: module[] }
+let projects = null;  // Map<string, { name, jiraProjectKey, agents: string[], tools: string[]|null }>
+
+function modulesPath() {
+  return path.resolve(process.env.VERTAIR_MODULES_PATH || '/agent-docs/modules');
 }
 
 function projectsPath() {
   return process.env.PROJECTS_CONFIG_PATH || '/app/config/projects.json';
 }
 
-function readJson(path) {
-  return JSON.parse(fs.readFileSync(path, 'utf8'));
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-// Validate and index the raw agents.json contents. Throws with a message
-// that names every problem found (not just the first) so a maintainer can
-// fix a broken catalog in one pass.
-function parseCatalog(raw, path) {
-  const errors = [];
-  const agents = Array.isArray(raw.agents) ? raw.agents : null;
-  if (!agents) errors.push(`"agents" must be a non-empty array`);
+const isNonEmptyString = value => typeof value === 'string' && value.length > 0;
+const isStringList = value => Array.isArray(value) && value.every(isNonEmptyString);
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
-  const seenIds = new Set();
-  const byId = new Map();
-
-  (agents || []).forEach((entry, i) => {
-    const where = `agents[${i}]`;
-    if (!entry || typeof entry !== 'object') {
-      errors.push(`${where} must be an object`);
-      return;
-    }
-    const { id, displayName, definitionPath, routing, agentCard } = entry;
-
-    if (!id || typeof id !== 'string') {
-      errors.push(`${where}.id is required and must be a non-empty string`);
-    } else if (seenIds.has(id)) {
-      errors.push(`duplicate agent id "${id}" (${where})`);
-    } else {
-      seenIds.add(id);
-    }
-
-    if (!displayName || typeof displayName !== 'string') {
-      errors.push(`${where}.displayName is required (id: ${id || '?'})`);
-    }
-    if (!definitionPath || typeof definitionPath !== 'string') {
-      errors.push(`${where}.definitionPath is required (id: ${id || '?'})`);
-    }
-    if (!routing || typeof routing !== 'object' || !routing.channelSuffix || typeof routing.channelSuffix !== 'string') {
-      errors.push(`${where}.routing.channelSuffix is required (id: ${id || '?'})`);
-    }
-    if (!agentCard || typeof agentCard !== 'object' || !agentCard.name || !agentCard.description) {
-      errors.push(`${where}.agentCard.{name,description} are required (id: ${id || '?'})`);
-    }
-    if (entry.assignableByRefinement !== undefined && typeof entry.assignableByRefinement !== 'boolean') {
-      errors.push(`${where}.assignableByRefinement must be true or false when present (id: ${id || '?'})`);
-    }
-
-    if (id && typeof id === 'string' && displayName && definitionPath && routing?.channelSuffix) {
-      byId.set(id, entry);
-    }
-  });
-
-  const retiredAgents = raw.retiredAgents === undefined ? [] : raw.retiredAgents;
-  if (!Array.isArray(retiredAgents)) {
-    errors.push(`"retiredAgents" must be an array if present`);
-  } else {
-    retiredAgents.forEach((entry, i) => {
-      const where = `retiredAgents[${i}]`;
-      if (!entry || typeof entry.id !== 'string' || !entry.id) {
-        errors.push(`${where}.id is required`);
-        return;
-      }
-      if (seenIds.has(entry.id)) {
-        errors.push(`"${entry.id}" appears in both agents and retiredAgents (${where})`);
-      }
-    });
+// Every module directory under `root`: one level of subdirectories, each with
+// a package.json. A directory without one is skipped with one log line.
+function discoverModules(root) {
+  const found = [];
+  const problems = [];
+  let entries;
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch (err) {
+    throw new Error(`Cannot read the modules directory ${root}: ${err.message}`);
   }
-
-  if (errors.length > 0) {
-    throw new Error(`Invalid agent catalog at ${path}:\n  - ${errors.join('\n  - ')}`);
+  for (const entry of entries.filter(e => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+    const dir = path.join(root, entry.name);
+    const manifestFile = path.join(dir, 'package.json');
+    if (!fs.existsSync(manifestFile)) {
+      console.log(`[registry] Skipping ${dir}: it has no package.json, so it is not a module`);
+      continue;
+    }
+    try {
+      found.push({ dirName: entry.name, dir, manifest: readJson(manifestFile) });
+    } catch (err) {
+      problems.push(`module ${entry.name}: package.json cannot be read as JSON (${err.message})`);
+    }
   }
+  return { found, problems };
+}
 
+// A definition file, imported once per load and hashed from the same bytes.
+function loadDefinitionFile(file, cache) {
+  if (cache.has(file)) return cache.get(file);
+  let result;
+  try {
+    const bytes = fs.readFileSync(file);
+    const exported = require(file);
+    result = {
+      version: crypto.createHash('sha256').update(bytes).digest('hex'),
+      agents: exported.agents,
+      prompts: exported.prompts || {},
+    };
+  } catch (err) {
+    result = { error: err.message };
+  }
+  cache.set(file, result);
+  return result;
+}
+
+// The working side of a definition: the side that names a prompt.
+function workingSideOf(definition) {
+  for (const side of [definition.sideA, definition.sideB]) {
+    if (side && typeof side === 'object' && typeof side.prompt === 'string') return side;
+  }
+  return null;
+}
+
+// A module-relative path: where this process reads it (`file`), the label a
+// record names it by (`rel`, `<module>/<path>`), and the path a session is
+// given for it (`agentPath`, under the mount).
+function moduleFile(mod, relPath) {
+  const clean = path.posix.normalize(String(relPath).replace(/^\.\//, ''));
   return {
-    byId,
-    ids: Array.from(byId.keys()),
+    rel: `${mod.dirName}/${clean}`,
+    file: path.join(mod.dir, clean),
+    agentPath: `${AGENT_DOCS_MOUNT}/modules/${mod.dirName}/${clean}`,
   };
 }
 
-// Validate the raw projects.json contents against the loaded catalog.
-// Throws, naming the invalid project and agent id, if a project references
-// an agent id that isn't a valid catalog entry.
-function parseProjects(raw, path, cat) {
+// The fields of one `vertair.agents` entry that every agent needs.
+function checkCommonFields(entry, at) {
+  if (!isNonEmptyString(entry.displayName)) at('"displayName" is required');
+  if (!entry.routing || typeof entry.routing !== 'object' || !isNonEmptyString(entry.routing.channelSuffix)) {
+    at('"routing.channelSuffix" is required');
+  }
+  const card = entry.agentCard;
+  if (!card || typeof card !== 'object' || !isNonEmptyString(card.name) || !isNonEmptyString(card.description)) {
+    at('"agentCard.name" and "agentCard.description" are required');
+  }
+  if (entry.assignableByRefinement !== undefined && typeof entry.assignableByRefinement !== 'boolean') {
+    at('"assignableByRefinement" must be true or false when present');
+  }
+}
+
+// A non-standard agent's fields (Agent Definitions REQ-12).
+function indexNonStandard(entry, mod, indexed, at) {
+  if (!isNonEmptyString(entry.exception)) at('"exception" must name the PRD §8 test it meets and why');
+  if (entry.definition !== undefined || entry.profile !== undefined) {
+    at('holds "exception" and also "definition" or "profile"; a non-standard agent has neither');
+  }
+  if (!isNonEmptyString(entry.instructions)) at('"instructions" (its one instruction file) is required');
+  if (!isNonEmptyString(entry.model)) at('"model" is required');
+  if (!Array.isArray(entry.tools)) at('"tools" must be a list of tool names');
+  if (entry.skills !== undefined && !isStringList(entry.skills)) at('"skills" must be a list of skill names when present');
+  if (isNonEmptyString(entry.instructions)) indexed.instructionFiles = [moduleFile(mod, entry.instructions)];
+}
+
+// A standard-form agent's definition, loaded and checked to hold the agent.
+function indexStandard(id, entry, mod, indexed, at, definitionCache) {
+  if (!isNonEmptyString(entry.definition)) {
+    at('"definition" must be a module-relative path');
+    return;
+  }
+  if (entry.profile !== undefined && !isNonEmptyString(entry.profile)) at('"profile" must be a non-empty string when present');
+  const definitionFile = moduleFile(mod, entry.definition);
+  const loaded = loadDefinitionFile(definitionFile.file, definitionCache);
+  if (loaded.error) {
+    at(`its definition ${entry.definition} cannot be loaded (${loaded.error})`);
+    return;
+  }
+  const definition = loaded.agents && loaded.agents[id];
+  if (!definition || typeof definition !== 'object') {
+    at(`its definition ${entry.definition} exports no agent under "${id}" in its named export "agents"`);
+    return;
+  }
+  const side = workingSideOf(definition);
+  if (isNonEmptyString(entry.profile) && !(side && side.prompt.endsWith(`.${entry.profile}`))) {
+    at(`"profile" ${entry.profile} is not a profile of its definition (its working side names prompt ${side ? side.prompt : 'none'})`);
+  }
+  const prompt = side ? loaded.prompts[side.prompt] : null;
+  indexed.definitionFile = { rel: definitionFile.rel, version: loaded.version };
+  indexed.agentDefinition = definition;
+  indexed.prompts = loaded.prompts;
+  indexed.instructionFiles = prompt && Array.isArray(prompt.instructions)
+    ? prompt.instructions.map(relPath => moduleFile(mod, relPath)) : [];
+}
+
+// Validate every manifest and build the agent index. Throws one message that
+// names every problem and the module it is in (Agent Discovery REQ-04), so a
+// maintainer can fix them in one pass.
+function parseModules(found, root, initialProblems) {
+  const errors = [...initialProblems];
+  const byId = new Map();
+  const ownerOf = new Map();
+  const packageOwner = new Map();
+  const modules = [];
+  const definitionCache = new Map();
+
+  for (const mod of found) {
+    const problem = text => errors.push(`module ${mod.dirName}: ${text}`);
+    const m = mod.manifest;
+    if (!m || typeof m !== 'object' || Array.isArray(m)) {
+      problem('package.json must hold an object');
+      continue;
+    }
+
+    if (!isNonEmptyString(m.name)) problem('"name" (the packageId) is required and must be a non-empty string');
+    else if (packageOwner.has(m.name)) problem(`packageId "${m.name}" is also used by module ${packageOwner.get(m.name)}`);
+    else packageOwner.set(m.name, mod.dirName);
+    if (!isNonEmptyString(m.version)) problem('"version" is required and must be a non-empty string');
+    if (!Array.isArray(m.keywords) || !m.keywords.includes('standardagent')) {
+      problem('"keywords" must be an array that includes "standardagent"');
+    }
+
+    const declared = m.standardagent && m.standardagent.entryAgents;
+    const entryAgents = isStringList(declared) && declared.length > 0 ? declared : [];
+    if (entryAgents.length === 0) problem('"standardagent.entryAgents" must be a non-empty array of agent ids');
+    if (m.standardagent && m.standardagent.parentHooks !== undefined) {
+      problem('"standardagent.parentHooks" must be absent: this binding applies no parent hooks');
+    }
+
+    const block = m.vertair;
+    if (!block || typeof block !== 'object' || Array.isArray(block)) {
+      problem('the "vertair" block is required');
+      continue;
+    }
+    if (block.specVersion !== SPEC_VERSION) {
+      problem(`"vertair.specVersion" is ${JSON.stringify(block.specVersion)}; it must be "${SPEC_VERSION}"`);
+    }
+    const agentsBlock = block.agents;
+    if (!agentsBlock || typeof agentsBlock !== 'object' || Array.isArray(agentsBlock)) {
+      problem('"vertair.agents" must be an object of agent entries');
+      continue;
+    }
+
+    modules.push({ dirName: mod.dirName, dir: mod.dir, packageId: m.name, entryAgents });
+    for (const id of entryAgents) {
+      if (!has(agentsBlock, id)) problem(`entry agent "${id}" has no "vertair.agents" entry`);
+    }
+
+    for (const [id, entry] of Object.entries(agentsBlock)) {
+      const before = errors.length;
+      const at = text => problem(`agent "${id}": ${text}`);
+      if (!entryAgents.includes(id)) at('has a "vertair.agents" entry but is not in "standardagent.entryAgents"');
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        at('its entry must be an object');
+        continue;
+      }
+      if (ownerOf.has(id)) {
+        at(`is also offered by module ${ownerOf.get(id)}`);
+        continue;
+      }
+      ownerOf.set(id, mod.dirName);
+      checkCommonFields(entry, at);
+
+      const indexed = { ...entry, id, packageId: m.name, module: { dirName: mod.dirName, dir: mod.dir } };
+      if (has(entry, 'exception')) {
+        indexNonStandard(entry, mod, indexed, at);
+      } else if (entry.definition === undefined) {
+        at('holds neither "exception" nor "definition"');
+      } else {
+        indexStandard(id, entry, mod, indexed, at, definitionCache);
+      }
+      // The paths a session is given for its instruction files, base first
+      // and profile second (Agent Definitions REQ-09, `## ROLE`).
+      indexed.instructionPaths = (indexed.instructionFiles || []).map(f => f.agentPath);
+
+      if (errors.length === before) byId.set(id, indexed);
+    }
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`Invalid module manifests under ${root}:\n  - ${errors.join('\n  - ')}`);
+  }
+
+  return { byId, ids: Array.from(byId.keys()), modules };
+}
+
+// Validate the raw projects.json contents. A project naming an agent no
+// installed module offers is loaded with the name kept in its list, and the
+// agent is reported absent, one line per agent per project (Agent Discovery
+// REQ-05). Readers that walk a project's list skip an absent agent.
+//
+// A project's optional `tools` list is its tool policy (Agent Definitions
+// REQ-08): a requested tool is granted only if the list names it. A project
+// with no `tools` list allows every requested tool.
+function parseProjects(raw, file, cat) {
   const errors = [];
   const list = Array.isArray(raw.projects) ? raw.projects : null;
   if (!list) errors.push(`"projects" must be a non-empty array`);
 
   const byName = new Map();
+  const absent = [];
 
   (list || []).forEach((entry, i) => {
     const where = `projects[${i}]`;
@@ -123,20 +297,26 @@ function parseProjects(raw, path, cat) {
       errors.push(`${where}.agents must be an array (project: ${entry.name})`);
     } else {
       for (const id of agentIds) {
-        if (!cat.byId.has(id)) {
-          errors.push(`project "${entry.name}" references unknown agent id "${id}" — not present in agents.json`);
-        }
+        if (!cat.byId.has(id)) absent.push({ project: entry.name, id });
       }
+    }
+    if (entry.tools !== undefined && !(Array.isArray(entry.tools) && entry.tools.every(t => typeof t === 'string'))) {
+      errors.push(`${where}.tools must be a list of tool names when present (project: ${entry.name})`);
     }
     byName.set(entry.name, {
       name: entry.name,
       jiraProjectKey: entry.jiraProjectKey || null,
       agents: agentIds || [],
+      tools: Array.isArray(entry.tools) ? [...entry.tools] : null,
     });
   });
 
   if (errors.length > 0) {
-    throw new Error(`Invalid project configuration at ${path}:\n  - ${errors.join('\n  - ')}`);
+    throw new Error(`Invalid project configuration at ${file}:\n  - ${errors.join('\n  - ')}`);
+  }
+
+  for (const { project, id } of absent) {
+    console.log(`[registry] Agent "${id}" is absent from project "${project}": no installed module offers it`);
   }
 
   return byName;
@@ -144,29 +324,41 @@ function parseProjects(raw, path, cat) {
 
 function load() {
   if (catalog && projects) return;
-  const cPath = catalogPath();
+  const root = modulesPath();
   const pPath = projectsPath();
 
-  catalog = parseCatalog(readJson(cPath), cPath);
-  console.log(`[registry] Loaded ${catalog.ids.length} agent(s) from ${cPath}`);
+  const { found, problems } = discoverModules(root);
+  const loaded = parseModules(found, root, problems);
+  console.log(`[registry] Loaded ${loaded.ids.length} agent(s) from ${loaded.modules.length} module(s) under ${root}`);
 
-  projects = parseProjects(readJson(pPath), pPath, catalog);
-  console.log(`[registry] Loaded ${projects.size} project(s) from ${pPath}`);
+  const loadedProjects = parseProjects(readJson(pPath), pPath, loaded);
+  console.log(`[registry] Loaded ${loadedProjects.size} project(s) from ${pPath}`);
 
-  // Fail fast: every registered agent must produce a valid AgentCard. A
-  // catalog entry that can't derive one is a configuration error, not a
-  // runtime-recoverable condition. Nothing reads the derived cards, so they
-  // are not retained — deriving each one is the whole point.
-  for (const id of catalog.ids) {
-    deriveAgentCard(catalog.byId.get(id));
+  // Fail fast: every registered agent must produce a valid AgentCard, now
+  // from its manifest's `agentCard`. An entry that can't derive one is a
+  // configuration error, not a runtime-recoverable condition. Nothing reads
+  // the derived cards, so they are not retained — deriving each one is the
+  // whole point.
+  for (const id of loaded.ids) {
+    deriveAgentCard(loaded.byId.get(id));
   }
+  catalog = loaded;
+  projects = loadedProjects;
 }
 
-// Look up a catalog entry by id. Returns null if the id is not a registered
-// agent — callers must not treat "not found" as a fallback to any default.
+// Look up an agent by id. Returns null if no installed module offers it —
+// callers must not treat "not found" as a fallback to any default.
 function getAgent(id) {
   load();
   return catalog.byId.get(id) || null;
+}
+
+// The installed modules, each { dirName, dir, packageId, entryAgents }, in
+// directory order. Dispatch reads each one's `skills/` as part of the approved
+// skill set (Agent Definitions REQ-06).
+function getModules() {
+  load();
+  return catalog.modules;
 }
 
 function getProjectNames() {
@@ -179,10 +371,11 @@ function getProject(name) {
   return projects.get(name) || null;
 }
 
-// The effective allowed-agent set for a project: catalog entries (not just
-// ids) for every agent id the project's configuration enables. Returns []
-// for an unconfigured project name rather than throwing — callers decide
-// whether that's an error for their context.
+// The effective allowed-agent set for a project: index entries (not just
+// ids) for every agent id the project's configuration enables and an
+// installed module offers. An absent agent is left out. Returns [] for an
+// unconfigured project name rather than throwing — callers decide whether
+// that's an error for their context.
 function getEffectiveAgents(projectName) {
   load();
   const project = projects.get(projectName);
@@ -193,12 +386,13 @@ function getEffectiveAgents(projectName) {
 }
 
 // The set the Refinement Agent is offered (PM Agents REQ-03): the project's
-// effective set less every catalog entry marked `"assignableByRefinement":
-// false`. An entry without the marker stays assignable, so the five
-// implementation roles need none. Only the Refinement Agent's `## ALLOWED
-// AGENTS` block reads this; every other caller keeps getEffectiveAgents, the
-// whole set. It is an offer, not a check: Core's materializer is the one
-// validator that refuses a Refinement Agent batch naming a PM Agent.
+// effective set less every agent whose manifest entry is marked
+// `"assignableByRefinement": false`. An entry without the marker stays
+// assignable, so the implementation roles need none. Only the Refinement
+// Agent's `## ALLOWED AGENTS` block reads this; every other caller keeps
+// getEffectiveAgents, the whole set. It is an offer, not a check: Core's
+// materializer is the one validator that refuses a Refinement Agent batch
+// naming a PM Agent.
 function getRefinementAssignableAgents(projectName) {
   return getEffectiveAgents(projectName).filter(agent => agent.assignableByRefinement !== false);
 }
@@ -253,11 +447,8 @@ function workItemEventStreamName(projectName) {
 
 module.exports = {
   load,
-  // Exported for direct contract testing of catalog/project-config
-  // validation without needing to write temp files or reset module state.
-  parseCatalog,
-  parseProjects,
   getAgent,
+  getModules,
   getProjectNames,
   getProject,
   getEffectiveAgents,

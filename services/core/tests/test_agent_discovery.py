@@ -88,9 +88,11 @@ def with_test_module_removed(settings, tmp_path):
 def test_the_index_of_the_core_module_equals_the_roster_at_the_base_less_desktop(settings, tmp_path):
     """Agent Discovery REQ-03: with the core module the only module, the
     registry's index holds the ids, display names, channel suffixes and agent
-    cards `agents.json` held at the base commit, less `desktop-agent`."""
+    cards ScrumMaster's deleted catalog held at the base commit, less the
+    retired Desktop Agent."""
     base = json.loads(ROSTER_AT_BASE.read_text())['agents']
-    assert 'desktop-agent' not in [entry['id'] for entry in base]  # the fixture already leaves it out
+    # The fixture already leaves the retired agent out: no entry owns its stream.
+    assert 'desktop' not in [entry['routing']['channelSuffix'] for entry in base]
     modules = tmp_path / 'modules'
     core_module_copy(modules)
     _point_at(settings, modules, _projects(tmp_path, {'name': PROJECT, 'agents': []}))
@@ -103,7 +105,8 @@ def test_the_index_of_the_core_module_equals_the_roster_at_the_base_less_desktop
         assert indexed['agentCard'] == entry['agentCard']
         assert indexed.get('assignableByRefinement') == entry.get('assignableByRefinement')
         assert indexed['packageId'] == 'vertair-core-agents'
-    assert registry.get_agent('desktop-agent') is None
+    # Nor does the index: no installed agent owns the retired agent's stream.
+    assert 'desktop' not in [registry.get_agent(a)['routing']['channelSuffix'] for a in registry.get_all_agent_ids()]
 
 
 def test_a_test_module_adds_its_agent_beside_the_core_module_without_editing_core(with_test_module):
