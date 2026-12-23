@@ -20,7 +20,8 @@
 #     agent session reads it;
 #   - runs the tool in the working tree, in a process group of its own, and
 #     on SIGTERM, SIGINT or SIGHUP, which sudo relays from the chat process,
-#     ends that whole group: the tool and every child it started (REQ-06).
+#     ends the session's processes: the tool and every child it started,
+#     whatever its process group or session (end-processes.js, REQ-06).
 #     When the tool exits by itself, whatever it left behind is ended too.
 # umask 002 keeps what the session writes in the library group-writable, as
 # `session` does, so the PM Agents can still edit it.
@@ -33,6 +34,8 @@
 # a test points them at a checkout.
 set -eu
 umask 002
+
+end_processes="$(dirname "$0")/end-processes.js"
 
 : "${VERTAIR_CHAT_SESSION_ID:?VERTAIR_CHAT_SESSION_ID is required}"
 : "${VERTAIR_CHAT_WORKDIR:?VERTAIR_CHAT_WORKDIR is required}"
@@ -67,6 +70,14 @@ done
 
 cd "$VERTAIR_CHAT_WORKDIR"
 
+# Ends the session's processes, the tool's group among them. If that cannot
+# run, the group is still killed.
+group=
+end_session() {
+  node "$end_processes" "$VERTAIR_CHAT_SESSION_ID" $group || true
+  if [ -n "$group" ]; then kill -KILL "-$group" 2>/dev/null || true; fi
+}
+
 # The tool reads its prompt on standard input. An asynchronous command's
 # standard input is /dev/null unless it is redirected explicitly, so it is
 # passed on through descriptor 3.
@@ -75,19 +86,9 @@ setsid "$@" <&3 3<&- &
 group=$!
 exec 3<&-
 
-end_group() {
-  kill -TERM "-$group" 2>/dev/null || true
-  tries=0
-  while kill -0 "-$group" 2>/dev/null && [ "$tries" -lt 30 ]; do
-    sleep 0.1
-    tries=$((tries + 1))
-  done
-  kill -KILL "-$group" 2>/dev/null || true
-}
-
-trap 'end_group; exit 143' TERM INT HUP
+trap 'end_session; exit 143' TERM INT HUP
 
 status=0
 wait "$group" || status=$?
-kill -KILL "-$group" 2>/dev/null || true
+end_session
 exit "$status"

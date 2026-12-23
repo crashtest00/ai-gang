@@ -1,5 +1,6 @@
 {
   "crashOn": "/crash",
+  "holdOn": "/hold",
   "steps": [
     { "event": { "type": "text", "text": "You wrote: {input}. " } },
     { "probe": true },

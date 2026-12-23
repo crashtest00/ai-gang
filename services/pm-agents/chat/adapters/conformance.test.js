@@ -106,6 +106,28 @@ async function gone(pids, ms = 10000) {
   return !pids.some(alive);
 }
 
+// Every process a turn's probe started (stub-tool.js): the tool, its child
+// in its group, its detached child and its `setsid` child.
+const started = (probe) => [probe.pid, probe.child, probe.detached, probe.setsid];
+
+// The processes, other than zombies, whose environment carries the session id.
+function carrying(id) {
+  const found = [];
+  for (const name of fs.readdirSync('/proc')) {
+    if (!/^[0-9]+$/.test(name)) continue;
+    try {
+      const stat = fs.readFileSync(`/proc/${name}/stat`, 'utf8');
+      if (stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z')) continue;
+      if (fs.readFileSync(`/proc/${name}/environ`, 'latin1').split('\0').includes(`VERTAIR_CHAT_SESSION_ID=${id}`)) {
+        found.push(Number(name));
+      }
+    } catch {
+      // It exited, or is not this user's.
+    }
+  }
+  return found;
+}
+
 // The probe the current turn's stand-in wrote (stub-tool.js). Each send
 // below first removes the last turn's, so this waits for this turn's.
 async function readProbe(ws, ms = 10000) {
@@ -152,27 +174,33 @@ for (const name of ['stub', 'claude-code']) {
     assert.equal(ran.umask, '2');
     assert.equal(ran.env.HARNESS_CREDENTIAL, 'harness-value');
     assert.equal(ran.env.VERTAIR_LIBRARY_TOKEN, TOKEN);
-    // What the tool left behind when it exited is ended with it.
-    assert.ok(await gone([ran.pid, ran.child]), 'the finished turn left a process behind');
+    // What the tool left behind when it exited is ended with it, in its
+    // group or not.
+    assert.ok(await gone(started(ran)), 'the finished turn left a process behind');
+    assert.deepEqual(carrying(SESSION_ID), []);
 
-    // Interrupt ends the current turn, and its subprocess and every child.
+    // Interrupt ends the current turn, and its subprocess and every child,
+    // in the tool's group or out of it.
     send(chat, 'second');
     await chat.next((event) => event.type === 'text');
     const interrupted = await readProbe(ws);
-    assert.ok(alive(interrupted.child));
+    assert.ok(started(interrupted).every(alive), 'a child the probe started is not running');
     chat.session.interrupt();
     const end = await chat.next((event) => event.type === 'turn_end');
     assert.equal(end.reason, 'interrupted');
-    assert.ok(await gone([interrupted.pid, interrupted.child]), 'the interrupted turn left a process behind');
+    assert.ok(await gone(started(interrupted)), 'the interrupted turn left a process behind');
+    assert.deepEqual(carrying(SESSION_ID), []);
 
     // The session still takes a prompt, and stop ends it mid-turn.
     send(chat, 'third');
     const third = await chat.next((event) => event.type === 'text');
     assert.equal(third.text, 'You wrote: third. ');
     const stopped = await readProbe(ws);
+    assert.ok(started(stopped).every(alive), 'a child the probe started is not running');
     const before = chat.events.length;
     await chat.session.stop();
-    assert.ok(await gone([stopped.pid, stopped.child]), 'the stopped session left a process behind');
+    assert.ok(await gone(started(stopped)), 'the stopped session left a process behind');
+    assert.deepEqual(carrying(SESSION_ID), []);
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(chat.events.length, before, 'an event followed the stop');
     assert.throws(() => chat.session.send('after the stop'), /not running/);
@@ -182,11 +210,14 @@ for (const name of ['stub', 'claude-code']) {
     const ws = workspace(t);
     const chat = open(name, ws);
     chat.session.start(ws.worktree, ws.env);
-    chat.session.send('/crash');
+    send(chat, '/crash');
     const error = await chat.next((event) => event.type === 'error');
     assert.equal(error.fatal, true);
     assert.match(error.message, /exited unexpectedly \(status 70\)/);
     assert.ok(!chat.events.some((event) => event.type === 'turn_end'));
+    // The crashed tool's children, in its group or out of it, are ended.
+    assert.ok(await gone(started(await readProbe(ws))), 'the crashed turn left a process behind');
+    assert.deepEqual(carrying(SESSION_ID), []);
     await chat.session.stop();
   });
 }
