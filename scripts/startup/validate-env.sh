@@ -100,6 +100,11 @@ for (const item of origins) {
 }
 
 const proxies = items(process.env.CORE_TRUSTED_PROXIES);
+// An IPv4-mapped IPv6 entry (::ffff:192.0.2.10) stands for its IPv4 address,
+// so its prefix may not reach outside the mapped addresses (below /96); Core
+// refuses the same (access/proxy_settings.py).
+const mapped = new net.BlockList();
+mapped.addSubnet('::ffff:0:0', 96, 'ipv6');
 if (origins.length > 0 && proxies.length === 0) {
   faults.push('CORE_PUBLIC_ORIGINS is set but CORE_TRUSTED_PROXIES is empty: every person would share one login limit. List the reverse proxy\'s address, or host');
 }
@@ -108,7 +113,8 @@ for (const item of proxies) {
   const [address, prefix, ...rest] = item.split('/');
   const version = bare(address) ? net.isIP(address) : 0;
   const valid = version !== 0 && rest.length === 0
-    && (prefix === undefined || (/^[0-9]{1,3}$/.test(prefix) && Number(prefix) <= (version === 4 ? 32 : 128)));
+    && (prefix === undefined || (/^[0-9]{1,3}$/.test(prefix) && Number(prefix) <= (version === 4 ? 32 : 128)
+      && !(version === 6 && mapped.check(address, 'ipv6') && Number(prefix) < 96)));
   if (!valid) faults.push(`CORE_TRUSTED_PROXIES: '${item}' is neither an address, a range nor host`);
 }
 

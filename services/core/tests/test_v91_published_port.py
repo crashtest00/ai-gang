@@ -197,6 +197,7 @@ def test_req05_the_default_route_is_read_from_the_kernels_routing_table(tmp_path
      "CORE_TRUSTED_PROXIES: 'proxy.example.com' is neither an address, a range nor host"),
     ('CORE_TRUSTED_PROXIES', '192.0.2.10/33', "CORE_TRUSTED_PROXIES: '192.0.2.10/33' is neither"),
     ('CORE_TRUSTED_PROXIES', 'fe80::1%eth0', "CORE_TRUSTED_PROXIES: 'fe80::1%eth0' is neither"),
+    ('CORE_TRUSTED_PROXIES', '::ffff:192.0.2.0/90', "CORE_TRUSTED_PROXIES: '::ffff:192.0.2.0/90' is neither"),
 ])
 def test_req05_core_refuses_to_start_on_a_value_startup_would_have_refused(name, value, message):
     """Startup refuses these before any container exists (validate-env.sh, its
@@ -324,6 +325,39 @@ def test_req06_core_never_uses_x_forwarded_host(db, trusted_proxy):
     response = published(PROXY).get('/health', HTTP_HOST='core:9100', HTTP_X_FORWARDED_HOST='evil.example')
     assert response.status_code == 200
     assert response.wsgi_request.get_host() == 'core:9100'
+
+
+def test_req06_a_trusted_proxy_written_in_ipv4_mapped_form_is_its_ipv4_network():
+    networks = proxy_settings.trusted_proxies('::ffff:192.0.2.10, ::ffff:192.0.2.0/120, ::ffff:c000:20b, 2001:db8::/64')
+    assert [str(n) for n in networks] == ['192.0.2.10/32', '192.0.2.0/24', '192.0.2.11/32', '2001:db8::/64']
+
+
+@pytest.mark.parametrize('entry', ['::ffff:192.0.2.10', '::ffff:192.0.2.0/120'])
+@pytest.mark.parametrize('peer', [PROXY, f'::ffff:{PROXY}'], ids=['ipv4-peer', 'mapped-peer'])
+def test_req06_a_mapped_form_trusted_proxy_is_trusted_from_an_ipv4_or_mapped_peer(db, settings, entry, peer):
+    settings.TRUSTED_PROXY_NETWORKS = proxy_settings.trusted_proxies(entry)
+    response = published(peer).get(LOGIN, HTTP_X_FORWARDED_FOR='203.0.113.5', HTTP_X_FORWARDED_PROTO='https')
+    assert response.status_code == 200
+    assert response.wsgi_request.META['REMOTE_ADDR'] == '203.0.113.5'
+    assert response.wsgi_request.is_secure()
+
+
+def test_req06_an_ipv4_trusted_proxy_reported_as_a_mapped_peer_is_trusted_and_counts_by_the_last_entry(
+        db, trusted_proxy):
+    """A dual-stack listener reports the IPv4 proxy as ``::ffff:192.0.2.10``;
+    it is still the trusted proxy, so each client is counted by the last
+    X-Forwarded-For entry, a mapped entry as its IPv4 address."""
+    make_user()
+    proxy = published(f'::ffff:{PROXY}')
+    response = proxy.get(LOGIN, HTTP_X_FORWARDED_FOR='10.9.9.9, 203.0.113.5')
+    assert response.wsgi_request.META['REMOTE_ADDR'] == '203.0.113.5'
+    for _ in range(5):
+        assert not limited(post_password(proxy, 'wrong', HTTP_X_FORWARDED_FOR='203.0.113.5'))
+    assert limited(post_password(proxy, HTTP_X_FORWARDED_FOR='203.0.113.5'))
+    assert limited(post_password(proxy, HTTP_X_FORWARDED_FOR='::ffff:203.0.113.5'))
+    # Another client through the same proxy, and the proxy itself, are not limited.
+    assert post_password(proxy, HTTP_X_FORWARDED_FOR='203.0.113.6').status_code == 302
+    assert post_password(published(f'::ffff:{PROXY}')).status_code == 302
 
 
 # --------------------------------------------------------------------------- REQ-07
