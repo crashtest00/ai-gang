@@ -498,7 +498,9 @@ def project_subscriber(tmp_path):
 
 
 def _dispatch_prompt(agent: str) -> str:
-    return f'## DISPATCH\nAgent id: {agent}\n\nRead /agent-docs/{BACKEND_INSTRUCTIONS} and do the task.'
+    # The subscriber refuses a block that lacks any of the four required fields.
+    return (f'## DISPATCH\nAgent id: {agent}\nModel: standard-model\nTools: \nSkills: \n\n'
+            f'Read /agent-docs/{BACKEND_INSTRUCTIONS} and do the task.')
 
 
 def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_subscriber):
