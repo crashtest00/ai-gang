@@ -103,6 +103,8 @@ write — worth one retry, and a BLOCKED marker if it keeps failing). A
 timeout prints its own message; retry once with a longer `--timeout-ms`
 before treating it as a failure worth blocking on.
 
+**Commit what is delivered.** A delivered file is part of the project's source. Commit it at the path it was delivered to, which is the printed path, in the pull request of the work item that requested it.
+
 ---
 
 ## Workflow

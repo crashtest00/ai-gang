@@ -70,11 +70,9 @@ Agent definitions live in `~/vertair/setup/agents/` and are mounted read-only in
 
 ## Container Topology
 
-**One container per repo.** A repo is the natural unit of context, dependencies, and deployment. Containers are isolated: they see only their own codebase, carry only the credentials they need, and receive only the tickets relevant to their concern.
+**One container per project.** A project is one repository, the natural unit of context, dependencies, and deployment. The container is isolated: it sees only its own codebase and carries only the credentials it needs.
 
-For projects with multiple repos (e.g. a separate frontend and backend), each repo gets its own container on a shared Docker network. Containers communicate at `http://service-name:PORT` — a real running API, no mocks.
-
-Every container sets an `AGENT_CHANNEL_SUFFIX` (e.g. `backend`, `frontend`) that ScrumMaster uses to route the right subtasks to the right container.
+By default, that one container consumes the work for every agent in `agents.json` that is not marked `assignableByRefinement: false` (refinement, backend, frontend, devops and desktop), one stream after another. Setting `AGENT_CHANNEL_SUFFIX` to one role, or `AGENT_CHANNEL_SUFFIXES` to a comma-separated list, scopes a container to those roles' streams; a suffix no agent in `agents.json` owns makes the container exit at start with an error naming it. `scripts/init-project.sh` sets neither.
 
 ---
 
