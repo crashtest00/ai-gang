@@ -40,32 +40,11 @@ function writeTables(root, tables) {
   fs.writeFileSync(path.join(root, 'binding', 'tables.json'), JSON.stringify(tables, null, 2));
 }
 
-// The real snapshot module, linked into the root. The binding track exports
-// `hashSnapshot` from it (Agent Definitions REQ-07: "the build exports it");
-// until that change is merged into this branch the real module does not, so
-// this writes a stand-in that compiles the real file's own text with that one
-// export added, and the recorded skill versions are still the real digest.
-// Once the real module exports it, the stand-in is never written.
+// The real snapshot module, linked into the root. The binding track's
+// `setup/dispatch-snapshot.js` exports `hashSnapshot` (Agent Definitions
+// REQ-07: "the build exports it"), so ScrumMaster reads the real digest.
 function linkSnapshotModule(root) {
-  const real = path.join(SETUP, 'dispatch-snapshot.js');
-  const target = path.join(root, 'dispatch-snapshot.js');
-  if (typeof require(real).hashSnapshot === 'function') {
-    fs.symlinkSync(real, target);
-    return;
-  }
-  fs.writeFileSync(target, [
-    "'use strict';",
-    "const fs = require('fs');",
-    "const Module = require('module');",
-    "const path = require('path');",
-    `const real = ${JSON.stringify(real)};`,
-    'const m = new Module(real, module);',
-    'm.filename = real;',
-    'm.paths = Module._nodeModulePaths(path.dirname(real));',
-    "m._compile(fs.readFileSync(real, 'utf8') + '\\nmodule.exports.hashSnapshot = hashSnapshot;\\n', real);",
-    'module.exports = m.exports;',
-    '',
-  ].join('\n'));
+  fs.symlinkSync(path.join(SETUP, 'dispatch-snapshot.js'), path.join(root, 'dispatch-snapshot.js'));
 }
 
 // Build an agent-docs root. `modules` replaces the installed modules with a
