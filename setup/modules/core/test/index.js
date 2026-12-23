@@ -39,6 +39,40 @@ function walk(dir, out = []) {
   return out;
 }
 
+// Every definition file under every module directory of `root` (each .ts, .js,
+// .mjs and .cjs file outside `test/` and `node_modules/`), checked against
+// Definitions REQ-01: only the core module's `define.ts` declares `defineAgent`
+// and `definePrompt`, and a file that calls either imports it from there.
+function scanDefinitionFiles(root) {
+  const coreDefine = path.join(root, 'core', 'define.ts');
+  const scanned = [];
+  const violations = [];
+  for (const mod of fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory())) {
+    const dir = path.join(root, mod.name);
+    const files = walk(dir).filter((f) => {
+      const rel = path.relative(dir, f).split(path.sep);
+      return /\.(ts|js|mjs|cjs)$/.test(f) && !rel.includes('test') && !rel.includes('node_modules');
+    });
+    for (const file of files) {
+      if (file === coreDefine) continue;
+      scanned.push(file);
+      const rel = path.relative(root, file);
+      const src = fs.readFileSync(file, 'utf8');
+      for (const name of ['defineAgent', 'definePrompt']) {
+        const declares = new RegExp(`(function\\s+${name}\\b|\\b(const|let|var)\\s+${name}\\b|\\bclass\\s+${name}\\b)`).test(src);
+        if (declares) violations.push(`${rel}: declares its own ${name}`);
+        const calls = new RegExp(`(^|[^\\w.])${name}\\s*\\(`).test(src.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, ''));
+        if (!calls || declares) continue;
+        const imports = [...src.matchAll(/import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)]
+          .filter((m) => m[1].split(',').some((n) => n.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0] === name));
+        const fromCore = imports.some((m) => m[2].startsWith('.') && path.resolve(path.dirname(file), m[2]) === coreDefine);
+        if (!fromCore) violations.push(`${rel}: calls ${name} without importing it from the core module`);
+      }
+    }
+  }
+  return { scanned, violations };
+}
+
 // ---- Agent Discovery REQ-01, Agent Migration REQ-01, Agent Definitions REQ-13
 
 test('manifest: packaging fields, and exactly the six entry agents (Discovery REQ-01, Migration REQ-01)', () => {
@@ -150,9 +184,36 @@ test('definitions: define functions return their argument unchanged, and are the
   const p = { name: 'x', toolDescription: 'x', prompt: 'x', model: 'm' };
   assert.equal(defineAgent(a), a);
   assert.equal(definePrompt(p), p);
-  for (const file of ['definitions.ts', 'tools.ts']) {
-    const src = fs.readFileSync(path.join(moduleDir, file), 'utf8');
-    assert.equal(/function\s+define(Agent|Prompt)\b/.test(src), false, file);
+  const found = scanDefinitionFiles(modulesDir);
+  assert.ok(found.scanned.length >= 2, 'the scan reaches the core module\'s definition files');
+  assert.deepEqual(found.violations, []);
+});
+
+test('definitions: the enforcement scan fails on a module that declares its own define function or calls one it did not import from core (Definitions REQ-01)', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'modules-fixture-'));
+  try {
+    fs.cpSync(moduleDir, path.join(root, 'core'), { recursive: true, filter: (src) => !src.includes('node_modules') });
+    const other = path.join(root, 'other');
+    fs.mkdirSync(path.join(other, 'nested'), { recursive: true });
+    fs.writeFileSync(path.join(other, 'package.json'), '{}');
+    // A compliant module: imports the helpers from the core module.
+    fs.writeFileSync(path.join(other, 'good.ts'), "import { defineAgent } from '../core/define.ts';\nexport const agents = { a: defineAgent({}) };\n");
+    assert.deepEqual(scanDefinitionFiles(root).violations, []);
+    // Its own declaration, in three forms.
+    fs.writeFileSync(path.join(other, 'own-function.ts'), 'export function defineAgent(a) { return a; }\n');
+    fs.writeFileSync(path.join(other, 'nested', 'own-const.js'), 'const definePrompt = (p) => p;\nmodule.exports = { definePrompt };\n');
+    // A call with no import, and a call imported from somewhere that is not the core module.
+    fs.writeFileSync(path.join(other, 'no-import.ts'), 'export const agents = { a: defineAgent({}) };\n');
+    fs.writeFileSync(path.join(other, 'wrong-import.ts'), "import { definePrompt } from './mine.ts';\nexport const prompts = { p: definePrompt({}) };\n");
+    const failing = scanDefinitionFiles(root).violations.map((v) => v.split(':')[0]).sort();
+    assert.deepEqual(failing, [
+      path.join('other', 'nested', 'own-const.js'),
+      path.join('other', 'no-import.ts'),
+      path.join('other', 'own-function.ts'),
+      path.join('other', 'wrong-import.ts'),
+    ]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

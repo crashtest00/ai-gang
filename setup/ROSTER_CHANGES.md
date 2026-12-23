@@ -52,8 +52,16 @@ Line numbers move as code changes. When the search returns a site this document 
 
 ## 2. Adding an agent
 
-1. Add the agent's definition to a module, or add a new module directory under `setup/modules/` that carries it. A definition is complete when it has: model `standard`; every tool name in the harness binding's tool table requested, with `run-shell` among them whenever a script tool is requested; and the skills `a2a-submit` and `comment-threads`. The core module's `refinement` definition (`setup/modules/core/definitions.ts`) is the template. A definition with no model, or a grant that holds a script tool without `run-shell`, is refused at dispatch.
-2. Add the agent's entry to that module's `package.json` under `vertair.agents.<id>`: `displayName`, `routing.channelSuffix`, `agentCard`, `definition` (and `profile` where the definition has profiles). Also add the id to `standardagent.entryAgents`.
+1. Add the agent's definition to a module, or add a new module directory under `setup/modules/` that carries it. A new module directory must hold a `package.json`, or both registries skip it as not a module. That `package.json` must have each of these, or ScrumMaster and Core refuse to start:
+   - `name`, a non-empty string, unique among the modules (the packageId);
+   - `version`, a non-empty string;
+   - `keywords`, a list that includes `standardagent`;
+   - `standardagent.entryAgents`, a non-empty list of agent ids, with no `standardagent.parentHooks` key;
+   - `vertair.specVersion` equal to `"0.2.0"`;
+   - `vertair.agents`, a non-empty object holding one entry for each id in `entryAgents` and no other entry.
+
+   The agent's id must also be offered by no other module. A standard agent's definition is a file whose named exports are `agents` (each entry agent's id to its agent object) and `prompts` (each prompt's name to its prompt object); the agent's working side names its prompt, and `prompts` must hold it. A definition is complete when it has: model `standard`; every tool name in the harness binding's tool table requested, with `run-shell` among them whenever a script tool is requested; and the skills `a2a-submit` and `comment-threads`. The core module's `refinement` definition (`setup/modules/core/definitions.ts`) is the template. A definition with no model, or a grant that holds a script tool without `run-shell`, is refused at dispatch.
+2. Add the agent's entry to that module's `package.json` under `vertair.agents.<id>`. Each entry needs `displayName` and `routing.channelSuffix` (each a non-empty string), and `agentCard` with a non-empty `name` and a non-empty `description`. `assignableByRefinement` is optional and must be `true` or `false` when present. A standard agent also needs `definition`, a module-relative path to a file that exists and that exports the agent under its id in `agents`; add `profile` where the definition has profiles, naming a profile of the agent's prompt. An entry holds either `definition` or `exception`, never both. A non-standard agent holds `exception`, `instructions`, `model` and `tools` (a list) instead of `definition`, and `skills` (a list) is optional. Also add the id to `standardagent.entryAgents`.
 3. Enable the agent in each existing project that should use it: add its id to that project's `agents` list in `services/scrummaster/config/projects.json`. That is the only line outside the module. A project that does not list the agent refuses an assignment to it with `AGENT_NOT_AVAILABLE`. The list keeps its meaning: it is the record of which installed agents the project enables, and nothing enables an agent everywhere.
 4. Restart in the order of section 6.
 
@@ -113,8 +121,8 @@ A surface that is per project (a project's enabled agents, the stream topology, 
 
 Restart in this order, always:
 
-1. **Core's services, then ScrumMaster.** Core's services that mount the modules are `api`, `relay`, `consumers` and `librarian` (`services/core/docker-compose.yml`, each mounting `../../setup/modules` at `/agent-docs/modules`). ScrumMaster mounts `setup/` at `/agent-docs` (`services/scrummaster/docker-compose.yml`). ScrumMaster's startup creates the consumer group of every enabled agent's stream before anything is dispatched (`bootstrapStreams`), and each group starts at the stream's beginning (`ensureGroup` creates it at `'0'`).
-2. **The PM Agents container and each project container.** A subscriber reads the agents it consumes for at startup, from the manifests (`setup/channel-suffixes.js`). The PM Agents container (`pm-agents` in `services/core/docker-compose.yml`) reads each project's `agents` list at its entrypoint, so it restarts here too.
+1. **Core's services, then ScrumMaster.** Core's services that mount the modules are `migrate` (a one-shot that runs the database migration and exits), `api`, `relay`, `consumers` and `librarian` (`services/core/docker-compose.yml`, each mounting `../../setup/modules` at `/agent-docs/modules`). Only `api`, `relay`, `consumers` and `librarian` are long-running and need the restart. ScrumMaster mounts `setup/` at `/agent-docs` (`services/scrummaster/docker-compose.yml`). ScrumMaster's startup creates the consumer group of every enabled agent's stream before anything is dispatched (`bootstrapStreams`), and each group starts at the stream's beginning (`ensureGroup` creates it at `'0'`).
+2. **The PM Agents container and each project container.** A subscriber reads the agents it consumes for at startup, from the manifests (`setup/channel-suffixes.js`). A project's `dev` container runs `tail -f /dev/null`, so restarting it starts no subscriber: after each restart, start the subscriber by hand (the last command below). The PM Agents container (`pm-agents` in `services/core/docker-compose.yml`) reads each project's `agents` list at its entrypoint, so it restarts here too.
 
 The gap between the two steps loses nothing. The group created in step 1 reads from the stream's beginning, so a task dispatched between the steps waits on the stream and is consumed when step 2 completes.
 
@@ -125,9 +133,10 @@ docker compose -f services/core/docker-compose.yml restart api relay consumers l
 docker compose -f services/scrummaster/docker-compose.yml restart scrummaster
 docker compose -f services/core/docker-compose.yml restart pm-agents
 docker compose -f projects/<project>/docker-compose.yml restart dev      # each project
+docker compose -f projects/<project>/docker-compose.yml exec dev node /agent-docs/subscriber.js &   # each project, after its restart
 ```
 
-Run the last line once for each project directory under `projects/`. The project container's compose service is named `dev` and its container `<project>-dev` (`scripts/init-project.sh`).
+Run the last two lines once for each project directory under `projects/`; the subscriber command is the one `scripts/init-project.sh` prints and `docs/UserGuide.md` documents. The project container's compose service is named `dev` and its container `<project>-dev` (`scripts/init-project.sh`).
 
 ## 7. Checks
 
@@ -135,7 +144,7 @@ After the restarts:
 
 - ScrumMaster's log says `[registry] Loaded <n> agent(s) from <m> module(s)`, and Core's registry loads the same agents.
 - A retired or renamed id still named in a project's list is logged absent, once per project.
-- Every enabled agent's stream has a consumer group `agent-<suffix>`: `XINFO GROUPS vertair:agent:<project>:<suffix>` on Redis (`scripts/redis-streams-health.sh` reports the streams).
+- Every enabled agent's stream has a consumer group `agent-<suffix>`: `XINFO GROUPS vertair:agent:<project>:<suffix>` on Redis (`scripts/redis-streams-health.sh` reports the streams). With no suffixes, the script inspects only `refinement`, `backend`, `frontend` and `devops`, so pass every suffix to check, including the added agent's `routing.channelSuffix`: `scripts/redis-streams-health.sh <project> refinement backend frontend devops <new-suffix>`.
 - A work item assigned to the agent in a project that lists it is dispatched, and the session's environment has `VERTAIR_AGENT_ID` set to the agent's id.
 
 ## 8. Not covered here
