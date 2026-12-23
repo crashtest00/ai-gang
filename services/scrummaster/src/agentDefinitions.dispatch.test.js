@@ -109,6 +109,11 @@ fs.mkdirSync(path.join(MODULES, 'testmod', 'skills', 'bareskill'), { recursive: 
 fs.writeFileSync(path.join(MODULES, 'testmod', 'skills', 'bareskill', 'notes.md'), 'Not a skill: no SKILL.md.\n');
 fs.mkdirSync(path.join(MODULES, 'loose', 'skills', 'looseskill'), { recursive: true });
 fs.writeFileSync(path.join(MODULES, 'loose', 'skills', 'looseskill', 'SKILL.md'), skillText('looseskill'));
+// The accepted-property list ScrumMaster reads is the core module's, beside
+// its 0.2.0 types: this directory holds only the real define.ts, so it is no
+// module (no package.json) and adds no agent.
+fs.mkdirSync(path.join(MODULES, 'core'));
+fs.symlinkSync(path.join(SETUP, 'modules', 'core', 'define.ts'), path.join(MODULES, 'core', 'define.ts'));
 const AGENT_DOCS = useAgentDocs({ modules: MODULES });
 const CONFIG = tempRoot('scrummaster-projects-');
 process.env.PROJECTS_CONFIG_PATH = writeProjects(CONFIG, [
@@ -546,6 +551,16 @@ for (const [agentId, named] of REFUSALS) {
     await assertRefused(t, agentId, named);
   });
 }
+
+test('REQ-09: the list of accepted properties beside the 0.2.0 types in the core module is the specification\'s', async () => {
+  const { ACCEPTED_PROPERTIES } = await import(path.join(SETUP, 'modules', 'core', 'define.ts'));
+  assert.deepEqual(structuredClone(ACCEPTED_PROPERTIES), {
+    agent: SPEC_ACCEPTED.AgentDefinition,
+    workingSide: SPEC_ACCEPTED.PromptSide,
+    humanSide: SPEC_ACCEPTED.HumanSide,
+    prompt: SPEC_ACCEPTED.PromptDefinition,
+  });
+});
 
 test('REQ-10: every property the 0.2.0 types declare and REQ-09 does not accept is refused', async (t) => {
   assert.ok(propertyAgents.length >= 22, `define.ts yielded only ${propertyAgents.length} unaccepted properties`);

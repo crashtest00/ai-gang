@@ -17,6 +17,7 @@
 //   binding/tables.json   the binding's tool and model tables
 //   commons/skills/       the commons skills, part of the approved set
 //   dispatch-snapshot.js  `hashSnapshot`, the digest each skill's version is
+//   modules/core/define.ts  the accepted-property list, beside the 0.2.0 types
 //
 // and, through the registry, each installed module's `skills/` and the
 // instruction files an agent names.
@@ -32,16 +33,27 @@ function agentDocsPath() {
 
 // ---------------------------------------------------------------------------
 // The properties the binding accepts (Agent Definitions REQ-09), by name, on
-// the specification's 0.2.0 agent, side and prompt types. Every other property
-// is refused (REQ-04, REQ-10), whether the 0.2.0 types declare it or not.
+// the specification's 0.2.0 agent, side and prompt types. The list is the core
+// module's, written beside the 0.2.0 types it declares (`ACCEPTED_PROPERTIES`
+// in modules/core/define.ts on the agent docs mount). Every other property is
+// refused (REQ-04, REQ-10), whether the 0.2.0 types declare it or not.
 // `hooks` is accepted only when empty, and `stopOnResponse` only when true.
 // ---------------------------------------------------------------------------
-const ACCEPTED = Object.freeze({
-  agent: Object.freeze(['name', 'title', 'description', 'sideA', 'sideB', 'hooks']),
-  workingSide: Object.freeze(['prompt', 'label', 'stopOnResponse', 'maxSteps']),
-  humanSide: Object.freeze(['human', 'label']),
-  prompt: Object.freeze(['name', 'toolDescription', 'prompt', 'model', 'tools', 'hooks', 'instructions', 'skills']),
-});
+const ACCEPTED_KEYS = ['agent', 'workingSide', 'humanSide', 'prompt'];
+
+function acceptedProperties() {
+  const file = path.join(agentDocsPath(), 'modules', 'core', 'define.ts');
+  let accepted;
+  try {
+    accepted = require(file).ACCEPTED_PROPERTIES;
+  } catch (err) {
+    refuse(`the binding's list of accepted properties could not be read (${file}: ${err.message})`);
+  }
+  if (!accepted || !ACCEPTED_KEYS.every(key => Array.isArray(accepted[key]))) {
+    refuse(`${file} exports no ACCEPTED_PROPERTIES list for ${ACCEPTED_KEYS.join(', ')}`);
+  }
+  return accepted;
+}
 
 // The one-line form of the `## DISPATCH` block's fields. A value goes into the
 // subscriber's environment and argument list, so each name is one token that
@@ -172,6 +184,7 @@ function refuseHooks(object, where, agentId) {
 // The terms of a standard-form agent: its definition, working side and prompt,
 // each checked against what the binding accepts.
 function standardTerms(agent) {
+  const ACCEPTED = acceptedProperties();
   const id = agent.id;
   const definition = agent.agentDefinition;
   refuseUnaccepted(definition, ACCEPTED.agent, 'on the agent', id);

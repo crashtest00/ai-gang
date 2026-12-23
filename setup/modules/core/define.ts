@@ -90,6 +90,18 @@ export interface PromptDefinition {
   skills?: string[];
 }
 
+// The properties of the types above that the harness binding accepts, by
+// name; every other property, declared above or not, makes dispatch refuse
+// the agent. `hooks` is accepted only when empty, and `stopOnResponse` only
+// when true. Re-read the specification's agents and prompts pages, and this
+// list, whenever the pin above moves. ScrumMaster reads this list at dispatch.
+export const ACCEPTED_PROPERTIES = Object.freeze({
+  agent: Object.freeze(['name', 'title', 'description', 'sideA', 'sideB', 'hooks']),
+  workingSide: Object.freeze(['prompt', 'label', 'stopOnResponse', 'maxSteps']),
+  humanSide: Object.freeze(['human', 'label']),
+  prompt: Object.freeze(['name', 'toolDescription', 'prompt', 'model', 'tools', 'hooks', 'instructions', 'skills']),
+});
+
 export function defineAgent<T extends AgentDefinition>(definition: T): T {
   return definition;
 }
