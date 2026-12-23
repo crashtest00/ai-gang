@@ -6,6 +6,7 @@ import { Overview } from './views/Overview';
 import { TaskView } from './views/TaskView';
 import { DocumentView } from './views/DocumentView';
 import { OntologyView } from './views/ontology/OntologyView';
+import { WorkflowView } from './views/workflow/WorkflowView';
 
 /** Django's admin, one click from every view (UI Core Views REQ-03). */
 const ADMIN_HREF = '/django-admin/';
@@ -17,6 +18,7 @@ const VIEWS: { view: ViewName; label: string }[] = [
   { view: 'tasks', label: 'Tasks' },
   { view: 'documents', label: 'Documents' },
   { view: 'graph', label: 'Ontology' },
+  { view: 'workflow', label: 'Workflow' },
 ];
 
 /** What shows instead of every view when Core names a gate (REQ-02): one link, or the refusal and the log-out link. */
@@ -120,6 +122,7 @@ export default function App() {
         {route.view === 'overview' && <Overview username={username} />}
         {route.view === 'tasks' && <TaskView route={route} go={go} />}
         {route.view === 'graph' && <OntologyView route={route} go={go} />}
+        {route.view === 'workflow' && <WorkflowView route={route} go={go} />}
         {documentsOpened && (
           <div hidden={route.view !== 'documents'} className="h-full">
             <DocumentView username={username} openRef={route.view === 'documents' ? route.ref : undefined} go={go} active={route.view === 'documents'} />

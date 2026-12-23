@@ -33,3 +33,11 @@ test('the ontology view keeps its node and its class in the fragment', () => {
   expect(formatRoute({ view: 'graph', node: 'urn:vertair:work-item:w1' })).toBe('#/graph?node=urn%3Avertair%3Awork-item%3Aw1');
   expect(formatRoute({ view: 'graph' })).toBe('#/graph');
 });
+
+test('the workflow view keeps its project and its tab in the fragment', () => {
+  expect(parseHash('#/workflow?project=alpha&tab=statuses')).toEqual({ view: 'workflow', project: 'alpha', tab: 'statuses' });
+  expect(parseHash('#/workflow?tab=lifecycle')).toEqual({ view: 'workflow', project: undefined, tab: 'lifecycle' });
+  expect(parseHash('#/workflow?tab=other')).toEqual({ view: 'workflow', project: undefined, tab: undefined });
+  expect(formatRoute({ view: 'workflow', project: 'alpha', tab: 'statuses' })).toBe('#/workflow?project=alpha&tab=statuses');
+  expect(formatRoute({ view: 'workflow' })).toBe('#/workflow');
+});
