@@ -164,6 +164,9 @@ const REDIS_PORT = '16399';
 const REDIS_URL = process.env.REDIS_TEST_URL || `redis://localhost:${REDIS_PORT}`;
 const PROJECT = `t2bind-${crypto.randomUUID().slice(0, 8)}`;
 const SUFFIX = 'backend';
+// The project of the second subscriber, the one whose binding tables are
+// missing or corrupt.
+const TABLES_PROJECT = `${PROJECT}-tables`;
 
 let redis;
 let subscriber;
@@ -187,66 +190,78 @@ function waitFor(condition, timeoutMs, what) {
   });
 }
 
-before(async () => {
-  const { createClient } = require('redis');
-  redis = createClient({ url: REDIS_URL });
-  await redis.connect();
-
+// Starts a subscriber process from `script` for `project`, with the harness
+// stand-in first on its PATH; its output goes to `sink`. Resolves once it
+// consumes, with the process and the file the stand-in records each call in.
+async function startSubscriber(script, project, sink) {
   const dir = tempDir('t2-subscriber-');
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, HARNESS_COMMAND), HARNESS_STAND_IN, { mode: 0o755 });
   const preload = path.join(dir, 'preload.js');
   fs.writeFileSync(preload, PRELOAD);
-  record = path.join(dir, 'harness.log');
+  const calls = path.join(dir, 'harness.log');
   for (const sub of ['home', 'tmp']) fs.mkdirSync(path.join(dir, sub));
 
-  subscriber = spawn(process.execPath, ['-r', preload, path.join(__dirname, 'subscriber.js')], {
+  const child = spawn(process.execPath, ['-r', preload, script], {
     env: {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
-      PROJECT_NAME: PROJECT,
+      PROJECT_NAME: project,
       REDIS_HOST: '127.0.0.1',
       REDIS_PORT,
       AGENT_CHANNEL_SUFFIX: SUFFIX,
       AGENT_MAX_ATTEMPTS: '1',
       HOME: path.join(dir, 'home'),
       TMPDIR: path.join(dir, 'tmp'),
-      TEST_RECORD: record,
+      TEST_RECORD: calls,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  subscriber.stdout.on('data', chunk => output.push(chunk.toString()));
-  subscriber.stderr.on('data', chunk => output.push(chunk.toString()));
-  await waitFor(() => output.join('').includes('Consuming'), 30000, 'the subscriber to start consuming');
+  child.stdout.on('data', chunk => sink.push(chunk.toString()));
+  child.stderr.on('data', chunk => sink.push(chunk.toString()));
+  await waitFor(() => sink.join('').includes('Consuming'), 30000, 'the subscriber to start consuming');
+  return { child, record: calls };
+}
+
+async function stopSubscriber(child) {
+  child.kill('SIGTERM');
+  await new Promise(resolve => {
+    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 10000);
+    child.on('exit', () => { clearTimeout(timer); resolve(); });
+  });
+}
+
+before(async () => {
+  const { createClient } = require('redis');
+  redis = createClient({ url: REDIS_URL });
+  await redis.connect();
+
+  ({ child: subscriber, record } = await startSubscriber(path.join(__dirname, 'subscriber.js'), PROJECT, output));
 });
 
 after(async () => {
-  if (subscriber) {
-    subscriber.kill('SIGTERM');
-    await new Promise(resolve => {
-      const timer = setTimeout(() => { subscriber.kill('SIGKILL'); resolve(); }, 10000);
-      subscriber.on('exit', () => { clearTimeout(timer); resolve(); });
-    });
-  }
+  if (subscriber) await stopSubscriber(subscriber);
   if (redis) {
-    const stream = `vertair:agent:${PROJECT}:${SUFFIX}`;
-    await redis.del([`vertair:gateway:${PROJECT}`, stream, `${stream}:dead`]);
+    for (const project of [PROJECT, TABLES_PROJECT]) {
+      const stream = `vertair:agent:${project}:${SUFFIX}`;
+      await redis.del([`vertair:gateway:${project}`, stream, `${stream}:dead`]);
+    }
     await redis.quit();
   }
 });
 
 // Publishes one dispatch and waits for the subscriber's task status for it.
-async function dispatch(prompt) {
+async function dispatch(prompt, project = PROJECT) {
   const taskId = crypto.randomUUID();
   const envelope = {
-    schemaVersion: '1', messageId: crypto.randomUUID(), kind: 'task', project: PROJECT,
+    schemaVersion: '1', messageId: crypto.randomUUID(), kind: 'task', project,
     taskId, contextId: crypto.randomUUID(), correlationId: null, createdAt: new Date().toISOString(),
     payload: { kind: 'message', messageId: crypto.randomUUID(), taskId, role: 'user', parts: [{ kind: 'text', text: prompt }] },
   };
-  await redis.xAdd(`vertair:agent:${PROJECT}:${SUFFIX}`, '*', { data: JSON.stringify(envelope) });
+  await redis.xAdd(`vertair:agent:${project}:${SUFFIX}`, '*', { data: JSON.stringify(envelope) });
   return waitFor(async () => {
-    for (const entry of await redis.xRange(`vertair:gateway:${PROJECT}`, '-', '+')) {
+    for (const entry of await redis.xRange(`vertair:gateway:${project}`, '-', '+')) {
       const status = JSON.parse(entry.message.data);
       if (status.taskId === taskId && status.kind === 'task_status') return status.payload;
     }
@@ -298,6 +313,16 @@ test('a dispatch launches with the block\'s model, its tool removals and turn li
   assert.ok(call.instructions[0].exists && call.instructions[0].inSnapshot, JSON.stringify(call.instructions));
 });
 
+test('a grant without run-shell launches with every harness tool the table maps to run-shell removed', async () => {
+  const granted = Object.keys(TABLES.tools).filter(name => name !== 'run-shell');
+  const before = harnessCalls().length;
+  const status = await dispatch(`## DISPATCH\nAgent id: backend-agent\nModel: model-one\nTools: ${granted.join(',')}\nSkills: \n\nprompt`);
+  assert.strictEqual(status.status, 'completed', JSON.stringify(status));
+  const call = harnessCalls()[before];
+  assert.ok(TABLES.tools['run-shell'].length >= 2, 'run-shell maps to every shell-running harness tool');
+  assert.deepStrictEqual(removed(call.argv), [...TABLES.tools['run-shell']].sort());
+});
+
 test('an empty grant and no skills launch with every mapped harness tool removed and an empty skills directory', async () => {
   const before = harnessCalls().length;
   const status = await dispatch('## DISPATCH\nAgent id: backend-agent\nModel: model-one\nTools: \nSkills: \n\nprompt');
@@ -318,6 +343,37 @@ test('a prompt with no DISPATCH block, and a block with no Tools line, are refus
   assert.strictEqual(noTools.status, 'failed');
   assert.match(noTools.diagnostic, /no "Tools" line/);
   assert.strictEqual(harnessCalls().length, before, 'the harness was never started');
+});
+
+test('a missing or corrupt binding tables file fails the dispatch as binding_tables_unreadable, naming the file, and nothing is launched', async () => {
+  // A copy of the subscriber whose binding/ beside it is this test's own;
+  // everything else it loads is the checkout's.
+  const dir = tempDir('t2-tables-');
+  fs.copyFileSync(path.join(__dirname, 'subscriber.js'), path.join(dir, 'subscriber.js'));
+  for (const rel of ['commons', 'dispatch-snapshot.js', 'channel-suffixes.js']) {
+    fs.symlinkSync(path.join(__dirname, rel), path.join(dir, rel));
+  }
+  fs.mkdirSync(path.join(dir, 'binding'));
+  const tablesFile = path.join(dir, 'binding', 'tables.json');
+  const sink = [];
+  const { child, record: calls } = await startSubscriber(path.join(dir, 'subscriber.js'), TABLES_PROJECT, sink);
+  try {
+    const prompt = '## DISPATCH\nAgent id: backend-agent\nModel: model-one\nTools: \nSkills: \n\nprompt';
+    for (const [what, write] of [
+      ['missing', () => {}],
+      ['not JSON', () => fs.writeFileSync(tablesFile, '{ "tools": ')],
+      ['without a tool table', () => fs.writeFileSync(tablesFile, JSON.stringify({ models: {} }))],
+    ]) {
+      write();
+      const status = await dispatch(prompt, TABLES_PROJECT);
+      assert.strictEqual(status.status, 'failed', what);
+      assert.strictEqual(status.reason, 'binding_tables_unreadable', `${what}: ${JSON.stringify(status)}`);
+      assert.ok(status.diagnostic.includes(tablesFile), `${what}: the diagnostic names the tables file: ${status.diagnostic}`);
+    }
+    assert.ok(!fs.existsSync(calls), 'the harness was never started');
+  } finally {
+    await stopSubscriber(child);
+  }
 });
 
 test('a skill in no skills directory fails the dispatch, naming the skill, and nothing is launched', async () => {

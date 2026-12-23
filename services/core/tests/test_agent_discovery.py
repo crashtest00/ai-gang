@@ -97,7 +97,7 @@ def test_the_index_of_the_core_module_equals_the_roster_at_the_base_less_desktop
     core_module_copy(modules)
     _point_at(settings, modules, _projects(tmp_path, {'name': PROJECT, 'agents': []}))
 
-    assert registry.get_all_agent_ids() == [entry['id'] for entry in base]
+    assert registry.module_agent_ids() == {entry['id'] for entry in base}
     for entry in base:
         indexed = registry.get_agent(entry['id'])
         assert indexed['displayName'] == entry['displayName']
@@ -106,14 +106,14 @@ def test_the_index_of_the_core_module_equals_the_roster_at_the_base_less_desktop
         assert indexed.get('assignableByRefinement') == entry.get('assignableByRefinement')
         assert indexed['packageId'] == 'vertair-core-agents'
     # Nor does the index: no installed agent owns the retired agent's stream.
-    assert 'desktop' not in [registry.get_agent(a)['routing']['channelSuffix'] for a in registry.get_all_agent_ids()]
+    assert 'desktop' not in [registry.get_agent(a)['routing']['channelSuffix'] for a in sorted(registry.module_agent_ids())]
 
 
 def test_a_test_module_adds_its_agent_beside_the_core_module_without_editing_core(with_test_module):
     indexed = registry.get_agent(TEST_AGENT)
     assert indexed['id'] == TEST_AGENT and indexed['packageId'] == 'test-extra'
     assert registry.get_agent('backend-agent')['packageId'] == 'vertair-core-agents'
-    assert TEST_AGENT in registry.get_all_agent_ids()
+    assert TEST_AGENT in registry.module_agent_ids()
     assert registry.get_project(PROJECT)['agents'][-1] == TEST_AGENT
     # An enabled and installed agent passes the real assignment validator.
     assert assignment.validate_assignment(PROJECT, TEST_AGENT)['ok'] is True
@@ -127,7 +127,7 @@ def test_with_another_modules_path_the_registry_indexes_that_directorys_modules_
     write_module(other, 'solo', {'solo-agent': agent_entry('solo-agent', 'solo')})
     _point_at(settings, other, _projects(tmp_path, {'name': PROJECT, 'agents': ['solo-agent']}))
 
-    assert registry.get_all_agent_ids() == ['solo-agent']
+    assert registry.module_agent_ids() == {'solo-agent'}
     assert registry.get_agent('backend-agent') is None
 
 
@@ -141,7 +141,7 @@ def test_a_directory_with_no_package_json_is_skipped_with_one_log_line_naming_it
 
     skipped = [r.getMessage() for r in caplog.records if 'not-a-module' in r.getMessage()]
     assert len(skipped) == 1 and 'no package.json' in skipped[0]
-    assert registry.get_all_agent_ids() == ['solo-agent']
+    assert registry.module_agent_ids() == {'solo-agent'}
 
 
 def test_discovery_reads_one_level_and_nothing_from_node_modules(settings, tmp_path):
@@ -151,7 +151,7 @@ def test_discovery_reads_one_level_and_nothing_from_node_modules(settings, tmp_p
     write_module(modules / 'deeper' / 'inner', 'leaf', {'leaf-agent': agent_entry('leaf-agent', 'leaf')})
     _point_at(settings, modules, _projects(tmp_path, {'name': PROJECT, 'agents': ['solo-agent']}))
 
-    assert registry.get_all_agent_ids() == ['solo-agent']
+    assert registry.module_agent_ids() == {'solo-agent'}
 
 
 # ------------------------------------------------ REQ-04: invalid manifests

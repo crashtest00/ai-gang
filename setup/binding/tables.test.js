@@ -78,6 +78,23 @@ test('each capability maps to at least one harness tool, and every other row is 
   for (const name of scriptRows) assert.deepStrictEqual(TABLES.tools[name], [], `${name} maps to no harness tool`);
 });
 
+// Every harness tool that runs a shell command, from the harness's own tools
+// reference: Bash ("Executes shell commands"), Monitor ("Runs a command in the
+// background", under the same permission rules as Bash) and PowerShell
+// ("Executes PowerShell commands"). All three map to run-shell, so a grant
+// without run-shell removes every way to run a script (Agent Definitions
+// REQ-08: "a session whose grant lacks `run-shell` cannot run any script
+// tool, whatever its grant lists").
+const SHELL_RUNNING = ['Bash', 'Monitor', 'PowerShell'];
+
+test('every harness tool that runs a shell command maps to run-shell, and to nothing else (REQ-08)', () => {
+  assert.deepStrictEqual([...TABLES.tools['run-shell']].sort(), [...SHELL_RUNNING].sort());
+  for (const [name, harnessTools] of Object.entries(TABLES.tools)) {
+    if (name === 'run-shell') continue;
+    for (const tool of SHELL_RUNNING) assert.ok(!harnessTools.includes(tool), `${tool} is mapped by ${name}`);
+  }
+});
+
 test('the table\'s script-tool rows and tools.ts\'s declarations are the same two names (Coding-Agent Tool Suite REQ-03)', async () => {
   const { scriptTools } = await importModule(path.join(MODULES, 'core', 'tools.ts'));
   const declared = scriptTools.map(tool => tool.name).sort();

@@ -296,8 +296,10 @@ function rewriteSnapshottedDocs(snapshot) {
 
 // Replace the snapshot's `commons/skills/` with exactly the named skills, in
 // the snapshot's own copies: each from `commons/skills/<name>` or from
-// `modules/<module>/skills/<name>`. A name found in neither, or in two of
-// those directories, fails the dispatch, naming the skill (and both paths):
+// `modules/<module>/skills/<name>`. A skill is a directory holding a SKILL.md,
+// and a module is a directory holding a package.json: the rules ScrumMaster's
+// approved set applies. A name found in neither, or in two of those
+// directories, fails the dispatch, naming the skill (and both paths):
 // ScrumMaster refuses such a task before it is sent (Agent Definitions
 // REQ-06), so reaching this is a dispatch the subscriber cannot run as named.
 function keepEffectiveSkills(dispatchDir, skills) {
@@ -306,7 +308,9 @@ function keepEffectiveSkills(dispatchDir, skills) {
   const modulesDir = path.join(dispatchDir, 'modules');
   if (fs.existsSync(modulesDir)) {
     for (const entry of fs.readdirSync(modulesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.isDirectory()) holders.push(path.join(modulesDir, entry.name, 'skills'));
+      if (!entry.isDirectory()) continue;
+      if (!fs.existsSync(path.join(modulesDir, entry.name, 'package.json'))) continue;
+      holders.push(path.join(modulesDir, entry.name, 'skills'));
     }
   }
   const found = [];

@@ -325,10 +325,23 @@ function runClaude(envelope) {
       return;
     }
 
+    // The binding's tables are this container's own mount, not part of the
+    // message, so a missing or unreadable tables file fails the dispatch with
+    // a reason of its own, naming the file, rather than as a bad message.
+    let toolTable;
+    try {
+      toolTable = readToolTable();
+    } catch (tablesErr) {
+      const diagnostic = `the binding's tables ${BINDING_TABLES} cannot be read: ${tablesErr.message}`;
+      console.error(`[subscriber] Binding tables unusable for ${envelope.taskId}: ${diagnostic}`);
+      resolve({ success: false, reason: 'binding_tables_unreadable', diagnostic });
+      return;
+    }
+
     let launch;
     let command;
     try {
-      launch = sessionLaunch(dispatchPrompt);
+      launch = sessionLaunch(dispatchPrompt, toolTable);
       command = sessionCommand(launch);
     } catch (launchErr) {
       console.error(`[subscriber] Dispatch block unusable for ${envelope.taskId}: ${launchErr.message}`);

@@ -17,27 +17,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 
-const SUBSCRIBER_PATH = path.join(__dirname, '../../../setup/subscriber.js');
+const { subscriberLaunch: launch } = require('../test/support/subscriberLaunch');
+
 const TABLES = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../setup/binding/tables.json'), 'utf8'));
 const TOOL_NAMES = Object.keys(TABLES.tools);
-
-function launch(prompt) {
-  const script = `
-    const { sessionLaunch } = require(${JSON.stringify(SUBSCRIBER_PATH)});
-    let result;
-    try { result = { ok: sessionLaunch(process.argv[1]) }; } catch (err) { result = { error: err.message }; }
-    process.stdout.write(JSON.stringify(result));
-  `;
-  const run = spawnSync(process.execPath, ['-e', script, prompt], {
-    env: { ...process.env, PROJECT_NAME: 'pm-world', NODE_PATH: path.join(__dirname, '../node_modules') },
-    encoding: 'utf8',
-    timeout: 30000,
-  });
-  assert.equal(run.status, 0, run.stderr);
-  return JSON.parse(run.stdout);
-}
 
 function block({ agent = 'backend-agent', model = 'model-one', tools = TOOL_NAMES, skills = ['a2a-submit'], extra = [] } = {}) {
   return ['## DISPATCH', `Agent id: ${agent}`, `Model: ${model}`, `Tools: ${tools.join(', ')}`,
@@ -71,6 +55,14 @@ test('REQ-08: a grant without fetch-web removes every harness tool mapped to it 
   for (const tool of harnessToolsOf(granted)) assert.ok(!removedBy(ok.args).includes(tool), tool);
   assert.deepEqual(ok.tools, granted);
   assert.equal(ok.args.at(-1), '-', 'the removal list cannot swallow the prompt argument');
+});
+
+test('REQ-08: a grant without run-shell removes every harness tool mapped to it, so no shell-running tool stays', () => {
+  const granted = TOOL_NAMES.filter(name => name !== 'run-shell');
+  const { ok } = launch(`${block({ tools: granted })}\n\nprompt`);
+  assert.ok(harnessToolsOf(['run-shell']).length >= 2, 'the table maps run-shell to every shell-running harness tool');
+  assert.deepEqual(removedBy(ok.args).sort(), harnessToolsOf(['run-shell']).sort());
+  for (const tool of harnessToolsOf(granted)) assert.ok(!removedBy(ok.args).includes(tool), tool);
 });
 
 test('REQ-09: an empty grant is `Tools: ` and removes every mapped harness tool; an empty skill list installs none', () => {

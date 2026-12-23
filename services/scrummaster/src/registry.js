@@ -135,7 +135,7 @@ function checkCommonFields(entry, at) {
 
 // A non-standard agent's fields (Agent Definitions REQ-12).
 function indexNonStandard(entry, mod, indexed, at) {
-  if (!isNonEmptyString(entry.exception)) at('"exception" must name the PRD §8 test it meets and why');
+  if (!isNonEmptyString(entry.exception)) at('"exception" must say which standard-agent test the agent meets (broad reach, or work that cannot be clearly defined in advance) and why');
   if (entry.definition !== undefined || entry.profile !== undefined) {
     at('holds "exception" and also "definition" or "profile"; a non-standard agent has neither');
   }
