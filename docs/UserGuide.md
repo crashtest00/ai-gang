@@ -462,7 +462,7 @@ docker ps  # verify it's running
 
 ```bash
 docker compose exec dev claude --version
-docker compose exec dev ls /agent-docs  # should show agents/, commons/ and the platform files (subscriber.js, SCRUMMASTER_SPEC_v1.md, ...)
+docker compose exec dev ls /agent-docs  # should show binding/, commons/, modules/ and the platform files (subscriber.js, SCRUMMASTER_SPEC_v1.md, ...)
 ```
 
 ### Step 4: Start the Redis subscriber
