@@ -424,6 +424,45 @@ def test_req03_clear_login_limit_lets_that_client_log_in_at_once(db, failing, cl
     assert response.status_code == 302
 
 
+def _login_failed_lock_key(address: str) -> str:
+    """The key of the lock allauth takes around ``address``'s failed-login
+    count, derived through allauth's own ``get_cache_key``."""
+    from django.http import HttpRequest
+    from allauth.core.internal import ratelimit as allauth_ratelimit
+    request = HttpRequest()
+    request.method = 'POST'
+    request.META['REMOTE_ADDR'] = address
+    (rate,) = allauth_ratelimit.get_rates(app='allauth.account', action='login_failed')
+    cache_key = allauth_ratelimit.get_cache_key(request, app='allauth.account', action='login_failed', rate=rate)
+    return f'{cache_key}:lock'
+
+
+def test_req03_clear_login_limit_fails_while_the_counts_lock_is_held_and_clears_once_it_is_free(db):
+    make_user()
+    address = '10.3.0.11'
+    client = client_at(address)
+    _fail_five_times(client)
+    assert_refused_as_limited(post_password(client))
+    lock = _login_failed_lock_key(address)
+    assert cache.add(lock, True, timeout=60)
+    try:
+        result = _manage('clear_login_limit', address)
+        assert result.returncode != 0, result.stdout
+        assert address in result.stderr and 'run the command again' in result.stderr, result.stderr
+        assert 'cleared the failed-login count' not in result.stdout
+        with pytest.raises(CommandError, match=address):
+            call_command('clear_login_limit', address)
+    finally:
+        cache.delete(lock)
+    # The count stands.
+    assert_refused_as_limited(post_password(client))
+
+    result = _manage('clear_login_limit', address)
+    assert result.returncode == 0, result.stderr
+    assert f'cleared the failed-login count of {address}' in result.stdout
+    assert post_password(client).status_code == 302
+
+
 def test_req03_the_host_commands_restore_an_administrators_login_with_no_wait(db, clock, monkeypatch):
     """REQ-03's third check, in-process: an enrolled administrator, a client
     at its limit, and only the host commands."""
