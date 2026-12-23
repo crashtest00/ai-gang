@@ -88,3 +88,65 @@ test('changing the project shows that project and resets the type', async () => 
   expect(await screen.findByRole('link', { name: 'Beta bug' })).toBeInTheDocument();
   expect(window.location.hash).toBe('#/tasks?project=beta');
 });
+
+// Every combination of the four filters (REQ-07): each case opens the board from its fragment and must show
+// exactly the items the filters select, computed here independently of the view.
+const MIXED: WorkItem[] = [
+  ['m1', 'alpha', 'story', 'ready', 'alice'],
+  ['m2', 'alpha', 'story', 'ready', 'bob'],
+  ['m3', 'alpha', 'task', 'ready', 'alice'],
+  ['m4', 'alpha', 'story', 'in-progress', 'alice'],
+  ['m5', 'alpha', 'task', 'in-progress', null],
+  ['m6', 'alpha', 'story', 'done', 'alice'],
+  ['m7', 'beta', 'story', 'ready', 'alice'],
+  ['m8', 'beta', 'bug', 'ready', 'alice'],
+].map(([id, project, type, status, user]) => ({
+  id: id!,
+  project: project!,
+  type: type!,
+  status: status!,
+  display_name: `Card ${id}`,
+  assignee_user: user,
+  assignee_agent_id: null,
+  priority: 1,
+}));
+
+const combinations = ['alpha', 'beta'].flatMap((project) =>
+  [undefined, 'story'].flatMap((type) =>
+    [false, true].flatMap((mine) => [undefined, ['ready'], ['ready', 'in-progress']].map((status) => ({ project, type, mine, status }))),
+  ),
+);
+
+test.each(combinations)('filters %o show exactly the matching items', async ({ project, type, mine, status }) => {
+  mockApi({ username: 'alice', workItems: MIXED });
+  const params = new URLSearchParams({ project });
+  if (type !== undefined) params.set('type', type);
+  if (mine) params.set('mine', '1');
+  for (const s of status ?? []) params.append('status', s);
+  renderApp(`#/tasks?${params}`);
+  const expected = MIXED.filter(
+    (i) => i.project === project && (type === undefined || i.type === type) && (!mine || i.assignee_user === 'alice') && (status === undefined || status.includes(i.status)),
+  )
+    .map((i) => i.display_name)
+    .sort();
+  await screen.findByRole('list', { name: 'Board' });
+  expect(cards().sort()).toEqual(expected);
+  if (status !== undefined) expect(columns()).toEqual(status);
+});
+
+test('setting all the filters through the controls narrows the board to exactly the matching items', async () => {
+  mockApi({ username: 'alice', workItems: MIXED });
+  const user = renderApp('#/tasks');
+  await screen.findByRole('link', { name: 'Card m1' });
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Type' }), 'story');
+  await vi.waitFor(() => expect(cards().sort()).toEqual(['Card m1', 'Card m2', 'Card m4', 'Card m6']));
+  await user.click(screen.getByRole('checkbox', { name: 'Assigned to me' }));
+  await vi.waitFor(() => expect(cards().sort()).toEqual(['Card m1', 'Card m4', 'Card m6']));
+  await user.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('checkbox', { name: 'done' }));
+  expect(cards().sort()).toEqual(['Card m1', 'Card m4']);
+  expect(window.location.hash).toMatch(/^#\/tasks\?project=alpha&type=story&mine=1&status=/);
+  // Changing the type keeps "assigned to me" and the status filter.
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Type' }), 'task');
+  await vi.waitFor(() => expect(cards().sort()).toEqual(['Card m3']));
+  expect(columns()).not.toContain('done');
+});
