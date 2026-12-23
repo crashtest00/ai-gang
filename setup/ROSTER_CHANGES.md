@@ -122,7 +122,7 @@ A surface that is per project (a project's enabled agents, the stream topology, 
 Restart in this order, always:
 
 1. **Core's services, then ScrumMaster.** Core's services that mount the modules are `migrate` (a one-shot that runs the database migration and exits), `api`, `relay`, `consumers` and `librarian` (`services/core/docker-compose.yml`, each mounting `../../setup/modules` at `/agent-docs/modules`). Only `api`, `relay`, `consumers` and `librarian` are long-running and need the restart. ScrumMaster mounts `setup/` at `/agent-docs` (`services/scrummaster/docker-compose.yml`). ScrumMaster's startup creates the consumer group of every enabled agent's stream before anything is dispatched (`bootstrapStreams`), and each group starts at the stream's beginning (`ensureGroup` creates it at `'0'`).
-2. **The PM Agents container and each project container.** A subscriber reads the agents it consumes for at startup, from the manifests (`setup/channel-suffixes.js`). The PM Agents container (`pm-agents` in `services/core/docker-compose.yml`) reads each project's `agents` list at its entrypoint, so it restarts here too.
+2. **The PM Agents container and each project container.** A subscriber reads the agents it consumes for at startup, from the manifests (`setup/channel-suffixes.js`). A project's `dev` container runs `tail -f /dev/null`, so restarting it starts no subscriber: after each restart, start the subscriber by hand (the last command below). The PM Agents container (`pm-agents` in `services/core/docker-compose.yml`) reads each project's `agents` list at its entrypoint, so it restarts here too.
 
 The gap between the two steps loses nothing. The group created in step 1 reads from the stream's beginning, so a task dispatched between the steps waits on the stream and is consumed when step 2 completes.
 
@@ -133,9 +133,10 @@ docker compose -f services/core/docker-compose.yml restart api relay consumers l
 docker compose -f services/scrummaster/docker-compose.yml restart scrummaster
 docker compose -f services/core/docker-compose.yml restart pm-agents
 docker compose -f projects/<project>/docker-compose.yml restart dev      # each project
+docker compose -f projects/<project>/docker-compose.yml exec dev node /agent-docs/subscriber.js &   # each project, after its restart
 ```
 
-Run the last line once for each project directory under `projects/`. The project container's compose service is named `dev` and its container `<project>-dev` (`scripts/init-project.sh`).
+Run the last two lines once for each project directory under `projects/`; the subscriber command is the one `scripts/init-project.sh` prints and `docs/UserGuide.md` documents. The project container's compose service is named `dev` and its container `<project>-dev` (`scripts/init-project.sh`).
 
 ## 7. Checks
 
