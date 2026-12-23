@@ -2,7 +2,7 @@
 defines, the owner of each line, and the headings' anchors (Specification
 Semantics REQ-01, REQ-02).
 
-The rules, as AI Gang's own tool proved them and the build brief states them
+The rules, as Vertair's own tool proved them and the build brief states them
 (I-99 to I-106):
 
 - Nothing inside a fenced code block is a section, an item, a citation or a

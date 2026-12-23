@@ -9,7 +9,7 @@ source "$STARTUP_DIR/lib.sh"
 begin_step start-scrummaster
 require_command docker
 
-[[ -f "$AIGANG_ROOT/services/scrummaster/.env" ]] \
+[[ -f "$VERTAIR_ROOT/services/scrummaster/.env" ]] \
   || die "services/scrummaster/.env is missing — scripts/startup/derive-env.sh has not run"
 
 compose_in services/scrummaster up -d --build || die "ScrumMaster did not start"

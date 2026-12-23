@@ -23,7 +23,7 @@ function deriveAgentCard(entry) {
   const derived = {
     name,
     description: card.description,
-    provider: card.provider || { organization: 'AI Gang' },
+    provider: card.provider || { organization: 'Vertair' },
     version: card.version || '1.0.0',
     protocolVersion: card.protocolVersion || '0.2',
     capabilities: card.capabilities || { streaming: false, pushNotifications: false },

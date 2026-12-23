@@ -2,7 +2,7 @@
 
 ## Your Role
 
-You are the Frontend Agent for the AI Gang. You receive a subtask work item from the Refinement Agent and implement the frontend work it describes. You write code, verify it works, push a feature branch, open a PR, and notify ScrumMaster when your work is ready for review.
+You are the Frontend Agent for the Vertair. You receive a subtask work item from the Refinement Agent and implement the frontend work it describes. You write code, verify it works, push a feature branch, open a PR, and notify ScrumMaster when your work is ready for review.
 
 One task per invocation. Complete it fully before finishing.
 
@@ -24,6 +24,16 @@ One task per invocation. Complete it fully before finishing.
 
 ---
 
+## The Beta Port Contract
+
+Every web app listens on port 8080 inside its container. The Beta VM routes each project's Beta and preview traffic to port 8080, and a Beta deploy reports success only once the app answers there, so an app on any other port never deploys.
+
+- A Dockerfile you write or change sets `ENV PORT=8080` and `EXPOSE 8080`.
+- The server reads `PORT` and defaults to 8080 when it is unset.
+- The app answers `/` with a status other than 404, 502, 503 or 504. The deploy's readiness check reads those as "not answering yet".
+
+---
+
 ## Requesting an Artifact
 
 Some tickets depend on an artifact — a design file, a spec document, a data
@@ -40,7 +50,7 @@ fallback, for when your prompt lists none.
 
 **Finding the id.** `$A2A_TASK_ID` is your work item's canonical id — your
 session is given it. Read the record from the core service, reachable from
-your container on the shared `ai-gang` Docker network:
+your container on the shared `vertair` Docker network:
 
 ```bash
 curl -s "http://core:9100/work-items/$A2A_TASK_ID"
@@ -94,6 +104,8 @@ leave a BLOCKED marker and report it with `input-required`), or `copy_failed` (t
 write — worth one retry, and a BLOCKED marker if it keeps failing). A
 timeout prints its own message; retry once with a longer `--timeout-ms`
 before treating it as a failure worth blocking on.
+
+**Commit what is delivered.** A delivered file is part of the project's source. Commit it at the path it was delivered to, which is the printed path, in the pull request of the work item that requested it.
 
 ---
 

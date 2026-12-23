@@ -37,7 +37,7 @@ def defines(local, text):
 
 def locals_in(layer, artifact):
     return sorted(r['v'] for r in layer.rows(
-        f'SELECT ?v WHERE {{ ?e aig:inDocument <urn:aigang:artifact:{artifact}> ; aig:localIdentifier ?v }}'))
+        f'SELECT ?v WHERE {{ ?e aig:inDocument <urn:vertair:artifact:{artifact}> ; aig:localIdentifier ?v }}'))
 
 
 def children(layer, entity):
@@ -68,7 +68,7 @@ def test_the_production_registry_derives_entities_and_a_citation_across_document
         while semantics.step().get('derived'):
             pass
         rows = {tuple(sorted(r.items())) for r in select(
-            semantics.store, 'PREFIX aig: <urn:aigang:ontology:> SELECT ?from ?to WHERE { GRAPH ?g { ?from aig:cites ?to } }')}
+            semantics.store, 'PREFIX aig: <urn:vertair:ontology:> SELECT ?from ?to WHERE { GRAPH ?g { ?from aig:cites ?to } }')}
         assert (('from', entity_iri(citing, 'REQ-01').value), ('to', entity_iri(fixture, 'REQ-03').value)) in rows
     finally:
         close(semantics)
@@ -105,7 +105,7 @@ def test_each_entity_records_its_document_line_title_parent_and_kind(spec):
     types = {r['object'] for r in spec.run('get', 'FEATURE-FIXTURE#GOAL-01')
              if r['predicate'] == 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'}
     assert AIG + 'Item' in types and AIG + 'Section' not in types
-    assert row[AIG + 'inDocument'] == f'urn:aigang:artifact:{artifact}'
+    assert row[AIG + 'inDocument'] == f'urn:vertair:artifact:{artifact}'
     assert row[AIG + 'parent'] == entity_iri(artifact, 'REQ-01').value
     assert row[AIG + 'line'] == str(line_of('fixture.md', 'GOAL-01'))
     assert row[AIG + 'title'] == 'Keep entities in one place'
@@ -128,7 +128,7 @@ def test_an_unidentified_heading_is_not_an_entity_and_its_text_belongs_to_the_en
 def test_an_untyped_document_derives_no_entities(spec):
     artifact = spec.upload('fixture.md', doc_type=None)
     spec.settle()
-    assert spec.rows(f'SELECT ?e WHERE {{ ?e aig:inDocument <urn:aigang:artifact:{artifact}> }}') == []
+    assert spec.rows(f'SELECT ?e WHERE {{ ?e aig:inDocument <urn:vertair:artifact:{artifact}> }}') == []
 
 
 # --- REQ-02: identity -----------------------------------------------------------------

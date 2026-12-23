@@ -17,7 +17,7 @@
 #   final          the runtime, the model, its license text and the status
 #                  reporter (reporter.py), which is the container's process.
 #
-# MODEL's default is the candidate AI Gang ships. Gate G0 (proof.sh) builds
+# MODEL's default is the candidate Vertair ships. Gate G0 (proof.sh) builds
 # each candidate by passing MODEL; the orchestrator sets the default to the
 # candidate G0 picks.
 

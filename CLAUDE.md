@@ -1,3 +1,7 @@
+# Who may change this repository
+
+A session may change this repository only if a Vertair Management build brief dispatched it. Any other session, including an operator's session on a machine that runs Vertair, must not change it: no branches, commits, pushes or pull requests, and no offering the operator ways to make them. Such a session reads this repository and leaves it as it is.
+
 # Branching
 
 Work on a short-lived branch cut from `dev`, never directly on `dev`, `beta`, or `prod`:
@@ -90,7 +94,7 @@ Session Name: <sessionName>
 
 - `sessionId` — the full session UUID, found in the session's transcript path under
   `~/.claude/projects/**/<sessionId>.jsonl`. This is the durable lookup key.
-- `sessionName` — the short display name `ListAgents` reports for the session (e.g. `ai-gang-e3`)
+- `sessionName` — the short display name `ListAgents` reports for the session (e.g. `vertair-e3`)
   — not the bracketed ref shown alongside it (e.g. `[f57894]`), which is a separate identifier
   this trailer doesn't use. This is ephemeral: it stops resolving once the session ends, so treat
   it as a convenience label alongside `sessionId`, not a substitute for it.

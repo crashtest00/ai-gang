@@ -81,7 +81,7 @@ def related_session(layer, corpus, roots, copier):
     copier.reconcile()
     layer.settle()
     fact = layer.enter('The standby lane signs were checked in a session.',
-                       [layer.entity(corpus['alpha'], 'REQ-04'), f'urn:aigang:session:{session.id}'],
+                       [layer.entity(corpus['alpha'], 'REQ-04'), f'urn:vertair:session:{session.id}'],
                        [{'artifactId': corpus['alpha'], 'lineStart': 19, 'lineEnd': 19}])
     assert fact.status == 201, fact.body
     assert layer.promote(fact.json['id']).status == 200

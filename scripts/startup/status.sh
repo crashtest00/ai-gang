@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# The startup status record: .ai-gang/status.json in the operator's
+# The startup status record: .vertair/status.json in the operator's
 # checkout, outside every container, so it can be read while the run is in
 # progress and after it ends — from a second shell on the host, without
 # attaching to anything.
 #
 # It names the step in progress, every step's state, each service's
-# health, and, once the run completes, the Django admin address. It never
-# holds a credential: every value written here comes from the step list,
-# a service name, or a diagnostic message.
+# health, and, once the run completes, the Django admin address (the login
+# at /accounts/login/ follows it, with a code from an authenticator app).
+# It never holds a credential: every value written here comes from the step
+# list, a service name, or a diagnostic message.
 #
 # Usage:
 #   status.sh init                     — create/reset the record for a new run
@@ -19,13 +20,15 @@
 #   status.sh fail <message>           — mark the run failed, with a reason
 #   status.sh state                    — print just the run state
 #   status.sh admin-url                — print the Django admin address
+#                                        (its login is at /accounts/login/)
 
 set -euo pipefail
 
 STARTUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-AIGANG_ROOT="${AIGANG_ROOT:-$(cd "$STARTUP_DIR/../.." && pwd)}"
-AIGANG_STATE_DIR="${AIGANG_STATE_DIR:-$AIGANG_ROOT/.ai-gang}"
-STATUS_FILE="$AIGANG_STATE_DIR/status.json"
+VERTAIR_ROOT="${VERTAIR_ROOT:-$(cd "$STARTUP_DIR/../.." && pwd)}"
+VERTAIR_STATE_DIR="${VERTAIR_STATE_DIR:-$VERTAIR_ROOT/.vertair}"
+STATUS_FILE="$VERTAIR_STATE_DIR/status.json"
+# Opening it leads to Core's login at /accounts/login/ (password, then a code).
 ADMIN_URL="http://127.0.0.1:9100/django-admin/"
 
 command -v jq >/dev/null 2>&1 || { echo "status.sh requires 'jq' on PATH" >&2; exit 1; }
@@ -34,7 +37,7 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 write_json() {
   local tmp
-  tmp="$(mktemp "$AIGANG_STATE_DIR/.status.XXXXXX")"
+  tmp="$(mktemp "$VERTAIR_STATE_DIR/.status.XXXXXX")"
   cat > "$tmp"
   mv "$tmp" "$STATUS_FILE"
 }
@@ -49,7 +52,7 @@ edit() {
 }
 
 cmd_init() {
-  mkdir -p "$AIGANG_STATE_DIR"
+  mkdir -p "$VERTAIR_STATE_DIR"
   local steps_json
   steps_json="$("$STARTUP_DIR/steps.sh" list | jq -R -s '
     split("\n") | map(select(length > 0)) | map(split("|")) |

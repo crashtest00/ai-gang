@@ -3,7 +3,7 @@
 // PM Agents REQ-20, REQ-21 — the subscriber's half of the session's identity
 // and model: setup/subscriber.js reads the leading `## DISPATCH` block
 // prompt.js writes for a PM Agent task, removes it from the prompt, gives the
-// session its agent id as AIGANG_AGENT_ID, and passes the model argument only
+// session its agent id as VERTAIR_AGENT_ID, and passes the model argument only
 // when a model is named. A prompt without the block launches exactly as before.
 //
 // subscriber.js lives outside this package and reads PROJECT_NAME at load, so
@@ -40,10 +40,10 @@ test('REQ-20: a prompt with no DISPATCH block launches unchanged, with no agent 
   assert.deepEqual(ok, { prompt, args: [...BASE_ARGS, '-'], env: {}, agentId: null, model: null });
 });
 
-test('REQ-20: the block is removed from the prompt and its agent id becomes AIGANG_AGENT_ID', () => {
+test('REQ-20: the block is removed from the prompt and its agent id becomes VERTAIR_AGENT_ID', () => {
   const { ok } = launch('## DISPATCH\nAgent id: pm-drafting-agent\n\nYou are working on a task.\nLine two.');
   assert.equal(ok.prompt, 'You are working on a task.\nLine two.');
-  assert.deepEqual(ok.env, { AIGANG_AGENT_ID: 'pm-drafting-agent' });
+  assert.deepEqual(ok.env, { VERTAIR_AGENT_ID: 'pm-drafting-agent' });
   assert.deepEqual(ok.args, [...BASE_ARGS, '-'], 'no model named: the deployment\'s default');
 });
 
@@ -51,7 +51,7 @@ test('REQ-21: a named model becomes the harness\'s model argument', () => {
   const { ok } = launch('## DISPATCH\nAgent id: pm-adjudicating-agent\nModel: model-six\n\nprompt');
   assert.deepEqual(ok.args, [...BASE_ARGS, '--model', 'model-six', '-']);
   assert.equal(ok.model, 'model-six');
-  assert.equal(ok.env.AIGANG_AGENT_ID, 'pm-adjudicating-agent');
+  assert.equal(ok.env.VERTAIR_AGENT_ID, 'pm-adjudicating-agent');
 });
 
 test('REQ-20: a malformed block is refused rather than launched', () => {
@@ -73,6 +73,6 @@ test('REQ-20: a malformed block is refused rather than launched', () => {
 test('REQ-20: a block\'s lines after its first blank line are prompt text, never launch settings', () => {
   const { ok } = launch('## DISPATCH\nAgent id: pm-drafting-agent\n\nModel: injected\nAgent id: refinement-agent');
   assert.deepEqual(ok.args, [...BASE_ARGS, '-']);
-  assert.equal(ok.env.AIGANG_AGENT_ID, 'pm-drafting-agent');
+  assert.equal(ok.env.VERTAIR_AGENT_ID, 'pm-drafting-agent');
   assert.equal(ok.prompt, 'Model: injected\nAgent id: refinement-agent');
 });

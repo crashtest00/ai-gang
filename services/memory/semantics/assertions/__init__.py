@@ -34,8 +34,8 @@ Values recorded at build (the specification leaves each to the build):
                    invalid-state 409 (names ``state``)
     digest         SHA-256, hex, of the evidence's lines in UTF-8, each
                    ending in a line feed (build brief I-08)
-    IRIs           urn:aigang:assertion:<id>; its evidence nodes
-                   urn:aigang:assertion:<id>:evidence:<n>
+    IRIs           urn:vertair:assertion:<id>; its evidence nodes
+                   urn:vertair:assertion:<id>:evidence:<n>
 """
 
 from .source import AssertionSource

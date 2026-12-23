@@ -43,7 +43,7 @@ after(async () => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function names() {
-  const stream = `aigang:test:streams-lease:${crypto.randomUUID()}`;
+  const stream = `vertair:test:streams-lease:${crypto.randomUUID()}`;
   return { stream, group: 'lease-test' };
 }
 
@@ -51,9 +51,9 @@ async function cleanup(stream, group) {
   await client.del([
     stream,
     `${stream}:dead`,
-    `aigang:attempts:${stream}:${group}`,
-    `aigang:retryable:${stream}:${group}`,
-    `aigang:health:${stream}:${group}`,
+    `vertair:attempts:${stream}:${group}`,
+    `vertair:retryable:${stream}:${group}`,
+    `vertair:health:${stream}:${group}`,
   ]);
 }
 
@@ -231,7 +231,7 @@ test('a transient failure is still retried after retryDelayMs, not leaseMs', asy
     await waitFor(async () => attempts.length >= 2 && (await pendingCount(stream, group)) === 0,
       5000, 'the retry to succeed');
     assert.deepEqual(attempts, [1, 2]);
-    assert.equal(await client.hLen(`aigang:retryable:${stream}:${group}`), 0);
+    assert.equal(await client.hLen(`vertair:retryable:${stream}:${group}`), 0);
   } finally {
     await consumer.stop();
     await cleanup(stream, group);

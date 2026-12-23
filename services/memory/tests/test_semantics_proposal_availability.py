@@ -95,7 +95,7 @@ def test_a_proposal_request_is_refused_with_the_reason_and_recorded(player, stub
                                                                 'proposal-unavailable', PERSON)
     assert run.sources[0]['artifactId'] == retention and run.model['model']['name'] == 'qwen3-4b-instruct-2507'
     assert run.kept == [] and run.dropped == [] and run.raw_output is None
-    entry = AssertionCall.objects.get(pk=int(reply.headers['AIGang-Assertion-Call']))
+    entry = AssertionCall.objects.get(pk=int(reply.headers['Vertair-Assertion-Call']))
     assert (entry.operation, entry.actor, entry.status, entry.refusal) == ('propose', PERSON, 503,
                                                                            'proposal-unavailable')
     assert player.run_record(run.pk).json['refusal'] == 'proposal-unavailable'
@@ -125,7 +125,7 @@ def test_entry_promotion_rejection_and_the_assertions_query_work_while_proposal_
     assert player.promote(first.json['id']).json['state'] == 'promoted'
     assert player.reject(second.json['id'], 'wrong').json['state'] == 'rejected'
     assert [(r['text'], r['category']) for r in player.assertions(requirement)] == [
-        ('Kept for 90 days.', 'urn:aigang:ontology:PromotedFact')]
+        ('Kept for 90 days.', 'urn:vertair:ontology:PromotedFact')]
     assert player.read(second.json['id']).status == 200
     assert player.sparql('ASK { ?s ?p ?o }').json['boolean'] is True
 

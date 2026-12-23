@@ -142,7 +142,7 @@ def write_outbox_event(*, project: Optional[str] = None, event_type: Optional[st
 
     - **A work-item event** — ``project``, ``event_type``, ``payload`` and
       optionally ``work_item_id``; no ``stream``, no ``envelope``. The
-      relay derives the stream (``aigang:workitems:{project}:events``) and
+      relay derives the stream (``vertair:workitems:{project}:events``) and
       builds the envelope around ``payload``, exactly as before these two
       parameters existed.
     - **An announcement** — ``stream`` and ``envelope`` together, and none
@@ -833,7 +833,14 @@ def _validate_transition(item: WorkItem, new_status: str) -> dict:
     if not validity['ok']:
         raise ValidationError(f'transitionStatus: {validity["reason"]}')
 
-    if item.type == 'story' and validity['baseline'] != 'proposed':
+    # Cancelling a story that is still `proposed` is abandoning it, not
+    # moving it toward delivery, so it needs no contract; every other move
+    # out of `proposed` does.
+    cancelling_proposed = (
+        validity['baseline'] == 'cancelled'
+        and status_vocabulary.baseline_of(item.status, custom_statuses) == 'proposed'
+    )
+    if item.type == 'story' and validity['baseline'] != 'proposed' and not cancelling_proposed:
         detail = WorkItemStoryDetail.objects.filter(work_item_id=item.id).first()
         _assert_story_fields_present(detail and {
             'behavior': detail.behavior,

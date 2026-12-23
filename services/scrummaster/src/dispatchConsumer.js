@@ -7,7 +7,7 @@
 // validated by core, a Django Admin Panel write, or any
 // future ingress. This is that single mechanism: one durable Streams
 // consumer on core's outbound canonical-event stream
-// (aigang:workitems:{project}:events), as one consumer group among the
+// (vertair:workitems:{project}:events), as one consumer group among the
 // groups any interested subscriber creates there.
 //
 // Every side effect this module performs is a canonical one, decided in
@@ -154,7 +154,7 @@ const ARRIVAL_CLAIM_TTL_SECONDS = 30 * 24 * 60 * 60;
 // false and does nothing.
 async function claimArrival(arrivalId, envelope) {
   const client = redis.getClient();
-  const key = `aigang:dispatch:arrival:${arrivalId}`;
+  const key = `vertair:dispatch:arrival:${arrivalId}`;
   const claimant = String(envelope.messageId);
   const taken = await client.set(key, claimant, { NX: true, EX: ARRIVAL_CLAIM_TTL_SECONDS });
   if (taken === 'OK') return true;

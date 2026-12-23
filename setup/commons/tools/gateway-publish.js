@@ -15,7 +15,7 @@
  * a2a-submit.js, and authors no message.
  *
  * Wraps the raw payload in the versioned envelope and durably XADDs
- * it to aigang:gateway:{project}. Exits non-zero (and prints to stderr) on
+ * it to vertair:gateway:{project}. Exits non-zero (and prints to stderr) on
  * any failure — the caller should treat a non-zero exit as "the gateway
  * operation was NOT durably accepted" and retry.
  *
@@ -104,7 +104,7 @@ async function main() {
   }
 
   const project = projectArg.toLowerCase();
-  const stream = `aigang:gateway:${project}`;
+  const stream = `vertair:gateway:${project}`;
 
   const envelope = buildEnvelope({
     kind: KIND.GATEWAY_OPERATION,

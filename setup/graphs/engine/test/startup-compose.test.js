@@ -31,23 +31,23 @@ function dockerfile() {
 
 test('the root compose file declares exactly one service', () => {
   const names = Object.keys(compose().services);
-  assert.deepEqual(names, ['ai-gang']);
+  assert.deepEqual(names, ['vertair']);
 });
 
 test('it includes or extends no other compose file', () => {
   const doc = compose();
   assert.equal(doc.include, undefined, 'the per-service compose files are invoked by path, not included');
-  assert.equal(doc.services['ai-gang'].extends, undefined);
+  assert.equal(doc.services['vertair'].extends, undefined);
 });
 
 test('the one container does not restart itself', () => {
   // Initialization runs once. A restart policy would re-run it on every
   // daemon start, and `docker compose up` would never return.
-  assert.equal(compose().services['ai-gang'].restart, 'no');
+  assert.equal(compose().services['vertair'].restart, 'no');
 });
 
 test("it mounts the daemon's socket, so the container is a client and not a second daemon", () => {
-  const volumes = compose().services['ai-gang'].volumes;
+  const volumes = compose().services['vertair'].volumes;
   assert.ok(volumes.includes('/var/run/docker.sock:/var/run/docker.sock'));
 });
 
@@ -56,21 +56,21 @@ test('it mounts the checkout at the checkout\'s own path, with the working direc
   // resolved by the daemon on the host. Mounted anywhere else, every
   // relative bind mount would resolve to a path the daemon cannot find
   // and would silently create as an empty directory.
-  const service = compose().services['ai-gang'];
+  const service = compose().services['vertair'];
   assert.ok(service.volumes.includes('${PWD}:${PWD}'));
   assert.match(service.working_dir, /^\$\{PWD(:\?[^}]*)?\}$/);
 });
 
 test('it fails loudly rather than silently if the working directory is unknown', () => {
-  assert.match(compose().services['ai-gang'].working_dir, /^\$\{PWD:\?/);
+  assert.match(compose().services['vertair'].working_dir, /^\$\{PWD:\?/);
 });
 
 test('it reads the operator\'s .env', () => {
-  assert.equal(compose().services['ai-gang'].env_file, '.env');
+  assert.equal(compose().services['vertair'].env_file, '.env');
 });
 
 test('it declares no privileged mode and no extra capabilities', () => {
-  const service = compose().services['ai-gang'];
+  const service = compose().services['vertair'];
   assert.equal(service.privileged, undefined);
   assert.equal(service.cap_add, undefined);
   assert.equal(service.pid, undefined);
@@ -97,7 +97,7 @@ test('a second `docker compose up` rebuilds the image, so a fix to the entrypoin
   // from the mounted checkout and is therefore always current. An
   // operator who pulls a fix to the entrypoint and runs the documented
   // command again would otherwise silently run the old one.
-  const service = compose().services['ai-gang'];
+  const service = compose().services['vertair'];
   assert.equal(service.image, undefined, 'a fixed image tag lets Compose reuse an image built elsewhere');
   assert.equal(service.pull_policy, 'build');
 });
@@ -105,7 +105,7 @@ test('a second `docker compose up` rebuilds the image, so a fix to the entrypoin
 test('the entrypoint baked into the image is the startup entrypoint', () => {
   const text = dockerfile();
   assert.match(text, /COPY scripts\/startup\/entrypoint\.sh/);
-  assert.match(text, /ENTRYPOINT \["\/opt\/ai-gang\/entrypoint\.sh"\]/);
+  assert.match(text, /ENTRYPOINT \["\/opt\/vertair\/entrypoint\.sh"\]/);
   const entrypoint = path.join(REPO_ROOT, 'scripts', 'startup', 'entrypoint.sh');
   assert.ok(fs.existsSync(entrypoint));
   assert.ok(fs.statSync(entrypoint).mode & 0o111, 'the entrypoint must be executable');
@@ -119,9 +119,9 @@ test('the build context is narrowed to what the image actually copies', () => {
 
 test("the operator's configuration copy and the startup records are not committed", () => {
   const ignore = fs.readFileSync(path.join(REPO_ROOT, '.gitignore'), 'utf8');
-  assert.match(ignore, /^ai-gang\.config\.json$/m);
-  assert.match(ignore, /^\.ai-gang\/$/m);
-  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'ai-gang.config.template.json')), 'the template itself is committed');
+  assert.match(ignore, /^vertair\.config\.json$/m);
+  assert.match(ignore, /^\.vertair\/$/m);
+  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'vertair.config.template.json')), 'the template itself is committed');
 });
 
 test('the image ships no world-writable home', () => {
@@ -130,9 +130,9 @@ test('the image ships no world-writable home', () => {
   // by somebody — not writable by everybody in every container built
   // from it.
   const text = dockerfile();
-  assert.equal(/chmod\s+0?777\s+\/home\/aigang/.test(text), false, 'the home must not be world-writable');
-  assert.match(text, /chmod 0755 \/home\/aigang/);
-  assert.match(text, /chown \d+:\d+ \/home\/aigang/);
+  assert.equal(/chmod\s+0?777\s+\/home\/vertair/.test(text), false, 'the home must not be world-writable');
+  assert.match(text, /chmod 0755 \/home\/vertair/);
+  assert.match(text, /chown \d+:\d+ \/home\/vertair/);
 });
 
 test("the image names the project's first branch, so it is not `master`", () => {

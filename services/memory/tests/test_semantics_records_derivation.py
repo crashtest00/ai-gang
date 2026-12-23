@@ -15,7 +15,7 @@ from tests.test_semantics_records_support import (  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-WI = 'urn:aigang:work-item:'
+WI = 'urn:vertair:work-item:'
 
 
 def _types(layer, iri):
@@ -63,14 +63,14 @@ def test_each_record_is_one_entity_of_its_class_found_by_its_identifier(rlayer):
     s = _seed(rlayer)
     expected = {
         s['wi']: ('WorkItem', WI + s['wi']),
-        s['comment']: ('Comment', f'urn:aigang:comment:{s["comment"]}'),
-        s['task']: ('A2ATask', f'urn:aigang:a2a-task:{s["task"]}'),
-        'msg-1': ('A2AMessage', 'urn:aigang:a2a-message:msg-1'),
-        PR_NORMALIZED: ('PullRequest', f'urn:aigang:pull-request:{PR_NORMALIZED}'),
-        SQUASH: ('Commit', f'urn:aigang:commit:{SQUASH}'),
-        'https://ci.example/job/app/12': ('CIBuild', 'urn:aigang:ci-build:https://ci.example/job/app/12'),
-        'https://deploy.example/beta/4': ('Deployment', 'urn:aigang:deployment:https://deploy.example/beta/4'),
-        s['session']: ('Session', f'urn:aigang:session:{s["session"]}'),
+        s['comment']: ('Comment', f'urn:vertair:comment:{s["comment"]}'),
+        s['task']: ('A2ATask', f'urn:vertair:a2a-task:{s["task"]}'),
+        'msg-1': ('A2AMessage', 'urn:vertair:a2a-message:msg-1'),
+        PR_NORMALIZED: ('PullRequest', f'urn:vertair:pull-request:{PR_NORMALIZED}'),
+        SQUASH: ('Commit', f'urn:vertair:commit:{SQUASH}'),
+        'https://ci.example/job/app/12': ('CIBuild', 'urn:vertair:ci-build:https://ci.example/job/app/12'),
+        'https://deploy.example/beta/4': ('Deployment', 'urn:vertair:deployment:https://deploy.example/beta/4'),
+        s['session']: ('Session', f'urn:vertair:session:{s["session"]}'),
     }
     for identifier, (cls, iri) in expected.items():
         rows = rlayer.run('get', identifier)
@@ -90,7 +90,7 @@ def test_a_pull_request_recorded_on_two_work_items_is_one_entity(rlayer):
     core.artifact(a, 'pull_request', PR_NORMALIZED)
     core.artifact(b, 'pull_request', PR_URL)       # as an agent passed it: Core normalizes it, Memory does too
     rlayer.settle()
-    pr = f'urn:aigang:pull-request:{PR_NORMALIZED}'
+    pr = f'urn:vertair:pull-request:{PR_NORMALIZED}'
     assert {r['node'] for r in rlayer.run('get', PR_NORMALIZED)} == {pr}
     produced = rlayer.rows(f'SELECT ?w WHERE {{ ?w aig:produced <{pr}> }}')
     assert {r['w'] for r in produced} == {WI + a, WI + b}
@@ -101,8 +101,8 @@ def test_a_completion_marker_is_no_entity(rlayer):
     assert rlayer.run('get', SHA) == []
     assert rlayer.rows(f'SELECT ?s WHERE {{ ?s ?p ?o . FILTER(CONTAINS(STR(?s), "{SHA}") || CONTAINS(STR(?o), "{SHA}")) }}') == []
     assert rlayer.objects(WI + s['wi'], 'produced') == {
-        f'urn:aigang:pull-request:{PR_NORMALIZED}', f'urn:aigang:commit:{SQUASH}',
-        'urn:aigang:ci-build:https://ci.example/job/app/12', 'urn:aigang:deployment:https://deploy.example/beta/4'}
+        f'urn:vertair:pull-request:{PR_NORMALIZED}', f'urn:vertair:commit:{SQUASH}',
+        'urn:vertair:ci-build:https://ci.example/job/app/12', 'urn:vertair:deployment:https://deploy.example/beta/4'}
 
 
 def test_a_commit_association_that_is_not_a_full_hash_is_named_by_its_reference(rlayer):
@@ -110,7 +110,7 @@ def test_a_commit_association_that_is_not_a_full_hash_is_named_by_its_reference(
     wi = core.work_item()
     core.artifact(wi, 'commit', 'v7.0.1')
     rlayer.settle()
-    assert {r['node'] for r in rlayer.run('get', 'v7.0.1')} == {'urn:aigang:commit:v7.0.1'}
+    assert {r['node'] for r in rlayer.run('get', 'v7.0.1')} == {'urn:vertair:commit:v7.0.1'}
 
 
 # --- REQ-03: links are relations --------------------------------------------------------
@@ -118,20 +118,20 @@ def test_a_commit_association_that_is_not_a_full_hash_is_named_by_its_reference(
 def test_every_record_link_is_one_relation_from_the_right_subject_to_the_right_object(rlayer):
     s = _seed(rlayer)
     wi = WI + s['wi']
-    doc = f'urn:aigang:artifact:{s["document"]}'
+    doc = f'urn:vertair:artifact:{s["document"]}'
     requirement = f'{doc}#REQ-03'
     expected = {
         ('implements', wi, requirement), ('specificationArtifact', wi, doc),
         ('parentWorkItem', wi, WI + s['parent']), ('linkedWorkItem', wi, WI + s['other']),
-        ('informedBy', wi, f'urn:aigang:artifact:{s["informing"]}'),
-        ('hasComment', wi, f'urn:aigang:comment:{s["comment"]}'),
-        ('hasTask', wi, f'urn:aigang:a2a-task:{s["task"]}'),
-        ('hasMessage', f'urn:aigang:a2a-task:{s["task"]}', 'urn:aigang:a2a-message:msg-1'),
-        ('hasMessage', f'urn:aigang:a2a-task:{s["task"]}', 'urn:aigang:a2a-message:msg-2'),
-        ('produced', wi, f'urn:aigang:pull-request:{PR_NORMALIZED}'),
-        ('produced', wi, f'urn:aigang:commit:{SQUASH}'),
-        ('produced', wi, 'urn:aigang:ci-build:https://ci.example/job/app/12'),
-        ('produced', wi, 'urn:aigang:deployment:https://deploy.example/beta/4'),
+        ('informedBy', wi, f'urn:vertair:artifact:{s["informing"]}'),
+        ('hasComment', wi, f'urn:vertair:comment:{s["comment"]}'),
+        ('hasTask', wi, f'urn:vertair:a2a-task:{s["task"]}'),
+        ('hasMessage', f'urn:vertair:a2a-task:{s["task"]}', 'urn:vertair:a2a-message:msg-1'),
+        ('hasMessage', f'urn:vertair:a2a-task:{s["task"]}', 'urn:vertair:a2a-message:msg-2'),
+        ('produced', wi, f'urn:vertair:pull-request:{PR_NORMALIZED}'),
+        ('produced', wi, f'urn:vertair:commit:{SQUASH}'),
+        ('produced', wi, 'urn:vertair:ci-build:https://ci.example/job/app/12'),
+        ('produced', wi, 'urn:vertair:deployment:https://deploy.example/beta/4'),
     }
     for predicate, subject, obj in sorted(expected):
         found = rlayer.rows(f'SELECT DISTINCT ?g WHERE {{ GRAPH ?g {{ <{subject}> aig:{predicate} <{obj}> }} '
@@ -139,8 +139,8 @@ def test_every_record_link_is_one_relation_from_the_right_subject_to_the_right_o
         assert len(found) == 1, (predicate, subject, obj, found)
     # the requirement entity is implementedBy the work item (inferred from the inverse)
     assert rlayer.objects(requirement, 'implementedBy') == {wi}
-    assert rlayer.objects(f'urn:aigang:comment:{s["comment"]}', 'commentOn') == {wi}
-    assert rlayer.objects(f'urn:aigang:commit:{SQUASH}', 'producedBy') == {wi}
+    assert rlayer.objects(f'urn:vertair:comment:{s["comment"]}', 'commentOn') == {wi}
+    assert rlayer.objects(f'urn:vertair:commit:{SQUASH}', 'producedBy') == {wi}
 
 
 def test_a_work_item_link_records_its_type_on_the_relation(rlayer):
@@ -155,10 +155,10 @@ def test_a_work_item_link_records_its_type_on_the_relation(rlayer):
 def test_a_task_with_no_work_item_is_an_entity_with_no_hastask_relation(rlayer):
     task = rlayer.loopback.task(None, [('orphan-msg', None)])
     rlayer.settle()
-    iri = f'urn:aigang:a2a-task:{task}'
+    iri = f'urn:vertair:a2a-task:{task}'
     assert aig('A2ATask') in _types(rlayer, iri)
     assert rlayer.rows(f'SELECT ?w WHERE {{ ?w aig:hasTask <{iri}> }}') == []
-    assert rlayer.objects(iri, 'hasMessage') == {'urn:aigang:a2a-message:orphan-msg'}
+    assert rlayer.objects(iri, 'hasMessage') == {'urn:vertair:a2a-message:orphan-msg'}
 
 
 # --- REQ-05's Memory half: aig:mergedAs ---------------------------------------------------
@@ -170,10 +170,10 @@ def test_a_pull_request_is_mergedas_the_commit_paired_with_it_and_an_unpaired_co
     core.artifact(wi, 'commit', SQUASH, pull_request_ref=PR_URL)    # normalized as Core normalizes it
     core.artifact(wi, 'commit', SHA)                                # an admin-added commit: no pull request
     rlayer.settle()
-    pr = f'urn:aigang:pull-request:{PR_NORMALIZED}'
-    assert rlayer.objects(pr, 'mergedAs') == {f'urn:aigang:commit:{SQUASH}'}
-    assert rlayer.rows(f'SELECT ?p WHERE {{ ?p aig:mergedAs <urn:aigang:commit:{SHA}> }}') == []
-    assert f'urn:aigang:commit:{SHA}' in rlayer.objects(WI + wi, 'produced')
+    pr = f'urn:vertair:pull-request:{PR_NORMALIZED}'
+    assert rlayer.objects(pr, 'mergedAs') == {f'urn:vertair:commit:{SQUASH}'}
+    assert rlayer.rows(f'SELECT ?p WHERE {{ ?p aig:mergedAs <urn:vertair:commit:{SHA}> }}') == []
+    assert f'urn:vertair:commit:{SHA}' in rlayer.objects(WI + wi, 'produced')
 
 
 # --- REQ-08: every statement resolves to its source -----------------------------------------
@@ -237,27 +237,27 @@ def test_every_trace_statement_resolves_through_its_owners_direct_read(rlayer):
 
 def test_a_relation_read_from_two_records_carries_a_reference_to_each(rlayer):
     s = _seed(rlayer)
-    pr = f'urn:aigang:pull-request:{PR_NORMALIZED}'
-    sources = _sources(rlayer, pr, 'openedBySession', f'urn:aigang:session:{s["session"]}')
+    pr = f'urn:vertair:pull-request:{PR_NORMALIZED}'
+    sources = _sources(rlayer, pr, 'openedBySession', f'urn:vertair:session:{s["session"]}')
     assert {(o, c) for o, c, _i, _f in sources} == {('core', 'work_item'), ('memory', 'session')}
-    message = 'urn:aigang:a2a-message:msg-1'
-    sent = _sources(rlayer, message, 'sentBySession', f'urn:aigang:session:{s["session"]}')
+    message = 'urn:vertair:a2a-message:msg-1'
+    sent = _sources(rlayer, message, 'sentBySession', f'urn:vertair:session:{s["session"]}')
     assert {(o, c) for o, c, _i, _f in sent} == {('core', 'a2a_task'), ('memory', 'session')}
 
 
 def test_a_delivery_artifact_relation_names_its_row_and_a_comment_names_its_id(rlayer):
     s = _seed(rlayer)
-    produced = _sources(rlayer, WI + s['wi'], 'produced', f'urn:aigang:commit:{SQUASH}')
+    produced = _sources(rlayer, WI + s['wi'], 'produced', f'urn:vertair:commit:{SQUASH}')
     assert produced == {('core', 'work_item', s['wi'], f'artifacts[{s["rows"]["commit"]}]')}
-    has_comment = _sources(rlayer, WI + s['wi'], 'hasComment', f'urn:aigang:comment:{s["comment"]}')
+    has_comment = _sources(rlayer, WI + s['wi'], 'hasComment', f'urn:vertair:comment:{s["comment"]}')
     assert has_comment == {('core', 'work_item', s['wi'], f'comments[{s["comment"]}]')}
-    merged = _sources(rlayer, f'urn:aigang:pull-request:{PR_NORMALIZED}', 'mergedAs', f'urn:aigang:commit:{SQUASH}')
+    merged = _sources(rlayer, f'urn:vertair:pull-request:{PR_NORMALIZED}', 'mergedAs', f'urn:vertair:commit:{SQUASH}')
     assert merged == {('core', 'work_item', s['wi'], f'artifacts[{s["rows"]["commit"]}].pull_request_ref')}
 
 
 def test_an_inferred_statement_carries_its_premises_references(rlayer):
     s = _seed(rlayer)
-    requirement = f'urn:aigang:artifact:{s["document"]}#REQ-03'
+    requirement = f'urn:vertair:artifact:{s["document"]}#REQ-03'
     rows = rlayer.rows(f'''SELECT ?class ?id ?field WHERE {{
         GRAPH ?g {{ <{requirement}> aig:implementedBy <{WI + s["wi"]}> }} ?g aig:inferredBy ?rule .
         ?g aig:sourceReference ?r . ?r aig:recordClass ?class ; aig:recordId ?id ; aig:recordField ?field }}''')
@@ -271,23 +271,23 @@ def test_trace_follows_a_work_item_to_its_requirement_pull_request_commit_and_se
     for entity in (WI + s['wi'], s['wi']):          # by IRI and by identifier
         rows = rlayer.trace(entity)
         reached = {(r['relation'], r['to']) for r in rows}
-        wi, doc, session = WI + s['wi'], f'urn:aigang:artifact:{s["document"]}', f'urn:aigang:session:{s["session"]}'
+        wi, doc, session = WI + s['wi'], f'urn:vertair:artifact:{s["document"]}', f'urn:vertair:session:{s["session"]}'
         assert {(aig('implements'), f'{doc}#REQ-03'), (aig('specificationArtifact'), doc),
-                (aig('hasComment'), f'urn:aigang:comment:{s["comment"]}'),
-                (aig('hasTask'), f'urn:aigang:a2a-task:{s["task"]}'),
-                (aig('hasMessage'), 'urn:aigang:a2a-message:msg-1'),
-                (aig('hasMessage'), 'urn:aigang:a2a-message:msg-2'),
-                (aig('produced'), f'urn:aigang:pull-request:{PR_NORMALIZED}'),
-                (aig('produced'), f'urn:aigang:commit:{SQUASH}'),
-                (aig('produced'), 'urn:aigang:ci-build:https://ci.example/job/app/12'),
-                (aig('produced'), 'urn:aigang:deployment:https://deploy.example/beta/4'),
-                (aig('mergedAs'), f'urn:aigang:commit:{SQUASH}'),
+                (aig('hasComment'), f'urn:vertair:comment:{s["comment"]}'),
+                (aig('hasTask'), f'urn:vertair:a2a-task:{s["task"]}'),
+                (aig('hasMessage'), 'urn:vertair:a2a-message:msg-1'),
+                (aig('hasMessage'), 'urn:vertair:a2a-message:msg-2'),
+                (aig('produced'), f'urn:vertair:pull-request:{PR_NORMALIZED}'),
+                (aig('produced'), f'urn:vertair:commit:{SQUASH}'),
+                (aig('produced'), 'urn:vertair:ci-build:https://ci.example/job/app/12'),
+                (aig('produced'), 'urn:vertair:deployment:https://deploy.example/beta/4'),
+                (aig('mergedAs'), f'urn:vertair:commit:{SQUASH}'),
                 (aig('sentBySession'), session), (aig('openedBySession'), session),
                 (aig('committedBySession'), session)} <= reached, reached
         assert {r['node'] for r in rows} == {wi}
         for row in rows:
             assert row['category'] == aig('DerivedFact')
-            assert row['source'].startswith('urn:aigang:semantics:source:'), row
+            assert row['source'].startswith('urn:vertair:semantics:source:'), row
     # the relations it does not follow stay out: a work item's parent, links, informing artifacts
     relations = {r['relation'] for r in rows}
     assert not relations & {aig('parentWorkItem'), aig('linkedWorkItem'), aig('informedBy'), aig('implementedBy')}
@@ -297,10 +297,10 @@ def test_trace_marks_each_row_with_the_requirements_document_and_the_class_it_re
     s = _seed(rlayer)
     rows = rlayer.trace(WI + s['wi'])
     by_to = {r['to']: r for r in rows if r.get('toClass')}
-    doc = f'urn:aigang:artifact:{s["document"]}'
+    doc = f'urn:vertair:artifact:{s["document"]}'
     assert by_to[doc]['toClass'] == aig('Document')
-    assert by_to[f'urn:aigang:commit:{SQUASH}']['toClass'] == aig('Commit')
-    assert by_to[f'urn:aigang:session:{s["session"]}']['toClass'] == aig('Session')
+    assert by_to[f'urn:vertair:commit:{SQUASH}']['toClass'] == aig('Commit')
+    assert by_to[f'urn:vertair:session:{s["session"]}']['toClass'] == aig('Session')
     assert by_to[f'{doc}#REQ-03']['toIdentity'] == 'FEATURE-FIXTURE#REQ-03'
 
 

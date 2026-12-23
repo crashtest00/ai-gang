@@ -22,7 +22,7 @@ export PGDATABASE="${PGDATABASE:-memory}"
 
 # The embedding model the suite runs (index/embedding.py). Tests read it from
 # here and never download it; the one-time setup below fetches it.
-export MEMORY_EMBED_MODEL_DIR="${MEMORY_EMBED_MODEL_DIR:-/tmp/aigang-memory-embedding-model/gte-modernbert-base-e7f32e3}"
+export MEMORY_EMBED_MODEL_DIR="${MEMORY_EMBED_MODEL_DIR:-/tmp/vertair-memory-embedding-model/gte-modernbert-base-e7f32e3}"
 export HF_HUB_OFFLINE=1
 # ONNX Runtime uploads usage telemetry unless this is set when it is imported,
 # including by the preflight below (index/embedding.py; REQ-06, REQ-08).

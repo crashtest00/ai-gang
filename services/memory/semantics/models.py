@@ -110,7 +110,7 @@ CALL_OPERATIONS = ('enter', 'propose', 'promote', 'reject')
 
 
 class Assertion(models.Model):
-    # The IRI is urn:aigang:assertion:<id>.
+    # The IRI is urn:vertair:assertion:<id>.
     text = models.TextField()
     # ``entered``, with the person Core named; ``proposed``, with the proposal
     # run that produced it (Assertions REQ-04; the run record is the proposal

@@ -33,11 +33,11 @@ PRD = 'Major-version PRD'
 FEATURE = 'Feature Specification'
 SECTIONS = ['Product Contract', 'Problem', 'Goals']
 LIFECYCLE = {'steps': [
-    {'iri': 'urn:aigang:ontology:lifecycleStep1', 'order': 1, 'label': 'Start', 'storiesPer': 'Version',
+    {'iri': 'urn:vertair:ontology:lifecycleStep1', 'order': 1, 'label': 'Start', 'storiesPer': 'Version',
      'produces': [], 'requiredSections': []},
-    {'iri': 'urn:aigang:ontology:lifecycleStep2', 'order': 2, 'label': 'Draft the PRD', 'storiesPer': 'Version',
+    {'iri': 'urn:vertair:ontology:lifecycleStep2', 'order': 2, 'label': 'Draft the PRD', 'storiesPer': 'Version',
      'produces': [PRD], 'requiredSections': SECTIONS},
-    {'iri': 'urn:aigang:ontology:lifecycleStep4', 'order': 4, 'label': 'Draft feature docs',
+    {'iri': 'urn:vertair:ontology:lifecycleStep4', 'order': 4, 'label': 'Draft feature docs',
      'storiesPer': 'Document', 'produces': [FEATURE], 'requiredSections': ['Objective', 'Scope']},
 ]}
 
@@ -101,7 +101,7 @@ class Stubs:
     def _semantics(self, method, path, body):
         self.calls.append(f'{method} {path}')
         headers = {'Content-Type': 'application/sparql-results+json',
-                   'AIGang-Incomplete': 'true' if self.incomplete else 'false'}
+                   'Vertair-Incomplete': 'true' if self.incomplete else 'false'}
         if 'aig:cites' in body:
             rows = [{'to': {'type': 'uri', 'value': iri}} for iri in self.cites]
         else:
@@ -131,7 +131,7 @@ def memory(lib, settings):  # noqa: F811
 
 
 def doc_iri(artifact) -> str:
-    return f'urn:aigang:artifact:{artifact.id}'
+    return f'urn:vertair:artifact:{artifact.id}'
 
 
 def new_prd(content: bytes | None = None) -> Artifact:
@@ -315,7 +315,7 @@ def test_a_cited_section_is_resolved_to_its_document_and_a_citation_naming_no_do
     set_status(alice, prd, 'Ready for Audit')
     spike = spike_doc()
     section = doc_iri(spike) + '#REQ-01'
-    memory.cites = [section, 'urn:aigang:artifact:not-a-document#X', 'urn:aigang:elsewhere:thing']
+    memory.cites = [section, 'urn:vertair:artifact:not-a-document#X', 'urn:vertair:elsewhere:thing']
     memory.in_document = {section: doc_iri(spike)}
     item = make_item(type_='spike', links=[spike])
 

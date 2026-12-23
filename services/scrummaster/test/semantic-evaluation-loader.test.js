@@ -120,7 +120,7 @@ async function stubSemantics({ answersAfter = 0, never = [] } = {}) {
     const identity = JSON.parse(/aig:identity (".*") \}/.exec(body.toString())[1]);
     polls.set(identity, (polls.get(identity) || 0) + 1);
     const known = !never.includes(identity) && polls.get(identity) > answersAfter;
-    return json(res, 200, { head: { vars: ['node'] }, results: { bindings: known ? [{ node: { type: 'uri', value: `urn:aigang:entity:${identity}` } }] : [] } });
+    return json(res, 200, { head: { vars: ['node'] }, results: { bindings: known ? [{ node: { type: 'uri', value: `urn:vertair:entity:${identity}` } }] : [] } });
   });
   servers.push(server);
   return server;
@@ -178,15 +178,15 @@ test('the corpus is written through Core and the assertions through Core\'s rela
 
   // what each assertion names
   const as01 = entered[0].body;
-  assert.deepEqual(as01.about, ['urn:aigang:entity:FEATURE-FIXTURE#REQ-04', 'urn:aigang:entity:BRIEF-COLDLINE-2#§1.1']);
+  assert.deepEqual(as01.about, ['urn:vertair:entity:FEATURE-FIXTURE#REQ-04', 'urn:vertair:entity:BRIEF-COLDLINE-2#§1.1']);
   assert.deepEqual(as01.evidence, [{ artifactId: map.documents['release-2-brief'], lineStart: 15, lineEnd: 15 }]);
   const as03 = entered[2].body;
-  assert.deepEqual(as03.about, [`urn:aigang:work-item:${map.records['wi-03']}`]);
+  assert.deepEqual(as03.about, [`urn:vertair:work-item:${map.records['wi-03']}`]);
   const as05 = entered[4].body;
-  assert.equal(as05.about[0], 'urn:aigang:pull-request:https://git.example.com/coldline/warehouse/pull/212');
+  assert.equal(as05.about[0], 'urn:vertair:pull-request:https://git.example.com/coldline/warehouse/pull/212');
   assert.deepEqual(as05.evidence, [{ owner: 'core', recordClass: 'work_item', recordId: map.records['wi-06'],
     recordField: `comments[${map.records['c-06']}].body` }]);
-  assert.equal(entered[7].body.about[0], `urn:aigang:work-item:${map.records['wi-10']}`);
+  assert.equal(entered[7].body.about[0], `urn:vertair:work-item:${map.records['wi-10']}`);
 
   // the freshness wait comes before any assertion and after the last decision
   const timeline = events.filter(e => e.startsWith('sleep:') || e.startsWith('relay:'));

@@ -19,12 +19,12 @@ from tests.test_semantics_query_support import (  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-AIG = 'urn:aigang:ontology:'
+AIG = 'urn:vertair:ontology:'
 DERIVED_FACT = AIG + 'DerivedFact'
 
 
 def _doc(artifact):
-    return f'urn:aigang:artifact:{artifact}'
+    return f'urn:vertair:artifact:{artifact}'
 
 
 def _ent(artifact, local):
@@ -39,7 +39,7 @@ def _every_row_carries_category_and_source(rows):
     assert rows
     for row in rows:
         assert row['category'] == DERIVED_FACT, row
-        assert row.get('source', '').startswith('urn:aigang:semantics:source:'), row
+        assert row.get('source', '').startswith('urn:vertair:semantics:source:'), row
 
 
 def test_the_documented_queries_ship_as_sparql_files():
@@ -110,7 +110,7 @@ def test_get_resolves_an_identity_or_a_document_identifier(served):
     ids = corpus(served)
     by_identity = served.run('get', 'FEATURE-A#REQ-01')
     assert {r['node'] for r in by_identity} == {_ent(ids['A'], 'REQ-01')}
-    assert ('urn:aigang:ontology:title', 'Gateway routing') in {(r['predicate'], r['object']) for r in by_identity}
+    assert ('urn:vertair:ontology:title', 'Gateway routing') in {(r['predicate'], r['object']) for r in by_identity}
     assert {r['ambiguous'] for r in by_identity} == {'false'}
     by_identifier = served.run('get', 'FEATURE-B')
     assert {r['node'] for r in by_identifier} == {_doc(ids['B'])}
@@ -247,13 +247,13 @@ def test_every_served_statement_graph_carries_its_category_and_a_source_referenc
     corpus(served)
     served.core.supersede(served.core.upload('Build Brief'), served.core.upload(None))
     served.settle()
-    prefix = 'PREFIX aig: <urn:aigang:ontology:>\n'
+    prefix = 'PREFIX aig: <urn:vertair:ontology:>\n'
     graphs = served.sparql(prefix + 'SELECT (COUNT(DISTINCT ?g) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } '
-                                    'FILTER(STRSTARTS(STR(?g), "urn:aigang:semantics:graph:")) }').rows()
+                                    'FILTER(STRSTARTS(STR(?g), "urn:vertair:semantics:graph:")) }').rows()
     assert int(graphs[0]['n']) > 20
     for missing in ('?g aig:category aig:DerivedFact', '?g aig:sourceReference ?r'):
         rows = served.sparql(prefix + 'SELECT DISTINCT ?g WHERE { GRAPH ?g { ?s ?p ?o } '
-                                      'FILTER(STRSTARTS(STR(?g), "urn:aigang:semantics:graph:")) '
+                                      'FILTER(STRSTARTS(STR(?g), "urn:vertair:semantics:graph:")) '
                                       f'FILTER NOT EXISTS {{ {missing} }} }}').rows()
         assert rows == [], missing
 

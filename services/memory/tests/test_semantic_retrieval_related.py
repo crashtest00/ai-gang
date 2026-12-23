@@ -36,7 +36,7 @@ def test_from_a_work_item_it_reaches_r_the_citing_statements_and_the_promoted_fa
     assert (2, ('implements', 'cited-by'), 'FEATURE-BETA#REQ-07') in found         # both citing statements
     assert (2, ('implements', 'cited-by'), 'FEATURE-GAMMA#REQ-02') in found
     assert (2, ('implements', 'promoted-fact'), 'FEATURE-DELTA#REQ-02') in found   # the fact's other entity
-    assert (2, ('implements', 'evidence'), f"urn:aigang:assertion:{corpus['fact']}") in found   # and its evidence
+    assert (2, ('implements', 'evidence'), f"urn:vertair:assertion:{corpus['fact']}") in found   # and its evidence
     # Nothing from the third document, three hops away; nothing beyond two hops.
     assert not any('EPSILON' in str(value) for row in rows for value in row.values())
     assert max(int(r['hops']) for r in rows) == 2
@@ -71,7 +71,7 @@ def test_a_question_identifier_and_a_document_identifier_seed_by_identity(layer,
 
 
 def test_a_passage_seeds_from_the_innermost_entity_whose_span_holds_it(layer, corpus):
-    alpha = f"<urn:aigang:artifact:{corpus['alpha']}>"
+    alpha = f"<urn:vertair:artifact:{corpus['alpha']}>"
     rows = related(layer, passage_rows=[
         seeds.Seed('"unit:1"', 'ranking', (alpha, 18, 30), 1),     # R's span exactly: R
         seeds.Seed('"unit:2"', 'ranking', (alpha, 25, 25), 2),     # AC-07's line: AC-07, under R
@@ -86,7 +86,7 @@ def test_a_passage_seeds_from_the_innermost_entity_whose_span_holds_it(layer, co
 
 
 def test_an_untyped_passage_and_an_unknown_work_item_seed_nothing(layer, corpus):
-    notes = f"<urn:aigang:artifact:{corpus['notes']}>"
+    notes = f"<urn:vertair:artifact:{corpus['notes']}>"
     rows = related(layer, [seeds.work_item('00000000-0000-4000-8000-000000000000')],
                    [seeds.Seed('"unit:9"', 'ranking', (notes, 3, 8), 9)])
     assert rows == []

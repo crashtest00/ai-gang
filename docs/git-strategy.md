@@ -1,9 +1,9 @@
 # Git Strategy
 
-**Purpose**: Define how the AI Gang repository is branched, promoted, versioned, and tagged.
+**Purpose**: Define how the Vertair repository is branched, promoted, versioned, and tagged.
 
 This repository uses the same `dev` / `beta` / `prod` shape that `docs/release-strategy.md` and
-`setup/DEVOPS_HANDBOOK_v1.md` describe for the product repositories AI Gang manages.
+`setup/DEVOPS_HANDBOOK_v1.md` describe for the product repositories Vertair manages.
 
 ---
 
@@ -17,7 +17,7 @@ This repository uses the same `dev` / `beta` / `prod` shape that `docs/release-s
 
 - All three are permanent. Nothing is pushed to `beta` or `prod` directly.
 - Pipeline credentials cannot approve or bypass either promotion.
-- Clone `prod` to run a released AI Gang. Clone `dev` to work on it.
+- Clone `prod` to run a released Vertair. Clone `dev` to work on it.
 
 ### Work branches
 

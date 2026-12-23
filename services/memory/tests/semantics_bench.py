@@ -4,10 +4,10 @@ run it by name, under the suite lock, from services/memory:
 
     flock /tmp/v4-wis-suite.lock timeout 30m ./run_tests.sh -q tests/semantics_bench.py -s -p no:cacheprovider
 
-It builds a synthetic corpus of AI Gang's own size — Management's
+It builds a synthetic corpus of Vertair's own size — Management's
 specification corpus at dev 16a4e3f by spec-index.py: 591 Markdown files,
 3,006 entities and 5,693 relations — as V6 extraction records in the test
-database, and measures, under AI Gang's built-in profile:
+database, and measures, under Vertair's built-in profile:
 
 1. **A full rebuild**: every document derived, cross-document citations
    resolved, OWL 2 RL materialized and SHACL-validated, written to an
@@ -68,7 +68,7 @@ TITLE, IDENTIFIER, VERSION, LOCAL, IDENTITY = (aig('title'), aig('documentIdenti
                                                aig('localIdentifier'), aig('identity'))
 IN_DOCUMENT, PARENT, LINE, NAMES_PATH, CITES = (aig('inDocument'), aig('parent'), aig('line'), aig('namesPath'),
                                                 aig('cites'))
-RAW = NamedNode('urn:aigang:bench:citation')
+RAW = NamedNode('urn:vertair:bench:citation')
 
 
 # --- The synthetic corpus ---------------------------------------------------------
@@ -128,7 +128,7 @@ class BenchDeriver:
 
     def derive(self, document, loaded):
         recognition = loaded.recognition
-        doc = NamedNode(f'urn:aigang:artifact:{document.artifact_id}')
+        doc = NamedNode(f'urn:vertair:artifact:{document.artifact_id}')
         out = Derivation()
         path = re.compile(recognition.repository_path_pattern)
 
@@ -181,7 +181,7 @@ class BenchResolver:
 
 # --- The documented queries' shapes ---------------------------------------------------
 
-PREFIX = 'PREFIX aig: <urn:aigang:ontology:>\n'
+PREFIX = 'PREFIX aig: <urn:vertair:ontology:>\n'
 SOURCE = '?g aig:category ?category ; aig:sourceReference ?r . ?r aig:artifactId ?artifact ; aig:lineStart ?line .'
 QUERIES = {
     'get': PREFIX + 'SELECT ?p ?v ?category ?artifact ?line WHERE { GRAPH ?g { <ENTITY> ?p ?v } ' + SOURCE + ' }',
@@ -214,7 +214,7 @@ def _du_mb(path):
     return round(int(out.split()[0]) / 1024, 1)
 
 
-def test_semantic_store_at_ai_gangs_size(tmp_path):
+def test_semantic_store_at_vertairs_size(tmp_path):
     rng = random.Random(7_000)
     docs = _corpus(rng)
     texts = {doc['artifact']: _markdown(doc) for doc in docs}
@@ -255,9 +255,9 @@ def test_semantic_store_at_ai_gangs_size(tmp_path):
         assert done['derived'] == 1 and semantics.status()['incomplete'] is False
 
     # The documented queries' shapes, over 25 entities each.
-    sample = [NamedNode(f"urn:aigang:artifact:{doc['artifact']}#{doc['entities'][0]['local']}")
+    sample = [NamedNode(f"urn:vertair:artifact:{doc['artifact']}#{doc['entities'][0]['local']}")
               for doc in rng.sample(docs, 25)]
-    parents = [NamedNode(f"urn:aigang:artifact:{doc['artifact']}") for doc in rng.sample(docs, 25)]
+    parents = [NamedNode(f"urn:vertair:artifact:{doc['artifact']}") for doc in rng.sample(docs, 25)]
     queries = {}
     for name, text in QUERIES.items():
         times, rows = [], []

@@ -1,7 +1,7 @@
 """The record follow's event consumer (Record Graph REQ-09, REQ-10).
 
 Core's transactional outbox publishes every committed write on its project's
-work-item stream, ``aigang:workitems:<project>:events``. This consumer reads
+work-item stream, ``vertair:workitems:<project>:events``. This consumer reads
 every such stream (found by name, as V6's indexer finds them) through a
 consumer group of its own, ``memory-semantics-records``, created at the
 stream's beginning, so it never shares an entry with V6's ``memory-indexer``
@@ -40,7 +40,7 @@ from .follow import RecordFollower
 log = logging.getLogger('memory.semantics.records')
 
 GROUP = 'memory-semantics-records'
-WORK_ITEM_STREAMS = 'aigang:workitems:*:events'
+WORK_ITEM_STREAMS = 'vertair:workitems:*:events'
 RECORD_DELETED = 'work_item.record_deleted'
 
 

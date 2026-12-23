@@ -22,7 +22,7 @@ from workitems.store import write_outbox_event
 from workitems.stream_topology import event_stream_name
 from workitems.streams import publish
 
-IDEM = 'aigang:idem:publish:'
+IDEM = 'vertair:idem:publish:'
 
 
 def _envelope():

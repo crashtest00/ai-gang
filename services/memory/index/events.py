@@ -3,7 +3,7 @@
 Indexing is driven by the events Core's transactional outbox publishes for
 every committed write, never by polling Core's tables:
 
-- every project's work-item stream, ``aigang:workitems:<project>:events``,
+- every project's work-item stream, ``vertair:workitems:<project>:events``,
   found by name (Redis ``SCAN``, re-run every
   MEMORY_INDEX_STREAM_DISCOVERY_SECONDS, so a new project's stream is
   joined without configuration). A work-item or A2A event asks for a
@@ -12,7 +12,7 @@ every committed write, never by polling Core's tables:
   read covers every record the event's transaction wrote. A
   ``work_item.record_deleted`` event removes the deleted record's units
   directly (REQ-07);
-- ``aigang:artifacts:events``. An ``artifact.uploaded`` event marks the file
+- ``vertair:artifacts:events``. An ``artifact.uploaded`` event marks the file
   "not indexed yet" until its extraction is recorded (REQ-05), and a
   re-upload's marks its earlier units no longer current (REQ-04).
 
@@ -39,8 +39,8 @@ from . import follow, reads, store
 log = logging.getLogger('memory.index')
 
 GROUP = 'memory-indexer'
-WORK_ITEM_STREAMS = 'aigang:workitems:*:events'
-ARTIFACT_STREAM = 'aigang:artifacts:events'
+WORK_ITEM_STREAMS = 'vertair:workitems:*:events'
+ARTIFACT_STREAM = 'vertair:artifacts:events'
 RECORD_DELETED = 'work_item.record_deleted'
 ARTIFACT_UPLOADED = 'artifact.uploaded'
 EVENT_ENTRY = 'event_entry'  # an IndexFailure's class for a stream entry; it has no units

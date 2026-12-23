@@ -8,6 +8,13 @@
 # up runs them and nothing serves traffic until they have finished
 # cleanly. Waiting for the API to answer /health is therefore also proof
 # that the migrations succeeded.
+#
+# The stack's compose file maps host port 9100 on loopback only. When the
+# platform .env sets CORE_PUBLISH_ADDRESS (Login and Remote Access REQ-05),
+# which derive-env.sh copies into services/core/.env, the same port is also
+# published on that address, through a second compose file written here for
+# this one command. validate-env.sh has already refused an address Docker
+# could not bind beside loopback.
 
 set -euo pipefail
 STARTUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,10 +24,31 @@ source "$STARTUP_DIR/lib.sh"
 begin_step start-core
 require_command docker
 
-[[ -f "$AIGANG_ROOT/services/core/.env" ]] \
+[[ -f "$VERTAIR_ROOT/services/core/.env" ]] \
   || die "services/core/.env is missing — scripts/startup/derive-env.sh has not run"
 
-compose_in services/core up -d --build \
+CORE_COMPOSE_FILES=(-f docker-compose.yml)
+if publish_address="$(env_file_get "$VERTAIR_ROOT/services/core/.env" CORE_PUBLISH_ADDRESS)" \
+    && [[ -n "$publish_address" ]]; then
+  PUBLISH_OVERRIDE="$(mktemp "${TMPDIR:-/tmp}/core-publish-address.XXXXXX")"
+  trap 'rm -f "$PUBLISH_OVERRIDE"' EXIT
+  # The published container port, core/settings.py's PUBLISHED_CONTAINER_PORT,
+  # as the loopback mapping in docker-compose.yml names it. The long syntax
+  # takes an IPv6 address without brackets.
+  cat > "$PUBLISH_OVERRIDE" <<OVERRIDE
+services:
+  api:
+    ports:
+      - target: 9101
+        published: "9100"
+        host_ip: "$publish_address"
+        protocol: tcp
+OVERRIDE
+  CORE_COMPOSE_FILES+=(-f "$PUBLISH_OVERRIDE")
+  log "publishing the core service's port 9100 on $publish_address as well as on 127.0.0.1"
+fi
+
+compose_in services/core "${CORE_COMPOSE_FILES[@]}" up -d --build \
   || die "the core service stack did not start"
 
 for _ in $(seq 1 60); do

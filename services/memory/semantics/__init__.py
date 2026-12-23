@@ -1,7 +1,7 @@
 """The semantic layer's store and its derivation —
 strategy/v7.0/features/ontology-profile.md.
 
-    profile/        AI Gang's ontology profile, built-in data: the ontology
+    profile/        Vertair's ontology profile, built-in data: the ontology
                     (RDF/RDFS and OWL 2 RL without equality, with its Dublin
                     Core and SKOS mappings), the standard terms it uses, its
                     recognition declarations and its SHACL shapes (REQ-03,
@@ -45,14 +45,14 @@ Values recorded at build (the specification leaves each to the build):
                      (build brief I-35), which owlrl does not record
     SHACL            pySHACL 0.40.2 on rdflib 7.6.0, with no inference and
                      no imports of its own
-    namespaces       aig: urn:aigang:ontology:  rec: urn:aigang:recognition:
-                     store names: urn:aigang:semantics:  documents:
-                     urn:aigang:artifact:<canonical id>. URNs, so nothing
+    namespaces       aig: urn:vertair:ontology:  rec: urn:vertair:recognition:
+                     store names: urn:vertair:semantics:  documents:
+                     urn:vertair:artifact:<canonical id>. URNs, so nothing
                      suggests a place to fetch a vocabulary from (REQ-10)
     statements       one named graph per source reference
-                     (urn:aigang:semantics:graph:*), its metadata — category,
+                     (urn:vertair:semantics:graph:*), its metadata — category,
                      source references, and an inferred statement's rule and
-                     premises — in a companion urn:aigang:semantics:meta:*
+                     premises — in a companion urn:vertair:semantics:meta:*
                      graph. Only those two families are corpus content
     diagnostic level a SHACL severity: sh:Violation (an error), sh:Warning,
                      sh:Info. A SHACL diagnostic's is its result's
@@ -69,7 +69,7 @@ Values recorded at build (the specification leaves each to the build):
                      queryable: the follow interval plus one derivation
                      step. To be measured on a deployment at gate G2 and
                      recorded in REQ-07
-    cost at size     tests/semantics_bench.py, on a 4-vCPU host, at AI Gang's
+    cost at size     tests/semantics_bench.py, on a 4-vCPU host, at Vertair's
                      size (591 documents, 3,006 entities, 5,693 relations;
                      324,701 quads, 77 MB on disk): a full rebuild in 25 s,
                      one document's derivation step with inference in 6.4 s

@@ -10,7 +10,7 @@
 // that starts the project container; the core service was not, and
 // on a live run that was the whole of the failure: a story was
 // dispatched, the commands it produced landed on
-// aigang:workitems:<project> with no consumer group reading them, no
+// vertair:workitems:<project> with no consumer group reading them, no
 // subtask was ever created, no agent ran — and no log anywhere carried an
 // error.
 //
@@ -30,7 +30,7 @@ const REPO_ROOT = path.join(__dirname, '..', '..', '..', '..');
 const STARTUP_DIR = path.join(REPO_ROOT, 'scripts', 'startup');
 const PROJECT = 'acceptance-project';
 const MEMORY_CONTAINERS = ['memory-copier', 'memory-api', 'memory-extraction', 'memory-extractor', 'memory-indexer', 'memory-proposer', 'memory-semantics'];
-const COMMAND_STREAM = `aigang:workitems:${PROJECT}`;
+const COMMAND_STREAM = `vertair:workitems:${PROJECT}`;
 
 const CONFIG = {
   schemaVersion: 2,
@@ -64,10 +64,10 @@ function stubDocker(dir, { restartCreatesGroup = true, groupsReplyPauseSeconds =
     : '        printf "name\\ncore\\nconsumers\\n1\\npending\\n0\\n"';
   fs.writeFileSync(stub, [
     '#!/usr/bin/env bash',
-    'printf "%s|%s\\n" "${PWD#$AIGANG_TEST_ROOT/}" "$*" >> "$AIGANG_TEST_ARGV"',
+    'printf "%s|%s\\n" "${PWD#$VERTAIR_TEST_ROOT/}" "$*" >> "$VERTAIR_TEST_ARGV"',
     'if [[ "$1" == "compose" ]]; then',
     '  if [[ "$*" == *" restart "* && "$*" == *"consumers"* ]]; then',
-    `    ${restartCreatesGroup ? 'printf "restarted\\n" > "$AIGANG_TEST_GROUP_FLAG"' : ':'}`,
+    `    ${restartCreatesGroup ? 'printf "restarted\\n" > "$VERTAIR_TEST_GROUP_FLAG"' : ':'}`,
     '  fi',
     '  exit 0',
     'fi',
@@ -85,7 +85,7 @@ function stubDocker(dir, { restartCreatesGroup = true, groupsReplyPauseSeconds =
     '  shift',
     '  case "$*" in',
     '    *"XINFO GROUPS"*)',
-    '      if [[ -f "$AIGANG_TEST_GROUP_FLAG" ]]; then',
+    '      if [[ -f "$VERTAIR_TEST_GROUP_FLAG" ]]; then',
     groupsReply,
     '      fi',
     '      exit 0 ;;',
@@ -105,8 +105,8 @@ function stubDocker(dir, { restartCreatesGroup = true, groupsReplyPauseSeconds =
 // configuration, the project directory and its Dockerfile, and the three
 // service directories `docker compose` is run from.
 function makeRoot() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-registry-reload-'));
-  fs.writeFileSync(path.join(root, 'ai-gang.config.json'), JSON.stringify(CONFIG));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-registry-reload-'));
+  fs.writeFileSync(path.join(root, 'vertair.config.json'), JSON.stringify(CONFIG));
   fs.mkdirSync(path.join(root, 'projects', PROJECT), { recursive: true });
   fs.writeFileSync(path.join(root, 'projects', PROJECT, 'Dockerfile'), 'FROM node:22-alpine\n');
   fs.mkdirSync(path.join(root, 'services', 'scrummaster'), { recursive: true });
@@ -124,20 +124,20 @@ function makeRoot() {
 }
 
 function environment(root, options = {}) {
-  const stateDir = path.join(root, '.ai-gang');
+  const stateDir = path.join(root, '.vertair');
   fs.mkdirSync(stateDir, { recursive: true });
   const env = {
     ...process.env,
     PATH: `${stubDocker(root, options)}:${process.env.PATH}`,
-    AIGANG_ROOT: root,
-    AIGANG_STATE_DIR: stateDir,
-    AIGANG_TEST_ROOT: root,
-    AIGANG_TEST_ARGV: path.join(root, 'argv'),
-    AIGANG_TEST_GROUP_FLAG: path.join(root, 'consumer-group'),
+    VERTAIR_ROOT: root,
+    VERTAIR_STATE_DIR: stateDir,
+    VERTAIR_TEST_ROOT: root,
+    VERTAIR_TEST_ARGV: path.join(root, 'argv'),
+    VERTAIR_TEST_GROUP_FLAG: path.join(root, 'consumer-group'),
     // A wait that is never going to succeed should fail the test, not
     // sit out the real sixty seconds first.
-    AIGANG_WAIT_ATTEMPTS: '3',
-    AIGANG_WAIT_INTERVAL: '0',
+    VERTAIR_WAIT_ATTEMPTS: '3',
+    VERTAIR_WAIT_INTERVAL: '0',
   };
   const init = spawnSync('bash', [path.join(STARTUP_DIR, 'status.sh'), 'init'], {
     env, encoding: 'utf8', timeout: 15000,
@@ -151,7 +151,7 @@ function runStep(script, env) {
 }
 
 function calls(env) {
-  const file = env.AIGANG_TEST_ARGV;
+  const file = env.VERTAIR_TEST_ARGV;
   if (!fs.existsSync(file)) return [];
   return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean)
     .map((line) => {
@@ -161,7 +161,7 @@ function calls(env) {
 }
 
 function record(env) {
-  return JSON.parse(fs.readFileSync(path.join(env.AIGANG_STATE_DIR, 'status.json'), 'utf8'));
+  return JSON.parse(fs.readFileSync(path.join(env.VERTAIR_STATE_DIR, 'status.json'), 'utf8'));
 }
 
 function completeStepsBefore(id, env) {
@@ -234,7 +234,7 @@ test('a core service that comes back still not serving the project fails the ste
 test('health confirms the core service is serving the configured project', () => {
   const root = makeRoot();
   const env = environment(root);
-  fs.writeFileSync(env.AIGANG_TEST_GROUP_FLAG, 'restarted\n');
+  fs.writeFileSync(env.VERTAIR_TEST_GROUP_FLAG, 'restarted\n');
   completeStepsBefore('confirm-health', env);
 
   const result = runStep('confirm-health.sh', env);
@@ -258,7 +258,7 @@ test('health confirms the core service is serving the configured project', () =>
 test('the health check still recognizes the group once found, even while more of the reply is still arriving', () => {
   const root = makeRoot();
   const env = environment(root, { groupsReplyPauseSeconds: 0.2 });
-  fs.writeFileSync(env.AIGANG_TEST_GROUP_FLAG, 'restarted\n');
+  fs.writeFileSync(env.VERTAIR_TEST_GROUP_FLAG, 'restarted\n');
   completeStepsBefore('confirm-health', env);
 
   const result = runStep('confirm-health.sh', env);
@@ -294,7 +294,7 @@ test('health fails, naming the project, when the consumers are not serving it', 
 test('health checks Memory, and passes when all seven long-running containers are running', () => {
   const root = makeRoot();
   const env = environment(root);
-  fs.writeFileSync(env.AIGANG_TEST_GROUP_FLAG, 'restarted\n');
+  fs.writeFileSync(env.VERTAIR_TEST_GROUP_FLAG, 'restarted\n');
   completeStepsBefore('confirm-health', env);
 
   const result = runStep('confirm-health.sh', env);
@@ -310,7 +310,7 @@ for (const stopped of MEMORY_CONTAINERS) {
   test(`health fails, naming memory, when ${stopped} is stopped`, () => {
     const root = makeRoot();
     const env = environment(root, { stoppedContainers: [stopped] });
-    fs.writeFileSync(env.AIGANG_TEST_GROUP_FLAG, 'restarted\n');
+    fs.writeFileSync(env.VERTAIR_TEST_GROUP_FLAG, 'restarted\n');
     completeStepsBefore('confirm-health', env);
 
     const result = runStep('confirm-health.sh', env);

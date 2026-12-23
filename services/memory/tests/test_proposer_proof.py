@@ -436,7 +436,7 @@ if cmd == 'exec':
     if 'cat /opt/proposer/model/LICENSE' in rest:
         licenses = os.environ['FAKE_LICENSE_DIR']
         for file in os.listdir(licenses):
-            if args[1].startswith('aigang-proposer-proof-' + file[:-len('.txt')] + '-g0-'):
+            if args[1].startswith('vertair-proposer-proof-' + file[:-len('.txt')] + '-g0-'):
                 sys.stdout.write(open(os.path.join(licenses, file)).read())
     elif 'prove.py wait' in rest:
         print(json.dumps({'state': 'available', 'reason': None, 'runtime': {'name': 'llama.cpp'}}))

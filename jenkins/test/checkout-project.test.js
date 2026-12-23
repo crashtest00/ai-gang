@@ -49,7 +49,7 @@ function fixture(t, originUrl) {
 function checkout(f, ref, extraEnv = {}) {
   return spawnSync('bash', [SCRIPT, 'demo', ref, 'project'], {
     cwd: f.workspace, encoding: 'utf8',
-    env: { ...GIT_ENV, AIGANG_PROJECTS_MOUNT: f.projects, ...extraEnv },
+    env: { ...GIT_ENV, VERTAIR_PROJECTS_MOUNT: f.projects, ...extraEnv },
   });
 }
 
@@ -106,7 +106,7 @@ test('a git@github.com origin is fetched over HTTPS, where the token authenticat
 test('a project with no checkout under the mount fails, naming the path', (t) => {
   const f = fixture(t);
   const r = spawnSync('bash', [SCRIPT, 'missing', 'origin/beta', 'project'], {
-    cwd: f.workspace, encoding: 'utf8', env: { ...GIT_ENV, AIGANG_PROJECTS_MOUNT: f.projects },
+    cwd: f.workspace, encoding: 'utf8', env: { ...GIT_ENV, VERTAIR_PROJECTS_MOUNT: f.projects },
   });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /no checkout of 'missing' at .*\/projects\/missing\/src/);

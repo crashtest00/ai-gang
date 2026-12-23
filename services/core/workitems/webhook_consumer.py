@@ -111,8 +111,8 @@ reimplemented by republishing a generic event from this consumer.
 Design decision (carried over unchanged from before this amendment):
 The durability requirement itself is satisfied by
 `workitems/views.py`'s `jira_webhook` view, which now durably enqueues
-every inbound Jira webhook onto `aigang:webhooks:{project}` — moved here
-from `services/scrummaster/src/server.js` since Django is now AI Gang's
+every inbound Jira webhook onto `vertair:webhooks:{project}` — moved here
+from `services/scrummaster/src/server.js` since Django is now Vertair's
 sole external-facing surface. This module remains the
 consumer half: the `core` consumer group on that same stream.
 """

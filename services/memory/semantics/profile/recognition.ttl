@@ -1,22 +1,22 @@
-# How AI Gang's terms are found in a document (Ontology Profile REQ-02,
+# How Vertair's terms are found in a document (Ontology Profile REQ-02,
 # REQ-03), in the recognition vocabulary semantics/recognition.py defines.
 # Memory's fixed parsers interpret these declarations; nothing here is code.
 
-@prefix aig: <urn:aigang:ontology:> .
-@prefix rec: <urn:aigang:recognition:> .
+@prefix aig: <urn:vertair:ontology:> .
+@prefix rec: <urn:vertair:recognition:> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 
-<urn:aigang:ontology:recognition> a owl:Ontology ;
-    rdfs:label "How AI Gang's document conventions are recognized" .
+<urn:vertair:ontology:recognition> a owl:Ontology ;
+    rdfs:label "How Vertair's document conventions are recognized" .
 
 aig:recognition a rec:Recognition ;
     # The header field carrying the document identifier.
     rec:identifierField "Document ID" ;
-    # AI Gang's templates carry the title in the first level-one heading.
+    # Vertair's templates carry the title in the first level-one heading.
     rec:titleSource rec:FirstLevelOneHeading ;
     rec:targetVersionField "Target version" ;
-    # A document's own repository path. AI Gang's templates do not carry it
+    # A document's own repository path. Vertair's templates do not carry it
     # today; a document without it resolves links by original filename.
     rec:pathField "Path" ;
     # Documents Core types with a specification type.

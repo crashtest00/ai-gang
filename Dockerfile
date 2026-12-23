@@ -1,11 +1,11 @@
-# The AI Gang container — the one container `docker compose up` at this
+# The Vertair container — the one container `docker compose up` at this
 # repository's root builds and starts.
 #
 # It is a client of the host's Docker daemon, not a host for a second one.
 # The root docker-compose.yml gives it the daemon's socket and the
 # operator's checkout at the checkout's own path; its entrypoint validates
 # the configuration and the environment file, then runs the Initialization
-# Agent, which brings AI Gang's service containers up as siblings on that
+# Agent, which brings Vertair's service containers up as siblings on that
 # same daemon. There is no Docker-in-Docker here and nothing runs nested.
 #
 # What the image has to carry, and why:
@@ -55,23 +55,23 @@ RUN npm install -g @anthropic-ai/claude-code
 # the project's first branch `master`, with dev/beta/prod cut from it.
 # System-level, so an operator's own global or per-repository settings
 # still win where they set them.
-RUN git config --system user.name "AI Gang" \
-    && git config --system user.email "ai-gang@localhost" \
+RUN git config --system user.name "Vertair" \
+    && git config --system user.email "vertair@localhost" \
     && git config --system init.defaultBranch main
 
 # The entrypoint is baked in; every step it runs comes from the mounted
 # checkout, so an operator's own checkout is what executes.
-COPY scripts/startup/entrypoint.sh /opt/ai-gang/entrypoint.sh
-RUN chmod +x /opt/ai-gang/entrypoint.sh
+COPY scripts/startup/entrypoint.sh /opt/vertair/entrypoint.sh
+RUN chmod +x /opt/vertair/entrypoint.sh
 
 # A home for the unprivileged user the entrypoint switches to. The
 # entrypoint chowns it to the checkout's own owner at run time, while it
 # is still root, so this only has to be somebody's: a placeholder uid and
 # the ordinary 0755, rather than a world-writable directory shipped in
 # the image.
-RUN mkdir -p /home/aigang \
-    && chown 1000:1000 /home/aigang \
-    && chmod 0755 /home/aigang
-ENV HOME=/home/aigang
+RUN mkdir -p /home/vertair \
+    && chown 1000:1000 /home/vertair \
+    && chmod 0755 /home/vertair
+ENV HOME=/home/vertair
 
-ENTRYPOINT ["/opt/ai-gang/entrypoint.sh"]
+ENTRYPOINT ["/opt/vertair/entrypoint.sh"]

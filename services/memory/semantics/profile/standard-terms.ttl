@@ -1,4 +1,4 @@
-# The standard terms AI Gang's profile uses, declared here so that loading the
+# The standard terms Vertair's profile uses, declared here so that loading the
 # profile fetches no vocabulary over the network (Ontology Profile REQ-10).
 # Only the terms the profile's mappings and shapes use: Dublin Core for
 # describing documents, SKOS for the controlled list of document types.
@@ -9,8 +9,8 @@
 @prefix dcterms: <http://purl.org/dc/terms/> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
-<urn:aigang:ontology:standard-terms> a owl:Ontology ;
-    rdfs:label "The Dublin Core and SKOS terms AI Gang's profile uses" .
+<urn:vertair:ontology:standard-terms> a owl:Ontology ;
+    rdfs:label "The Dublin Core and SKOS terms Vertair's profile uses" .
 
 dcterms:references a rdf:Property ;
     rdfs:label "References" .

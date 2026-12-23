@@ -222,11 +222,11 @@ def test_an_in_place_edit_is_served_at_once_and_announced_never(committed_librar
     body = json.loads(register(issued.token, write_incoming(committed_library_env, AGENT, 'x.md', NOTE)).content)
     before = record(body['id'])
     drain_outbox(committed_library_env.redis)
-    published = committed_library_env.redis.xlen('aigang:artifacts:events')
+    published = committed_library_env.redis.xlen('vertair:artifacts:events')
 
     (committed_library_env.root / body['path']).write_bytes(NOTE + b'\nA distinctive heron phrase.\n')
 
     assert read_bytes(body['id']).endswith(b'A distinctive heron phrase.\n')
     assert record(body['id'])['updatedAt'] == before['updatedAt']
     drain_outbox(committed_library_env.redis)
-    assert committed_library_env.redis.xlen('aigang:artifacts:events') == published
+    assert committed_library_env.redis.xlen('vertair:artifacts:events') == published

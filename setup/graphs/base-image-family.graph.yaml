@@ -32,7 +32,7 @@ nodes:
     kind: action
     procedure: >-
       Use Alpine/BusyBox user-management syntax when this Dockerfile needs
-      a non-root user step: `deluser node && adduser -D -u <uid> aigang`
+      a non-root user step: `deluser node && adduser -D -u <uid> vertair`
       (see Docker Templates/Dockerfile-node.template).
     writes:
       files: []
@@ -44,7 +44,7 @@ nodes:
     kind: action
     procedure: >-
       Use Debian/Ubuntu shadow-utils syntax when this Dockerfile needs a
-      non-root user step: `useradd -m -u <uid> aigang` (see
+      non-root user step: `useradd -m -u <uid> vertair` (see
       Docker Templates/Dockerfile-python.template and
       Docker Templates/Dockerfile-tauri.template).
     writes:

@@ -9,11 +9,11 @@ publishes nothing: "the stream records arrivals, not every change"
 
 **Namespace.** Artifacts are not a work-item feature and are not
 per-project — an upload names no project — so this does not publish under
-``aigang:workitems:{project}:...``. The stream is instance-wide:
+``vertair:workitems:{project}:...``. The stream is instance-wide:
 
-    aigang:artifacts:events
+    vertair:artifacts:events
 
-matching `redis-streams.md`'s ``aigang:<domain>[:{project}]`` convention
+matching `redis-streams.md`'s ``vertair:<domain>[:{project}]`` convention
 with the project segment absent because there is no project. As with
 ``workitems``' own event stream, no fixed consumer group is created here;
 an interested subscriber creates its own.
@@ -51,7 +51,7 @@ from typing import Any
 from workitems.envelope import SCHEMA_VERSION, Kind, new_message_id
 from workitems.store import write_outbox_event
 
-ARTIFACT_EVENT_STREAM = 'aigang:artifacts:events'
+ARTIFACT_EVENT_STREAM = 'vertair:artifacts:events'
 ARTIFACT_EVENT_KIND = Kind.ARTIFACT_EVENT
 ARTIFACT_UPLOADED = 'artifact.uploaded'
 
@@ -91,7 +91,7 @@ def record_upload(artifact, *, created: bool) -> str:
     Called from the admin's ``save_model`` inside the transaction that
     saves the ``artifact`` row, after the save has assigned the stored
     path. The row commits or rolls back with the upload; the relay
-    publishes it to ``aigang:artifacts:events``.
+    publishes it to ``vertair:artifacts:events``.
     """
     return write_outbox_event(stream=ARTIFACT_EVENT_STREAM,
                               envelope=_build_upload_envelope(artifact, created=created))

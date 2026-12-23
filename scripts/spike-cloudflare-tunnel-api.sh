@@ -21,10 +21,10 @@
 #   3. Deletes the throwaway tunnel again (cleanup=true), leaving no residue
 #   4. Prints a clear PASS/FAIL plus Cloudflare's raw error, if any
 #
-# It never touches the real "ai-gang" tunnel or existing DNS/Access config.
+# It never touches the real "vertair" tunnel or existing DNS/Access config.
 #
 # Prerequisites:
-#   Set in ~/ai-gang/.env (or export before running):
+#   Set in ~/vertair/.env (or export before running):
 #     CF_API_KEY=<an API token scoped to the target account, with
 #                 "Cloudflare Tunnel" Edit permission and that account
 #                 selected under Account Resources>
@@ -35,8 +35,8 @@
 
 set -euo pipefail
 
-HQ_ENV="${HQ_ENV:-$HOME/ai-gang/.env}"
-TEST_TUNNEL_NAME="ai-gang-spike-test-$$"
+HQ_ENV="${HQ_ENV:-$HOME/vertair/.env}"
+TEST_TUNNEL_NAME="vertair-spike-test-$$"
 API="https://api.cloudflare.com/client/v4"
 
 if [[ -f "$HQ_ENV" ]]; then

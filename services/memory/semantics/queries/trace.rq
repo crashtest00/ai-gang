@@ -7,7 +7,7 @@
 # where it was read from.
 #
 # Parameter: $entity, as in get.rq: the work item's IRI
-# (<urn:aigang:work-item:…>), or its identifier as a string literal.
+# (<urn:vertair:work-item:…>), or its identifier as a string literal.
 #
 # It follows only these relations of the record graph (REQ-03), from the work
 # item: aig:implements, aig:specificationArtifact (the requirement's
@@ -32,7 +32,7 @@
 # aig:Assertion or aig:PromotedFact; its source reference is the assertion
 # record (?sourceOwner memory, ?recordClass assertion). The assertions query
 # gives a claim's evidence.
-PREFIX aig: <urn:aigang:ontology:>
+PREFIX aig: <urn:vertair:ontology:>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 
 SELECT DISTINCT ?node ?from ?fromIdentity ?relation ?to ?toClass ?toIdentity ?linkType ?ambiguous ?category

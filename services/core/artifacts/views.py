@@ -202,6 +202,10 @@ def set_metadata(request, artifact_id):
     neither the call is 401. This is NOT the unauthenticated ``X-Actor``
     pattern of the ``/admin/work-items`` routes.
 
+    A chat session's token (class ``chat``, Chat Panel REQ-05) is an agent
+    whose ``sessionId`` is the chat session's, from its record; the body's
+    is optional and ignored.
+
     Body (JSON, every key optional but ``sessionId`` for an agent): ``type``
     (a type name, or null to remove the type), ``status`` (one of the six),
     ``supersedes`` (a list of artifact ids this artifact supersedes),
@@ -250,7 +254,11 @@ def set_metadata(request, artifact_id):
         caller = CALLER_PERSON
     else:
         caller = CALLER_AGENT
-        session_id = _session_id(body)
+        # Chat Panel REQ-05: a chat session's token takes its session id from
+        # the session's record, which ``credentials.authenticate`` attached;
+        # a ``sessionId`` in the body is not read.
+        chat_session = getattr(credential, 'chat_session', None)
+        session_id = chat_session['sessionId'] if chat_session is not None else _session_id(body)
         if session_id is None:
             return JsonResponse({'error': 'sessionId (a non-empty string) is required with an agent token'},
                                 status=400)

@@ -1,6 +1,6 @@
 # Release Strategy
 
-**Purpose**: Define how AI Gang moves software from agent development through human testing to production.
+**Purpose**: Define how Vertair moves software from agent development through human testing to production.
 
 ---
 
@@ -30,7 +30,7 @@
 
 ### Development
 
-Each project has a private development VM. It hosts AI Gang, the source workspaces, agent containers, and development services. Agents implement Jira tickets on feature branches, run tests, and open pull requests from this VM.
+Each project has a private development VM. It hosts Vertair, the source workspaces, agent containers, and development services. Agents implement Jira tickets on feature branches, run tests, and open pull requests from this VM.
 
 The application itself is not publicly exposed from development. Only narrowly scoped integration endpoints, such as the authenticated Jira webhook, may be reachable through a tunnel. Redis, CI administration, development servers, workspaces, and SSH remain private or access-controlled.
 
@@ -116,6 +116,31 @@ Human opens the preview, reviews the exact candidate → moves
 Done authorizes Jenkins to merge the frozen PR and perform
     production promotion — no manual Jenkins or GitHub action required
 ```
+
+### The local release flow
+
+A project in local mode (the default) runs the same release flow with no tracker. The Release is a work item in the core service, and the human steps happen in its Django admin panel (`http://127.0.0.1:9100/django-admin/`, which leads to the login at `/accounts/login/`: the password, then a code from an authenticator app) instead of in Jira:
+
+```text
+Human creates a Release work item (Target Project required) in the admin
+    ↓
+Human moves it `proposed` → `in-progress`; that move is the request
+    ↓
+`core` verifies `beta`'s queue is clean, then publishes `requested`;
+    ScrumMaster triggers Jenkins' `release-candidate` job
+    ↓
+Jenkins pins the candidate SHA, cuts `release/<sha>`, opens the
+    `release/<sha>` → `prod` PR and deploys the private preview
+    ↓
+Jenkins reports the candidate to `core`, which records the SHA, build
+    identifier and preview link on the Release and moves it to `in-review`
+    ↓
+Human reviews the preview and moves the Release to Done
+    ↓
+`production-promote` merges the frozen PR and deploys the pinned artifact
+```
+
+Local mode differs from Jira mode only in where the human acts and who writes the status changes. The `release-candidate` job and `production-promote` job are the same in both modes. No person opens the `prod` PR by hand.
 
 ---
 

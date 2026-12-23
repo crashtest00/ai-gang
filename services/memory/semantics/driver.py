@@ -10,19 +10,19 @@ store transaction, so a query sees the store before the step or after it,
 and after it the store holds what a rebuild over the same inputs holds
 (REQ-07). Derivation reads its inputs and writes only the store (REQ-06).
 
-**The layout.** Statements live in named graphs ``urn:aigang:semantics:
+**The layout.** Statements live in named graphs ``urn:vertair:semantics:
 graph:<id>``, one per source reference (and per inferred statement's
 justification, and per diagnostic). Each graph's metadata is in its
-companion ``urn:aigang:semantics:meta:<id>``: ``aig:category
+companion ``urn:vertair:semantics:meta:<id>``: ``aig:category
 aig:DerivedFact`` and ``aig:sourceReference`` nodes, each with the
 artifact's id, the extraction's stamp and the line range (or the Core
 record); and, for an inferred statement, ``aig:inferredBy`` the rule and
 ``aig:premise`` each premise, as an ``rdf:subject``/``rdf:predicate``/
 ``rdf:object`` node. An inferred statement's source references are its
 premises', followed back to the parsed facts (REQ-09). Those two graph
-families are the corpus the query interface serves. ``urn:aigang:semantics:
+families are the corpus the query interface serves. ``urn:vertair:semantics:
 internal`` (the driver's bookkeeping: each graph's layer and owner, each
-key's stamp, the profile digest) and ``urn:aigang:semantics:stash:*`` (what
+key's stamp, the profile digest) and ``urn:vertair:semantics:stash:*`` (what
 derivers keep for resolvers) are not.
 
 **A changed profile.** The store keeps the digest of the profile it was

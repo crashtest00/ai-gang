@@ -1,5 +1,5 @@
 {
-  // AI Gang - VS Code devcontainer configuration
+  // Vertair - VS Code devcontainer configuration
   // Save this as: .devcontainer/devcontainer.json
   
   // Display name in VS Code
@@ -61,7 +61,7 @@
   },
   
   // User to run VS Code as inside container (matches Dockerfile)
-  "remoteUser": "aigang",
+  "remoteUser": "vertair",
   
   // Command to run after container is created
   "postCreateCommand": "echo '✅ Container ready! Run claude to start Claude Code.' && echo '📚 Agent docs available at /agent-docs'",

@@ -27,10 +27,10 @@ KIND_CLASS = {
     'deployment': aig('Deployment'),
 }
 KIND_IRI = {
-    'pull_request': 'urn:aigang:pull-request:',
-    'commit': 'urn:aigang:commit:',
-    'ci_build': 'urn:aigang:ci-build:',
-    'deployment': 'urn:aigang:deployment:',
+    'pull_request': 'urn:vertair:pull-request:',
+    'commit': 'urn:vertair:commit:',
+    'ci_build': 'urn:vertair:ci-build:',
+    'deployment': 'urn:vertair:deployment:',
 }
 
 WORK_ITEM, COMMENT, A2A_TASK, A2A_MESSAGE, SESSION = (aig(n) for n in (
@@ -55,7 +55,7 @@ LINK_TYPE = aig('linkType')
 AMBIGUOUS = aig('ambiguous')
 
 # What derivers keep for the resolver, never served (derivation.Derivation.internal).
-STASH = 'urn:aigang:semantics:records:'
+STASH = 'urn:vertair:semantics:records:'
 SPEC_LINK = NamedNode(STASH + 'specificationLink')          # work item -> JSON {artifact, requirement}
 MESSAGE_SESSION = NamedNode(STASH + 'messageSession')       # message -> session id
 SESSION_PULL_REQUEST = NamedNode(STASH + 'pullRequest')     # session -> normalized pull-request reference
@@ -89,23 +89,23 @@ def _node(prefix: str, identifier: str) -> NamedNode:
 
 
 def work_item_node(work_item_id) -> NamedNode:
-    return _node('urn:aigang:work-item:', work_item_id)
+    return _node('urn:vertair:work-item:', work_item_id)
 
 
 def comment_node(comment_id) -> NamedNode:
-    return _node('urn:aigang:comment:', comment_id)
+    return _node('urn:vertair:comment:', comment_id)
 
 
 def task_node(task_id) -> NamedNode:
-    return _node('urn:aigang:a2a-task:', task_id)
+    return _node('urn:vertair:a2a-task:', task_id)
 
 
 def message_node(message_id) -> NamedNode:
-    return _node('urn:aigang:a2a-message:', message_id)
+    return _node('urn:vertair:a2a-message:', message_id)
 
 
 def session_node(session_id) -> NamedNode:
-    return _node('urn:aigang:session:', session_id)
+    return _node('urn:vertair:session:', session_id)
 
 
 def delivery_node(kind: str, reference: str) -> NamedNode:
@@ -117,7 +117,7 @@ def pull_request_node(reference: str) -> NamedNode:
 
 
 def library_node(artifact_id) -> NamedNode:
-    return NamedNode(f'urn:aigang:artifact:{artifact_id}')
+    return NamedNode(f'urn:vertair:artifact:{artifact_id}')
 
 
 def commit_reference(node: NamedNode) -> str:

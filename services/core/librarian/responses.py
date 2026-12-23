@@ -5,7 +5,7 @@ The one answer every request gets — librarian.md REQ-06.
 path, or a failure naming its reason ... and no request completes without a
 response."
 
-Responses go to ``aigang:librarian:responses`` (``stream_topology.py``),
+Responses go to ``vertair:librarian:responses`` (``stream_topology.py``),
 with no consumer group: a response has exactly one interested reader, the
 requester that is blocked waiting for it, and a group would hand it to
 whichever member read first. The requester finds its own answer by
@@ -105,7 +105,7 @@ def _record(payload: dict[str, Any], *, correlation_id: Optional[str], task_id: 
     return the outbox row's id. The envelope is built and validated here,
     against the shared envelope contract, exactly as every other stream
     write on this platform is (V4 audit Pass 2 row 28); the relay publishes
-    it to ``aigang:librarian:responses`` unchanged."""
+    it to ``vertair:librarian:responses`` unchanged."""
     envelope = build_envelope(RESPONSE_KIND, payload=payload, correlation_id=correlation_id, task_id=task_id)
     return write_outbox_event(stream=RESPONSE_STREAM, envelope=envelope)
 

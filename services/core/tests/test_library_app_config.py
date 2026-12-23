@@ -28,8 +28,8 @@ def test_library_reconcile_runs_the_command_from_cores_image_with_main_read_only
     block = _services()['library-reconcile']
     assert re.search(r'^    build: \.$', block, re.M)
     assert re.search(r'^    command: python manage\.py library_reconcile$', block, re.M)
-    assert _mounts(block) == ['library-main:/var/lib/aigang/artifacts/git:ro']
-    assert re.search(r'^      - ARTIFACT_ROOT=/var/lib/aigang/artifacts$', block, re.M)
+    assert _mounts(block) == ['library-main:/var/lib/vertair/artifacts/git:ro']
+    assert re.search(r'^      - ARTIFACT_ROOT=/var/lib/vertair/artifacts$', block, re.M)
 
 
 def test_the_interval_is_a_setting_with_a_provisional_60_and_documented():

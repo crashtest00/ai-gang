@@ -34,7 +34,7 @@ async function checkTokenPresent(env, httpClient = defaultHttpClient()) {
 }
 
 /** cf-tunnel-exists: "exists" | "absent" | "probe-error" */
-async function checkTunnelExists(env, httpClient = defaultHttpClient(), tunnelName = 'ai-gang') {
+async function checkTunnelExists(env, httpClient = defaultHttpClient(), tunnelName = 'vertair') {
   if (!env.CF_API_KEY || !env.CF_ACCOUNT_ID) return 'probe-error';
   try {
     const res = await httpClient(

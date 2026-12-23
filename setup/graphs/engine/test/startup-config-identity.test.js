@@ -28,13 +28,13 @@ const BASE = {
 };
 
 function makeFixture(config = BASE) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-identity-'));
-  const configFile = path.join(dir, 'ai-gang.config.json');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-identity-'));
+  const configFile = path.join(dir, 'vertair.config.json');
   fs.writeFileSync(configFile, JSON.stringify(config));
-  return { dir, configFile, stateDir: path.join(dir, '.ai-gang') };
+  return { dir, configFile, stateDir: path.join(dir, '.vertair') };
 }
 
-// AIGANG_ROOT stays the real checkout — the validator this step calls
+// VERTAIR_ROOT stays the real checkout — the validator this step calls
 // lives there — while the configuration and the record are redirected
 // into the fixture.
 function run(fixture, command, configOverride) {
@@ -44,8 +44,8 @@ function run(fixture, command, configOverride) {
     timeout: 20000,
     env: {
       ...process.env,
-      AIGANG_CONFIG_FILE: fixture.configFile,
-      AIGANG_STATE_DIR: fixture.stateDir,
+      VERTAIR_CONFIG_FILE: fixture.configFile,
+      VERTAIR_STATE_DIR: fixture.stateDir,
     },
   });
 }

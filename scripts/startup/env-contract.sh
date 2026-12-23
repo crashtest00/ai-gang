@@ -27,7 +27,7 @@
 # fill it in, and a value still equal to the template's is refused.
 #
 # A REQUIRED_IN_METHOD variable is held to the same rule, but only when the
-# platform configuration's `authMethod` (ai-gang.config.json) is <method>.
+# platform configuration's `authMethod` (vertair.config.json) is <method>.
 # It is how the contract expresses the Claude credential: one per supported
 # authentication method, and the only place those credential names are
 # written. scripts/init-project.sh and scripts/startup/initialize-project.sh
@@ -39,9 +39,9 @@ cat <<'CONTRACT'
 REQUIRED_IN_METHOD api-key ANTHROPIC_API_KEY
 REQUIRED_IN_METHOD oauth-token CLAUDE_CODE_OAUTH_TOKEN
 REQUIRED GH_TOKEN
-REQUIRED AIGANG_ADMIN_USER
-REQUIRED AIGANG_ADMIN_EMAIL
-REQUIRED AIGANG_ADMIN_PASSWORD
+REQUIRED VERTAIR_ADMIN_USER
+REQUIRED VERTAIR_ADMIN_EMAIL
+REQUIRED VERTAIR_ADMIN_PASSWORD
 REQUIRED PGPASSWORD
 REQUIRED DJANGO_SECRET_KEY
 REQUIRED MEMORY_PGPASSWORD

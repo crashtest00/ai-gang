@@ -95,22 +95,24 @@ test('the admin address matches where the service is actually published and moun
   const adminUrl = run('status.sh', 'admin-url').trim();
   const compose = read(path.join(REPO_ROOT, 'services', 'core', 'docker-compose.yml'));
   const urls = read(path.join(REPO_ROOT, 'services', 'core', 'core', 'urls.py'));
-  assert.match(compose, /"127\.0\.0\.1:9100:9100"/);
+  // Host port 9100 on loopback maps to the published container port, 9101,
+  // which serves person routes only (Login and Remote Access REQ-07).
+  assert.match(compose, /"127\.0\.0\.1:9100:9101"/);
   assert.match(urls, /path\('django-admin\/', admin\.site\.urls\)/);
   assert.equal(adminUrl, 'http://127.0.0.1:9100/django-admin/');
 });
 
 test('the record filenames the documents name are the ones the scripts write', () => {
   const doc = read(CLAUDE_DOC);
-  for (const name of ['.ai-gang/status.json', '.ai-gang/config-identity.json', '.ai-gang/startup.log',
-    '.ai-gang/agent.log', '.ai-gang/previous/']) {
+  for (const name of ['.vertair/status.json', '.vertair/config-identity.json', '.vertair/startup.log',
+    '.vertair/agent.log', '.vertair/previous/']) {
     assert.ok(doc.includes(name), `${name} is not documented`);
   }
-  assert.match(read(path.join(STARTUP_DIR, 'status.sh')), /STATUS_FILE="\$AIGANG_STATE_DIR\/status\.json"/);
-  assert.match(read(path.join(STARTUP_DIR, 'lib.sh')), /AIGANG_IDENTITY_FILE="\$AIGANG_STATE_DIR\/config-identity\.json"/);
-  assert.match(read(path.join(STARTUP_DIR, 'lib.sh')), /AIGANG_LOG_FILE="\$AIGANG_STATE_DIR\/startup\.log"/);
-  assert.match(read(path.join(STARTUP_DIR, 'lib.sh')), /AIGANG_AGENT_LOG_FILE="\$AIGANG_STATE_DIR\/agent\.log"/);
-  assert.match(read(path.join(STARTUP_DIR, 'lib.sh')), /AIGANG_PREVIOUS_DIR="\$AIGANG_STATE_DIR\/previous"/);
+  assert.match(read(path.join(STARTUP_DIR, 'status.sh')), /STATUS_FILE="\$VERTAIR_STATE_DIR\/status\.json"/);
+  assert.match(read(path.join(STARTUP_DIR, 'lib.sh')), /VERTAIR_IDENTITY_FILE="\$VERTAIR_STATE_DIR\/config-identity\.json"/);
+  assert.match(read(path.join(STARTUP_DIR, 'lib.sh')), /VERTAIR_LOG_FILE="\$VERTAIR_STATE_DIR\/startup\.log"/);
+  assert.match(read(path.join(STARTUP_DIR, 'lib.sh')), /VERTAIR_AGENT_LOG_FILE="\$VERTAIR_STATE_DIR\/agent\.log"/);
+  assert.match(read(path.join(STARTUP_DIR, 'lib.sh')), /VERTAIR_PREVIOUS_DIR="\$VERTAIR_STATE_DIR\/previous"/);
 });
 
 test('both documents say startup.log is not a full copy of what the container printed', () => {
@@ -122,7 +124,7 @@ test('both documents say startup.log is not a full copy of what the container pr
   // output" the container printed would send an operator hunting a
   // container that is already gone for lines the file never held.
   const entrypoint = read(path.join(STARTUP_DIR, 'entrypoint.sh'));
-  const truncateIndex = entrypoint.indexOf(': > "$AIGANG_LOG_FILE"');
+  const truncateIndex = entrypoint.indexOf(': > "$VERTAIR_LOG_FILE"');
   const tailIndex = entrypoint.indexOf('tail -n +1 -F');
   assert.ok(truncateIndex > 0, 'expected entrypoint.sh to truncate the log file before tailing it');
   assert.ok(tailIndex > truncateIndex, 'expected the tail to start after the log file is truncated');
@@ -149,7 +151,7 @@ test("both documents say where the Initialization Agent's own output is kept", (
   // that stopped partway. A document that names only the step log sends
   // a reader to the file that cannot answer that question.
   for (const [label, file] of [['ClaudeInstructions.md', CLAUDE_DOC], ['UserGuide.md', USER_GUIDE]]) {
-    assert.ok(read(file).includes('.ai-gang/agent.log'),
+    assert.ok(read(file).includes('.vertair/agent.log'),
       `${label} does not say where the agent's own output is kept`);
   }
 });
@@ -160,7 +162,7 @@ test("both documents tell the operator where a finished run's records are", () =
   // failed run.
   for (const [label, file] of [['ClaudeInstructions.md', CLAUDE_DOC], ['UserGuide.md', USER_GUIDE]]) {
     const text = read(file).replace(/\s+/g, ' ');
-    assert.ok(text.includes('.ai-gang/previous/'), `${label} does not say where the previous run is kept`);
+    assert.ok(text.includes('.vertair/previous/'), `${label} does not say where the previous run is kept`);
   }
 });
 
@@ -168,9 +170,9 @@ test("both documents tell the operator where a finished run's records are", () =
 
 test('the UserGuide names the two files an operator copies, and both are shipped', () => {
   const guide = read(USER_GUIDE);
-  assert.ok(guide.includes('ai-gang.config.template.json'));
+  assert.ok(guide.includes('vertair.config.template.json'));
   assert.ok(guide.includes('.env.template'));
-  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'ai-gang.config.template.json')));
+  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'vertair.config.template.json')));
   assert.ok(fs.existsSync(path.join(REPO_ROOT, '.env.template')));
 });
 
@@ -179,8 +181,8 @@ test("the UserGuide's example configuration is one the validator accepts", () =>
   const block = guide.match(/```json\n([\s\S]*?)```/);
   assert.ok(block, 'the UserGuide should show an example configuration');
   // Through the entry point the flow itself uses, on a file where the
-  // operator's own ai-gang.config.json would be.
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-guide-config-')), 'ai-gang.config.json');
+  // operator's own vertair.config.json would be.
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-guide-config-')), 'vertair.config.json');
   fs.writeFileSync(file, block[1]);
   const { validatePlatformConfigFile } = require('../lib/config/validate');
   const result = validatePlatformConfigFile(file);
@@ -188,7 +190,7 @@ test("the UserGuide's example configuration is one the validator accepts", () =>
 });
 
 test('the services the documents say startup brings up are the ones it checks', () => {
-  // confirm-health.sh is the definition of "AI Gang is up".
+  // confirm-health.sh is the definition of "Vertair is up".
   const health = read(path.join(STARTUP_DIR, 'confirm-health.sh'));
   for (const service of ['redis', 'core-api', 'scrummaster', 'memory']) {
     assert.ok(health.includes(`check ${service} `), `confirm-health.sh does not check ${service}`);
@@ -289,7 +291,7 @@ test('every variable the .env.example declares is one settings.py reads, or a do
   for (const name of new Set(declared)) {
     // Compose's own interpolation is the third documented reader (the
     // .env.example header: "Docker Compose reads this same file twice"):
-    // AIGANG_PROJECTS_UID/GID exist only for the librarian's `user:` (BF-002).
+    // VERTAIR_PROJECTS_UID/GID exist only for the librarian's `user:` (BF-002).
     const readsIt = settings.includes(`'${name}'`) || directReaders.some((source) => source.includes(`'${name}'`))
       || compose.includes('${' + name + ':') || compose.includes('${' + name + '}');
     assert.ok(

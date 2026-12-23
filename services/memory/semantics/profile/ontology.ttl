@@ -1,6 +1,6 @@
-# AI Gang's ontology profile: the classes and relations the semantic layer
-# derives (Ontology Profile REQ-03). It describes the conventions of AI
-# Gang's document templates and holds none of any document's content.
+# Vertair's ontology profile: the classes and relations the semantic layer
+# derives (Ontology Profile REQ-03). It describes the conventions of
+# Vertair's document templates and holds none of any document's content.
 #
 # RDF/RDFS and OWL 2 RL without OWL's equality constructs (REQ-09). Its
 # own terms map to Dublin Core and SKOS through rdfs:subPropertyOf (REQ-10);
@@ -8,18 +8,18 @@
 # fetches nothing. How each term is found in a document is recognition.ttl;
 # what derived statements should look like is shapes.ttl.
 
-@prefix aig: <urn:aigang:ontology:> .
+@prefix aig: <urn:vertair:ontology:> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
-<urn:aigang:ontology> a owl:Ontology ;
-    rdfs:label "AI Gang's ontology profile" ;
-    owl:imports <urn:aigang:ontology:standard-terms> ,
-                <urn:aigang:ontology:recognition> ,
-                <urn:aigang:ontology:shapes> .
+<urn:vertair:ontology> a owl:Ontology ;
+    rdfs:label "Vertair's ontology profile" ;
+    owl:imports <urn:vertair:ontology:standard-terms> ,
+                <urn:vertair:ontology:recognition> ,
+                <urn:vertair:ontology:shapes> .
 
 # --- Entities (Specification Semantics REQ-01) ---------------------------------
 
@@ -400,7 +400,7 @@ aig:promotedAt a owl:DatatypeProperty ;
 
 # --- The lifecycle (Lifecycle Profile REQ-01, REQ-02) ---------------------------
 #
-# The steps of AI Gang's definition lifecycle, the document type each produces,
+# The steps of Vertair's definition lifecycle, the document type each produces,
 # the work and mechanical checks of each and the model of one, as data. Memory
 # serves them at GET /lifecycle. The profile names steps only: a document's
 # type, status and supersession are Core's metadata, and each aig:produces

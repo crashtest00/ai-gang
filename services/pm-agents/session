@@ -27,7 +27,7 @@ set -eu
 umask 002
 
 : "${PROJECT_NAME:?PROJECT_NAME is required}"
-: "${AIGANG_COMMONS_DIR:?AIGANG_COMMONS_DIR is required}"
+: "${VERTAIR_COMMONS_DIR:?VERTAIR_COMMONS_DIR is required}"
 if [ "$#" -eq 0 ]; then
   echo "usage: session <harness command> [argument ...]" >&2
   exit 64
@@ -43,12 +43,12 @@ HOME="$dir/home"
 TMPDIR="$dir/tmp"
 export HOME TMPDIR
 
-node -e 'require(process.argv[1]).installSkills({ commonsDir: process.env.AIGANG_COMMONS_DIR })' \
+node -e 'require(process.argv[1]).installSkills({ commonsDir: process.env.VERTAIR_COMMONS_DIR })' \
   "$agent_docs/dispatch-snapshot.js"
 
 case "$PATH" in
-  "$AIGANG_COMMONS_DIR/tools:"*) ;;
-  *) PATH="$AIGANG_COMMONS_DIR/tools:$PATH" ;;
+  "$VERTAIR_COMMONS_DIR/tools:"*) ;;
+  *) PATH="$VERTAIR_COMMONS_DIR/tools:$PATH" ;;
 esac
 export PATH
 

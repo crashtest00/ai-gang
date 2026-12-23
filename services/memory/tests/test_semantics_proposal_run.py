@@ -167,7 +167,7 @@ def test_a_work_item_is_a_source_and_its_evidence_is_a_record_location(player, s
     assert f'Source: {name}\n1: Keep sessions for 90 days.\n2: Purge them afterwards.' in prompt
     assert f'- {work_item} — Retention window' in prompt
     a = player.read(kept['assertion']).json
-    assert a['about'] == [f'urn:aigang:work-item:{work_item}']
+    assert a['about'] == [f'urn:vertair:work-item:{work_item}']
     [stored] = a['evidence']
     assert (stored['kind'], stored['owner'], stored['recordClass'], stored['recordId'], stored['recordField']) == \
         ('record', 'core', 'work_item', work_item, 'description')
@@ -220,7 +220,7 @@ def test_the_run_record_holds_every_field_and_is_recovered_by_its_identifier(pla
     stub.output = raw
 
     reply = player.propose([source(retention), source(export)])
-    call = reply.headers['AIGang-Assertion-Call']
+    call = reply.headers['Vertair-Assertion-Call']
 
     run = player.run_record(reply.json['run'])
     assert run.status == 200 and run.json == reply.json

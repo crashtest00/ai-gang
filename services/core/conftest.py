@@ -70,6 +70,18 @@ def redis_client():
     client.close()
 
 
+@pytest.fixture(autouse=True)
+def fresh_login_counts(request):
+    """Empties Django's cache, the Redis logical database that holds the login
+    counts (core/settings.py CACHES), before every test that uses the
+    database. Every test client calls from the same address, so without this
+    one test's failed logins would count against the next test's."""
+    if {'db', 'transactional_db'} & set(request.fixturenames):
+        from django.core.cache import cache
+        cache.clear()
+    yield
+
+
 @pytest.fixture
 def redis_factory():
     """A callable that builds fresh redis-py clients — the same shape
@@ -163,7 +175,7 @@ _TEARDOWN_FAILURE = 'Error when trying to teardown test databases'
 # is "every test ran and the run then left the shared test database behind".
 EXIT_TEST_DATABASE_LEFT_BEHIND = 79
 
-_TEARDOWN_GUARD = 'aigang-test-database-teardown-guard'
+_TEARDOWN_GUARD = 'vertair-test-database-teardown-guard'
 
 
 class DatabaseTeardownGuard:
