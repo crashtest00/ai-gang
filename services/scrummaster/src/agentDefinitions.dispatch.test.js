@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { useAgentDocs, writeTables, FIXTURE_TABLES, SETUP } = require('../test/support/agentDocs');
+const { subscriberLaunch } = require('../test/support/subscriberLaunch');
 const { tempRoot, standardAgent, nonStandardAgent, writeModule, writeProjects, skillText } = require('../test/support/testModules');
 
 // ---------------------------------------------------------------------------
@@ -434,6 +435,34 @@ test('REQ-09: an empty grant is written as "Tools: " with nothing after it', asy
   const lines = block(out.dispatched[0].prompt).split('\n');
   assert.ok(lines.includes('Tools: '), lines.join('\n'));
   assert.ok(lines.includes('Skills: '), 'an empty skill list is written the same way');
+});
+
+// The contract between the two halves of the binding: the prompt ScrumMaster
+// really sends (prompt.js's block, through the dispatch path) is read by the
+// subscriber's real launch (setup/subscriber.js) into the same agent id,
+// model, tools, skills and step limit, with the block removed. A change to a
+// field name, a separator or the empty-list form on either side fails here.
+test('REQ-09: the block ScrumMaster sends is read by the subscriber\'s launch into the terms it resolved', async (t) => {
+  const cases = [
+    ['plain-agent', {}],
+    ['steps-agent', {}],
+    ['neither-agent', { project: 'nothing' }],
+  ];
+  for (const [agentId, options] of cases) {
+    const out = await dispatchOne(t, agentId, options);
+    assert.equal(out.dispatched.length, 1, agentId);
+    const sent = out.dispatched[0].prompt;
+    const resolved = out.dispatched[0].metadata.effectiveConfiguration;
+    const { ok, error } = subscriberLaunch(sent);
+    assert.equal(error, undefined, `${agentId}: the subscriber reads the block: ${error}`);
+    assert.equal(ok.agentId, agentId);
+    assert.deepEqual(ok.env, { VERTAIR_AGENT_ID: agentId });
+    assert.equal(ok.model, resolved.model.harnessModel);
+    assert.deepEqual(ok.tools, resolved.tools.granted);
+    assert.deepEqual(ok.skills, resolved.skills);
+    assert.equal(ok.maxSteps, resolved.stopRules.maxSteps === undefined ? null : resolved.stopRules.maxSteps);
+    assert.equal(ok.prompt, sent.slice(sent.indexOf('\n\n') + 2), `${agentId}: the session gets the prompt without the block`);
+  }
 });
 
 test("REQ-09: editing the model table's entry changes the next dispatch's Model, with no restart", async (t) => {
