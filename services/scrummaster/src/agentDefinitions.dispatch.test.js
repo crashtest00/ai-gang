@@ -590,6 +590,34 @@ test('REQ-09: a core define.ts that exports no ACCEPTED_PROPERTIES refuses every
     ['exports no ACCEPTED_PROPERTIES list', file]));
 });
 
+// The binding's tables are read fresh at every dispatch, from the agent docs
+// root. Replace tables.json with `content` (null: remove it), run `body`, and
+// put the fixture tables back.
+async function withTablesFile(t, content, body) {
+  const file = path.join(AGENT_DOCS, 'binding', 'tables.json');
+  t.after(() => writeTables(AGENT_DOCS, FIXTURE_TABLES));
+  if (content === null) fs.rmSync(file, { force: true });
+  else fs.writeFileSync(file, content);
+  await body(file);
+}
+
+test("REQ-09: an unreadable binding/tables.json refuses every standard-form dispatch, naming the file", async (t) => {
+  await withTablesFile(t, null, file => assertRefused(t, 'plain-agent',
+    ["the binding's tables could not be read", file]));
+});
+
+test("REQ-09: a binding/tables.json that is not JSON refuses every standard-form dispatch, naming the file", async (t) => {
+  await withTablesFile(t, '{ not json', file => assertRefused(t, 'plain-agent',
+    ["the binding's tables could not be read", file]));
+});
+
+test('REQ-09: a binding/tables.json holding no tools and models tables refuses every standard-form dispatch, naming the file', async (t) => {
+  for (const content of ['{}', JSON.stringify({ tools: {} }), JSON.stringify({ models: {} }), JSON.stringify({ tools: [], models: {} })]) {
+    await withTablesFile(t, content, file => assertRefused(t, 'plain-agent',
+      ['hold no "tools" and "models" tables', file]));
+  }
+});
+
 test('REQ-10: every property the 0.2.0 types declare and REQ-09 does not accept is refused', async (t) => {
   assert.ok(propertyAgents.length >= 22, `define.ts yielded only ${propertyAgents.length} unaccepted properties`);
   for (const p of ['maxSessionTurns', 'parentHooks', 'icon', 'primary', 'exposeAsTool', 'toolDescription', 'env',
