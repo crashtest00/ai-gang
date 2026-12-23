@@ -281,9 +281,14 @@ class Repo:
             self.git('worktree', 'add', '--quiet', '-b', WORK_BRANCH, self.work_dir, MAIN_BRANCH)
 
 
-def commit_message(subject: str, actor: str) -> str:
-    """A commit message with the actor in its ``Actor:`` trailer (REQ-16)."""
-    return f'{subject}\n\nActor: {actor}\n'
+def commit_message(subject: str, actor: str, *, on_behalf_of: str | None = None) -> str:
+    """A commit message with the actor in its ``Actor:`` trailer (REQ-16),
+    and, for a chat session's merge, the person it acts for in an
+    ``On-behalf-of:`` trailer beside it (Chat Panel REQ-05)."""
+    trailers = f'Actor: {actor}\n'
+    if on_behalf_of is not None:
+        trailers += f'On-behalf-of: {on_behalf_of}\n'
+    return f'{subject}\n\n{trailers}'
 
 
 @contextlib.contextmanager
