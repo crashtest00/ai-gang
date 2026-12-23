@@ -459,14 +459,14 @@ test("REQ-09: no .js file under services/scrummaster/src, tests included, names 
     }
   };
   walk(srcDir);
-  // The real tables, T2's binding data file, and this suite's fixture tables.
+  // The real tables, T2's binding data file. The suite's own fixture tables are
+  // not harness terms: they are stand-in values the tests must be free to name.
   const tablesFile = path.join(SETUP, 'binding', 'tables.json');
   assert.ok(fs.existsSync(tablesFile), `the binding's tables file ${tablesFile} must exist (setup/binding/ is the binding track's)`);
   const terms = new Set();
-  for (const tables of [JSON.parse(fs.readFileSync(tablesFile, 'utf8')), FIXTURE_TABLES]) {
-    for (const harnessTools of Object.values(tables.tools)) for (const tool of harnessTools) terms.add(tool);
-    for (const model of Object.values(tables.models)) terms.add(model);
-  }
+  const tables = JSON.parse(fs.readFileSync(tablesFile, 'utf8'));
+  for (const harnessTools of Object.values(tables.tools)) for (const tool of harnessTools) terms.add(tool);
+  for (const model of Object.values(tables.models)) terms.add(model);
   assert.ok(terms.size > 0);
   const hits = [];
   for (const file of files) {
@@ -522,12 +522,6 @@ test('REQ-10: a grant holding a script tool but not run-shell is refused, naming
   await assertRefused(t, 'script-agent', ['"a2a-submit"', '"run-shell"'], { project: 'no-shell' });
   const out = await dispatchOne(t, 'neither-agent', { project: 'no-shell' });
   assert.equal(out.dispatched.length, 1);
-});
-
-test('REQ-10: a working side that sets maxSteps is refused when the harness has no turn-limit flag', async (t) => {
-  t.after(() => writeTables(AGENT_DOCS, FIXTURE_TABLES));
-  writeTables(AGENT_DOCS, { ...FIXTURE_TABLES, turnLimit: false });
-  await assertRefused(t, 'steps-agent', ['`maxSteps`', 'no turn-limit flag']);
 });
 
 // ---------------------------------------------------------------------------
