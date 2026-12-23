@@ -276,29 +276,29 @@ describe('the assertion panel and editor (REQ-07)', () => {
     expect(within(two).queryByRole('button', { name: 'Promote' })).toBeNull();
   });
 
-  it('enters an assertion, shown open in the panel and the graph; promoting it draws it promoted', async () => {
-    const { api, sem, user } = await setup(open(SPEC));
+  it('enters an assertion about an item, shown open in the panel and the graph; promoting it draws it promoted', async () => {
+    const { api, sem, user } = await setup(open(REQ04));
     await drawn();
-    await assertion(1);
+    await screen.findByText('No assertions about this node.');
     // The node's own source reference fills the first evidence row.
     await waitFor(() => expect(form().getByRole('combobox', { name: 'Document' })).toHaveValue(SPEC_ID));
-    expect(form().getByRole('spinbutton', { name: 'First line' })).toHaveValue(1);
-    expect(form().getByRole('spinbutton', { name: 'Last line' })).toHaveValue(3);
+    expect(form().getByRole('spinbutton', { name: 'First line' })).toHaveValue(40);
+    expect(form().getByRole('spinbutton', { name: 'Last line' })).toHaveValue(52);
     await user.type(form().getByRole('textbox', { name: 'Text' }), 'The specification is ready to build.');
     await user.click(form().getByRole('button', { name: 'Enter assertion' }));
 
     const three = await assertion(3);
     expect(field(three, 'state')).toHaveTextContent('Open');
     expect(within(three).getByRole('list', { name: 'History' })).toHaveTextContent('Entered by alice');
-    expect(sem.assertions[2]).toMatchObject({ about: [SPEC], evidence: [{ artifactId: SPEC_ID, lineStart: 1, lineEnd: 3 }] });
+    expect(sem.assertions[2]).toMatchObject({ about: [REQ04], evidence: [{ artifactId: SPEC_ID, lineStart: 40, lineEnd: 52 }] });
     expect((await node('The specification is ready to build.')).getAttribute('data-category')).toBe('open');
-    expect((await edge('The specification is ready to build. about Ontology View')).getAttribute('data-category')).toBe('open');
+    expect((await edge('The specification is ready to build. about The graph view starts from a node')).getAttribute('data-category')).toBe('open');
 
     await user.click(within(three).getByRole('button', { name: 'Promote' }));
     await waitFor(async () => expect(field(await assertion(3), 'state')).toHaveTextContent('Promoted'));
     expect(within(await assertion(3)).getByRole('list', { name: 'History' })).toHaveTextContent('open → promoted by alice');
     await waitFor(async () => expect((await node('The specification is ready to build.')).getAttribute('data-category')).toBe('promoted'));
-    expect((await edge('The specification is ready to build. about Ontology View')).getAttribute('data-category')).toBe('promoted');
+    expect((await edge('The specification is ready to build. about The graph view starts from a node')).getAttribute('data-category')).toBe('promoted');
     expect(sem.relayCalls).toEqual(['POST /assertions', 'POST /assertions/3/promote']);
     for (const r of api.requests.filter((x) => x.path.startsWith('/assertions'))) expect(r.headers.get('X-CSRFToken')).toBe('tok');
     onlyAllowedCalls(api);
