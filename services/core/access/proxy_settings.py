@@ -102,8 +102,9 @@ def default_gateway(route_file: str = '/proc/net/route') -> str | None:
 
 def trusted_proxies(value: str, route_file: str = '/proc/net/route') -> list:
     """CORE_TRUSTED_PROXIES as a list of networks: an address is a network of
-    one address, a range is its network, and ``host`` is the gateway of
-    Core's own default route. Refuses any other entry."""
+    one address, a range is its network, an IPv4-mapped IPv6 address or range
+    is its IPv4 network, and ``host`` is the gateway of Core's own default
+    route. Refuses any other entry."""
     networks = []
     for item in _items(value):
         if item == HOST_WORD:
@@ -116,7 +117,17 @@ def trusted_proxies(value: str, route_file: str = '/proc/net/route') -> list:
         try:
             if '%' in item:
                 raise ValueError(item)
-            networks.append(ipaddress.ip_network(item, strict=False))
+            network = ipaddress.ip_network(item, strict=False)
+            # An IPv4-mapped IPv6 entry (``::ffff:192.0.2.10``) is the IPv4
+            # network it maps: access/forwarded.py compares a mapped peer as
+            # IPv4, so the IPv6 form would never match. A prefix below 96
+            # reaches outside the mapped addresses, so it is refused.
+            address = ipaddress.ip_address(item.split('/')[0])
+            if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+                if network.prefixlen < 96:
+                    raise ValueError(item)
+                network = ipaddress.ip_network(f'{address.ipv4_mapped}/{network.prefixlen - 96}', strict=False)
+            networks.append(network)
         except ValueError:
             raise ImproperlyConfigured(
                 f"CORE_TRUSTED_PROXIES: {item!r} is neither an address, a range nor host") from None
