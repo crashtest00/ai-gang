@@ -1,0 +1,291 @@
+// Tests for the core module (Agent Migration REQ-01 to REQ-06, REQ-09;
+// Agent Definitions REQ-01 to REQ-03, REQ-05, REQ-11 to REQ-13; Agent
+// Discovery REQ-01; Coding-Agent Tool Suite REQ-03's declarations).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const moduleDir = path.join(here, '..');
+const modulesDir = path.join(moduleDir, '..');
+const repoRoot = path.join(modulesDir, '..', '..');
+const manifest = JSON.parse(fs.readFileSync(path.join(moduleDir, 'package.json'), 'utf8'));
+const catalog = JSON.parse(fs.readFileSync(path.join(here, 'fixtures', 'agents-catalog-058ea63.json'), 'utf8'));
+const roleHashes = JSON.parse(fs.readFileSync(path.join(here, 'fixtures', 'role-files-058ea63.json'), 'utf8'));
+const defs = await import('../definitions.ts');
+const tools = await import('../tools.ts');
+
+const STANDARD_IDS = ['refinement-agent', 'backend-agent', 'frontend-agent', 'devops-agent'];
+const NON_STANDARD_IDS = ['pm-drafting-agent', 'pm-adjudicating-agent'];
+const SIX = [...STANDARD_IDS, ...NON_STANDARD_IDS];
+const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+
+function walk(dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p, out);
+    else out.push(p);
+  }
+  return out;
+}
+
+// ---- Agent Discovery REQ-01, Agent Migration REQ-01, Agent Definitions REQ-13
+
+test('manifest: packaging fields, and exactly the six entry agents (Discovery REQ-01, Migration REQ-01)', () => {
+  assert.equal(manifest.name, 'vertair-core-agents');
+  assert.equal(typeof manifest.version, 'string');
+  assert.ok(manifest.keywords.includes('standardagent'));
+  assert.deepEqual([...manifest.standardagent.entryAgents].sort(), [...SIX].sort());
+  assert.equal(manifest.standardagent.parentHooks, undefined);
+  assert.deepEqual(Object.keys(manifest.vertair.agents).sort(), [...SIX].sort());
+  assert.equal('dependencies' in manifest, false, 'a module names no npm dependency');
+});
+
+test('manifest: names specification 0.2.0 (Definitions REQ-13), for every module under setup/modules', () => {
+  const dirs = fs.readdirSync(modulesDir, { withFileTypes: true }).filter((e) => e.isDirectory());
+  assert.ok(dirs.length >= 1);
+  for (const d of dirs) {
+    const m = JSON.parse(fs.readFileSync(path.join(modulesDir, d.name, 'package.json'), 'utf8'));
+    assert.equal(m.vertair.specVersion, '0.2.0', d.name);
+  }
+});
+
+test('manifest: each entry equals its agents.json entry at the base commit, less desktop-agent (Migration REQ-01, REQ-09)', () => {
+  assert.ok(catalog.agents.some((a) => a.id === 'desktop-agent'), 'the fixture is the base catalog');
+  assert.equal(manifest.vertair.agents['desktop-agent'], undefined);
+  for (const entry of catalog.agents.filter((a) => a.id !== 'desktop-agent')) {
+    const got = manifest.vertair.agents[entry.id];
+    assert.ok(got, entry.id);
+    assert.equal(got.displayName, entry.displayName, entry.id);
+    assert.deepEqual(got.routing, entry.routing, entry.id);
+    assert.deepEqual(got.agentCard, entry.agentCard, entry.id);
+    assert.equal(got.assignableByRefinement, entry.assignableByRefinement, entry.id);
+  }
+  assert.equal(Object.keys(manifest.vertair.agents).length, catalog.agents.length - 1);
+});
+
+test('manifest: a standard-form entry names definitions.ts, whose agents export holds it; a profile names a profile of its definition', () => {
+  for (const id of STANDARD_IDS) {
+    const entry = manifest.vertair.agents[id];
+    assert.equal(entry.definition, 'definitions.ts', id);
+    assert.equal(entry.exception, undefined, id);
+    assert.ok(fs.existsSync(path.join(moduleDir, entry.definition)));
+    assert.equal(defs.agents[id].name, id);
+    const promptName = defs.agents[id].sideA.prompt;
+    assert.ok(defs.prompts[promptName], promptName);
+    if (entry.profile) {
+      assert.equal(promptName, `software-engineer.${entry.profile}`);
+    } else {
+      assert.equal(id, 'refinement-agent');
+    }
+  }
+  assert.deepEqual(Object.keys(defs.agents).sort(), [...STANDARD_IDS].sort(), 'the agents export holds the four standard-form agents only');
+});
+
+test('manifest: a non-standard entry holds exception, instructions, model, tools and skills, and no definition or profile (Definitions REQ-12, Migration REQ-04)', () => {
+  for (const id of NON_STANDARD_IDS) {
+    const entry = manifest.vertair.agents[id];
+    assert.equal(entry.definition, undefined, id);
+    assert.equal(entry.profile, undefined, id);
+    assert.ok(typeof entry.exception === 'string' && entry.exception.length > 0, id);
+    assert.ok(fs.existsSync(path.join(moduleDir, entry.instructions)), `${id} instructions`);
+    assert.equal(entry.model, 'standard');
+    assert.deepEqual(entry.tools, defs.prompts['refinement'].tools, `${id} requests every tool the standard agents do`);
+    assert.deepEqual(entry.skills, ['a2a-submit', 'comment-threads', 'requirements-first']);
+    assert.equal(entry.assignableByRefinement, false);
+  }
+});
+
+// ---- Migration REQ-02, REQ-06: instruction text moves byte for byte
+
+test('instructions: each file equals its role file at the base commit, except the one REQ-07 sentence in refinement-agent.md (Migration REQ-02, REQ-06)', () => {
+  const dir = path.join(moduleDir, 'instructions');
+  assert.deepEqual(fs.readdirSync(dir).sort(), Object.keys(roleHashes).sort());
+  for (const [name, hash] of Object.entries(roleHashes)) {
+    let text = fs.readFileSync(path.join(dir, name), 'utf8');
+    if (name === 'refinement-agent.md') {
+      const replaced = "(the installed modules' manifests)";
+      assert.equal(text.split(replaced).length, 2, 'the replacement sentence appears once');
+      text = text.replace(replaced, '(`services/scrummaster/config/agents.json`)');
+    }
+    assert.equal(sha256(Buffer.from(text, 'utf8')), hash, name);
+  }
+  const oldDir = path.join(repoRoot, 'setup', 'agents');
+  assert.deepEqual(fs.existsSync(oldDir) ? walk(oldDir) : [], [], 'setup/agents holds no role file');
+});
+
+// ---- Definitions REQ-01, REQ-02, REQ-03 (Migration), REQ-11
+
+test('definitions: each prompt equals its instruction files joined in order, and carries a model, tools and a stop rule (Definitions REQ-01, REQ-02, REQ-11)', () => {
+  for (const id of STANDARD_IDS) {
+    const agent = defs.agents[id];
+    assert.ok(Array.isArray(agent.hooks) && agent.hooks.length === 0, `${id} hooks`);
+    assert.equal(agent.sideA.stopOnResponse, true, id);
+    assert.deepEqual(agent.sideB, { human: true });
+    const prompt = defs.prompts[agent.sideA.prompt];
+    assert.equal(prompt.model, 'standard', id);
+    assert.ok(Array.isArray(prompt.tools), id);
+    assert.deepEqual(prompt.hooks, []);
+    const joined = prompt.instructions
+      .map((p) => fs.readFileSync(path.join(moduleDir, p), 'utf8'))
+      .join('');
+    assert.equal(prompt.prompt, joined, id);
+    assert.ok(prompt.instructions.every((p) => p.endsWith('.md')));
+  }
+});
+
+test('definitions: define functions return their argument unchanged, and are the core module\'s (Definitions REQ-01)', async () => {
+  const { defineAgent, definePrompt } = await import('../define.ts');
+  const a = { name: 'x', sideA: { human: true }, sideB: { human: true } };
+  const p = { name: 'x', toolDescription: 'x', prompt: 'x', model: 'm' };
+  assert.equal(defineAgent(a), a);
+  assert.equal(definePrompt(p), p);
+  for (const file of ['definitions.ts', 'tools.ts']) {
+    const src = fs.readFileSync(path.join(moduleDir, file), 'utf8');
+    assert.equal(/function\s+define(Agent|Prompt)\b/.test(src), false, file);
+  }
+});
+
+test('definitions: Backend, Frontend and DevOps are three profiles of software-engineer with identical model, stop rules, skills and tools (Migration REQ-03)', () => {
+  const three = ['backend-agent', 'frontend-agent', 'devops-agent'];
+  const resolved = three.map((id) => {
+    const entry = manifest.vertair.agents[id];
+    const agent = defs.agents[id];
+    const prompt = defs.prompts[agent.sideA.prompt];
+    assert.equal(prompt.name.split('.')[0], 'software-engineer', id);
+    assert.equal(prompt.name.split('.')[1], entry.profile, id);
+    return { model: prompt.model, stop: agent.sideA.stopOnResponse, hooks: agent.hooks, skills: prompt.skills, tools: prompt.tools };
+  });
+  assert.deepEqual(resolved[1], resolved[0]);
+  assert.deepEqual(resolved[2], resolved[0]);
+  assert.deepEqual(resolved[0].skills, ['a2a-submit', 'comment-threads']);
+  const instr = three.map((id) => defs.prompts[defs.agents[id].sideA.prompt].instructions);
+  assert.deepEqual(instr, [
+    ['./instructions/backend-agent.md'],
+    ['./instructions/frontend-agent.md'],
+    ['./instructions/devops-agent.md'],
+  ]);
+});
+
+test('definitions: Refinement is one definition with the two commons skills (Migration REQ-04)', () => {
+  const prompt = defs.prompts[defs.agents['refinement-agent'].sideA.prompt];
+  assert.deepEqual(prompt.skills, ['a2a-submit', 'comment-threads']);
+  assert.deepEqual(prompt.instructions, ['./instructions/refinement-agent.md']);
+});
+
+test('profiles: a base and two profiles compose instructions and skills in order and tools as a union (Definitions REQ-05)', async () => {
+  const fx = await import('./fixtures/profile-module/definitions.ts');
+  const a = fx.prompts[fx.agents['alpha-agent'].sideA.prompt];
+  const b = fx.prompts[fx.agents['beta-agent'].sideA.prompt];
+  assert.deepEqual(a.instructions, ['./instructions/base.md', './instructions/alpha.md']);
+  assert.deepEqual(b.instructions, ['./instructions/base.md', './instructions/beta.md']);
+  assert.deepEqual(a.skills, ['a2a-submit', 'comment-threads']);
+  assert.deepEqual(b.skills, ['a2a-submit']);
+  assert.deepEqual(a.tools, ['read-file', 'run-shell', 'fetch-web']);
+  assert.deepEqual(b.tools, ['read-file', 'run-shell', 'edit-file']);
+  assert.equal(a.prompt, 'Base text.\nAlpha text.\n');
+});
+
+test('definitions: changing one byte of an instruction file changes the prompt in a new process, and not the definition file (Definitions REQ-01)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'core-module-'));
+  try {
+    const copy = path.join(tmp, 'core');
+    fs.cpSync(moduleDir, copy, { recursive: true, filter: (s) => !s.includes(`${path.sep}test`) });
+    const load = () =>
+      execFileSync(process.execPath, ['--input-type=module', '-e',
+        "const m = await import(process.argv[1]); console.log(JSON.stringify(m.prompts['software-engineer.backend'].prompt))",
+        path.join(copy, 'definitions.ts')], { encoding: 'utf8' });
+    const before = load();
+    const defBytes = fs.readFileSync(path.join(copy, 'definitions.ts'));
+    const file = path.join(copy, 'instructions', 'backend-agent.md');
+    const bytes = fs.readFileSync(file);
+    bytes[bytes.length - 2] = bytes[bytes.length - 2] ^ 1;
+    fs.writeFileSync(file, bytes);
+    assert.notEqual(load(), before);
+    assert.deepEqual(fs.readFileSync(path.join(copy, 'definitions.ts')), defBytes);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('modules: no package-lock, no generated JavaScript outside tests, no dependencies entry (Definitions REQ-01)', () => {
+  const files = walk(modulesDir).map((f) => path.relative(modulesDir, f));
+  assert.equal(files.some((f) => f.endsWith('package-lock.json')), false);
+  const js = files.filter((f) => /\.(js|mjs|cjs)$/.test(f) && !f.split(path.sep).includes('test'));
+  assert.deepEqual(js, []);
+  for (const f of files.filter((f) => f.endsWith('package.json') && !f.split(path.sep).includes('test'))) {
+    assert.equal('dependencies' in JSON.parse(fs.readFileSync(path.join(modulesDir, f), 'utf8')), false, f);
+  }
+});
+
+test('definitions: every relative import in a .ts file names its .ts file, and no syntax type stripping lacks is used (Definitions REQ-01)', () => {
+  for (const f of walk(modulesDir).filter((f) => f.endsWith('.ts'))) {
+    const src = fs.readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/from\s+'(\.[^']*)'/g)) assert.ok(m[1].endsWith('.ts'), `${f}: ${m[1]}`);
+    assert.equal(/^\s*(export\s+)?(const\s+)?enum\s|^\s*(export\s+)?namespace\s/m.test(src), false, f);
+    assert.equal(/constructor\s*\([^)]*\b(public|private|protected|readonly)\b/.test(src), false, f);
+  }
+});
+
+test('definitions: a definition names only Vertair tool names (Definitions REQ-03)', () => {
+  const allowed = new Set([
+    'read-file', 'edit-file', 'write-file', 'search-files', 'run-shell', 'fetch-web', 'search-web',
+    ...tools.scriptTools.map((t) => t.name),
+  ]);
+  const requested = new Set();
+  for (const p of Object.values(defs.prompts)) for (const t of p.tools) requested.add(t);
+  for (const id of NON_STANDARD_IDS) for (const t of manifest.vertair.agents[id].tools) requested.add(t);
+  for (const t of requested) assert.ok(allowed.has(t), t);
+  // Every migrated agent requests every name (Migration REQ-05).
+  for (const p of Object.values(defs.prompts)) assert.deepEqual([...p.tools].sort(), [...allowed].sort());
+  for (const id of NON_STANDARD_IDS) assert.deepEqual([...manifest.vertair.agents[id].tools].sort(), [...allowed].sort());
+});
+
+test('definitions: every prompt names a model reference (Definitions REQ-11)', () => {
+  const src = fs.readFileSync(path.join(moduleDir, 'definitions.ts'), 'utf8');
+  assert.equal([...src.matchAll(/definePrompt\(/g)].length >= 1, true);
+  for (const p of Object.values(defs.prompts)) assert.equal(p.model, 'standard');
+  for (const id of NON_STANDARD_IDS) assert.equal(manifest.vertair.agents[id].model, 'standard');
+});
+
+// ---- Tool Suite REQ-03
+
+test('tools: tools.ts declares exactly a2a-submit and request-artifact, each with an existing script; no definition lists gateway-publish (Tool Suite REQ-03)', () => {
+  assert.deepEqual(tools.scriptTools.map((t) => t.name), ['a2a-submit', 'request-artifact']);
+  for (const t of tools.scriptTools) {
+    assert.ok(t.description.length > 0);
+    assert.ok(fs.existsSync(path.join(repoRoot, t.script)), t.script);
+  }
+  for (const p of Object.values(defs.prompts)) {
+    assert.ok(p.tools.includes('a2a-submit') && p.tools.includes('request-artifact'));
+    assert.equal(p.tools.includes('gateway-publish'), false);
+  }
+  assert.equal(JSON.stringify(manifest).includes('gateway-publish'), false);
+});
+
+// ---- Migration REQ-04: requirements-first
+
+test('skill: requirements-first is carried as text and every skill a PM Agent lists exists in the approved set (Migration REQ-04)', () => {
+  const skill = fs.readFileSync(path.join(moduleDir, 'skills', 'requirements-first', 'SKILL.md'), 'utf8');
+  assert.match(skill, /^---\nname: requirements-first\n/);
+  assert.equal(/\]\(\.\.\//.test(skill), false, 'no link to a document outside Source');
+  const approved = new Set([
+    ...fs.readdirSync(path.join(repoRoot, 'setup', 'commons', 'skills')),
+    ...fs.readdirSync(path.join(moduleDir, 'skills')),
+  ]);
+  for (const id of NON_STANDARD_IDS) for (const s of manifest.vertair.agents[id].skills) assert.ok(approved.has(s), s);
+});
+
+// ---- Migration REQ-09
+
+test('desktop-agent is retired: no instruction file, definition or manifest names it (Migration REQ-09)', () => {
+  const hits = walk(moduleDir)
+    .filter((f) => !f.includes(`${path.sep}test${path.sep}`))
+    .filter((f) => fs.readFileSync(f, 'utf8').includes('desktop-agent'));
+  assert.deepEqual(hits, []);
+});
