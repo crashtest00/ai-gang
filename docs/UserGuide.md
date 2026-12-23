@@ -302,11 +302,11 @@ Startup refuses these faults:
 
 Core answers 400 for any host name other than `localhost`, `127.0.0.1`,
 `[::1]`, `core`, `core-api` and the host of each public origin. The
-published port serves only the login, the admin, the library API, static
-files, `/health` and a person's assertion calls. Every other path answers
-404 there; the machine routes that services and agents call are on Core's
-internal port, `core:9100` inside the Docker network, which is never
-published.
+published port serves only the UI's page at `/`, the login, the admin, the
+library API, static files, `/health` and a person's assertion calls. Every
+other path answers 404 there; the machine routes that services and agents
+call are on Core's internal port, `core:9100` inside the Docker network,
+which is never published.
 
 The `CORE_PUBLISH_ADDRESS` mapping is added by platform startup. If you run
 `docker compose up` by hand in `services/core`, you get only the loopback
