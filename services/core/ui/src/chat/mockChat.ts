@@ -37,13 +37,17 @@ export class FakeEventSource {
   private sessionId() {
     return decodeURIComponent(/sessions\/([^/]+)\/events/.exec(this.url)![1]);
   }
-  /** One connection: the server answers 404 for a session that is gone, else replays what follows `Last-Event-ID`. */
+  /**
+   * One connection: the server answers 404 for a session that is gone, or a scripted refusal (a 503 when Redis is
+   * down, a 400), else replays what follows `Last-Event-ID`. A browser closes the stream on any answer but a stream.
+   */
   connect() {
     this.connections.push(this.lastEventId === '' ? null : this.lastEventId);
     const session = this.chat.sessions.get(this.sessionId());
+    const refused = this.chat.takeStreamRefusal();
     queueMicrotask(() => {
       if (this.readyState === 2) return;
-      if (session === undefined) {
+      if (session === undefined || refused) {
         this.readyState = 2;
         this.onerror?.();
         return;
@@ -94,9 +98,13 @@ export function mockChat(api: MockApi, options: MockChatOptions = {}) {
     /** The text of each message the panel sent. */
     messages: [] as string[],
     interrupts: 0,
-    /** Answers the named route once with a refusal: `start`, `list`, `message`, `interrupt`, `end`. */
-    refuseNext(route: 'start' | 'list' | 'message' | 'interrupt' | 'end', status: number, body: unknown) {
+    /** Answers the named route once with a refusal: `start`, `list`, `message`, `interrupt`, `end`, `events`. */
+    refuseNext(route: 'start' | 'list' | 'message' | 'interrupt' | 'end' | 'events', status: number, body: unknown) {
       refuse[route] = { status, body };
+    },
+    /** Whether the next stream connection is refused (`refuseNext('events', …)`); the browser sees no status. */
+    takeStreamRefusal(): boolean {
+      return take('events') !== undefined;
     },
     /** Adds a live session, as one that survived a reload. */
     seed(repo = repos[0]): Session {
