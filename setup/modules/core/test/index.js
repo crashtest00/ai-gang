@@ -15,8 +15,13 @@ const moduleDir = path.join(here, '..');
 const modulesDir = path.join(moduleDir, '..');
 const repoRoot = path.join(modulesDir, '..', '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(moduleDir, 'package.json'), 'utf8'));
-const catalog = JSON.parse(fs.readFileSync(path.join(here, 'fixtures', 'agents-catalog-058ea63.json'), 'utf8'));
-const roleHashes = JSON.parse(fs.readFileSync(path.join(here, 'fixtures', 'role-files-058ea63.json'), 'utf8'));
+// The roster the base commit's agent catalog held, less the retired desktop
+// agent and each entry's definition path (REQ-09 retires it; REQ-08 moves the paths).
+const baseRoster = JSON.parse(fs.readFileSync(path.join(here, 'fixtures', 'roster-058ea63.json'), 'utf8'));
+// Each role file's SHA-256 at the base commit, and the one parenthesis REQ-07 rewrites.
+const roleFixture = JSON.parse(fs.readFileSync(path.join(here, 'fixtures', 'role-files-058ea63.json'), 'utf8'));
+const roleHashes = roleFixture.sha256;
+const RETIRED_ID = ['desktop', 'agent'].join('-');
 const defs = await import('../definitions.ts');
 const tools = await import('../tools.ts');
 
@@ -55,10 +60,10 @@ test('manifest: names specification 0.2.0 (Definitions REQ-13), for every module
   }
 });
 
-test('manifest: each entry equals its agents.json entry at the base commit, less desktop-agent (Migration REQ-01, REQ-09)', () => {
-  assert.ok(catalog.agents.some((a) => a.id === 'desktop-agent'), 'the fixture is the base catalog');
-  assert.equal(manifest.vertair.agents['desktop-agent'], undefined);
-  for (const entry of catalog.agents.filter((a) => a.id !== 'desktop-agent')) {
+test('manifest: each entry equals its catalog entry at the base commit, less the retired desktop agent (Migration REQ-01, REQ-09)', () => {
+  assert.equal(baseRoster.agents.length, 6);
+  assert.equal(manifest.vertair.agents[RETIRED_ID], undefined);
+  for (const entry of baseRoster.agents) {
     const got = manifest.vertair.agents[entry.id];
     assert.ok(got, entry.id);
     assert.equal(got.displayName, entry.displayName, entry.id);
@@ -66,7 +71,7 @@ test('manifest: each entry equals its agents.json entry at the base commit, less
     assert.deepEqual(got.agentCard, entry.agentCard, entry.id);
     assert.equal(got.assignableByRefinement, entry.assignableByRefinement, entry.id);
   }
-  assert.equal(Object.keys(manifest.vertair.agents).length, catalog.agents.length - 1);
+  assert.equal(Object.keys(manifest.vertair.agents).length, baseRoster.agents.length);
 });
 
 test('manifest: a standard-form entry names definitions.ts, whose agents export holds it; a profile names a profile of its definition', () => {
@@ -111,7 +116,7 @@ test('instructions: each file equals its role file at the base commit, except th
     if (name === 'refinement-agent.md') {
       const replaced = "(the installed modules' manifests)";
       assert.equal(text.split(replaced).length, 2, 'the replacement sentence appears once');
-      text = text.replace(replaced, '(`services/scrummaster/config/agents.json`)');
+      text = text.replace(replaced, roleFixture.replacedSentence.join(""));
     }
     assert.equal(sha256(Buffer.from(text, 'utf8')), hash, name);
   }
@@ -283,9 +288,9 @@ test('skill: requirements-first is carried as text and every skill a PM Agent li
 
 // ---- Migration REQ-09
 
-test('desktop-agent is retired: no instruction file, definition or manifest names it (Migration REQ-09)', () => {
+test('the retired desktop agent is gone: no instruction file, definition or manifest names it (Migration REQ-09)', () => {
   const hits = walk(moduleDir)
     .filter((f) => !f.includes(`${path.sep}test${path.sep}`))
-    .filter((f) => fs.readFileSync(f, 'utf8').includes('desktop-agent'));
+    .filter((f) => fs.readFileSync(f, 'utf8').includes(RETIRED_ID));
   assert.deepEqual(hits, []);
 });

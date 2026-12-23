@@ -228,8 +228,8 @@ Before any setup begins, gather enough information to determine the container to
 
 A project is one repository, worked by one container.
 
-- **One container consumes every agent role's stream.** With no suffix set, the container reads the streams of every agent in `services/scrummaster/config/agents.json` except those marked `assignableByRefinement: false` (refinement, backend, frontend, devops and desktop).
-- **A suffix narrows that.** `AGENT_CHANNEL_SUFFIX` (one role) or `AGENT_CHANNEL_SUFFIXES` (a comma-separated list) scopes a container to those roles. Every suffix must be a `routing.channelSuffix` entry in `agents.json`, the canonical agent catalog: `refinement`, `backend`, `frontend`, `devops`, `desktop`, `pm-drafting` or `pm-adjudicating`. A container whose suffix is not one of them exits at start with an error naming it. `init-project.sh` sets neither, so a generated project's container consumes every role.
+- **One container consumes every agent role's stream.** With no suffix set, the container reads the streams of every agent in the installed modules' manifests (`setup/modules/<module>/package.json`) except those marked `assignableByRefinement: false` (refinement, backend, frontend and devops).
+- **A suffix narrows that.** `AGENT_CHANNEL_SUFFIX` (one role) or `AGENT_CHANNEL_SUFFIXES` (a comma-separated list) scopes a container to those roles. Every suffix must be a `vertair.agents.<id>.routing.channelSuffix` entry in an installed module's manifest, the canonical agent roster: `refinement`, `backend`, `frontend`, `devops`, `pm-drafting` or `pm-adjudicating` with the core module alone. A container whose suffix is not one of them exits at start with an error naming it. `init-project.sh` sets neither, so a generated project's container consumes every role.
 
 **Novel project types**: If the project doesn't fit a familiar pattern, reason from this principle and explain your reasoning to the human before proceeding — e.g. "This is a monorepo with three packages; since it is one repository, it gets one container." Get confirmation before continuing.
 
@@ -300,7 +300,7 @@ cd ~/vertair && ./scripts/create-jira-fields.sh && ./scripts/create-release-fiel
 ```
 
 This creates:
-- **Agent** (single-select: the seven agents of `services/scrummaster/config/agents.json`: `refinement-agent`, `frontend-agent`, `backend-agent`, `devops-agent`, `desktop-agent`, `pm-drafting-agent`, `pm-adjudicating-agent`)
+- **Agent** (single-select: the six agents of the core module's manifest, `setup/modules/core/package.json`: `refinement-agent`, `frontend-agent`, `backend-agent`, `devops-agent`, `pm-drafting-agent`, `pm-adjudicating-agent`)
 - **Blocked** (single-select: `Yes` / null)
 - 7 story schema fields (paragraph type): `Value Hypothesis`, `Test & Measurement`, `Behavior`, `Acceptance Criteria`, `Constraints`, `Edge Cases`, `Out of Scope`
 - The Release issue type's 5 fields (Target Project, Release Notes, Candidate SHA, Build Identifier, Preview URL) (Abandoned is a workflow status, created by `scripts/init-project.sh`, not by this script)
@@ -767,7 +767,7 @@ target reaches that graph's remediation node (or this script's own
 equivalent guidance) rather than an empty, unexplained repository.
 
 Creates:
-- `projects/<name>/docker-compose.yml` — network, env file, build args (`VERTAIR_UID`, `VERTAIR_GID`), agent-docs mount, the `agents.json` mount at `/agent-config/agents.json`, and the harness mount: the project's subdirectory of `vertair-harness` at `/home/vertair/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
+- `projects/<name>/docker-compose.yml` — network, env file, build args (`VERTAIR_UID`, `VERTAIR_GID`), agent-docs mount (which carries the module manifests at `/agent-docs/modules`), and the harness mount: the project's subdirectory of `vertair-harness` at `/home/vertair/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
 - `vertair-harness:/<name>/` — the project's subdirectory of the shared harness volume, owned by the harness user; created on every run, so a re-created volume gets it back
 - `projects/<name>/.env` — `PROJECT_NAME`, `REDIS_HOST`, the Claude credential (`ANTHROPIC_API_KEY` for `authMethod` `api-key`, `CLAUDE_CODE_OAUTH_TOKEN` for `oauth-token`), `GITHUB_URL`, `GH_TOKEN`
 - `projects/<name>/src/CLAUDE.md` — project map stub
@@ -812,7 +812,7 @@ docker ps  # verify running
 - `AGENT_CHANNEL_SUFFIX=<role>` — optional; omit it and the container consumes every role's stream. Set it (e.g. `backend`) only to narrow the container to that role
 - `GH_TOKEN` — fine-grained PAT scoped to this repo only, needing Contents/Pull requests/Metadata read-write plus **Administration: Read and write** (the last one is only needed at Phase 3.1's branch-protection step, above — a token missing it still works for everything else)
 
-The container needs two mounts in `docker-compose.yml`: `- ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro`, which the subscriber reads to resolve its roles, and the `../../setup:/agent-docs:ro` mount — the whole-directory mount, not a per-file selection: `subscriber.js` requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the subscriber at all.
+The container needs the `../../setup:/agent-docs:ro` mount, from which the subscriber reads the module manifests under `/agent-docs/modules` to resolve its roles — the whole-directory mount, not a per-file selection: `subscriber.js` requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the subscriber at all.
 
 ### 3.3 Project Map (CLAUDE.md)
 
@@ -1065,7 +1065,7 @@ cd ~/vertair/projects/<name> && docker compose restart
 
 ### Updating agent definitions
 
-Agent definitions in `~/vertair/setup/agents/` are mounted as live volumes into all running containers. A `git pull` on `~/vertair` is sufficient — no container restart required.
+Agent definitions in `~/vertair/setup/modules/` are mounted as live volumes into all running containers. A `git pull` on `~/vertair` is sufficient — no container restart required.
 
 ```bash
 cd ~/vertair && git pull
