@@ -109,11 +109,9 @@ fs.mkdirSync(path.join(MODULES, 'testmod', 'skills', 'bareskill'), { recursive: 
 fs.writeFileSync(path.join(MODULES, 'testmod', 'skills', 'bareskill', 'notes.md'), 'Not a skill: no SKILL.md.\n');
 fs.mkdirSync(path.join(MODULES, 'loose', 'skills', 'looseskill'), { recursive: true });
 fs.writeFileSync(path.join(MODULES, 'loose', 'skills', 'looseskill', 'SKILL.md'), skillText('looseskill'));
-// The accepted-property list ScrumMaster reads is the core module's, beside
-// its 0.2.0 types: this directory holds only the real define.ts, so it is no
-// module (no package.json) and adds no agent.
-fs.mkdirSync(path.join(MODULES, 'core'));
-fs.symlinkSync(path.join(SETUP, 'modules', 'core', 'define.ts'), path.join(MODULES, 'core', 'define.ts'));
+// The accepted-property list ScrumMaster reads is the core module's, found
+// under this modules directory: install the real one.
+fs.symlinkSync(path.join(SETUP, 'modules', 'core'), path.join(MODULES, 'core'));
 const AGENT_DOCS = useAgentDocs({ modules: MODULES });
 const CONFIG = tempRoot('scrummaster-projects-');
 process.env.PROJECTS_CONFIG_PATH = writeProjects(CONFIG, [
@@ -197,7 +195,8 @@ function harness(t, items, { archive } = {}) {
     return { deduped: false };
   });
   t.mock.method(handlers, 'findBlockedMarker', async () => null);
-  t.mock.method(console, 'error', () => {});
+  
+  
   t.mock.method(console, 'log', () => {});
   return out;
 }
@@ -560,6 +559,36 @@ test('REQ-09: the list of accepted properties beside the 0.2.0 types in the core
     humanSide: SPEC_ACCEPTED.HumanSide,
     prompt: SPEC_ACCEPTED.PromptDefinition,
   });
+});
+
+// The accepted list is read from the core module under the modules directory
+// (VERTAIR_MODULES_PATH). Point that at a fresh directory whose core module
+// holds `define` (null: no define.ts at all), run `body` with the file's path,
+// and put the real directory back. The registry has loaded its catalog by then,
+// and a fresh directory keeps `require` from answering with an earlier path.
+async function withCoreDefine(define, body) {
+  require('./registry').load();
+  const modules = tempRoot();
+  const file = path.join(modules, 'core', 'define.ts');
+  fs.mkdirSync(path.dirname(file));
+  if (define !== null) fs.writeFileSync(file, define);
+  const before = process.env.VERTAIR_MODULES_PATH;
+  process.env.VERTAIR_MODULES_PATH = modules;
+  try {
+    await body(file);
+  } finally {
+    process.env.VERTAIR_MODULES_PATH = before;
+  }
+}
+
+test("REQ-09: a core module whose define.ts cannot be read refuses every standard-form dispatch, naming the file", async (t) => {
+  await withCoreDefine(null, file => assertRefused(t, 'plain-agent',
+    ["the binding's list of accepted properties could not be read", file]));
+});
+
+test('REQ-09: a core define.ts that exports no ACCEPTED_PROPERTIES refuses every standard-form dispatch, naming the file', async (t) => {
+  await withCoreDefine('export const SOMETHING_ELSE = {};\n', file => assertRefused(t, 'plain-agent',
+    ['exports no ACCEPTED_PROPERTIES list', file]));
 });
 
 test('REQ-10: every property the 0.2.0 types declare and REQ-09 does not accept is refused', async (t) => {

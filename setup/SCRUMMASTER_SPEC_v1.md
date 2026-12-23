@@ -311,8 +311,13 @@ gateway's pipeline retry — is prepared by `dispatchConsumer.js`'s
 2. **A PM Agent's step** (above).
 3. **The definition** (`dispatchResolver.js`, Agent Definitions REQ-06 to
    REQ-12). The binding's tables are read from
-   `/agent-docs/binding/tables.json` at this dispatch. The resolver checks the
-   definition against the properties the binding accepts, resolves the model
+   `/agent-docs/binding/tables.json` at this dispatch (an unreadable file is
+   refused too, naming it). The resolver checks the
+   definition against the properties the binding accepts (the
+   `ACCEPTED_PROPERTIES` list in the `core` module's `define.ts`, read from
+   the modules directory the registry indexes, `VERTAIR_MODULES_PATH`; when
+   the file cannot be read, or exports no such list, every standard-form
+   dispatch is refused, naming the file), resolves the model
    reference to a harness model, the effective skills (the definition's,
    then any on the description's first `Skills:` line) against the approved
    set (`/agent-docs/commons/skills/` and each module's `skills/`), the
