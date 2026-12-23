@@ -231,6 +231,39 @@ def test_req01_the_served_account_paths_answer(db):
         assert Client().get('/accounts/' + path).status_code != 404, path
 
 
+def test_req01_cores_account_routes_are_exactly_req01s_table():
+    """Every route Core lists under /accounts/ is in REQ-01's table, and every
+    path in the table is listed, whatever allauth's settings enable."""
+    import access.urls
+    routes = [str(entry.pattern) for entry in access.urls.urlpatterns]
+    assert len(routes) == len(set(routes))
+    assert set(routes) == set(SERVED_ACCOUNT_PATHS)
+    assert len(SERVED_ACCOUNT_PATHS) == 13
+
+
+# The pages of REQ-01's table no other test fetches as a logged-in person, and
+# what each answers to an enrolled person straight after a real login: the
+# recent login counts as the confirmation the sensitive pages ask for, so
+# each page renders.
+LOGGED_IN_PAGES = {
+    'inactive/': 200,
+    '2fa/reauthenticate/': 200,
+    '2fa/totp/deactivate/': 200,
+    '2fa/recovery-codes/generate/': 200,
+}
+
+
+def test_req01_the_remaining_served_pages_render_for_an_enrolled_logged_in_person(db, clock):
+    secret = give_second_factor(make_user())
+    client = client_at('10.1.0.7')
+    response = post_password(client)
+    assert response.status_code == 302 and response['Location'].startswith(AUTHENTICATE), response
+    assert post_code(client, totp(secret, clock.now)).status_code == 302
+    assert logged_in(client)
+    observed = {path: client.get('/accounts/' + path).status_code for path in LOGGED_IN_PAGES}
+    assert observed == LOGGED_IN_PAGES
+
+
 def test_req01_root_redirects_to_the_admin(db):
     response = Client().get('/')
     assert response.status_code == 302 and response['Location'] == '/django-admin/'
@@ -541,20 +574,30 @@ def test_req04_a_right_code_clears_that_clients_count(db, clock):
     assert response.status_code == 302 and response['Location'].startswith(AUTHENTICATE)
 
 
-def test_req04_clearing_djangos_cache_leaves_cores_streams_in_place(db, redis_client):
+def test_req04_clearing_djangos_cache_leaves_cores_streams_in_place(db):
+    """The stream is written and read through Core's own Redis client
+    (``workitems.redis_client``, on ``settings.REDIS_URL``), so this fails if
+    the login counts and Core's streams ever share a logical database."""
     from django.conf import settings
-    stream = 'vertair:v91-login-test:events'
-    redis_client.xadd(stream, {'k': 'v'})
-    cache.set('v91-probe', 'x')
-    assert cache.get('v91-probe') == 'x'
-    location = settings.CACHES['default']['LOCATION']
-    assert urlsplit(location).path == f'/{settings.LOGIN_COUNTS_REDIS_DB}'
-    assert redis_client.connection_pool.connection_kwargs.get('db', 0) != settings.LOGIN_COUNTS_REDIS_DB
+    from workitems import redis_client as core_redis
+    streams = core_redis.new_client()
+    stream = f'vertair:v91-login-test:events:{os.getpid()}'
+    streams.delete(stream)
+    try:
+        streams.xadd(stream, {'k': 'v'})
+        cache.set('v91-probe', 'x')
+        assert cache.get('v91-probe') == 'x'
+        location = settings.CACHES['default']['LOCATION']
+        assert urlsplit(location).path == f'/{settings.LOGIN_COUNTS_REDIS_DB}'
+        assert streams.connection_pool.connection_kwargs.get('db', 0) != settings.LOGIN_COUNTS_REDIS_DB
 
-    cache.clear()
+        cache.clear()
 
-    assert cache.get('v91-probe') is None
-    assert redis_client.xlen(stream) == 1
+        assert cache.get('v91-probe') is None
+        assert streams.xlen(stream) == 1
+    finally:
+        streams.delete(stream)
+        streams.close()
 
 
 def _closed_port() -> int:
