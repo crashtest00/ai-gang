@@ -264,6 +264,20 @@ def apply_beta_deployment_to_work_item(work_item_id, payload: dict[str, Any], *,
 # requests, and `core` resolves them")
 # ---------------------------------------------------------------------------
 
+# The failure's own evidence rides in the retry the agent is dispatched from, so
+# it is bounded here as well as by the Jenkins handler that produced it.
+FAILURE_LOG_MAX_CHARS = 4000
+
+
+def bounded_failure_log(payload: dict[str, Any]) -> str:
+    """The tail of the failed build's log, cut to its last
+    FAILURE_LOG_MAX_CHARS characters; '' when the message carried none."""
+    log = payload.get('failure_log')
+    if not isinstance(log, str):
+        return ''
+    return log[-FAILURE_LOG_MAX_CHARS:]
+
+
 def failure_comment_body(payload: dict[str, Any]) -> str:
     """The same comment Jenkins posted to each affected ticket before it
     published the retry (`Jenkinsfile.template`'s failure handler), which
@@ -272,6 +286,12 @@ def failure_comment_body(payload: dict[str, Any]) -> str:
     text = payload.get('failure_text') or 'The project pipeline failed.'
     build_url = payload.get('build_url')
     body = text
+    failed_stage = payload.get('failed_stage')
+    if failed_stage:
+        body += f'\n\nFailed stage: {failed_stage}'
+    failure_log = bounded_failure_log(payload)
+    if failure_log:
+        body += f'\n\nEnd of the build log:\n{failure_log}'
     if build_url:
         body += f'\n\nBuild log: {build_url}'
     body += '\n\nPlease review and fix.'
@@ -308,15 +328,24 @@ def record_pipeline_failure(payload: dict[str, Any], project: str, *,
 
         if client is None:
             client = redis_client.new_client()
+        retry_payload = {
+            'type': 'pipeline_retry',
+            'workItemId': str(work_item_id),
+            'build_url': payload.get('build_url'),
+            'build_number': payload.get('build_number'),
+        }
+        # The failing stage and the log's tail, so the redispatched agent has
+        # the failure itself and not only a link it cannot open. Present only
+        # when the build message carried them.
+        if payload.get('failed_stage'):
+            retry_payload['failed_stage'] = payload['failed_stage']
+        failure_log = bounded_failure_log(payload)
+        if failure_log:
+            retry_payload['failure_log'] = failure_log
         retry_envelope = envelope_module.build_envelope(
             envelope_module.Kind.GATEWAY_OPERATION,
             registry.normalize_project_name(project),
-            payload={
-                'type': 'pipeline_retry',
-                'workItemId': str(work_item_id),
-                'build_url': payload.get('build_url'),
-                'build_number': payload.get('build_number'),
-            },
+            payload=retry_payload,
         )
         publish(
             client, stream, retry_envelope,

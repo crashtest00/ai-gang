@@ -309,8 +309,14 @@ see The Full Lifecycle and Production Promotion below for the full flow.
      work item, appends the failure comment there through its own comment
      path, and publishes a retry with the canonical work-item id —
      ScrumMaster redispatches that item's recorded owner from it
-     (canonical-delivery-state.md REQ-01). The work item's status is left
-     as it is
+     (canonical-delivery-state.md REQ-01). The message also carries the
+     failing stage and the end of the build log, and ScrumMaster puts both
+     in the redispatched agent's prompt. The work item's status is left
+     as it is. A PR build whose Jenkinsfile does not compile never reaches
+     this handler; a listener inside Jenkins
+     (`jenkins/init.groovy.d/pipeline-load-failure.groovy`) publishes the
+     same message for it, with stage `Jenkinsfile load` and the compile error
+     as the log
 
    ON SUCCESS (PR build):
    - Queues the PR for auto-merge; GitHub squash-merges it into dev as soon
@@ -382,9 +388,10 @@ canonical Release work item's release event, not by any branch event:
 
 | Trigger | Pipeline | On Success | On Failure |
 |---|---|---|---|
-| PR opened/updated against `dev` | Install, Test, Build, then queue auto-merge to `dev` | GitHub merges once the build's status lands; work item stays as it is | No tracker write; `pipeline_retry` names the promoted pull requests, `core` resolves them and comments, ScrumMaster redispatches |
-| Push to `dev` (the merge above) | Install, Test, Build, then promote to beta + deploy | Publishes a canonical event naming the promoted pull requests; `core` comments the Beta URL + SHA and moves each resolved work item to In Review | No tracker write; `pipeline_retry` names the promoted pull requests, `core` resolves them and comments, ScrumMaster redispatches |
+| PR opened/updated against `dev` | Install, Test, Build, then queue auto-merge to `dev` | GitHub merges once the build's status lands; work item stays as it is | No tracker write; `pipeline_retry` names the promoted pull requests and carries the failing stage and the end of the build log, `core` resolves them and comments, ScrumMaster redispatches with both in the agent's prompt |
+| Push to `dev` (the merge above) | Install, Test, Build, then promote to beta + deploy | Publishes a canonical event naming the promoted pull requests; `core` comments the Beta URL + SHA and moves each resolved work item to In Review | No tracker write; `pipeline_retry` names the promoted pull requests and carries the failing stage and the end of the build log, `core` resolves them and comments, ScrumMaster redispatches with both in the agent's prompt |
 | Release requested (`release-candidate` job) | Pin SHA, cut `release/<sha>`, open frozen PR, deploy preview | Comment preview link + SHA on the Release work item in `core` | Comment failure on the Release work item |
+| Release abandoned (`release-preview-teardown` job) | Tear down preview, close the frozen PR into `prod`, delete `release/<sha>` | Nothing is left mergeable | Job fails; re-run it |
 | Release → done (`production-promote` job) | Merge frozen PR, redeploy same artifact, teardown preview | Comment confirmation on the Release work item | Comment failure naming the failed stage and the PR's actual state; a re-run completes the remaining stages |
 
 Nothing here re-tests: the dev pipeline is the only quality gate. What
@@ -475,8 +482,17 @@ git branch -r --list 'origin/release/*' --sort=-committerdate | head -5
 
 # Redeploy that exact artifact to production (reuses the image if it still
 # exists on the Beta VM; rebuilds from that exact SHA otherwise)
-ssh prod-deploy@$PROD_VM_HOST deploy <project> <last-good-sha>
+# (Jenkins' deploy key and the recorded Prod host key: see
+# JenkinsConfig.md, "How the deploy key reaches Jenkins")
+ssh -i ~/.ssh/beta-deploy-jenkins -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+    -o UserKnownHostsFile=<the deploy known_hosts file> \
+    prod-deploy@$PROD_VM_HOST deploy <project> <last-good-sha>
 ```
+
+The key is the one `scripts/setup-beta-vm.sh` generated, and the known_hosts file is
+the one `DEPLOY_KNOWN_HOSTS_FILE` names in `~/vertair/.env`, with the Prod VM's host
+key appended. An unknown or changed host key stops the command; do not bypass it with
+`StrictHostKeyChecking=no`.
 
 `prod`'s branch tip is intentionally left behind `release/<sha>` until a
 proper revert-and-release closes the gap — the emergency path restores
