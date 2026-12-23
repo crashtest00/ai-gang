@@ -497,10 +497,33 @@ def project_subscriber(tmp_path):
     subscriber.stop()
 
 
+# The binding's tables (Agent Definitions REQ-09): the only place a harness
+# tool or model is named, read here so this file names neither.
+BINDING_TABLES = SETUP / 'binding' / 'tables.json'
+
+
+def _tables() -> dict:
+    return json.loads(BINDING_TABLES.read_text())
+
+
+def _block(agent: str, model: str, tools: list[str], skills: list[str]) -> str:
+    # One `Name: value` line per field, lists comma-separated; the subscriber
+    # refuses a block that lacks any of the four required fields.
+    return (f'## DISPATCH\nAgent id: {agent}\nModel: {model}\n'
+            f'Tools: {",".join(tools)}\nSkills: {",".join(skills)}\n\n')
+
+
 def _dispatch_prompt(agent: str) -> str:
-    # The subscriber refuses a block that lacks any of the four required fields.
-    return (f'## DISPATCH\nAgent id: {agent}\nModel: standard-model\nTools: \nSkills: \n\n'
-            f'Read /agent-docs/{BACKEND_INSTRUCTIONS} and do the task.')
+    """The block ScrumMaster writes for a PM Agent: the manifest entry's
+    requested tools and skills (Agent Definitions REQ-12; Agent Migration
+    REQ-04), and its model reference resolved through the model table."""
+    entry = _manifest_agents()[agent]
+    return (_block(agent, _tables()['models'][entry['model']], entry['tools'], entry['skills'])
+            + f'Read /agent-docs/{BACKEND_INSTRUCTIONS} and do the task.')
+
+
+# Agent Migration REQ-04: a PM Agent session's skills directory holds exactly these.
+PM_AGENT_SKILLS = ['a2a-submit', 'comment-threads', 'requirements-first']
 
 
 def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_subscriber):
@@ -514,7 +537,11 @@ def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_subscri
     assert pm_subscriber.status(adjudicating)['status'] == 'completed'
 
     launcher = str(PM_AGENTS / 'session')
-    base_args = '--print --dangerously-skip-permissions -'
+    # The binding's launch arguments (Agent Definitions REQ-09): the model on
+    # every launch; the PM Agents are granted every tool the tool table maps,
+    # so no harness tool is removed and no --disallowedTools is passed.
+    model = _tables()['models']['standard']
+    base_args = f'--print --dangerously-skip-permissions --model {model} -'
     assert pm_subscriber.sudo_calls() == [
         f'-n -u pm-drafting-agent -- {launcher} {HARNESS} {base_args}',
         f'-n -u pm-adjudicating-agent -- {launcher} {HARNESS} {base_args}',
@@ -530,11 +557,13 @@ def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_subscri
         assert env['TMPDIR'] == str(own / 'tmp')
         assert env['HOME'] != str(pm_subscriber.home)
         homes.add(env['HOME'])
-        # The skills of the dispatch's snapshot, installed in the session's
-        # own home by the subscriber's installSkills.
+        # The dispatch's effective skills, kept in its snapshot and installed
+        # in the session's own home by the launcher: exactly the three Agent
+        # Migration REQ-04 names, one of them (requirements-first) from the
+        # core module's skills/ rather than the commons'.
         skills = Path(env['HOME']) / '.claude' / 'skills'
-        assert sorted(p.name for p in skills.iterdir()) == sorted(
-            p.name for p in (SETUP / 'commons' / 'skills').iterdir())
+        assert sorted(p.name for p in skills.iterdir()) == PM_AGENT_SKILLS
+        assert (skills / 'requirements-first' / 'SKILL.md').is_file()
         assert env['PATH'].split(':')[0] == env['VERTAIR_COMMONS_DIR'] + '/tools'
         assert env['HARNESS_CREDENTIAL'] == 'harness-value'
         assert call['umask'] == '2'
@@ -552,11 +581,18 @@ def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_subscri
 def test_a_dispatch_naming_no_agent_starts_no_session_in_the_pm_agents_container(pm_subscriber):
     """REQ-23: the subscriber's own user may run the launcher as either
     agent, so no session runs as it."""
-    task = pm_subscriber.dispatch('pm-drafting', 'A prompt with no dispatch block.')
-    status = pm_subscriber.status(task)
+    no_block = pm_subscriber.dispatch('pm-drafting', 'A prompt with no dispatch block.')
+    status = pm_subscriber.status(no_block)
     assert status['status'] == 'failed'
     assert status['reason'] == 'invalid_message'
-    assert 'names no agent' in status['diagnostic']
+    assert 'does not open with a ## DISPATCH block' in status['diagnostic']
+    # A block without its Agent id line is refused the same way.
+    no_agent = pm_subscriber.dispatch(
+        'pm-drafting', '## DISPATCH\nModel: m\nTools: \nSkills: \n\nDo the task.')
+    status = pm_subscriber.status(no_agent)
+    assert status['status'] == 'failed'
+    assert status['reason'] == 'invalid_message'
+    assert 'has no "Agent id" line' in status['diagnostic']
     assert pm_subscriber.sudo_calls() == []
     assert pm_subscriber.harness_calls() == []
 
@@ -565,10 +601,20 @@ def test_a_project_container_starts_the_harness_directly_as_before(project_subsc
     """Without VERTAIR_SESSION_LAUNCHER (every project container), nothing
     changes: the harness starts directly, as the subscriber's own user, with
     the subscriber's home."""
-    task = project_subscriber.dispatch('pm-drafting', 'A prompt with no dispatch block.')
+    # Every dispatch carries the block (Agent Definitions REQ-09); this one
+    # grants no tool, so the binding removes every harness tool the tool
+    # table maps (REQ-08), in the table's order.
+    tables = _tables()
+    model = tables['models']['standard']
+    task = project_subscriber.dispatch(
+        'pm-drafting', _block('pm-drafting-agent', model, [], []) + 'Do the task.')
     assert project_subscriber.status(task)['status'] == 'completed'
     assert project_subscriber.sudo_calls() == []
     (call,) = project_subscriber.harness_calls()
-    assert call['argv'] == ['--print', '--dangerously-skip-permissions', '-']
+    removed = list(dict.fromkeys(tool for tools in tables['tools'].values() for tool in tools))
+    assert removed
+    assert call['argv'] == ['--print', '--dangerously-skip-permissions', '--model', model,
+                            f'--disallowedTools={",".join(removed)}', '-']
     assert call['env']['HOME'] == str(project_subscriber.home)
-    assert 'VERTAIR_AGENT_ID' not in call['env']
+    # The session's agent id is the block's.
+    assert call['env']['VERTAIR_AGENT_ID'] == 'pm-drafting-agent'
