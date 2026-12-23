@@ -652,6 +652,23 @@ for (const address of ['192.0.2.20', '2001:db8::20']) {
   });
 }
 
+test('REQ-05: start-core.sh publishes on the bare address when CORE_PUBLISH_ADDRESS has surrounding spaces or a carriage return', () => {
+  for (const padded of [' 192.0.2.20', '192.0.2.20 ', '\t192.0.2.20\r', '"  2001:db8::20 "']) {
+    const { result, overrides } = runStartCore(`PGUSER=workitem\nCORE_PUBLISH_ADDRESS=${padded}\n`);
+    assert.equal(result.status, 0, `${JSON.stringify(padded)}: ${result.stderr}`);
+    assert.equal(overrides.length, 1, JSON.stringify(padded));
+    const bare = padded.replace(/["\s]/g, '');
+    assert.match(overrides[0], new RegExp(`^ {8}host_ip: "${bare.replace(/\./g, '\\.')}"$`, 'm'), JSON.stringify(padded));
+    assert.deepEqual(mergedApiPorts(overrides[0]), [`${bare}|9100|9101|tcp`, '127.0.0.1|9100|9101|tcp'].sort());
+  }
+});
+
+test('REQ-05: a CORE_PUBLISH_ADDRESS of whitespace alone writes no override', () => {
+  const { result, overrides } = runStartCore('PGUSER=workitem\nCORE_PUBLISH_ADDRESS=  \r\n');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(overrides, []);
+});
+
 test('REQ-07: the internal port is never mapped to the host; the published container port is', () => {
   const compose = read(CORE_COMPOSE);
   const command = compose.match(/^\s*command: (gunicorn core\.wsgi:application .*)$/m)[1];
