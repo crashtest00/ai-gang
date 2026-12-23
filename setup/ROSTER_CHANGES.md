@@ -52,8 +52,16 @@ Line numbers move as code changes. When the search returns a site this document 
 
 ## 2. Adding an agent
 
-1. Add the agent's definition to a module, or add a new module directory under `setup/modules/` that carries it. A definition is complete when it has: model `standard`; every tool name in the harness binding's tool table requested, with `run-shell` among them whenever a script tool is requested; and the skills `a2a-submit` and `comment-threads`. The core module's `refinement` definition (`setup/modules/core/definitions.ts`) is the template. A definition with no model, or a grant that holds a script tool without `run-shell`, is refused at dispatch.
-2. Add the agent's entry to that module's `package.json` under `vertair.agents.<id>`: `displayName`, `routing.channelSuffix`, `agentCard`, `definition` (and `profile` where the definition has profiles). Also add the id to `standardagent.entryAgents`.
+1. Add the agent's definition to a module, or add a new module directory under `setup/modules/` that carries it. A new module directory must hold a `package.json`, or both registries skip it as not a module. That `package.json` must have each of these, or ScrumMaster and Core refuse to start:
+   - `name`, a non-empty string, unique among the modules (the packageId);
+   - `version`, a non-empty string;
+   - `keywords`, a list that includes `standardagent`;
+   - `standardagent.entryAgents`, a non-empty list of agent ids, with no `standardagent.parentHooks` key;
+   - `vertair.specVersion` equal to `"0.2.0"`;
+   - `vertair.agents`, a non-empty object holding one entry for each id in `entryAgents` and no other entry.
+
+   The agent's id must also be offered by no other module. A standard agent's definition is a file whose named exports are `agents` (each entry agent's id to its agent object) and `prompts` (each prompt's name to its prompt object); the agent's working side names its prompt, and `prompts` must hold it. A definition is complete when it has: model `standard`; every tool name in the harness binding's tool table requested, with `run-shell` among them whenever a script tool is requested; and the skills `a2a-submit` and `comment-threads`. The core module's `refinement` definition (`setup/modules/core/definitions.ts`) is the template. A definition with no model, or a grant that holds a script tool without `run-shell`, is refused at dispatch.
+2. Add the agent's entry to that module's `package.json` under `vertair.agents.<id>`. Each entry needs `displayName` and `routing.channelSuffix` (each a non-empty string), and `agentCard` with a non-empty `name` and a non-empty `description`. `assignableByRefinement` is optional and must be `true` or `false` when present. A standard agent also needs `definition`, a module-relative path to a file that exists and that exports the agent under its id in `agents`; add `profile` where the definition has profiles, naming a profile of the agent's prompt. An entry holds either `definition` or `exception`, never both. A non-standard agent holds `exception`, `instructions`, `model` and `tools` (a list) instead of `definition`, and `skills` (a list) is optional. Also add the id to `standardagent.entryAgents`.
 3. Enable the agent in each existing project that should use it: add its id to that project's `agents` list in `services/scrummaster/config/projects.json`. That is the only line outside the module. A project that does not list the agent refuses an assignment to it with `AGENT_NOT_AVAILABLE`. The list keeps its meaning: it is the record of which installed agents the project enables, and nothing enables an agent everywhere.
 4. Restart in the order of section 6.
 
