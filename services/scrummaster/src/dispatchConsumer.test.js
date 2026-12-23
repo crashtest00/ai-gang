@@ -549,7 +549,7 @@ test('BF-053: a read racing the dispatch\'s own move to in-progress does not dis
 
   assert.deepEqual(dispatched, ['wi-race'], 'one arrival at ready, one dispatch');
   assert.equal(published.filter(p => p.status === 'in-progress').length, 1, 'one move to in-progress');
-  assert.deepEqual([...fakeRedis.keys.keys()], ['aigang:dispatch:arrival:ready:wi-race:h-2']);
+  assert.deepEqual([...fakeRedis.keys.keys()], ['vertair:dispatch:arrival:ready:wi-race:h-2']);
 });
 
 test('BF-053: an event that loses the arrival claim neither touches the Task nor publishes the transition', async (t) => {
