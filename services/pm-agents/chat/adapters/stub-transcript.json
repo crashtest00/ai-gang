@@ -1,0 +1,11 @@
+{
+  "crashOn": "/crash",
+  "steps": [
+    { "event": { "type": "text", "text": "You wrote: {input}. " } },
+    { "probe": true },
+    { "event": { "type": "tool_use", "name": "read_file", "input": { "path": "README.md" } } },
+    { "delayMs": 1500 },
+    { "event": { "type": "text", "text": "That is the whole reply." } },
+    { "event": { "type": "turn_end" } }
+  ]
+}
