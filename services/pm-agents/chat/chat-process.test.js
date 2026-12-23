@@ -341,11 +341,17 @@ test('the stub adapter, selected by configuration, runs the whole flow: start, s
     10000, 'the interrupted turn_end');
   await until(() => allGone(turn), 10000, 'the interrupted turn to end');
 
-  // The session still takes a prompt.
-  await message(ws, session.id, 'third');
-  await until(async () => (await events(session.id)).some((entry) => entry.message.text === 'You wrote: third. '),
-    10000, 'the third reply');
+  // The session still takes a prompt: a turn that runs until it is ended.
+  const turnEnds = async () => (await eventTypes(session.id)).filter((type) => type === 'turn_end').length;
+  const endedTurns = await turnEnds();
+  await message(ws, session.id, '/hold');
+  await until(async () => (await events(session.id)).some((entry) => entry.message.text === 'You wrote: /hold. '),
+    10000, 'the held reply');
   const third = await probe(ws, session.id);
+  // The turn is still running when the stop comes, so only the stop can end
+  // its processes.
+  assert.ok(started(third).every(alive), 'a process the held turn started is not running');
+  assert.equal(await turnEnds(), endedTurns, 'the held turn ended before the stop');
 
   // Stop: Core deletes the record and the event stream and sends the stop.
   // The session ends mid-turn, its live key is deleted, its processes end,
