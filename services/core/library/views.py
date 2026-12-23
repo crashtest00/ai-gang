@@ -15,12 +15,16 @@ REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
   POST /api/documents/<id>/status     set a status as the session's person (REQ-24)
   POST /api/merge                     Merge to main (REQ-16, REQ-17)
 
-``library/urls.py`` routes three more groups, each listed in its own module:
+``library/urls.py`` routes four more groups, each listed in its own module:
 
   /api/semantics/...                  the relays to Memory: the graph query, the
                                       vocabulary and the assertion reads
                                       (Ontology View REQ-01 to REQ-03;
                                       ``library.semantics`` lists them)
+  /api/projects/<project>/statuses... a project's statuses, read and edited
+                                      (Workflow View REQ-02, REQ-03;
+                                      ``library.statuses``); the lifecycle
+                                      relay is ``/api/semantics/lifecycle``
   GET  /api/work-items                work items, filtered by ``project``, ``type``,
                                       ``status`` and ``assignee=me`` (UI Core Views
                                       REQ-04; ``library.work_items``)
