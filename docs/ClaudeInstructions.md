@@ -229,7 +229,7 @@ Before any setup begins, gather enough information to determine the container to
 A project is one repository, worked by one container.
 
 - **One container consumes every agent role's stream.** With no suffix set, the container reads the streams of every agent in `services/scrummaster/config/agents.json` except those marked `assignableByRefinement: false` (refinement, backend, frontend, devops and desktop).
-- **A suffix narrows that.** `AGENT_CHANNEL_SUFFIX` (one role) or `AGENT_CHANNEL_SUFFIXES` (a comma-separated list) scopes a container to those roles. Every suffix must be a `routing.channelSuffix` entry in `agents.json`, the canonical agent catalog: `refinement`, `backend`, `frontend`, `devops`, `desktop`, `pm-drafting` or `pm-adjudicating`. A container whose suffix is not one of them exits at start with an error naming it. `init-project.sh` sets neither, so a generated project's container consumes every role.
+- **A suffix narrows that.** `AGENT_CHANNEL_SUFFIX` (one role) or `AGENT_CHANNEL_SUFFIXES` (a comma-separated list) scopes a container to those roles. Every suffix must be a `routing.channelSuffix` entry in `agents.json`, the canonical agent catalog: `refinement`, `backend`, `frontend`, `devops`, `desktop`, `pm-drafting` or `pm-adjudicating`. The last two are consumed only by the PM Agents container; a project container never lists them. A container whose suffix is not one of them exits at start with an error naming it. `init-project.sh` sets neither, so a generated project's container consumes every role.
 
 **Novel project types**: If the project doesn't fit a familiar pattern, reason from this principle and explain your reasoning to the human before proceeding — e.g. "This is a monorepo with three packages; since it is one repository, it gets one container." Get confirmation before continuing.
 
@@ -376,7 +376,7 @@ engine itself is unavailable, and note that deviation in the run's log:
 
 ```bash
 cd ~/vertair/services/redis && docker compose up -d
-docker compose exec vertair-redis redis-cli ping  # should return PONG
+docker compose exec redis redis-cli ping  # should return PONG
 ```
 
 ### 2.2 ScrumMaster
@@ -882,7 +882,7 @@ sufficient on its own, GitHub is available but never required.
 
 ## Phase 4: End-to-End Test
 
-*Write this test based on the topology from Phase 0. The scenario below is a template — adapt it to the actual repos and agent roles in the project.*
+*Write this test based on the topology from Phase 0. The scenario below is a template — adapt it to the project's repository and agent roles in the project.*
 
 ### Create the test story
 
@@ -902,7 +902,7 @@ Adapt the story to match what the project's actual agents can implement.
 
 **`core` leg** (ScrumMaster is not a Jira client and receives no Jira
 webhook — `canonical-delivery-state.md` REQ-09):
-- Verify `core` receives the webhook: `docker compose logs core`
+- Verify `core` receives the webhook: `cd ~/vertair/services/core && docker compose logs api consumers`
 - Verify Agent field on the story is set to `refinement-agent`, by `core`'s
   outbound writer
 - Verify a comment appears: "Ticket received. Assigned to Refinement Agent for decomposition." — posted by the writer, through `core`'s one comment path
