@@ -166,7 +166,12 @@ def merge(request, caller):
     """REQ-16. Body: ``repo`` (optional when the library has one
     repository), ``documentTypes`` (optional ``{path: type}`` for files the
     merge adds), ``sessionId`` (an agent's session, required with an agent
-    token), ``actor`` (ignored)."""
+    token), ``actor`` (ignored).
+
+    A chat session's token (Chat Panel REQ-05) may omit ``sessionId``, and
+    one it names is ignored: the actor's session id is the chat session's
+    record's, and both commits name the record's person in an
+    ``On-behalf-of:`` trailer."""
     try:
         body = _json_object(request)
     except ValueError as err:
@@ -175,7 +180,9 @@ def merge(request, caller):
     if unknown:
         return JsonResponse({'error': f'unknown keys: {sorted(unknown)}'}, status=400)
     session_id = body.get('sessionId')
-    if caller.credential is not None and not (isinstance(session_id, str) and session_id.strip()):
+    chat_session = caller.chat_session
+    if caller.credential is not None and chat_session is None and not (
+            isinstance(session_id, str) and session_id.strip()):
         return JsonResponse({'error': 'sessionId (a non-empty string) is required with an agent token'},
                             status=400)
     name = body.get('repo')
@@ -187,7 +194,8 @@ def merge(request, caller):
     try:
         repo = gitrepo.Repo(name)
         document_types = validate_document_types(body.get('documentTypes'))
-        result = merge_working_tree(repo, actor=caller.actor(session_id), document_types=document_types)
+        result = merge_working_tree(repo, actor=caller.actor(session_id), document_types=document_types,
+                                    on_behalf_of=chat_session['username'] if chat_session is not None else None)
     except gitrepo.BadPath as err:
         return JsonResponse({'error': str(err)}, status=400)
     except MergeRefused as err:

@@ -249,6 +249,18 @@ RELAY_BATCH_SIZE = int(os.environ.get('RELAY_BATCH_SIZE', '20'))
 RELAY_ROW_DELAY_MS = int(os.environ.get('RELAY_ROW_DELAY_MS', '0'))  # test-only knob, see workitems/relay.py
 
 
+# --- Chat Panel (REQ-06) ------------------------------------------------
+# A chat session ends when no browser has held its events stream open for
+# LIBRARY_CHAT_IDLE_SECONDS (its attached key's expiry); the chat process's
+# live key expires LIBRARY_CHAT_LIVE_SECONDS after its last refresh, a value
+# Core hands the chat process in each start command; a person has at most
+# LIBRARY_CHAT_MAX_SESSIONS live sessions. All three are provisional, and
+# whole seconds (Redis expiries).
+LIBRARY_CHAT_IDLE_SECONDS = 900
+LIBRARY_CHAT_LIVE_SECONDS = 30
+LIBRARY_CHAT_MAX_SESSIONS = 2
+
+
 # --- Artifact ingress ----------------------------------------------------
 # The root of the mounted volume that holds artifact files. This is the
 # only authoritative copy of an artifact's bytes: a read resolves against
