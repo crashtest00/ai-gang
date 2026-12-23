@@ -20,7 +20,7 @@ import re
 from django.db import transaction
 from django.http import HttpResponse, JsonResponse
 
-from workitems import project_config
+from workitems import project_config, write_gate
 from workitems.models import ProjectStatusConfig, WorkItem
 from workitems.status_vocabulary import MINIMUM_STATUSES, is_minimum_status
 
@@ -73,7 +73,7 @@ def write(request, caller, project, status):
         if not user.has_perm(permission):
             return _refuse(403, f'this user lacks the {permission} permission')
 
-    mode = project_config.get_mode(project)['mode']
+    mode = write_gate.mode_of(project)
     if mode != project_config.LOCAL:
         return _refuse(409, f'project "{project}" is in {mode} mode; edit its custom statuses in the admin')
     if not STATUS_FORM.fullmatch(status) or is_minimum_status(status):
