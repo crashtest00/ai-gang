@@ -11,15 +11,16 @@
 // tool or model appears only in the tables, and only the subscriber's launch
 // turns the resolved terms into the harness's arguments.
 //
-// What it reads, all under /agent-docs, where setup/ is mounted read-only:
+// What it reads under /agent-docs, where setup/ is mounted read-only:
 //
 //   binding/tables.json   the binding's tool and model tables
 //   commons/skills/       the commons skills, part of the approved set
 //   dispatch-snapshot.js  `hashSnapshot`, the digest each skill's version is
-//   modules/core/define.ts  the accepted-property list, beside the 0.2.0 types
 //
 // and, through the registry, each installed module's `skills/` and the
-// instruction files an agent names.
+// instruction files an agent names. The accepted-property list is read from
+// the core module's define.ts under the registry's modules directory
+// (VERTAIR_MODULES_PATH), beside the 0.2.0 types.
 
 const crypto = require('crypto');
 const fs = require('fs');
