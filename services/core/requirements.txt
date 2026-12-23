@@ -1,6 +1,9 @@
 # Vertair Core Service — Django implementation, built as a
 # Django application with PostgreSQL as its datastore.
 Django>=5.2,<5.3
+# Core's login: username and password, a second factor (TOTP and recovery
+# codes) and per-address login limits (Login and Remote Access REQ-01 … REQ-04).
+django-allauth[mfa]==65.23.1
 psycopg2-binary>=2.9,<3.0
 redis>=5.0,<6.0
 python-dotenv>=1.0,<2.0

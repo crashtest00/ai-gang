@@ -269,7 +269,7 @@ log "the Initialization Agent's output is in $VERTAIR_AGENT_LOG_FILE"
 stop_log_tail
 RUN_STATE="$(status state 2>/dev/null || echo unknown)"
 if [[ "$RUN_STATE" == "complete" ]]; then
-  log "initialization complete. Django admin: $VERTAIR_ADMIN_URL"
+  log "initialization complete. Django admin: $VERTAIR_ADMIN_URL (it leads to the login at /accounts/login/; the first login enrols an authenticator app)"
   exit 0
 fi
 

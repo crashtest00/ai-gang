@@ -23,6 +23,8 @@ import requests
 from django.contrib.auth import get_user_model
 from django.test import Client
 
+from tests.artifacts_support import give_second_factor
+
 SECRET = 'a-test-only-relay-secret'
 CALLS = [
     ('/assertions', '/assertions'),
@@ -89,7 +91,7 @@ def person(db, username='ada', *, active=True, staff=True):
 
 
 def logged_in(db, username='ada'):
-    person(db, username)
+    give_second_factor(person(db, username))
     client = Client()
     assert client.login(username=username, password='password123')
     return client
@@ -172,7 +174,7 @@ def test_only_post_is_offered(db, memory):
 
 
 def test_the_session_calls_are_csrf_protected(db, memory):
-    person(db)
+    give_second_factor(person(db))
     client = Client(enforce_csrf_checks=True)
     assert client.login(username='ada', password='password123')
     assert post(client, '/assertions').status_code == 403
@@ -212,7 +214,7 @@ def test_core_serves_another_request_while_a_slow_relayed_call_is_pending(transa
     stop Core answering another request: the server is threaded."""
     settings.ASSERTION_RELAY_TIMEOUT_SECONDS = 120
     memory.delay = 31
-    get_user_model().objects.create_user('ada', 'ada@example.com', 'password123', is_staff=True)
+    give_second_factor(get_user_model().objects.create_user('ada', 'ada@example.com', 'password123', is_staff=True))
     login = Client()
     assert login.login(username='ada', password='password123')
     session = requests.Session()

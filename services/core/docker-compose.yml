@@ -88,7 +88,11 @@ services:
     # run on CPU can take half an hour (gate G0's longest passing run took
     # 1781.5 s), and Core must answer other requests meanwhile. Keep --timeout
     # at or above core/settings.py's ASSERTION_RELAY_TIMEOUT_SECONDS.
-    command: gunicorn core.wsgi:application --bind 0.0.0.0:9100 --worker-class gthread --workers 2 --threads 8 --timeout 3600
+    # Two listeners (Login and Remote Access REQ-07): 9100, the internal port
+    # every service on the vertair network calls as core:9100, which serves
+    # every route; and 9101, core/settings.py's PUBLISHED_CONTAINER_PORT, the
+    # only one mapped to the host, which serves person routes only.
+    command: gunicorn core.wsgi:application --bind 0.0.0.0:9100 --bind 0.0.0.0:9101 --worker-class gthread --workers 2 --threads 8 --timeout 3600
     environment:
       # The artifact volume's mount point inside the container; matches
       # core/settings.py's ARTIFACT_ROOT default. Stated here
@@ -102,8 +106,12 @@ services:
       # directories are shared with it (prepare_library_volumes). The same
       # variable the pm-agents service below runs as.
       - LIBRARY_GID=${VERTAIR_PROJECTS_GID:?run scripts/startup/derive-env.sh}
+    # Host port 9100, on loopback, maps to the published container port
+    # only; the internal port is never mapped (REQ-07). When the platform
+    # .env sets CORE_PUBLISH_ADDRESS, scripts/startup/start-core.sh adds a
+    # second mapping of the same port on that address (REQ-05).
     ports:
-      - "127.0.0.1:9100:9100"
+      - "127.0.0.1:9100:9101"
     volumes:
       - ../scrummaster/config:/app/config:ro
       # The installed agent modules, read-only, where every reader finds

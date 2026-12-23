@@ -48,7 +48,7 @@ class Caller:
 
 
 def login_url() -> str:
-    return reverse('admin:login')
+    return reverse('account_login')
 
 
 def authenticate(request, *, agent_scope: str | None = None) -> tuple[Caller | None, JsonResponse | None]:
