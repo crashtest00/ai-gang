@@ -11,10 +11,13 @@
 # the relay can be killed and restarted independently of the API and
 # consumers — this is also what the mid-batch-kill test suite exercises.
 #
-# Two stages. The first has Node only and builds the UI (ui/, UI Core Views
-# REQ-08) into the library app's static files. The second is the image that
-# runs: it copies those built files and nothing else from the first, so it
-# has no Node runtime, and collectstatic then serves them under /static/.
+# Three stages. The first has Node only and builds the UI (ui/, UI Core Views
+# REQ-08) into the library app's static files. The second is the build
+# context without ui/, the UI's source, which the first stage needs from the
+# same context (so a .dockerignore entry cannot drop it). The third is the
+# image that runs: it copies the second's tree and only the built files from
+# the first, so it has no Node runtime and no UI source, and collectstatic
+# then serves the built files under /static/.
 
 FROM node:22-slim AS ui
 
@@ -24,6 +27,11 @@ RUN npm ci
 COPY ui/ ./
 # Writes ../library/static/library/ui/ and runs the bundle check.
 RUN npm run build
+
+FROM python:3.12-slim AS source
+
+COPY . /source/
+RUN rm -rf /source/ui
 
 FROM python:3.12-slim
 
@@ -36,7 +44,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY --from=source /source/ ./
 COPY --from=ui /build/library/static/library/ui/ ./library/static/library/ui/
 
 ENV PYTHONUNBUFFERED=1
