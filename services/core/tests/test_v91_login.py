@@ -243,10 +243,10 @@ def test_req01_cores_account_routes_are_exactly_req01s_table():
 
 # The pages of REQ-01's table no other test fetches as a logged-in person.
 # allauth asks for the password again before a sensitive change, even straight
-# after a login (only a confirmation on its reauthenticate/ page counts), so
-# the deactivate and generate pages first redirect there, then render.
+# after a login (only a confirmation on its reauthenticate/ page counts): the
+# deactivate page first redirects there, then renders, and the confirmation
+# then also covers the generate page, which renders at once.
 RENDERED_AT_ONCE = ['inactive/', '2fa/reauthenticate/']
-RENDERED_AFTER_THE_PASSWORD_AGAIN = ['2fa/totp/deactivate/', '2fa/recovery-codes/generate/']
 
 
 def test_req01_the_remaining_served_pages_render_for_an_enrolled_logged_in_person(db, clock):
@@ -258,13 +258,14 @@ def test_req01_the_remaining_served_pages_render_for_an_enrolled_logged_in_perso
     assert logged_in(client)
     for path in RENDERED_AT_ONCE:
         assert client.get('/accounts/' + path).status_code == 200, path
-    for path in RENDERED_AFTER_THE_PASSWORD_AGAIN:
-        page = client.get('/accounts/' + path)
-        assert page.status_code == 302, (path, page)
-        assert urlsplit(page['Location']).path == REAUTHENTICATE, (path, page['Location'])
-        confirmed = client.post(page['Location'], {'password': PASSWORD})
-        assert confirmed.status_code == 302 and confirmed['Location'] == '/accounts/' + path, (path, confirmed)
-        assert client.get('/accounts/' + path).status_code == 200, path
+    path = '2fa/totp/deactivate/'
+    page = client.get('/accounts/' + path)
+    assert page.status_code == 302, page
+    assert urlsplit(page['Location']).path == REAUTHENTICATE, page['Location']
+    confirmed = client.post(page['Location'], {'password': PASSWORD})
+    assert confirmed.status_code == 302 and confirmed['Location'] == '/accounts/' + path, confirmed
+    assert client.get('/accounts/' + path).status_code == 200
+    assert client.get('/accounts/2fa/recovery-codes/generate/').status_code == 200
 
 
 def test_req01_root_redirects_to_the_admin(db):
