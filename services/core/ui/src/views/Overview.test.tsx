@@ -78,3 +78,35 @@ test("each repository shows its registered documents per ladder status, zeros in
     ['No status', '1'],
   ]);
 });
+
+/** The cards the task view shows once its board has loaded, by name. */
+async function boardCards() {
+  const board = await screen.findByRole('list', { name: 'Board' });
+  return within(board).queryAllByRole('link').map((a) => a.getAttribute('aria-label')).sort();
+}
+
+/** Opens the overview, then clicks a count's link as a person does. */
+async function clickCount(project: string, link: (scope: HTMLElement) => HTMLElement) {
+  mockApi({ username: 'alice', workItems: ITEMS });
+  const user = renderApp('#/overview');
+  const scope = await screen.findByRole('article', { name: `Project ${project}` });
+  await user.click(link(scope));
+  await screen.findByRole('heading', { name: 'Tasks' });
+}
+
+test.each([
+  ['alpha', 'ready', ['Item 1', 'Item 2']],
+  ['alpha', 'done', ['Item 3']],
+  ['alpha', 'blocked', ['Item 4']],
+  ['alpha', 'proposed', []],
+  ['beta', 'in-review', ['Item 5']],
+])('clicking the %s "%s" count opens the task view showing exactly those items', async (project, status, expected) => {
+  await clickCount(project, (scope) => within(scope).getByText(status, { selector: 'span' }).closest('a')!);
+  expect(await boardCards()).toEqual(expected);
+});
+
+test('clicking the assigned count opens the task view showing exactly the person\'s open items of that project', async () => {
+  // alice's alpha items are 1 (ready), 3 (done, closed) and 4 (blocked); 2 is bob's, 5 is beta's.
+  await clickCount('alpha', (scope) => within(scope).getByRole('link', { name: /Assigned to me, open/ }));
+  expect(await boardCards()).toEqual(['Item 1', 'Item 4']);
+});
