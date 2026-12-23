@@ -2,20 +2,28 @@
 
 // Chat Panel REQ-06: "Ending a session MUST kill its subprocess and every
 // child". The chat launcher (launch) runs this, as library-chat, to end a
-// session's processes, whatever their process group or session:
+// session's processes:
 //
 //   node end-processes.js <session id> [<group>]   one session's processes
 //   node end-processes.js --all                    every session's processes
 //
-// A process belongs to a session when its environment carries that session's
-// VERTAIR_CHAT_SESSION_ID, which the chat process gives the launcher and
-// every process the tool starts inherits, or when it is in the tool's process
-// group, or when it descends from such a process. So a child that starts a
-// session or group of its own (`setsid cmd &`, a child spawned detached) is
-// found as well as the tool's own group. `--all` ends every process that
-// carries any session id: the chat process runs it on start, since no
-// session survives a restart. When PM_AGENTS_CHAT_ROOT is set (a test), it
-// ends only the processes that carry the same chat root.
+// It matches a process by one of three tests, and by nothing else:
+//
+//   - its own environment, read from /proc/<pid>/environ, holds that
+//     session's VERTAIR_CHAT_SESSION_ID, which the chat process gives the
+//     launcher and every process the tool starts inherits;
+//   - it is in the tool's process group, when a group is given;
+//   - its parent is a process already matched, so it descends from one.
+//
+// So a child that starts a session or group of its own (`setsid cmd &`, a
+// child spawned detached) is found while it keeps the inherited variable or
+// stays in the descendant tree. A process that both clears or rewrites its
+// environment (`env -i`) and leaves the tree (a parent that exits, so it is
+// reparented to init) matches none of the three tests: it is not found, and this
+// does not end it. `--all` ends every process that carries any session id:
+// the chat process runs it on start, since no session survives a restart.
+// When PM_AGENTS_CHAT_ROOT is set (a test), it ends only the processes that
+// carry the same chat root.
 //
 // The processes are found through /proc, which shows this user its own
 // processes' environments. Each gets SIGTERM, up to three seconds to exit,

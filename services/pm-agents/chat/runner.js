@@ -12,8 +12,10 @@
 // its token among them, and nothing else of the chat process's.
 //
 // Ending a subprocess sends SIGTERM to sudo, which relays it to the launcher,
-// which ends the session's processes, whatever their process group. SIGKILL
-// follows if the subprocess has not exited within the grace period.
+// which ends the session's processes as `end-processes.js` finds them: those
+// carrying the session id in their own environment, those in the tool's process
+// group, and their descendants. SIGKILL follows if the subprocess has not exited
+// within the grace period.
 
 const { spawn } = require('node:child_process');
 

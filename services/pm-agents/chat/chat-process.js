@@ -33,7 +33,9 @@
 // A start written more than 30 seconds before it is read is ignored: Core
 // has already answered it 503. On start, before reading any command, the
 // process ends every session's processes an earlier start left running and
-// deletes every live key, since no session survives a restart.
+// deletes every live key, since no session survives a restart. If ending
+// them fails three times, it exits non-zero instead, before it deletes a
+// live key or reads a command, and pm2 starts it again.
 //
 // A session ends when it is stopped, when its attached key or its live key
 // is gone, when its tool crashes, or when this process is told to stop.
@@ -61,6 +63,8 @@ const attachedKey = (id) => `vertair:chat:attached:${id}`;
 const liveKey = (id) => `vertair:chat:live:${id}`;
 
 const START_MAX_AGE_MS = 30 * 1000;
+const SWEEP_ATTEMPTS = 3;
+const SWEEP_RETRY_MS = 1000;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REPO = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -105,10 +109,18 @@ async function main() {
 
   // REQ-06: no session survives a restart. An earlier start that exited
   // without ending its sessions (a crash) left their processes running, so
-  // they are ended first, then their live keys are deleted.
-  const ended = await runner.endAll(baseEnvironment());
-  if (ended.status !== 0) {
-    log(`the processes an earlier start left may still run: ending them failed (${ended.status === null ? ended.stderr : `status ${ended.status}`})`);
+  // they are ended first, then their live keys are deleted. While they may
+  // still run, this process does not become ready: it exits, and pm2 starts
+  // it again.
+  for (let attempt = 1; ; attempt += 1) {
+    const ended = await runner.endAll(baseEnvironment());
+    if (ended.status === 0) break;
+    const why = ended.status === null ? ended.stderr : `status ${ended.status}${ended.stderr ? `: ${ended.stderr}` : ''}`;
+    log(`ending the processes an earlier start left failed, attempt ${attempt} of ${SWEEP_ATTEMPTS} (${why})`);
+    if (attempt === SWEEP_ATTEMPTS) {
+      throw new Error(`the processes an earlier start left may still run: ending them failed ${SWEEP_ATTEMPTS} times`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, SWEEP_RETRY_MS));
   }
   let cursor = '0';
   let purged = 0;
