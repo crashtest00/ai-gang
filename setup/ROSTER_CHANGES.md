@@ -144,7 +144,7 @@ After the restarts:
 
 - ScrumMaster's log says `[registry] Loaded <n> agent(s) from <m> module(s)`, and Core's registry loads the same agents.
 - A retired or renamed id still named in a project's list is logged absent, once per project.
-- Every enabled agent's stream has a consumer group `agent-<suffix>`: `XINFO GROUPS vertair:agent:<project>:<suffix>` on Redis (`scripts/redis-streams-health.sh` reports the streams).
+- Every enabled agent's stream has a consumer group `agent-<suffix>`: `XINFO GROUPS vertair:agent:<project>:<suffix>` on Redis (`scripts/redis-streams-health.sh` reports the streams). With no suffixes, the script inspects only `refinement`, `backend`, `frontend` and `devops`, so pass every suffix to check, including the added agent's `routing.channelSuffix`: `scripts/redis-streams-health.sh <project> refinement backend frontend devops <new-suffix>`.
 - A work item assigned to the agent in a project that lists it is dispatched, and the session's environment has `VERTAIR_AGENT_ID` set to the agent's id.
 
 ## 8. Not covered here
