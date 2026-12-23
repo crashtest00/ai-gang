@@ -4,7 +4,7 @@ Vertair's web deployment-target boilerplate — a minimal, real,
 independently runnable and deployable Express web app, generalizing the
 pattern V1's `hello-desktop` proved for desktop.
 
-- `npm install && npm start` runs it locally (default `http://localhost:3000`).
+- `npm install && npm start` runs it locally (default `http://localhost:8080`).
 - `npm test` runs its test suite (`node --test`).
 - `docker compose up --build` builds and runs it in a container.
 
