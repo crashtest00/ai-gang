@@ -263,6 +263,38 @@ test('claude-code: a turn the tool reports as failed is an error, then the end o
   ]);
 });
 
+// REQ-06: the launcher's trap is set before the tool starts, so a signal sudo
+// relays as the tool starts still ends it. Each run is signalled at a
+// different moment after it is started, the earliest before the launcher
+// runs and the latest after the tool has started.
+test('a signal that reaches the launcher as the tool starts still ends the tool', async (t) => {
+  const launcher = fs.readFileSync(LAUNCH, 'utf8');
+  assert.ok(launcher.indexOf("trap 'end_session; exit 143' TERM INT HUP") < launcher.indexOf('setsid "$@"'),
+    'the launcher starts the tool before it sets its trap');
+  const ws = workspace(t);
+  const runner = createRunner({ launcher: LAUNCH });
+  const ids = [];
+  // A failed run leaves its tool behind; it is ended here.
+  t.after(() => {
+    for (const id of ids) for (const pid of carrying(id)) process.kill(pid, 'SIGKILL');
+  });
+  for (let delay = 0; delay < 40; delay += 1) {
+    const id = `0f1e2d3c-4b5a-4968-8776-${String(delay).padStart(12, '0')}`;
+    ids.push(id);
+    const child = runner.run('sleep', ['600'], { cwd: ws.worktree, env: { ...ws.env, VERTAIR_CHAT_SESSION_ID: id } });
+    // The run's output closes once its last process has gone: an orphaned
+    // tool holds it open.
+    const closed = new Promise((resolve) => child.once('close', () => resolve(true)));
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    child.kill('SIGTERM');
+    const ended = await Promise.race([closed, new Promise((resolve) => setTimeout(() => resolve(false), 5000))]);
+    assert.ok(ended, `signalled ${delay} ms after it was started, the run's output is still open`);
+    const deadline = Date.now() + 2000;
+    while (carrying(id).length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(carrying(id), [], `signalled ${delay} ms after it was started, a process of the session is still running`);
+  }
+});
+
 test('the default adapter is the real one, and an unknown name is refused', () => {
   assert.equal(adapters.load(undefined), adapters.load('claude-code'));
   assert.equal(adapters.load(''), adapters.load('claude-code'));

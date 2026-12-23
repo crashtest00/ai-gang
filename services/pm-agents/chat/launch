@@ -23,6 +23,8 @@
 #     ends the session's processes: the tool and every child it started,
 #     whatever its process group or session (end-processes.js, REQ-06).
 #     When the tool exits by itself, whatever it left behind is ended too.
+#     The trap is set before the tool starts, so a signal that arrives as
+#     it starts still ends it.
 # umask 002 keeps what the session writes in the library group-writable, as
 # `session` does, so the PM Agents can still edit it.
 #
@@ -78,6 +80,8 @@ end_session() {
   if [ -n "$group" ]; then kill -KILL "-$group" 2>/dev/null || true; fi
 }
 
+trap 'end_session; exit 143' TERM INT HUP
+
 # The tool reads its prompt on standard input. An asynchronous command's
 # standard input is /dev/null unless it is redirected explicitly, so it is
 # passed on through descriptor 3.
@@ -85,8 +89,6 @@ exec 3<&0
 setsid "$@" <&3 3<&- &
 group=$!
 exec 3<&-
-
-trap 'end_session; exit 143' TERM INT HUP
 
 status=0
 wait "$group" || status=$?
