@@ -3,11 +3,12 @@ Shared pytest configuration. Sets environment variables BEFORE Django's
 settings module is ever imported (this file is collected first, ahead of
 pytest-django's own django.setup() call in its pytest_configure hook) so
 core/settings.py picks up the real test Postgres/Redis
-containers (services/core/docker-compose.test.yml) and the SAME
-fixture agent catalog scrummaster's own tests use — mirrors the Node
-implementation's test/helpers/testDb.js exactly, including why: catalog-
+containers (services/core/docker-compose.test.yml) and the
+real module manifests under setup/modules (the core module is the
+roster) and the fixture projects scrummaster's own tests use — mirrors the Node
+implementation's test/helpers/testDb.js exactly, including why: manifest-
 backed assignment validation (workitems/assignment.py, reused here too)
-needs a real catalog to validate against.
+needs a real roster to validate against.
 """
 
 import importlib.util
@@ -22,7 +23,7 @@ os.environ.setdefault('PGPASSWORD', 'workitem')
 os.environ.setdefault('PGDATABASE', 'workitem')
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault('AGENTS_CATALOG_PATH', str(_REPO_ROOT / 'scrummaster' / 'test' / 'fixtures' / 'agents.json'))
+os.environ.setdefault('VERTAIR_MODULES_PATH', str(_REPO_ROOT.parent / 'setup' / 'modules'))
 os.environ.setdefault('PROJECTS_CONFIG_PATH', str(_REPO_ROOT / 'scrummaster' / 'test' / 'fixtures' / 'projects.json'))
 
 os.environ.setdefault('REDIS_TEST_URL', 'redis://localhost:16399')

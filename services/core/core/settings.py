@@ -188,11 +188,11 @@ REDIS_URL = os.environ.get(
     f"redis://{os.environ.get('REDIS_HOST', 'localhost')}:{os.environ.get('REDIS_PORT', '6379')}",
 )
 
-# Catalog-backed agent-assignment validation reads the SAME
-# on-disk catalog files ScrumMaster's own registry.js reads — see
+# Agent-assignment validation reads the SAME on-disk module manifests
+# ScrumMaster's own registry.js reads (Agent Discovery REQ-02) — see
 # workitems/registry.py's module comment for why this is a deliberate
 # reimplementation, not a runtime call into ScrumMaster.
-AGENTS_CATALOG_PATH = os.environ.get('AGENTS_CATALOG_PATH', '/app/config/agents.json')
+VERTAIR_MODULES_PATH = os.environ.get('VERTAIR_MODULES_PATH', '/agent-docs/modules')
 PROJECTS_CONFIG_PATH = os.environ.get('PROJECTS_CONFIG_PATH', '/app/config/projects.json')
 
 WORKITEM_HTTP_PORT = int(os.environ.get('PORT', '9100'))

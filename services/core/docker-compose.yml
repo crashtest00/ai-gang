@@ -66,6 +66,9 @@ services:
     command: python manage.py migrate --noinput
     volumes:
       - ../scrummaster/config:/app/config:ro
+      # The installed agent modules, read-only, where every reader finds
+      # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
+      - ../../setup/modules:/agent-docs/modules:ro
     networks:
       - vertair
     depends_on:
@@ -111,6 +114,9 @@ services:
       - "127.0.0.1:9100:9101"
     volumes:
       - ../scrummaster/config:/app/config:ro
+      # The installed agent modules, read-only, where every reader finds
+      # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
+      - ../../setup/modules:/agent-docs/modules:ro
       # Artifact ingress (strategy/v4.0/features/artifact-ingress.md
       # REQ-02). Not read-only — an upload and an agent's registration
       # write here — and a named volume rather than a bind mount so the
@@ -146,6 +152,9 @@ services:
     command: python manage.py relay
     volumes:
       - ../scrummaster/config:/app/config:ro
+      # The installed agent modules, read-only, where every reader finds
+      # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
+      - ../../setup/modules:/agent-docs/modules:ro
     networks:
       - vertair
     restart: unless-stopped
@@ -160,6 +169,9 @@ services:
     command: python manage.py run_consumers
     volumes:
       - ../scrummaster/config:/app/config:ro
+      # The installed agent modules, read-only, where every reader finds
+      # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
+      - ../../setup/modules:/agent-docs/modules:ro
     networks:
       - vertair
     restart: unless-stopped
@@ -191,6 +203,9 @@ services:
       - PROJECTS_REPO_SUBDIR=src
     volumes:
       - ../scrummaster/config:/app/config:ro
+      # The installed agent modules, read-only, where every reader finds
+      # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
+      - ../../setup/modules:/agent-docs/modules:ro
       # The artifact volume, READ-ONLY. The librarian only ever copies
       # OUT of it; upload is the admin's, on `api` (PRD §7.1, "upload is
       # the only way in"). `:ro` is what makes that a property of the

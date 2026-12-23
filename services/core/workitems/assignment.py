@@ -8,10 +8,12 @@ rejection comment (`command_consumer.append_rejection_comment`).
 
 Two kinds of assignee:
 
-- **An agent** (`assignee_agent_id`), checked against the agent catalog and
-  the project's permitted agents, read from the same on-disk files
-  ScrumMaster's registry reads — see registry.py's module comment for why
-  this reads the catalog rather than calling ScrumMaster at runtime.
+- **An agent** (`assignee_agent_id`), checked against the installed
+  modules' manifests and the project's permitted agents, read from the same
+  on-disk files ScrumMaster's registry reads — see registry.py's module
+  comment for why this reads them rather than calling ScrumMaster at runtime.
+  An agent no installed module offers is absent: refused as UNKNOWN_AGENT, and
+  left out of every `permittedAgents` list.
 - **A person** (the User Assignee, `assignee_user`, REQ-01), checked against
   the platform's own user accounts: only an active member of the
   `assignable-users` group may be chosen (REQ-02). A service account is not
@@ -29,7 +31,7 @@ from django.contrib.auth import get_user_model
 
 from . import registry
 
-UNKNOWN_AGENT = 'UNKNOWN_AGENT'              # not a registered catalog id
+UNKNOWN_AGENT = 'UNKNOWN_AGENT'              # no installed module offers this id (absent)
 AGENT_NOT_AVAILABLE = 'AGENT_NOT_AVAILABLE'  # registered, but not enabled for this project
 UNKNOWN_PROJECT = 'UNKNOWN_PROJECT'          # projectName has no project configuration at all
 
@@ -49,7 +51,7 @@ def _validate_agent(project_name: str, agent_id: Optional[str]) -> dict[str, Any
     if not project:
         return {'ok': False, 'code': UNKNOWN_PROJECT, 'requestedAgent': agent_id, 'permittedAgents': []}
 
-    permitted_agents = list(project['agents'])
+    permitted_agents = registry.get_installed_project_agents(project_name)
 
     catalog_agent = registry.get_agent(agent_id)
     if not catalog_agent:
@@ -107,7 +109,7 @@ def validate_decomposition(project_name: str, subtasks: list[dict]) -> dict[str,
     together. Each rejected entry carries its own reason `code`, which
     chooses its "Reason:" sentence in the rejection comment (REQ-13)."""
     project = registry.get_project(project_name)
-    permitted_agents = list(project['agents']) if project else []
+    permitted_agents = registry.get_installed_project_agents(project_name) if project else []
 
     rejected = []
     for subtask in subtasks or []:
