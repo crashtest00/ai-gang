@@ -19,8 +19,17 @@ test('format and parse round-trip every route', () => {
     { view: 'tasks' as const, project: 'a b', type: 'task', mine: true, status: ['in-progress', 'needs-clarification'] },
     { view: 'tasks' as const, project: 'p', type: undefined, mine: false, status: [] },
     { view: 'documents' as const, ref: 'git/library/strategy/a b.md' },
+    { view: 'graph' as const, node: 'urn:vertair:artifact:0a1b#x', class: 'urn:vertair:ontology:WorkItem' },
+    { view: 'graph' as const, node: undefined, class: undefined },
   ];
   for (const r of routes) expect(parseHash(formatRoute(r))).toEqual({ ...(r.view === 'tasks' ? { type: undefined } : {}), ...r });
   expect(formatRoute({ view: 'tasks', project: 'alpha', mine: false })).toBe('#/tasks?project=alpha');
   expect(formatRoute({ view: 'documents' })).toBe('#/documents');
+});
+
+test('the ontology view keeps its node and its class in the fragment', () => {
+  expect(parseHash('#/graph?node=urn%3Avertair%3Awork-item%3Aw1')).toEqual({ view: 'graph', node: 'urn:vertair:work-item:w1', class: undefined });
+  expect(parseHash('#/graph')).toEqual({ view: 'graph', node: undefined, class: undefined });
+  expect(formatRoute({ view: 'graph', node: 'urn:vertair:work-item:w1' })).toBe('#/graph?node=urn%3Avertair%3Awork-item%3Aw1');
+  expect(formatRoute({ view: 'graph' })).toBe('#/graph');
 });

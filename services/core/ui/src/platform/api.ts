@@ -1,6 +1,10 @@
 // Every call the UI makes goes through here, to Core's library API under /api/ on the page's own origin
 // (UI Core Views REQ-01). Core's session cookie authenticates each call; a state-changing call carries the
 // session's CSRF token, which GET /api/me hands out.
+//
+// Ontology View REQ-07 widens the rule by exactly three paths outside /api/, each a POST to Core's assertion relay:
+// POST /assertions, POST /assertions/<id>/promote and POST /assertions/<id>/reject. The relay's fourth path,
+// POST /proposals, stays out.
 
 /** Why the page shows no view: no session, no second factor yet, or a session Core refuses (REQ-02). */
 export type Gate =
@@ -68,14 +72,23 @@ function gateOf(status: number, body: Record<string, unknown>): Gate | null {
   return { kind: 'forbidden', error: typeof body.error === 'string' ? body.error : 'Core refused this session.' };
 }
 
+/** The assertion relay's paths the UI may call (Ontology View REQ-07), each by POST only. */
+const ASSERTION_PATHS = [/^\/assertions$/, /^\/assertions\/\d+\/promote$/, /^\/assertions\/\d+\/reject$/];
+
+/** Whether the call rule admits `method` on `path`: anything under /api/, or a POST to one of the three assertion paths. */
+function admitted(method: string, path: string): boolean {
+  if (path.startsWith('/api/')) return true;
+  return method === 'POST' && ASSERTION_PATHS.some((p) => p.test(path));
+}
+
 /**
  * Makes one call. Resolves the response when it is 2xx, or when its status is in `pass` (the caller reads
  * that refusal itself). Rejects with GateError for a gate, and with ApiError for any other refusal.
  */
 export async function call(path: string, init: RequestInit = {}, pass: number[] = []): Promise<Response> {
-  if (!path.startsWith('/api/')) throw new Error(`The UI calls only the library API, not ${path}.`);
-  const headers = new Headers(init.headers);
   const method = (init.method ?? 'GET').toUpperCase();
+  if (!admitted(method, path)) throw new Error(`The UI calls only the library API and the assertion relay's three paths, not ${method} ${path}.`);
+  const headers = new Headers(init.headers);
   if (method !== 'GET' && method !== 'HEAD' && csrfToken !== '') headers.set('X-CSRFToken', csrfToken);
   const response = await fetch(path, { ...init, method, headers, credentials: 'same-origin' });
   if (response.ok || pass.includes(response.status)) return response;
