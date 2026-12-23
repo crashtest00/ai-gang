@@ -310,10 +310,12 @@ test('the tool\'s name appears in the chat process only inside adapters/, and no
   assert.equal(listed.status, 0, listed.stderr);
   const searched = listed.stdout.split('\n').filter(Boolean).filter((file) =>
     !file.startsWith('services/pm-agents/chat/adapters/')
-    // Core's tests, and the UI's sources, which the panel's own checks cover.
-    && !file.startsWith('services/core/tests/') && !file.startsWith('services/core/ui/'));
+    // Core's tests, which name the harness the PM Agents run to test it.
+    && !file.startsWith('services/core/tests/'));
   assert.ok(searched.includes('services/pm-agents/chat/chat-process.js'));
   assert.ok(searched.includes('services/core/library/chat.py'));
+  // The UI's sources are Core's too, the Chat panel's among them.
+  assert.ok(searched.includes('services/core/ui/src/chat/ChatPanel.tsx'));
   const hits = [];
   for (const file of searched) {
     const full = path.join(sourceRoot, file);
