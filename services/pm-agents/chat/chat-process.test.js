@@ -79,6 +79,11 @@ const alive = (pid) => {
   }
 };
 
+// Every process a turn's probe started (adapters/stub-tool.js): the tool, its
+// child in its group, its detached child and its `setsid` child.
+const started = (turn) => [turn.pid, turn.child, turn.detached, turn.setsid];
+const allGone = (turn) => !started(turn).some(alive);
+
 function workspace(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-process-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -259,16 +264,20 @@ test('the stub adapter, selected by configuration, runs the whole flow: start, s
   assert.equal(ran.env.HARNESS_CREDENTIAL, 'harness-value');
   assert.equal(ran.env.CHAT_PROCESS_ONLY, undefined);
   assert.equal(ran.env.REDIS_HOST, undefined);
-  const [sudo] = fs.readFileSync(ws.sudoLog, 'utf8').trim().split('\n');
-  assert.ok(sudo.startsWith(`-n -u library-chat -- ${LAUNCH} ${process.execPath} `), sudo);
+  const sudo = fs.readFileSync(ws.sudoLog, 'utf8').trim().split('\n');
+  // The first is the start's: it ends what an earlier start left running.
+  assert.equal(sudo[0], `-n -u library-chat -- ${LAUNCH} --end-all`);
+  assert.ok(sudo[1].startsWith(`-n -u library-chat -- ${LAUNCH} ${process.execPath} `), sudo[1]);
 
-  // Interrupt ends the current turn, its subprocess and every child.
+  // Interrupt ends the current turn, its subprocess and every child, in the
+  // tool's group or out of it.
   await message(ws, session.id, 'second');
   const turn = await probe(ws, session.id);
+  assert.ok(started(turn).every(alive));
   await command({ type: 'interrupt', sessionId: session.id });
   await until(async () => (await events(session.id)).some((entry) => entry.message.reason === 'interrupted'),
     10000, 'the interrupted turn_end');
-  await until(() => !alive(turn.pid) && !alive(turn.child), 10000, 'the interrupted turn to end');
+  await until(() => allGone(turn), 10000, 'the interrupted turn to end');
 
   // The session still takes a prompt.
   await message(ws, session.id, 'third');
@@ -282,7 +291,7 @@ test('the stub adapter, selected by configuration, runs the whole flow: start, s
   await redisClient.del([recordKey(session.id), eventsKey(session.id)]);
   await command({ type: 'stop', sessionId: session.id });
   await until(async () => (await redisClient.exists(liveKey(session.id))) === 0, 5000, 'the live key to go');
-  await until(() => !alive(third.pid) && !alive(third.child), 10000, 'the stopped turn to end');
+  await until(() => allGone(third), 10000, 'the stopped turn to end');
   await sleep(2000);
   assert.equal(await redisClient.exists(eventsKey(session.id)), 0, 'an event recreated the deleted stream');
 
@@ -317,12 +326,17 @@ test('a session whose attached key expires ends, and its live key is deleted', a
   const session = await startSession({ idle: 3, live: 3 });
   t.after(() => cleanup([session.id]));
   await until(async () => (await redisClient.exists(liveKey(session.id))) === 1, 5000, 'the live key');
-  const started = Date.now();
+  const begun = Date.now();
+  // A turn that runs until it is ended.
+  await message(ws, session.id, '/hold');
+  const turn = await probe(ws, session.id);
   // The attached key expires 3 s after it was written; the check runs
   // every second, so the session ends within four thirds of the bound.
   await until(async () => (await redisClient.exists(liveKey(session.id))) === 0, 6000, 'the idle end');
-  assert.ok(Date.now() - started <= 4000 + 500, `ended after ${Date.now() - started} ms`);
+  assert.ok(Date.now() - begun <= 4000 + 500, `ended after ${Date.now() - begun} ms`);
   assert.match(proc.output, new RegExp(`session ${session.id} ends: no browser is attached`));
+  // Its turn's processes end, in the tool's group or out of it.
+  await until(() => allGone(turn), 10000, 'the turn to end');
 });
 
 test('a session whose attached key Core refreshes lives past the idle bound, and its live key is refreshed', async (t) => {
@@ -345,10 +359,10 @@ test('a session whose live key is gone ends mid-turn, and the key is not written
   const session = await startSession({ live: 3 });
   t.after(() => cleanup([session.id]));
   await until(async () => (await redisClient.exists(liveKey(session.id))) === 1, 5000, 'the live key');
-  await message(ws, session.id, 'hello');
+  await message(ws, session.id, '/hold');
   const turn = await probe(ws, session.id);
   await redisClient.del(liveKey(session.id));
-  await until(() => !alive(turn.pid) && !alive(turn.child), 5000, 'the turn to end');
+  await until(() => allGone(turn), 5000, 'the turn to end');
   assert.match(proc.output, new RegExp(`session ${session.id} ends: its live key is gone`));
   await sleep(1500);
   assert.equal(await redisClient.exists(liveKey(session.id)), 0);
@@ -367,6 +381,9 @@ test('a tool that crashes mid-turn: the error event, then the session ends as if
   assert.match(error.message, /exited unexpectedly \(status 70\)/);
   assert.equal(error.fatal, undefined);
   await until(async () => (await redisClient.exists(liveKey(session.id))) === 0, 5000, 'the live key to go');
+  // The crashed tool's children end, in its group or out of it.
+  const turn = await probe(ws, session.id);
+  await until(() => allGone(turn), 5000, 'the crashed turn\'s children to end');
   // The ended session takes no further message.
   await message(ws, session.id, 'hello');
   await sleep(500);
@@ -381,11 +398,36 @@ test('the chat process stopping ends every session and deletes their live keys',
   const two = await startSession();
   t.after(() => cleanup([one.id, two.id]));
   await until(async () => (await redisClient.exists([liveKey(one.id), liveKey(two.id)])) === 2, 5000, 'both live keys');
-  await message(ws, one.id, 'hello');
+  await message(ws, one.id, '/hold');
   const turn = await probe(ws, one.id);
   assert.deepEqual(await proc.stop(), { code: 0, signal: null });
   assert.equal(await redisClient.exists([liveKey(one.id), liveKey(two.id)]), 0);
-  await until(() => !alive(turn.pid) && !alive(turn.child), 5000, 'the turn to end');
+  await until(() => allGone(turn), 5000, 'the turn to end');
+});
+
+test('a chat process killed mid-session leaves its turn running, and the next start ends it before it is ready', async (t) => {
+  const redisClient = await client();
+  const ws = workspace(t);
+  const first = await chatProcess(t, ws);
+  const session = await startSession();
+  t.after(() => cleanup([session.id]));
+  await until(async () => (await redisClient.exists(liveKey(session.id))) === 1, 5000, 'the live key');
+  await message(ws, session.id, '/hold');
+  const turn = await probe(ws, session.id);
+
+  // A crash: nothing of the chat process runs to end the session.
+  first.child.kill('SIGKILL');
+  assert.deepEqual(await first.exit, { code: null, signal: 'SIGKILL' });
+  await sleep(1000);
+  assert.ok(started(turn).every(alive), 'the killed chat process\'s turn ended by itself');
+
+  // The restart, as pm2's: before it reads any command, the turn's
+  // processes are gone, in the tool's group or out of it, and so is the
+  // live key.
+  const second = await chatProcess(t, ws);
+  // A process it killed may wait a moment to be reaped.
+  await until(() => allGone(turn), 1000, 'the earlier start\'s processes to be reaped');
+  assert.equal(await redisClient.exists(liveKey(session.id)), 0);
 });
 
 test('a start it cannot act on writes no live key', async (t) => {

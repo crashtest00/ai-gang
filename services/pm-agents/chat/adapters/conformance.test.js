@@ -106,6 +106,28 @@ async function gone(pids, ms = 10000) {
   return !pids.some(alive);
 }
 
+// Every process a turn's probe started (stub-tool.js): the tool, its child
+// in its group, its detached child and its `setsid` child.
+const started = (probe) => [probe.pid, probe.child, probe.detached, probe.setsid];
+
+// The processes, other than zombies, whose environment carries the session id.
+function carrying(id) {
+  const found = [];
+  for (const name of fs.readdirSync('/proc')) {
+    if (!/^[0-9]+$/.test(name)) continue;
+    try {
+      const stat = fs.readFileSync(`/proc/${name}/stat`, 'utf8');
+      if (stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z')) continue;
+      if (fs.readFileSync(`/proc/${name}/environ`, 'latin1').split('\0').includes(`VERTAIR_CHAT_SESSION_ID=${id}`)) {
+        found.push(Number(name));
+      }
+    } catch {
+      // It exited, or is not this user's.
+    }
+  }
+  return found;
+}
+
 // The probe the current turn's stand-in wrote (stub-tool.js). Each send
 // below first removes the last turn's, so this waits for this turn's.
 async function readProbe(ws, ms = 10000) {
@@ -152,27 +174,33 @@ for (const name of ['stub', 'claude-code']) {
     assert.equal(ran.umask, '2');
     assert.equal(ran.env.HARNESS_CREDENTIAL, 'harness-value');
     assert.equal(ran.env.VERTAIR_LIBRARY_TOKEN, TOKEN);
-    // What the tool left behind when it exited is ended with it.
-    assert.ok(await gone([ran.pid, ran.child]), 'the finished turn left a process behind');
+    // What the tool left behind when it exited is ended with it, in its
+    // group or not.
+    assert.ok(await gone(started(ran)), 'the finished turn left a process behind');
+    assert.deepEqual(carrying(SESSION_ID), []);
 
-    // Interrupt ends the current turn, and its subprocess and every child.
+    // Interrupt ends the current turn, and its subprocess and every child,
+    // in the tool's group or out of it.
     send(chat, 'second');
     await chat.next((event) => event.type === 'text');
     const interrupted = await readProbe(ws);
-    assert.ok(alive(interrupted.child));
+    assert.ok(started(interrupted).every(alive), 'a child the probe started is not running');
     chat.session.interrupt();
     const end = await chat.next((event) => event.type === 'turn_end');
     assert.equal(end.reason, 'interrupted');
-    assert.ok(await gone([interrupted.pid, interrupted.child]), 'the interrupted turn left a process behind');
+    assert.ok(await gone(started(interrupted)), 'the interrupted turn left a process behind');
+    assert.deepEqual(carrying(SESSION_ID), []);
 
     // The session still takes a prompt, and stop ends it mid-turn.
     send(chat, 'third');
     const third = await chat.next((event) => event.type === 'text');
     assert.equal(third.text, 'You wrote: third. ');
     const stopped = await readProbe(ws);
+    assert.ok(started(stopped).every(alive), 'a child the probe started is not running');
     const before = chat.events.length;
     await chat.session.stop();
-    assert.ok(await gone([stopped.pid, stopped.child]), 'the stopped session left a process behind');
+    assert.ok(await gone(started(stopped)), 'the stopped session left a process behind');
+    assert.deepEqual(carrying(SESSION_ID), []);
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(chat.events.length, before, 'an event followed the stop');
     assert.throws(() => chat.session.send('after the stop'), /not running/);
@@ -182,11 +210,14 @@ for (const name of ['stub', 'claude-code']) {
     const ws = workspace(t);
     const chat = open(name, ws);
     chat.session.start(ws.worktree, ws.env);
-    chat.session.send('/crash');
+    send(chat, '/crash');
     const error = await chat.next((event) => event.type === 'error');
     assert.equal(error.fatal, true);
     assert.match(error.message, /exited unexpectedly \(status 70\)/);
     assert.ok(!chat.events.some((event) => event.type === 'turn_end'));
+    // The crashed tool's children, in its group or out of it, are ended.
+    assert.ok(await gone(started(await readProbe(ws))), 'the crashed turn left a process behind');
+    assert.deepEqual(carrying(SESSION_ID), []);
     await chat.session.stop();
   });
 }
@@ -232,6 +263,38 @@ test('claude-code: a turn the tool reports as failed is an error, then the end o
   ]);
 });
 
+// REQ-06: the launcher's trap is set before the tool starts, so a signal sudo
+// relays as the tool starts still ends it. Each run is signalled at a
+// different moment after it is started, the earliest before the launcher
+// runs and the latest after the tool has started.
+test('a signal that reaches the launcher as the tool starts still ends the tool', async (t) => {
+  const launcher = fs.readFileSync(LAUNCH, 'utf8');
+  assert.ok(launcher.indexOf("trap 'end_session; exit 143' TERM INT HUP") < launcher.indexOf('setsid "$@"'),
+    'the launcher starts the tool before it sets its trap');
+  const ws = workspace(t);
+  const runner = createRunner({ launcher: LAUNCH });
+  const ids = [];
+  // A failed run leaves its tool behind; it is ended here.
+  t.after(() => {
+    for (const id of ids) for (const pid of carrying(id)) process.kill(pid, 'SIGKILL');
+  });
+  for (let delay = 0; delay < 40; delay += 1) {
+    const id = `0f1e2d3c-4b5a-4968-8776-${String(delay).padStart(12, '0')}`;
+    ids.push(id);
+    const child = runner.run('sleep', ['600'], { cwd: ws.worktree, env: { ...ws.env, VERTAIR_CHAT_SESSION_ID: id } });
+    // The run's output closes once its last process has gone: an orphaned
+    // tool holds it open.
+    const closed = new Promise((resolve) => child.once('close', () => resolve(true)));
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    child.kill('SIGTERM');
+    const ended = await Promise.race([closed, new Promise((resolve) => setTimeout(() => resolve(false), 5000))]);
+    assert.ok(ended, `signalled ${delay} ms after it was started, the run's output is still open`);
+    const deadline = Date.now() + 2000;
+    while (carrying(id).length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(carrying(id), [], `signalled ${delay} ms after it was started, a process of the session is still running`);
+  }
+});
+
 test('the default adapter is the real one, and an unknown name is refused', () => {
   assert.equal(adapters.load(undefined), adapters.load('claude-code'));
   assert.equal(adapters.load(''), adapters.load('claude-code'));
@@ -247,10 +310,12 @@ test('the tool\'s name appears in the chat process only inside adapters/, and no
   assert.equal(listed.status, 0, listed.stderr);
   const searched = listed.stdout.split('\n').filter(Boolean).filter((file) =>
     !file.startsWith('services/pm-agents/chat/adapters/')
-    // Core's tests, and the UI's sources, which the panel's own checks cover.
-    && !file.startsWith('services/core/tests/') && !file.startsWith('services/core/ui/'));
+    // Core's tests, which name the harness the PM Agents run to test it.
+    && !file.startsWith('services/core/tests/'));
   assert.ok(searched.includes('services/pm-agents/chat/chat-process.js'));
   assert.ok(searched.includes('services/core/library/chat.py'));
+  // The UI's sources are Core's too, the Chat panel's among them.
+  assert.ok(searched.includes('services/core/ui/src/chat/ChatPanel.tsx'));
   const hits = [];
   for (const file of searched) {
     const full = path.join(sourceRoot, file);

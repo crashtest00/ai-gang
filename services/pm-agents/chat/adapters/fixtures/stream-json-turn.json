@@ -1,5 +1,6 @@
 {
   "crashOn": "/crash",
+  "holdOn": "/hold",
   "steps": [
     { "event": { "type": "system", "subtype": "init", "session_id": "recorded-by-the-stand-in", "tools": ["Read", "Edit", "Bash"] } },
     { "event": { "type": "stream_event", "event": { "type": "message_start", "message": { "role": "assistant" } } } },
