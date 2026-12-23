@@ -320,11 +320,6 @@ def get_project_names() -> list[str]:
     return list(_projects.keys())
 
 
-def get_all_agent_ids() -> list[str]:
-    load()
-    return list(_catalog['ids'])
-
-
 def normalize_project_name(name: str) -> str:
     return str(name).strip().lower()
 
