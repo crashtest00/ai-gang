@@ -264,8 +264,10 @@ test('the stub adapter, selected by configuration, runs the whole flow: start, s
   assert.equal(ran.env.HARNESS_CREDENTIAL, 'harness-value');
   assert.equal(ran.env.CHAT_PROCESS_ONLY, undefined);
   assert.equal(ran.env.REDIS_HOST, undefined);
-  const [sudo] = fs.readFileSync(ws.sudoLog, 'utf8').trim().split('\n');
-  assert.ok(sudo.startsWith(`-n -u library-chat -- ${LAUNCH} ${process.execPath} `), sudo);
+  const sudo = fs.readFileSync(ws.sudoLog, 'utf8').trim().split('\n');
+  // The first is the start's: it ends what an earlier start left running.
+  assert.equal(sudo[0], `-n -u library-chat -- ${LAUNCH} --end-all`);
+  assert.ok(sudo[1].startsWith(`-n -u library-chat -- ${LAUNCH} ${process.execPath} `), sudo[1]);
 
   // Interrupt ends the current turn, its subprocess and every child, in the
   // tool's group or out of it.
@@ -401,6 +403,31 @@ test('the chat process stopping ends every session and deletes their live keys',
   assert.deepEqual(await proc.stop(), { code: 0, signal: null });
   assert.equal(await redisClient.exists([liveKey(one.id), liveKey(two.id)]), 0);
   await until(() => allGone(turn), 5000, 'the turn to end');
+});
+
+test('a chat process killed mid-session leaves its turn running, and the next start ends it before it is ready', async (t) => {
+  const redisClient = await client();
+  const ws = workspace(t);
+  const first = await chatProcess(t, ws);
+  const session = await startSession();
+  t.after(() => cleanup([session.id]));
+  await until(async () => (await redisClient.exists(liveKey(session.id))) === 1, 5000, 'the live key');
+  await message(ws, session.id, '/hold');
+  const turn = await probe(ws, session.id);
+
+  // A crash: nothing of the chat process runs to end the session.
+  first.child.kill('SIGKILL');
+  assert.deepEqual(await first.exit, { code: null, signal: 'SIGKILL' });
+  await sleep(1000);
+  assert.ok(started(turn).every(alive), 'the killed chat process\'s turn ended by itself');
+
+  // The restart, as pm2's: before it reads any command, the turn's
+  // processes are gone, in the tool's group or out of it, and so is the
+  // live key.
+  const second = await chatProcess(t, ws);
+  // A process it killed may wait a moment to be reaped.
+  await until(() => allGone(turn), 1000, 'the earlier start\'s processes to be reaped');
+  assert.equal(await redisClient.exists(liveKey(session.id)), 0);
 });
 
 test('a start it cannot act on writes no live key', async (t) => {

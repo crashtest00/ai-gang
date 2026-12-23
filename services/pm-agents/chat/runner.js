@@ -50,7 +50,20 @@ function createRunner({ launcher, sudo = 'sudo' }) {
     });
   }
 
-  return { run, terminate };
+  // Ends every chat session's processes, through the launcher's --end-all,
+  // as library-chat. `env` is the environment to give it. Resolves with the
+  // exit status, or null if it could not run.
+  function endAll(env) {
+    return new Promise((resolve) => {
+      const child = spawn(sudo, ['-n', '-u', CHAT_USER, '--', launcher, '--end-all'], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+      let stderr = '';
+      child.stderr.on('data', (chunk) => { stderr = (stderr + chunk.toString()).slice(-2000); });
+      child.on('error', (err) => resolve({ status: null, stderr: err.message }));
+      child.on('close', (status) => resolve({ status, stderr: stderr.trim() }));
+    });
+  }
+
+  return { run, terminate, endAll };
 }
 
 module.exports = { createRunner };

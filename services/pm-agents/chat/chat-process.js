@@ -32,7 +32,8 @@
 //
 // A start written more than 30 seconds before it is read is ignored: Core
 // has already answered it 503. On start, before reading any command, the
-// process deletes every live key, since no session survives a restart.
+// process ends every session's processes an earlier start left running and
+// deletes every live key, since no session survives a restart.
 //
 // A session ends when it is stopped, when its attached key or its live key
 // is gone, when its tool crashes, or when this process is told to stop.
@@ -72,13 +73,17 @@ function positiveInteger(value) {
 
 // The environment a session's tool gets: its own variables, PATH, and the
 // test's path overrides.
-function sessionEnvironment(id, repo, token) {
+function baseEnvironment() {
   const env = { PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin' };
   for (const [name, value] of Object.entries(process.env)) {
     if (name.startsWith('PM_AGENTS_')) env[name] = value;
   }
+  return env;
+}
+
+function sessionEnvironment(id, repo, token) {
   return {
-    ...env,
+    ...baseEnvironment(),
     VERTAIR_CHAT_SESSION_ID: id,
     VERTAIR_CHAT_REPO: repo,
     VERTAIR_LIBRARY_TOKEN: token,
@@ -98,7 +103,13 @@ async function main() {
   reader.on('error', (err) => log(`redis: ${err.message}`));
   await reader.connect();
 
-  // REQ-06: no session survives a restart.
+  // REQ-06: no session survives a restart. An earlier start that exited
+  // without ending its sessions (a crash) left their processes running, so
+  // they are ended first, then their live keys are deleted.
+  const ended = await runner.endAll(baseEnvironment());
+  if (ended.status !== 0) {
+    log(`the processes an earlier start left may still run: ending them failed (${ended.status === null ? ended.stderr : `status ${ended.status}`})`);
+  }
   let cursor = '0';
   let purged = 0;
   do {

@@ -34,10 +34,17 @@
 #
 # PM_AGENTS_CHAT_ROOT and PM_AGENTS_HARNESS_DIR default to the image's paths;
 # a test points them at a checkout.
+#
+#   launch --end-all
+# ends every chat session's processes and runs no tool. The chat process runs
+# it on start, since no session survives a restart (REQ-06).
 set -eu
 umask 002
 
 end_processes="$(dirname "$0")/end-processes.js"
+if [ "${1:-}" = --end-all ] && [ "$#" -eq 1 ]; then
+  exec node "$end_processes" --all
+fi
 
 : "${VERTAIR_CHAT_SESSION_ID:?VERTAIR_CHAT_SESSION_ID is required}"
 : "${VERTAIR_CHAT_WORKDIR:?VERTAIR_CHAT_WORKDIR is required}"
