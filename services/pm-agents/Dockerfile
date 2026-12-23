@@ -23,6 +23,13 @@
 #   precondition): `fetch-code`, run as root through sudo, fetches them with
 #   the operator's read credential, which no session can read; the sessions
 #   read them at a pin and cannot write them (`mirror-repositories`).
+# - The chat process (`chat/`, v9.2 Chat Panel REQ-03), which the entrypoint
+#   starts beside the subscribers. It runs each chat session's agent tool as
+#   the chat user `library-chat`, through its own launcher (`chat/launch`),
+#   not `session`. library-chat is created apart from the agents list, so it
+#   is no PM Agent, gets no fetch-code rule and no library credential
+#   (REQ-08), and in the agent user's group, so it writes the library and
+#   reads /run/secrets/harness.
 # - Only the tools an agent editing documents uses; no remote-hosting CLI
 #   or SSH client: the library has no remote, and the code mirrors are
 #   fetched over https.
@@ -64,6 +71,8 @@ ENV NODE_PATH=/usr/local/lib/node_modules
 # credential install, and the one list of the agents they serve. Shovel Ready
 # Audit Story REQ-05's precondition: the code mirrors' fetch.
 COPY agents enabled-projects.js entrypoint install-credentials copy-credentials session fetch-code mirror-repositories /usr/local/lib/pm-agents/
+# Chat Panel REQ-03, REQ-04: the chat process, its launcher and its adapters.
+COPY chat /usr/local/lib/pm-agents/chat/
 
 # For each agent in the list: a system user named for its id, in the agent
 # user's group (the library's group, and the group a dispatch's snapshot is
@@ -76,11 +85,19 @@ COPY agents enabled-projects.js entrypoint install-credentials copy-credentials 
 # REQ-05's precondition); no other rule names it.
 # /run/pm-agents-source holds the operator's credential directories, mounted
 # beneath it; only root can enter it.
+# Chat Panel REQ-03, REQ-08: the chat user `library-chat`, created after the
+# loop, apart from the agents list, in the same group, with a directory only
+# it can enter, under which the chat launcher keeps each chat session's home
+# and temporary directory. The container's user may run the chat launcher,
+# and only it, as library-chat, keeping its environment (the session's
+# token and ids, which the chat process gives it). library-chat may run
+# nothing as root: no fetch-code rule names it.
 RUN set -eu \
  && lib=/usr/local/lib/pm-agents && state=/var/lib/pm-agents && rules=/etc/sudoers.d/pm-agents \
  && chmod 0755 "$lib" "$lib/entrypoint" "$lib/install-credentials" "$lib/copy-credentials" "$lib/session" \
       "$lib/fetch-code" "$lib/mirror-repositories" \
  && chmod 0644 "$lib/agents" "$lib/enabled-projects.js" \
+ && chmod -R u=rwX,go=rX "$lib/chat" && chmod 0755 "$lib/chat/launch" \
  && group="$(id -gn vertair)" \
  && mkdir -p "$state/sessions" "$state/subscribers" "$state/pm2" \
  && chmod 0755 "$state" "$state/sessions" \
@@ -94,6 +111,9 @@ RUN set -eu \
       printf 'Defaults>%s !env_reset\nvertair ALL=(%s) NOPASSWD: %s/session\n' "$agent" "$agent" "$lib" >> "$rules"; \
       printf '%s ALL=(root) NOPASSWD: %s/fetch-code ""\n' "$agent" "$lib" >> "$rules"; \
     done < "$lib/agents" \
+ && adduser -S -D -H -G "$group" -s /sbin/nologin library-chat \
+ && mkdir "$state/chat-sessions" && chown library-chat "$state/chat-sessions" && chmod 0700 "$state/chat-sessions" \
+ && printf 'Defaults>library-chat !env_reset\nvertair ALL=(library-chat) NOPASSWD: %s/chat/launch\n' "$lib" >> "$rules" \
  && chmod 0440 "$rules" \
  && visudo -c -f "$rules"
 
