@@ -561,6 +561,36 @@ test('REQ-09: the list of accepted properties beside the 0.2.0 types in the core
   });
 });
 
+// The accepted list is read from the core module under the modules directory
+// (VERTAIR_MODULES_PATH). Point that at a fresh directory whose core module
+// holds `define` (null: no define.ts at all), run `body` with the file's path,
+// and put the real directory back. The registry has loaded its catalog by then,
+// and a fresh directory keeps `require` from answering with an earlier path.
+async function withCoreDefine(define, body) {
+  require('./registry').load();
+  const modules = tempRoot();
+  const file = path.join(modules, 'core', 'define.ts');
+  fs.mkdirSync(path.dirname(file));
+  if (define !== null) fs.writeFileSync(file, define);
+  const before = process.env.VERTAIR_MODULES_PATH;
+  process.env.VERTAIR_MODULES_PATH = modules;
+  try {
+    await body(file);
+  } finally {
+    process.env.VERTAIR_MODULES_PATH = before;
+  }
+}
+
+test("REQ-09: a core module whose define.ts cannot be read refuses every standard-form dispatch, naming the file", async (t) => {
+  await withCoreDefine(null, file => assertRefused(t, 'plain-agent',
+    ["the binding's list of accepted properties could not be read", file]));
+});
+
+test('REQ-09: a core define.ts that exports no ACCEPTED_PROPERTIES refuses every standard-form dispatch, naming the file', async (t) => {
+  await withCoreDefine('export const SOMETHING_ELSE = {};\n', file => assertRefused(t, 'plain-agent',
+    ['exports no ACCEPTED_PROPERTIES list', file]));
+});
+
 test('REQ-10: every property the 0.2.0 types declare and REQ-09 does not accept is refused', async (t) => {
   assert.ok(propertyAgents.length >= 22, `define.ts yielded only ${propertyAgents.length} unaccepted properties`);
   for (const p of ['maxSessionTurns', 'parentHooks', 'icon', 'primary', 'exposeAsTool', 'toolDescription', 'env',
