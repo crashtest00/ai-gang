@@ -61,7 +61,7 @@ function launchTerms() {
 test('the tool table maps each Vertair tool name to a list of harness tools, and no harness tool to two names', () => {
   const seen = new Map();
   for (const [name, harnessTools] of Object.entries(TABLES.tools)) {
-    assert.match(name, /^[a-z][a-z-]*$/, `${name} is a Vertair name`);
+    assert.match(name, /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/, `${name} is a Vertair name`);
     assert.ok(Array.isArray(harnessTools) && harnessTools.every(t => typeof t === 'string' && t), name);
     for (const tool of harnessTools) {
       assert.ok(!seen.has(tool), `${tool} is mapped by both ${seen.get(tool)} and ${name}`);
