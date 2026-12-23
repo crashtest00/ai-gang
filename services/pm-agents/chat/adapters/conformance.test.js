@@ -21,6 +21,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -235,4 +236,30 @@ test('the default adapter is the real one, and an unknown name is refused', () =
   assert.equal(adapters.load(undefined), adapters.load('claude-code'));
   assert.equal(adapters.load(''), adapters.load('claude-code'));
   assert.throws(() => adapters.load('no-such-tool'), /no chat adapter is named "no-such-tool"/);
+});
+
+// REQ-04's search. It lives here, inside adapters/, because it names the
+// tool it searches for.
+test('the tool\'s name appears in the chat process only inside adapters/, and nowhere in Core\'s code', () => {
+  const sourceRoot = path.join(CHAT, '..', '..', '..');
+  const listed = spawnSync('git', ['-C', sourceRoot, 'ls-files', '-co', '--exclude-standard', '--',
+    'services/pm-agents/chat', 'services/pm-agents/entrypoint', 'services/core'], { encoding: 'utf8' });
+  assert.equal(listed.status, 0, listed.stderr);
+  const searched = listed.stdout.split('\n').filter(Boolean).filter((file) =>
+    !file.startsWith('services/pm-agents/chat/adapters/')
+    // Core's tests, and the UI's sources, which the panel's own checks cover.
+    && !file.startsWith('services/core/tests/') && !file.startsWith('services/core/ui/'));
+  assert.ok(searched.includes('services/pm-agents/chat/chat-process.js'));
+  assert.ok(searched.includes('services/core/library/chat.py'));
+  const hits = [];
+  for (const file of searched) {
+    const full = path.join(sourceRoot, file);
+    if (!fs.statSync(full, { throwIfNoEntry: false })?.isFile()) continue;
+    fs.readFileSync(full, 'utf8').split('\n').forEach((line, index) => {
+      // The PM Agents image's runtime install line is the one place an image
+      // names the vendor (services/core/tests/test_library_access_compose.py).
+      if (/claude|anthropic/i.test(line) && !line.startsWith('RUN npm install -g ')) hits.push(`${file}:${index + 1}`);
+    });
+  }
+  assert.deepEqual(hits, []);
 });
