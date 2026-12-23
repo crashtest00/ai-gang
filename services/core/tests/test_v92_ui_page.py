@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 
 import pytest
+from django.conf import settings as django_settings
 from django.contrib.auth import get_user_model
 from django.test import Client
 
@@ -33,6 +34,12 @@ LOGIN_LINK = '/accounts/login/?next=%2F'
 AUTHENTICATE = '/accounts/2fa/authenticate/'
 ENROL = '/accounts/2fa/totp/activate/'
 LOGOUT = '/accounts/logout/'
+# The page's icon, on both the logged-out and the logged-in page (REQ-01:
+# "the page names its icon under /static/"). It is the UI's own, copied by
+# its build into the built files, and named by its static path rather than
+# through the manifest, so the logged-out page needs no built UI to render.
+ICON = '/static/library/ui/icon.svg'
+ICON_LINK = f'<link rel="icon" type="image/svg+xml" href="{ICON}">'
 
 
 @pytest.fixture
@@ -54,7 +61,7 @@ def assert_is_the_ui_page(response):
     assert '<div id="root"></div>' in body
     assert '<script type="module" src="/static/library/ui/ui.js"></script>' in body
     assert '<link rel="stylesheet" href="/static/library/ui/ui.css">' in body
-    assert '<link rel="icon" type="image/svg+xml" href="/static/library/ui/icon.svg">' in body
+    assert ICON_LINK in body
     # The page names nothing outside Core's static files, and asks for no
     # password, code or name (REQ-01, REQ-02).
     assert all(url.startswith('/static/') for url in re.findall(r'(?:src|href)="([^"]*)"', body)), body
@@ -65,11 +72,17 @@ def assert_is_the_login_link(response):
     assert response.status_code == 200, response
     body = response.content.decode()
     assert re.findall(r'<a [^>]*>', body) == [f'<a href="{LOGIN_LINK}">'], body
-    assert re.findall(r'(?:src|href)="([^"]*)"', body) == [LOGIN_LINK], body
+    assert re.findall(r'(?:src|href)="([^"]*)"', body) == [ICON, LOGIN_LINK], body
+    assert ICON_LINK in body
     assert '<script' not in body and 'id="root"' not in body and '<input' not in body
 
 
 # --------------------------------------------------------------------------- REQ-01, REQ-02: logged out
+
+def test_req01_the_named_icon_is_one_the_uis_build_copies_into_its_built_files():
+    # Vite copies ui/public/ into the build's output, library/static/library/ui/.
+    assert (django_settings.BASE_DIR / 'ui' / 'public' / 'icon.svg').is_file()
+
 
 def test_req02_logged_out_root_shows_only_the_link_to_log_in_on_either_port(db):
     for client in (internal(), published()):

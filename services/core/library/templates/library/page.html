@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vertair</title>
+<link rel="icon" type="image/svg+xml" href="{% get_static_prefix %}library/ui/icon.svg">
 {% if login %}</head>
 <body>
 <p><a href="{{ login }}">Log in to Vertair</a></p>
 </body>
-{% else %}<link rel="icon" type="image/svg+xml" href="{% static 'library/ui/icon.svg' %}">
-<link rel="stylesheet" href="{% static 'library/ui/ui.css' %}">
+{% else %}<link rel="stylesheet" href="{% static 'library/ui/ui.css' %}">
 <script type="module" src="{% static 'library/ui/ui.js' %}"></script>
 </head>
 <body>
