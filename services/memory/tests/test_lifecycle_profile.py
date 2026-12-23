@@ -251,10 +251,13 @@ def test_a_copy_that_breaks_a_rule_is_refused(tmp_path):
 
 
 def test_no_route_loads_replaces_or_extends_the_lifecycle():
+    from lifecycle import profile as lifecycle_profile_view
     from memory import urls
     routes = [str(p.pattern) for p in urls.urlpatterns]
     assert routes.count('lifecycle') == 1
-    assert not [r for r in routes if 'profile' in r]
+    assert [r for r in routes if 'profile' in r] == ['profile']   # the read-only view, the one route naming the profile
+    named = [p for p in urls.urlpatterns if 'profile' in str(p.pattern)]
+    assert [p.callback for p in named] == [lifecycle_profile_view.profile]
 
 
 def test_the_lifecycle_view_names_no_profile_location_in_its_arguments():
