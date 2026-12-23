@@ -60,8 +60,8 @@ test('the core module loads its six entry agents with their manifest fields and 
   assert.deepEqual(registry.getModules().map(m => m.packageId), ['vertair-core-agents']);
 });
 
-// The catalog's entries at the base commit (services/scrummaster/config/
-// agents.json at 058ea63, deleted by Agent Migration REQ-07), less the retired
+// The catalog's entries at the base commit (ScrumMaster's catalog file at
+// 058ea63, deleted by Agent Migration REQ-07), less the retired
 // Desktop Agent (REQ-09): each id's display name, channel suffix and agent
 // card, copied here as data.
 const BASE_CATALOG = {

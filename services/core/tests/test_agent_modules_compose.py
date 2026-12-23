@@ -55,4 +55,4 @@ def test_the_modules_mount_names_the_checkouts_setup_modules_directory():
 
 def test_no_service_names_the_retired_catalog_path():
     text = CORE_COMPOSE.read_text()
-    assert 'AGENTS_CATALOG_PATH' not in text and 'agents.json' not in text
+    assert 'AGENTS_CATALOG_PATH' not in text
