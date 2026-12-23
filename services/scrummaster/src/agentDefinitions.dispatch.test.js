@@ -109,11 +109,9 @@ fs.mkdirSync(path.join(MODULES, 'testmod', 'skills', 'bareskill'), { recursive: 
 fs.writeFileSync(path.join(MODULES, 'testmod', 'skills', 'bareskill', 'notes.md'), 'Not a skill: no SKILL.md.\n');
 fs.mkdirSync(path.join(MODULES, 'loose', 'skills', 'looseskill'), { recursive: true });
 fs.writeFileSync(path.join(MODULES, 'loose', 'skills', 'looseskill', 'SKILL.md'), skillText('looseskill'));
-// The accepted-property list ScrumMaster reads is the core module's, beside
-// its 0.2.0 types: this directory holds only the real define.ts, so it is no
-// module (no package.json) and adds no agent.
-fs.mkdirSync(path.join(MODULES, 'core'));
-fs.symlinkSync(path.join(SETUP, 'modules', 'core', 'define.ts'), path.join(MODULES, 'core', 'define.ts'));
+// The accepted-property list ScrumMaster reads is the core module's, found
+// under this modules directory: install the real one.
+fs.symlinkSync(path.join(SETUP, 'modules', 'core'), path.join(MODULES, 'core'));
 const AGENT_DOCS = useAgentDocs({ modules: MODULES });
 const CONFIG = tempRoot('scrummaster-projects-');
 process.env.PROJECTS_CONFIG_PATH = writeProjects(CONFIG, [
@@ -197,7 +195,8 @@ function harness(t, items, { archive } = {}) {
     return { deduped: false };
   });
   t.mock.method(handlers, 'findBlockedMarker', async () => null);
-  t.mock.method(console, 'error', () => {});
+  
+  
   t.mock.method(console, 'log', () => {});
   return out;
 }

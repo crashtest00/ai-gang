@@ -447,6 +447,7 @@ function workItemEventStreamName(projectName) {
 
 module.exports = {
   load,
+  modulesPath,
   getAgent,
   getModules,
   getProjectNames,
