@@ -4,10 +4,14 @@ Access REQ-05), read from the environment by ``core/settings.py``.
 
 Platform startup checks the same values before any container exists
 (``scripts/startup/validate-env.sh``) and stops with a message naming the
-setting. These functions refuse the same faults again, so a value edited by
-hand into ``services/core/.env`` stops Core instead of being half-applied.
-``CORE_PUBLISH_ADDRESS`` is not read here: it is a port mapping, applied by
-``scripts/startup/start-core.sh``.
+setting. These functions refuse two of those faults again, so a value edited
+by hand into ``services/core/.env`` stops Core instead of being half-applied:
+a CORE_PUBLIC_ORIGINS entry that is not ``https://`` followed by a host and
+an optional port, and a CORE_TRUSTED_PROXIES entry that is neither an
+address, a range nor ``host``. Core does not refuse CORE_PUBLIC_ORIGINS set
+with CORE_TRUSTED_PROXIES empty: only startup (``validate-env.sh``) refuses
+that. ``CORE_PUBLISH_ADDRESS`` is not read here: it is a port mapping,
+applied by ``scripts/startup/start-core.sh``, and only startup checks it.
 """
 
 from __future__ import annotations
