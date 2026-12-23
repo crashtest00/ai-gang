@@ -31,12 +31,19 @@ const {
   rewriteAgentPaths,
   removeSnapshot,
   pruneSnapshotRoot,
+  hashSnapshot,
 } = require('./dispatch-snapshot');
+
+// Where the core module's instruction files sit under the mount: what a
+// session reads in place of a role file (Agent Definitions REQ-09).
+const DEVOPS = 'modules/core/instructions/devops-agent.md';
+const BACKEND = 'modules/core/instructions/backend-agent.md';
 
 // A stand-in for the whole /agent-docs mount, shaped like the real one: the
 // commons (a tools/ directory with one shebang tool and one plain module it
-// requires, and a skills/ directory with one skill), the per-role definitions
-// under agents/, the two role handbooks — and the entries that stay on the
+// requires, and a skills/ directory with one skill), a module with two
+// instruction files and one skill of its own, the two role handbooks — and the
+// entries that stay on the
 // mount because no agent reads them as an instruction, which is what lets these
 // tests assert the snapshot does *not* carry them.
 // Every temporary directory these tests mint, removed when the file is done —
@@ -49,15 +56,16 @@ after(() => {
 // The mount-only entries: on the real mount these are the two specifications,
 // JenkinsConfig.md, the Jenkinsfile template, graphs/ and subscriber.js.
 const MOUNT_ONLY = {
-  'SCRUMMASTER_SPEC_v1.md': '# ScrumMaster spec\n\n`/agent-docs/agents/{agent-definition-file}.md`\n',
+  'SCRUMMASTER_SPEC_v1.md': '# ScrumMaster spec\n\n`/agent-docs/modules/{module}/{instruction-file}.md`\n',
   'JIRA_SPEC_v1.md': '# Jira spec\n',
   'JenkinsConfig.md': '# Jenkins config log\n',
   'Jenkinsfile.template': 'pipeline { }\n',
-  'graphs/migration-status.md': '- see `/agent-docs/agents/devops-agent.md`\n',
+  'graphs/migration-status.md': `- see \`/agent-docs/${DEVOPS}\`\n`,
+  'binding/tables.json': '{"tools": {}, "models": {}}\n',
   'subscriber.js': "'use strict';\n",
 };
 
-// The handbook line agents/devops-agent.md really carries, and the bare mount
+// The handbook line the DevOps instruction file really carries, and the bare mount
 // mention its Working Environment list really carries — the first must be
 // rewritten onto the snapshot, the second must not (see the tests below).
 const DEVOPS_DEFINITION = [
@@ -78,8 +86,10 @@ function makeMount(files = {}) {
     'commons/tools/gateway-publish.js': '#!/usr/bin/env node\nconsole.log("published");\n',
     'commons/tools/envelope.js': "'use strict';\nmodule.exports = {};\n",
     'commons/skills/a2a-submit/SKILL.md': '---\nname: a2a-submit\n---\nbody\n',
-    'agents/devops-agent.md': DEVOPS_DEFINITION,
-    'agents/backend-agent.md': '# Backend Agent\n\n- `/agent-docs` — reference docs (read-only)\n',
+    'modules/core/package.json': '{"name": "core"}\n',
+    'modules/core/skills/requirements-first/SKILL.md': '---\nname: requirements-first\n---\nbody\n',
+    [DEVOPS]: DEVOPS_DEFINITION,
+    [BACKEND]: '# Backend Agent\n\n- `/agent-docs` — reference docs (read-only)\n',
     'DEVOPS_HANDBOOK_v1.md': '# DevOps handbook\n\nHow this system is built.\n',
     'DESKTOP_HANDBOOK_v1.md': '# Desktop handbook\n',
     ...MOUNT_ONLY,
@@ -316,12 +326,12 @@ test('removing the snapshot removes the snapshot and the state beside it', () =>
   assert.ok(!fs.existsSync(snapshot.stateDir));
   // Everything the dispatch created, which now includes the definitions and
   // the handbooks it carried.
-  assert.ok(!fs.existsSync(path.join(snapshot.dispatchDir, 'agents/devops-agent.md')));
+  assert.ok(!fs.existsSync(path.join(snapshot.dispatchDir, DEVOPS)));
   assert.ok(!fs.existsSync(path.join(snapshot.dispatchDir, 'DEVOPS_HANDBOOK_v1.md')));
   assert.ok(!fs.existsSync(path.join(snapshot.dispatchDir, 'DESKTOP_HANDBOOK_v1.md')));
   // The mount it was copied from is untouched.
   assert.ok(fs.existsSync(path.join(source, 'commons/tools/gateway-publish.js')));
-  assert.ok(fs.existsSync(path.join(source, 'agents/devops-agent.md')));
+  assert.ok(fs.existsSync(path.join(source, DEVOPS)));
   assert.ok(fs.existsSync(path.join(source, 'DEVOPS_HANDBOOK_v1.md')));
 });
 
@@ -427,7 +437,7 @@ test('the subscriber sweeps the snapshot root once, before its first consumer st
 // live mount.
 //
 // REQ-02's acceptance, in its own words: "with a session running, changing
-// `/agent-docs/agents/<role>.md` and `/agent-docs/DEVOPS_HANDBOOK_v1.md` on the
+// `/agent-docs/modules/<module>/<instruction file>` and `/agent-docs/DEVOPS_HANDBOOK_v1.md` on the
 // host leaves what that session reads unchanged, the next dispatch reads the
 // change and logs a different hash, and no path the session is given for either
 // file names `/agent-docs`."
@@ -437,7 +447,7 @@ test('the snapshot carries the role definitions and both handbooks beside the co
   const source = makeMount();
   const snapshot = createSnapshot({ source, root: makeRoot() });
 
-  for (const rel of ['agents/devops-agent.md', 'agents/backend-agent.md',
+  for (const rel of [DEVOPS, BACKEND,
     'DEVOPS_HANDBOOK_v1.md', 'DESKTOP_HANDBOOK_v1.md']) {
     assert.ok(fs.existsSync(path.join(snapshot.dispatchDir, rel)), `${rel} is in the snapshot`);
   }
@@ -450,7 +460,7 @@ test('the snapshot carries the role definitions and both handbooks beside the co
   // Each keeps the name it has under the mount, which is what makes the rewrite
   // a single prefix rule.
   assert.deepStrictEqual(snapshot.entries,
-    ['commons', 'agents', 'DEVOPS_HANDBOOK_v1.md', 'DESKTOP_HANDBOOK_v1.md']);
+    ['commons', 'modules', 'DEVOPS_HANDBOOK_v1.md', 'DESKTOP_HANDBOOK_v1.md']);
 });
 
 test('the snapshot carries nothing else from the mount: the specifications, graphs/ and subscriber.js stay on it', () => {
@@ -458,7 +468,7 @@ test('the snapshot carries nothing else from the mount: the specifications, grap
   const snapshot = createSnapshot({ source, root: makeRoot() });
 
   assert.deepStrictEqual(fs.readdirSync(snapshot.dispatchDir).sort(),
-    ['DESKTOP_HANDBOOK_v1.md', 'DEVOPS_HANDBOOK_v1.md', 'agents', 'commons', 'state']);
+    ['DESKTOP_HANDBOOK_v1.md', 'DEVOPS_HANDBOOK_v1.md', 'commons', 'modules', 'state']);
   for (const rel of Object.keys(MOUNT_ONLY)) {
     assert.ok(!fs.existsSync(path.join(snapshot.dispatchDir, rel)),
       `${rel} is read by the platform or a person, not by an agent as an instruction`);
@@ -470,11 +480,11 @@ test('changing a role definition changes the next snapshot version', () => {
   const source = makeMount();
   const before = createSnapshot({ source, root: makeRoot() });
 
-  fs.writeFileSync(path.join(source, 'agents/devops-agent.md'), DEVOPS_DEFINITION + '\nOne more rule.\n');
+  fs.writeFileSync(path.join(source, DEVOPS), DEVOPS_DEFINITION + '\nOne more rule.\n');
   const after = createSnapshot({ source, root: makeRoot() });
 
   assert.notStrictEqual(after.version, before.version);
-  assert.match(fs.readFileSync(path.join(after.dispatchDir, 'agents/devops-agent.md'), 'utf8'),
+  assert.match(fs.readFileSync(path.join(after.dispatchDir, DEVOPS), 'utf8'),
     /One more rule\./, 'and the next dispatch reads the change');
 });
 
@@ -493,33 +503,55 @@ test('a running snapshot keeps the definition and the handbook it was dispatched
   // The mid-session case: the host changes both files while the session runs.
   const source = makeMount();
   const snapshot = createSnapshot({ source, root: makeRoot() });
-  const definition = fs.readFileSync(path.join(snapshot.dispatchDir, 'agents/devops-agent.md'), 'utf8');
+  const definition = fs.readFileSync(path.join(snapshot.dispatchDir, DEVOPS), 'utf8');
   const handbook = fs.readFileSync(path.join(snapshot.dispatchDir, 'DEVOPS_HANDBOOK_v1.md'), 'utf8');
   const stamped = snapshot.version;
 
-  fs.writeFileSync(path.join(source, 'agents/devops-agent.md'), '# DevOps Agent\n\nReplaced mid-session.\n');
+  fs.writeFileSync(path.join(source, DEVOPS), '# DevOps Agent\n\nReplaced mid-session.\n');
   fs.writeFileSync(path.join(source, 'DEVOPS_HANDBOOK_v1.md'), '# DevOps handbook\n\nReplaced mid-session.\n');
 
-  assert.strictEqual(fs.readFileSync(path.join(snapshot.dispatchDir, 'agents/devops-agent.md'), 'utf8'), definition);
+  assert.strictEqual(fs.readFileSync(path.join(snapshot.dispatchDir, DEVOPS), 'utf8'), definition);
   assert.strictEqual(fs.readFileSync(path.join(snapshot.dispatchDir, 'DEVOPS_HANDBOOK_v1.md'), 'utf8'), handbook);
   assert.strictEqual(snapshot.version, stamped);
   assert.doesNotMatch(definition, /Replaced mid-session/);
   assert.doesNotMatch(handbook, /Replaced mid-session/);
 });
 
-test("every definitionPath ScrumMaster prints is rewritten onto the session's own snapshot", () => {
-  // The prompt's first lines are the role definition's path, taken verbatim from
-  // ScrumMaster's own config (`definitionPath`, printed by prompt.js). This
-  // feature does not change that config, so the subscriber rewrites the prompt
-  // it received — and this reads the real config so a change to any of the five
-  // values, or a sixth role, trips here.
-  const config = JSON.parse(fs.readFileSync(
-    path.join(__dirname, '..', 'services', 'scrummaster', 'config', 'agents.json'), 'utf8'));
-  const paths = config.agents.map(a => a.definitionPath);
-  assert.ok(paths.length >= 5, `expected every role, got ${paths.length}`);
+// Every instruction file an entry agent of a real module names, as the mount
+// path ScrumMaster's `## ROLE` section prints for it: a non-standard agent's
+// manifest `instructions`, and each standard agent's prompt `instructions`,
+// read from its definition.
+async function instructionMountPaths() {
+  const { pathToFileURL } = require('url');
+  const modulesDir = path.join(__dirname, 'modules');
+  const paths = [];
+  for (const name of fs.readdirSync(modulesDir).sort()) {
+    const manifestFile = path.join(modulesDir, name, 'package.json');
+    if (!fs.existsSync(manifestFile)) continue;
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    for (const [id, entry] of Object.entries(manifest.vertair.agents)) {
+      let prompt = entry;
+      if (!entry.exception) {
+        const definitions = await import(pathToFileURL(path.join(modulesDir, name, entry.definition)).href);
+        prompt = definitions.prompts[definitions.agents[id].sideA.prompt];
+      }
+      const files = Array.isArray(prompt.instructions) ? prompt.instructions : [prompt.instructions];
+      for (const file of files) paths.push(`/agent-docs/${path.posix.join('modules', name, file)}`);
+    }
+  }
+  return paths;
+}
+
+test("every instruction file path ScrumMaster prints is rewritten onto the session's own snapshot", async () => {
+  // The prompt's `## ROLE` section names each instruction file by its mount
+  // path, so the subscriber rewrites the prompt it received — and this reads
+  // the real modules, so a changed instruction file or a new agent trips here.
+  const paths = await instructionMountPaths();
+  assert.ok(paths.length >= 6, `expected every entry agent, got ${paths.length}`);
 
   const source = makeMount();
   const snapshot = createSnapshot({ source, root: makeRoot() });
+  const realSnapshot = createSnapshot({ source: __dirname, root: makeRoot() });
 
   for (const definitionPath of paths) {
     const prompt = [
@@ -536,6 +568,8 @@ test("every definitionPath ScrumMaster prints is rewritten onto the session's ow
       `no path the session is given names the mount: ${rewritten}`);
     assert.ok(rewritten.includes(path.join(snapshot.dispatchDir, definitionPath.slice('/agent-docs/'.length))),
       `${definitionPath} resolves inside this dispatch's snapshot`);
+    assert.ok(fs.existsSync(path.join(realSnapshot.dispatchDir, definitionPath.slice('/agent-docs/'.length))),
+      `${definitionPath} is a file in the real tree's snapshot`);
     // Everything else in the prompt is untouched.
     assert.ok(rewritten.includes('Ticket: HW-1 — a ticket'));
   }
@@ -545,12 +579,12 @@ test('the handbook path a role definition makes mandatory resolves inside the sn
   const source = makeMount();
   const snapshot = createSnapshot({ source, root: makeRoot() });
 
-  const definition = fs.readFileSync(path.join(snapshot.dispatchDir, 'agents/devops-agent.md'), 'utf8');
+  const definition = fs.readFileSync(path.join(snapshot.dispatchDir, DEVOPS), 'utf8');
   const expected = path.join(snapshot.dispatchDir, 'DEVOPS_HANDBOOK_v1.md');
   assert.ok(definition.includes(expected), definition);
   assert.ok(!definition.includes('/agent-docs/DEVOPS_HANDBOOK_v1.md'));
   assert.ok(fs.existsSync(expected), 'and the path it now names is a real file');
-  assert.deepStrictEqual(snapshot.rewritten, ['agents/devops-agent.md']);
+  assert.deepStrictEqual(snapshot.rewritten, [DEVOPS]);
 });
 
 test('a bare /agent-docs mention stays: it names the mount as a directory, which is still there', () => {
@@ -563,10 +597,10 @@ test('a bare /agent-docs mention stays: it names the mount as a directory, which
   const source = makeMount();
   const snapshot = createSnapshot({ source, root: makeRoot() });
 
-  const devops = fs.readFileSync(path.join(snapshot.dispatchDir, 'agents/devops-agent.md'), 'utf8');
-  const backend = fs.readFileSync(path.join(snapshot.dispatchDir, 'agents/backend-agent.md'), 'utf8');
+  const devops = fs.readFileSync(path.join(snapshot.dispatchDir, DEVOPS), 'utf8');
+  const backend = fs.readFileSync(path.join(snapshot.dispatchDir, BACKEND), 'utf8');
   assert.ok(devops.includes('reference docs at `/agent-docs`'), devops);
-  assert.strictEqual(backend, fs.readFileSync(path.join(source, 'agents/backend-agent.md'), 'utf8'),
+  assert.strictEqual(backend, fs.readFileSync(path.join(source, BACKEND), 'utf8'),
     'a definition whose only mention is the bare mount is copied byte for byte');
 });
 
@@ -596,8 +630,8 @@ test('two dispatches of one mount stamp the same version, though their rewritten
 
   assert.strictEqual(first.version, second.version);
   assert.notStrictEqual(
-    fs.readFileSync(path.join(first.dispatchDir, 'agents/devops-agent.md'), 'utf8'),
-    fs.readFileSync(path.join(second.dispatchDir, 'agents/devops-agent.md'), 'utf8')
+    fs.readFileSync(path.join(first.dispatchDir, DEVOPS), 'utf8'),
+    fs.readFileSync(path.join(second.dispatchDir, DEVOPS), 'utf8')
   );
 });
 
@@ -618,8 +652,8 @@ test('the real setup/ tree snapshots exactly the four entries, and the state der
   const snapshot = createSnapshot({ source: __dirname, root: makeRoot() });
 
   assert.deepStrictEqual(fs.readdirSync(snapshot.dispatchDir).sort(),
-    ['DESKTOP_HANDBOOK_v1.md', 'DEVOPS_HANDBOOK_v1.md', 'agents', 'commons', 'state']);
-  assert.deepStrictEqual(fs.readdirSync(path.join(snapshot.dispatchDir, 'agents')).sort(),
+    ['DESKTOP_HANDBOOK_v1.md', 'DEVOPS_HANDBOOK_v1.md', 'commons', 'modules', 'state']);
+  assert.deepStrictEqual(fs.readdirSync(path.join(snapshot.dispatchDir, 'modules', 'core', 'instructions')).sort(),
     ['backend-agent.md', 'devops-agent.md', 'frontend-agent.md', 'pm-adjudicating-agent.md',
       'pm-drafting-agent.md', 'refinement-agent.md']);
   // What stays on the mount is still only on the mount. This list plus the
@@ -627,7 +661,7 @@ test('the real setup/ tree snapshots exactly the four entries, and the state der
   // has to be classified rather than land unnoticed on either side (V5.0 audit
   // row 89).
   const keptOnTheMount = ['SCRUMMASTER_SPEC_v1.md', 'JIRA_SPEC_v1.md', 'JenkinsConfig.md',
-    'Jenkinsfile.template', 'graphs', 'subscriber.js', 'dispatch-snapshot.js',
+    'Jenkinsfile.template', 'graphs', 'binding', 'subscriber.js', 'dispatch-snapshot.js',
     'dispatch-snapshot.test.js', 'channel-suffixes.js', 'subscriber.test.js'];
   for (const rel of keptOnTheMount) {
     assert.ok(fs.existsSync(path.join(__dirname, rel)), `${rel} is on the mount`);
@@ -640,7 +674,7 @@ test('the real setup/ tree snapshots exactly the four entries, and the state der
   );
 
   // a2a-submit.js derives its per-session state directory from
-  // VERTAIR_COMMONS_DIR's parent, and the definitions and handbooks sitting in
+  // VERTAIR_COMMONS_DIR's parent, and the modules and handbooks sitting in
   // that same parent must not have moved it.
   const env = sessionEnv(snapshot, '/usr/bin');
   assert.strictEqual(path.join(path.dirname(env.VERTAIR_COMMONS_DIR), 'state'), snapshot.stateDir);
@@ -746,24 +780,23 @@ test('a stray file one level inside commons/ is caught, and does move the versio
   assert.notStrictEqual(orphaned.version, clean.version);
 });
 
-test('the other three snapshotted entries are flat, which is what makes enumerating them once enough', () => {
-  // The scope decision for `agents/` and the two handbooks, asserted rather
-  // than assumed. A handbook is a regular file and has no inside to reach. The
-  // four role definitions are regular files too, so the readdirSync of
-  // `agents/` above *is* its full depth — and the only way that stops being
-  // true is a subdirectory appearing there, which this fails on. At that point
-  // `agents/` needs what `commons/` has above; until then it does not, because
-  // nothing in it is executable or on the session PATH.
+test('the handbooks are regular files, and nothing in the snapshotted modules is executable', () => {
+  // The scope decision for `modules/` and the two handbooks, asserted rather
+  // than assumed. A handbook is a regular file and has no inside to reach.
+  // `modules/` is a tree, but what makes `commons/` need its full-depth
+  // classification above is that a file in it can become a command an agent
+  // runs by name: `markExecutables` runs over `commons/` only, and only
+  // `commons/tools/` is on the session PATH. So no file under `modules/` may
+  // be executable in the snapshot, which this fails on.
   const snapshot = createSnapshot({ source: __dirname, root: makeRoot() });
 
   for (const rel of ['DESKTOP_HANDBOOK_v1.md', 'DEVOPS_HANDBOOK_v1.md']) {
     assert.ok(fs.statSync(path.join(snapshot.dispatchDir, rel)).isFile(), `${rel} is a regular file`);
   }
-  assert.deepStrictEqual(
-    treeOf(path.join(snapshot.dispatchDir, 'agents')).directories,
-    [],
-    'agents/ has a subdirectory, so the readdirSync enumeration of it is no longer its full depth'
-  );
+  const modulesDir = path.join(snapshot.dispatchDir, 'modules');
+  const files = treeOf(modulesDir).files;
+  assert.ok(files.length > 0, 'the snapshot carries the modules');
+  assert.deepStrictEqual(files.filter(rel => fs.statSync(path.join(modulesDir, rel)).mode & 0o111), []);
 });
 
 test('no snapshotted markdown in the real setup/ tree still names a snapshotted entry under /agent-docs', () => {
@@ -789,7 +822,7 @@ test('no snapshotted markdown in the real setup/ tree still names a snapshotted 
   assert.deepStrictEqual(offenders, []);
   // And the rewrite really did something, so this is not vacuous.
   assert.deepStrictEqual(snapshot.rewritten,
-    ['DESKTOP_HANDBOOK_v1.md', 'DEVOPS_HANDBOOK_v1.md', 'agents/devops-agent.md']);
+    ['DESKTOP_HANDBOOK_v1.md', 'DEVOPS_HANDBOOK_v1.md', DEVOPS]);
 });
 
 // Every `*_HANDBOOK_v1.md` mention in a snapshotted markdown file, as the
@@ -819,7 +852,7 @@ function bareHandbookMentions(dispatchDir) {
 
 test('no snapshotted markdown names a snapshotted handbook by bare filename', () => {
   // The handbooks sit at the dispatch directory's root while a definition
-  // naming one sits in `agents/`, so a bare name resolves from neither. Only an
+  // naming one sits in `modules/<module>/instructions/`, so a bare name resolves from neither. Only an
   // absolute `/agent-docs/...` path is a path the rewrite can carry into the
   // snapshot, and the prefix test above cannot catch a bare one.
   const snapshot = createSnapshot({ source: __dirname, root: makeRoot() });
@@ -831,7 +864,7 @@ test('a bare handbook mention added to a snapshotted document is caught', () => 
   // 83 found — a definition and a handbook each naming the other handbook by
   // bare filename — names both files.
   const source = makeMount();
-  fs.writeFileSync(path.join(source, 'agents/devops-agent.md'),
+  fs.writeFileSync(path.join(source, DEVOPS),
     'See `DESKTOP_HANDBOOK_v1.md` for desktop builds.\n');
   fs.writeFileSync(path.join(source, 'DESKTOP_HANDBOOK_v1.md'),
     '# Desktop handbook\n\nIt supplements `DEVOPS_HANDBOOK_v1.md`.\n');
@@ -839,7 +872,7 @@ test('a bare handbook mention added to a snapshotted document is caught', () => 
 
   assert.deepStrictEqual(bareHandbookMentions(snapshot.dispatchDir), [
     'DESKTOP_HANDBOOK_v1.md: DEVOPS_HANDBOOK_v1.md',
-    'agents/devops-agent.md: DESKTOP_HANDBOOK_v1.md',
+    `${DEVOPS}: DESKTOP_HANDBOOK_v1.md`,
   ]);
 });
 
@@ -879,11 +912,79 @@ test('the subscriber rewrites the prompt it received before writing it to the se
   // happens after the snapshot it rewrites onto exists.
   const subscriber = fs.readFileSync(path.join(__dirname, 'subscriber.js'), 'utf8');
   assert.match(subscriber, /rewriteAgentPaths,\n/);
-  const created = subscriber.indexOf('snapshot = createSnapshot()');
+  const created = subscriber.indexOf('snapshot = createSnapshot({ skills: launch.skills });');
+  assert.notStrictEqual(created, -1, 'the subscriber snapshots the dispatch\'s effective skills');
   const rewritten = subscriber.indexOf('const sessionPrompt = rewriteAgentPaths(prompt, snapshot);');
   const written = subscriber.indexOf('child.stdin.write(sessionPrompt);');
   assert.notStrictEqual(rewritten, -1, 'the subscriber rewrites the prompt');
   assert.notStrictEqual(written, -1, 'and writes the rewritten prompt, not the one it received');
   assert.ok(created < rewritten && rewritten < written);
   assert.strictEqual(subscriber.split('child.stdin.write(').length - 1, 1, 'and writes stdin once');
+});
+
+// The effective skills (Agent Definitions REQ-06, REQ-07): a dispatch's
+// snapshot holds the skills its block names and no others, found in the
+// commons or in a module, and the version stamp describes that set.
+
+const COMMENT_THREADS = { 'commons/skills/comment-threads/SKILL.md': '---\nname: comment-threads\n---\nbody\n' };
+
+test('a snapshot given skills holds exactly those, from the commons and from a module, each once', () => {
+  const source = makeMount(COMMENT_THREADS);
+  const snapshot = createSnapshot({ source, root: makeRoot(),
+    skills: ['comment-threads', 'requirements-first', 'comment-threads'] });
+
+  assert.deepStrictEqual(fs.readdirSync(path.join(snapshot.commonsDir, 'skills')).sort(),
+    ['comment-threads', 'requirements-first']);
+  assert.strictEqual(
+    fs.readFileSync(path.join(snapshot.commonsDir, 'skills', 'requirements-first', 'SKILL.md'), 'utf8'),
+    fs.readFileSync(path.join(source, 'modules/core/skills/requirements-first/SKILL.md'), 'utf8'));
+  assert.ok(!fs.existsSync(path.join(snapshot.dispatchDir, 'effective-skills')), 'no staging directory is left');
+  // The mount itself is untouched.
+  assert.ok(fs.existsSync(path.join(source, 'commons/skills/a2a-submit/SKILL.md')));
+});
+
+test('an empty skill list leaves an empty skills directory, and no list copies the commons skills as they are', () => {
+  const source = makeMount(COMMENT_THREADS);
+  const none = createSnapshot({ source, root: makeRoot(), skills: [] });
+  assert.deepStrictEqual(fs.readdirSync(path.join(none.commonsDir, 'skills')), []);
+
+  const all = createSnapshot({ source, root: makeRoot() });
+  assert.deepStrictEqual(fs.readdirSync(path.join(all.commonsDir, 'skills')).sort(), ['a2a-submit', 'comment-threads']);
+});
+
+test('a skill in no skills directory fails the snapshot, naming it, and leaves nothing behind', () => {
+  const source = makeMount(COMMENT_THREADS);
+  const root = makeRoot();
+  assert.throws(() => createSnapshot({ source, root, skills: ['a2a-submit', 'no-such-skill'] }),
+    /the skill "no-such-skill" is in no skills directory of the snapshot/);
+  assert.deepStrictEqual(fs.readdirSync(root), []);
+});
+
+test('a skill in both the commons and a module fails the snapshot, naming both directories', () => {
+  const source = makeMount({ 'modules/core/skills/a2a-submit/SKILL.md': '---\nname: a2a-submit\n---\nother\n' });
+  const root = makeRoot();
+  assert.throws(() => createSnapshot({ source, root, skills: ['a2a-submit'] }),
+    /the skill "a2a-submit" is in two skills directories: commons\/skills\/a2a-submit and modules\/core\/skills\/a2a-submit/);
+  assert.deepStrictEqual(fs.readdirSync(root), []);
+});
+
+test('the version stamp describes the effective skills: a different set gives a different stamp', () => {
+  const source = makeMount(COMMENT_THREADS);
+  const one = createSnapshot({ source, root: makeRoot(), skills: ['a2a-submit'] });
+  const same = createSnapshot({ source, root: makeRoot(), skills: ['a2a-submit'] });
+  const two = createSnapshot({ source, root: makeRoot(), skills: ['a2a-submit', 'comment-threads'] });
+  assert.strictEqual(one.version, same.version);
+  assert.notStrictEqual(one.version, two.version);
+});
+
+test('hashSnapshot over one skill is that skill\'s version: it moves with that skill and no other', () => {
+  const source = makeMount(COMMENT_THREADS);
+  const skills = path.join(source, 'commons', 'skills');
+  const before = { a: hashSnapshot(skills, ['a2a-submit']), c: hashSnapshot(skills, ['comment-threads']) };
+  assert.match(before.a, /^[0-9a-f]{64}$/);
+  assert.notStrictEqual(before.a, before.c);
+
+  fs.appendFileSync(path.join(skills, 'comment-threads', 'SKILL.md'), 'one more line\n');
+  assert.strictEqual(hashSnapshot(skills, ['a2a-submit']), before.a);
+  assert.notStrictEqual(hashSnapshot(skills, ['comment-threads']), before.c);
 });

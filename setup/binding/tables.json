@@ -1,0 +1,17 @@
+{
+  "about": "The harness binding's two tables (Agent Definitions REQ-09), the only place a harness tool name or a harness model appears. tools: each Vertair tool name to the harness tools that provide it; a script tool maps to none, and a harness tool with no Vertair name has no row. models: each model reference to the harness model it resolves to. ScrumMaster reads this file from /agent-docs/binding/tables.json at every dispatch; setup/subscriber.js reads it beside itself at every launch.",
+  "tools": {
+    "read-file": ["Read"],
+    "edit-file": ["Edit", "NotebookEdit"],
+    "write-file": ["Write"],
+    "search-files": ["Glob", "Grep"],
+    "run-shell": ["Bash"],
+    "fetch-web": ["WebFetch"],
+    "search-web": ["WebSearch"],
+    "a2a-submit": [],
+    "request-artifact": []
+  },
+  "models": {
+    "standard": "claude-opus-5-5"
+  }
+}

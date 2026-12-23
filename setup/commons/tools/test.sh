@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The container-side suite. Six test files:
+# The container-side suite. Eight test files:
 #
 #   request-artifact.test.js      the artifact helper, against real Redis
 #   streams.test.js               the Streams consumer's reclaim lease, against
@@ -8,6 +8,10 @@
 #                                 file/stdin entry point (gateway-publish.js)
 #   a2a-submit.test.js            the constructor an agent invokes (a2a-submit.js)
 #   ../../dispatch-snapshot.test.js  the per-dispatch commons snapshot
+#   ../../subscriber.test.js      the subscriber's suffixes from the module
+#                                 manifests, and the binding's launch through a
+#                                 real dispatch, against real Redis
+#   ../../binding/tables.test.js  the binding's tool and model tables
 #   ../../../services/pm-agents/code-access.test.js  the PM Agents code mirror
 #
 # The two a2a files run their tool as a real child process against the same
@@ -111,12 +115,13 @@ const path = require('node:path');
 const { isBuiltin } = require('node:module');
 
 // Exactly the files this suite loads: every .js in this directory (the four
-// test files and the tools they run as child processes), plus the fifth test
-// file and its module, which live in setup/. Not all of setup/ — subscriber.js
-// is the container runtime's and nothing here loads it, so a dependency of its
-// own must not be able to refuse this suite.
+// test files and the tools they run as child processes), plus the test files
+// and modules that live in setup/: the snapshot, the subscriber (which
+// subscriber.test.js runs as a process), its suffix module, and the binding's
+// tables test.
 const files = fs.readdirSync('.').filter((entry) => entry.endsWith('.js'))
-  .concat([path.join('..', '..', 'dispatch-snapshot.js'), path.join('..', '..', 'dispatch-snapshot.test.js')]);
+  .concat(['dispatch-snapshot.js', 'dispatch-snapshot.test.js', 'subscriber.js', 'subscriber.test.js',
+    'channel-suffixes.js', path.join('binding', 'tables.test.js')].map((file) => path.join('..', '..', file)));
 
 const names = new Set();
 for (const entry of files) {
@@ -162,4 +167,6 @@ flock "$LOCK_FILE" node --test \
   a2a-validate.test.js \
   a2a-submit.test.js \
   ../../dispatch-snapshot.test.js \
+  ../../subscriber.test.js \
+  ../../binding/tables.test.js \
   ../../../services/pm-agents/code-access.test.js

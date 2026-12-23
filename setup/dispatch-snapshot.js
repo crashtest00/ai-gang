@@ -15,24 +15,33 @@
  *
  * What is snapshotted is everything an agent *reads during its session*, not
  * only what is common to every agent (SNAPSHOT_ENTRIES below): `commons/`, the
- * four per-role definitions in `agents/`, and the two role handbooks. The
- * definitions and handbooks are not common — they are per-role — but a session
- * reads them inside itself: ScrumMaster's prompt carries the definition's
- * *path*, so the session opens the file, and `agents/devops-agent.md` makes a
- * mid-session read of `DEVOPS_HANDBOOK_v1.md` mandatory. Left on the mount they
- * were exactly the hazard the snapshot exists to remove (V5.0 audit row 26,
- * Amendment 1). What stays on the mount is what no agent reads as an
- * instruction: the two specifications, `JenkinsConfig.md`, the Jenkinsfile
- * template, `graphs/`, `subscriber.js` itself, and this module and its own
- * test — which together account for all twelve of `setup/`'s top-level
- * entries (V5.0 audit row 89).
+ * modules in `modules/` with the instruction files their definitions name, and
+ * the two role handbooks. The instruction files and handbooks are not common —
+ * they are per-role — but a session reads them inside itself: ScrumMaster's
+ * prompt carries each instruction file's *path*, so the session opens the
+ * file, and the DevOps instruction file makes a mid-session read of
+ * `DEVOPS_HANDBOOK_v1.md` mandatory. Left on the mount they were exactly the
+ * hazard the snapshot exists to remove (V5.0 audit row 26, Amendment 1;
+ * Agent Definitions REQ-09). What stays on the mount is what no agent reads as
+ * an instruction: the two specifications, `JenkinsConfig.md`, the Jenkinsfile
+ * template, `graphs/`, the binding's tables in `binding/`, `subscriber.js`
+ * itself and its suffix module, and this module and the two tests beside it
+ * (V5.0 audit row 89).
+ *
+ * The snapshot's `commons/skills/` holds the dispatch's effective skills and
+ * no others when the caller names them (Agent Definitions REQ-06): each copied
+ * from `commons/skills/` or from a module's `skills/`, before the version is
+ * taken, so the version describes the skills the session reads and both
+ * installers of the snapshot's skills install exactly that set.
  *
  * Layout of one dispatch, rooted at a directory this module mints:
  *
  *   <root>/dispatch-XXXXXX/commons/               VERTAIR_COMMONS_DIR
  *   <root>/dispatch-XXXXXX/commons/tools/         first on the session's PATH
- *   <root>/dispatch-XXXXXX/commons/skills/        installed into ~/.claude/skills
- *   <root>/dispatch-XXXXXX/agents/<role>.md       the per-role definitions
+ *   <root>/dispatch-XXXXXX/commons/skills/        the effective skills, installed
+ *                                                 into the session's skills home
+ *   <root>/dispatch-XXXXXX/modules/<module>/      the modules and their
+ *                                                 instruction files
  *   <root>/dispatch-XXXXXX/DEVOPS_HANDBOOK_v1.md  the role handbooks
  *   <root>/dispatch-XXXXXX/DESKTOP_HANDBOOK_v1.md
  *   <root>/dispatch-XXXXXX/state/                 per-session state, beside it
@@ -87,8 +96,8 @@ const path = require('path');
 const MOUNT_SOURCE = '/agent-docs';
 
 // The path prefix an agent is *given* for a mounted file — in ScrumMaster's
-// prompt (`services/scrummaster/config/agents.json`'s `definitionPath` values,
-// printed by `prompt.js`) and inside the role definitions themselves. It is the
+// prompt (the instruction files' paths, printed by `prompt.js`) and inside the
+// instruction files themselves. It is the
 // container-side constant the rewrite keys on, and it stays `/agent-docs` even
 // when `source` below is a test directory: what is being rewritten is the text
 // those two places already contain.
@@ -98,7 +107,7 @@ const MOUNT_PATH = '/agent-docs';
 // mount. Every one of them must be present: a dispatch that cannot carry one
 // cannot make REQ-02's promise about it, and failing the dispatch loudly is
 // better than a session reading a file that a `git pull` can change under it.
-const SNAPSHOT_ENTRIES = ['commons', 'agents', 'DEVOPS_HANDBOOK_v1.md', 'DESKTOP_HANDBOOK_v1.md'];
+const SNAPSHOT_ENTRIES = ['commons', 'modules', 'DEVOPS_HANDBOOK_v1.md', 'DESKTOP_HANDBOOK_v1.md'];
 
 // Outside the project's working tree by construction.
 const SNAPSHOT_ROOT = path.join(os.tmpdir(), 'vertair-dispatch');
@@ -164,8 +173,8 @@ function snapshotDirectories(dir, entries) {
 // file, in sorted relative-path order, the path and the SHA-256 of its bytes.
 // Content-derived, so it needs no maintenance and cannot drift, and equal for
 // two sessions that ran the same commons — which is what a session record has
-// to be able to say. It covers every snapshotted entry, so it differs when a
-// role definition or a handbook differs and `VERTAIR_COMMONS_VERSION` describes
+// to be able to say. It covers every snapshotted entry, so it differs when an
+// instruction file or a handbook differs and `VERTAIR_COMMONS_VERSION` describes
 // everything the session read (Amendment 1). File modes are deliberately
 // outside the hash: `markExecutables` below sets them from the content itself,
 // so they add nothing and a source tree that lost its executable bits still
@@ -177,6 +186,9 @@ function snapshotDirectories(dir, entries) {
 // tell them apart would describe two sessions that ran differently as having
 // run the same commons (V5.0 audit row 32). The two section labels keep a
 // directory's name from ever colliding with a file's.
+//
+// Exported for one skill's version (Agent Definitions REQ-07): for a skill at
+// `<dir>/<name>`, `hashSnapshot(dir, [name])`.
 function hashSnapshot(dir, entries) {
   const digest = crypto.createHash('sha256');
   digest.update('directories\n', 'utf8');
@@ -197,8 +209,8 @@ function hashSnapshot(dir, entries) {
 // Mark every copied tool executable, so a tool on PATH is invoked by name and
 // its shebang runs it — no `node` and no path. A file that starts with `#!`
 // says it is meant to be executed; the shared modules a tool requires do not,
-// and are left alone. Only the commons holds executables: a role definition and
-// a handbook are read, never run.
+// and are left alone. Only the commons holds executables: an instruction file
+// and a handbook are read, never run.
 function markExecutables(dir) {
   const marked = [];
   for (const rel of listFiles(dir)) {
@@ -227,13 +239,13 @@ function markExecutables(dir) {
  * inside that session's own snapshot rather than the live mount", applied to
  * the two places such a path reaches an agent:
  *
- *   - the dispatch prompt, whose first lines are ScrumMaster's fixed
- *     `definitionPath` — a value in `services/scrummaster/config/agents.json`,
- *     which this feature does not change, so the subscriber rewrites the prompt
- *     it received before spawning the session (the mechanism REQ-02 names);
- *   - the snapshotted documents themselves, because a role definition names the
- *     handbook it makes mandatory by absolute mount path
- *     (`agents/devops-agent.md`).
+ *   - the dispatch prompt, whose `## ROLE` section names the agent's
+ *     instruction files under `/agent-docs/modules/`, so the subscriber
+ *     rewrites the prompt it received before spawning the session (the
+ *     mechanism REQ-02 names);
+ *   - the snapshotted documents themselves, because an instruction file names
+ *     the handbook it makes mandatory by absolute mount path (the DevOps
+ *     Agent's).
  *
  * A path under an entry that is *not* snapshotted is left alone, because the
  * mount is still where it lives and still where it should be read from: the two
@@ -282,12 +294,47 @@ function rewriteSnapshottedDocs(snapshot) {
   return rewritten;
 }
 
+// Replace the snapshot's `commons/skills/` with exactly the named skills, in
+// the snapshot's own copies: each from `commons/skills/<name>` or from
+// `modules/<module>/skills/<name>`. A name found in neither, or in two of
+// those directories, fails the dispatch, naming the skill (and both paths):
+// ScrumMaster refuses such a task before it is sent (Agent Definitions
+// REQ-06), so reaching this is a dispatch the subscriber cannot run as named.
+function keepEffectiveSkills(dispatchDir, skills) {
+  const commonsSkills = path.join(dispatchDir, 'commons', 'skills');
+  const holders = [commonsSkills];
+  const modulesDir = path.join(dispatchDir, 'modules');
+  if (fs.existsSync(modulesDir)) {
+    for (const entry of fs.readdirSync(modulesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isDirectory()) holders.push(path.join(modulesDir, entry.name, 'skills'));
+    }
+  }
+  const found = [];
+  for (const name of new Set(skills)) {
+    const at = holders.map(dir => path.join(dir, name)).filter(dir => fs.existsSync(path.join(dir, 'SKILL.md')));
+    if (at.length === 0) throw new Error(`the skill "${name}" is in no skills directory of the snapshot`);
+    if (at.length > 1) {
+      throw new Error(`the skill "${name}" is in two skills directories: ${at.map(dir => path.relative(dispatchDir, dir)).join(' and ')}`);
+    }
+    found.push([name, at[0]]);
+  }
+  const kept = path.join(dispatchDir, 'effective-skills');
+  fs.mkdirSync(kept);
+  for (const [name, from] of found) fs.cpSync(from, path.join(kept, name), { recursive: true });
+  fs.rmSync(commonsSkills, { recursive: true, force: true });
+  fs.renameSync(kept, commonsSkills);
+}
+
 /**
  * Take one dispatch's snapshot. Returns the paths the caller needs plus the
  * version stamp. Every dispatch gets its own directory — `mkdtemp` is what
  * guarantees two successive dispatches in one container cannot share one.
+ *
+ * `skills`, when given, is the dispatch's effective skills: the snapshot's
+ * `commons/skills/` then holds those and no others (keepEffectiveSkills).
+ * Without it the commons' skills are copied as they are.
  */
-function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries = SNAPSHOT_ENTRIES } = {}) {
+function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries = SNAPSHOT_ENTRIES, skills } = {}) {
   fs.mkdirSync(root, { recursive: true });
   const dispatchDir = fs.mkdtempSync(path.join(root, 'dispatch-'));
   // `mkdtemp` has already minted the directory, so everything after it runs
@@ -314,6 +361,7 @@ function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries =
     for (const entry of entries) {
       fs.cpSync(path.join(source, entry), path.join(dispatchDir, entry), { recursive: true, dereference: true });
     }
+    if (skills) keepEffectiveSkills(dispatchDir, skills);
     fs.mkdirSync(stateDir, { recursive: true });
     const executables = markExecutables(commonsDir);
     const snapshot = {
@@ -335,9 +383,10 @@ function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries =
 
 /**
  * Replace the contents of the session user's skills directory with this
- * snapshot's `skills/`, wholesale. That directory is where Claude Code
+ * snapshot's `skills/`, wholesale. That directory is where the harness
  * discovers skills and nothing else installs any there, so a replacement — not
- * a merge — is what makes the session's skills exactly the snapshot's.
+ * a merge — is what makes the session's skills exactly the snapshot's: the
+ * dispatch's effective skills (createSnapshot's `skills`).
  */
 function installSkills(snapshot, skillsHome = SKILLS_HOME) {
   const from = path.join(snapshot.commonsDir, 'skills');
@@ -353,7 +402,7 @@ function installSkills(snapshot, skillsHome = SKILLS_HOME) {
  * The commons half of the session's environment: the snapshot's tools first on
  * PATH, the snapshot directory, and the version stamp.
  *
- * Three values, and no fourth for the definitions and handbooks: their paths
+ * Three values, and no fourth for the instruction files and handbooks: their paths
  * reach the session in its prompt and in the documents themselves, already
  * rewritten, and REQ-03's acceptance counts the session's variables at seven.
  */
@@ -400,4 +449,12 @@ function pruneSnapshotRoot(root = SNAPSHOT_ROOT) {
   return removed.sort();
 }
 
-module.exports = { createSnapshot, installSkills, sessionEnv, rewriteAgentPaths, removeSnapshot, pruneSnapshotRoot };
+module.exports = {
+  createSnapshot,
+  installSkills,
+  sessionEnv,
+  rewriteAgentPaths,
+  removeSnapshot,
+  pruneSnapshotRoot,
+  hashSnapshot,
+};
