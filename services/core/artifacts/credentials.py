@@ -11,22 +11,24 @@ presents the token as ``Authorization: Bearer <token>``.
 A credential names an agent, never a person: a person is named only by Core's
 session (REQ-11, REQ-12).
 
-The agents catalog is read from ``AGENTS_CATALOG_PATH`` at every use, not
-through ``workitems.registry``, which caches the catalog for the life of the
-process and refuses a catalog that drops an id ``projects.json`` still lists.
-An id removed from the catalog is refused at its credential's next call.
+The agent ids are read from the installed modules' manifests
+(``VERTAIR_MODULES_PATH``) at every use, through
+``workitems.registry.module_agent_ids``, not from ``workitems.registry``'s
+index, which caches the roster for the life of the process. An id removed
+with its module is refused at its credential's next call.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import secrets
 from typing import Optional
 
 from django.conf import settings
 from django.utils import timezone
+
+from workitems import registry
 
 from .models import CLASS_SCOPES, CREDENTIAL_CLASS_AGENT, LibraryCredential
 
@@ -45,13 +47,8 @@ def hash_token(token: str) -> str:
 
 
 def catalog_agent_ids() -> set[str]:
-    """The agent ids in the catalog as the file stands now."""
-    path = settings.AGENTS_CATALOG_PATH
-    with open(path, encoding='utf-8') as fh:
-        raw = json.load(fh)
-    agents = raw.get('agents') if isinstance(raw, dict) else None
-    return {entry['id'] for entry in agents or []
-            if isinstance(entry, dict) and isinstance(entry.get('id'), str) and entry['id']}
+    """The agent ids the installed modules offer, as the manifests stand now."""
+    return registry.module_agent_ids()
 
 
 def issue(credential_class: str, name: str) -> tuple[LibraryCredential, str]:
@@ -64,10 +61,10 @@ def issue(credential_class: str, name: str) -> tuple[LibraryCredential, str]:
         try:
             known = catalog_agent_ids()
         except (OSError, ValueError) as err:
-            raise CredentialRefused(f'cannot read the agents catalog {settings.AGENTS_CATALOG_PATH}: {err}') from err
+            raise CredentialRefused(f'cannot read the agent modules {settings.VERTAIR_MODULES_PATH}: {err}') from err
         if name not in known:
-            raise CredentialRefused(f'{name!r} is not an agent id in the agents catalog '
-                                    f'{settings.AGENTS_CATALOG_PATH}')
+            raise CredentialRefused(f'{name!r} is not an agent id in the installed modules '
+                                    f'under {settings.VERTAIR_MODULES_PATH}')
     token = secrets.token_urlsafe(TOKEN_BYTES)
     credential = LibraryCredential.objects.create(
         credential_class=credential_class, name=name, scopes=list(CLASS_SCOPES[credential_class]),

@@ -12,7 +12,7 @@ configured project:
 The streams are ScrumMaster's; Core only reads them, in its own group, beside
 the groups already on them (``scrummaster`` on a gateway stream, ``agent-
 {suffix}`` on an agent channel stream). It enumerates them from the same
-``agents.json``/``projects.json`` ScrumMaster reads (``registry.py``), once,
+installed modules' manifests and the ``projects.json`` ScrumMaster reads (``registry.py``), once,
 when the consumers start, and starts one archive consumer per distinct stream
 name, since two agents may share a ``channelSuffix``.
 
@@ -73,7 +73,9 @@ def archive_targets() -> list[dict[str, str]]:
 
     for project in registry.get_project_names():
         add(registry.gateway_stream_name(project), project, GATEWAY_STREAM)
-        for agent_id in registry.get_project(project)['agents']:
+        # An absent agent has no manifest entry and so no stream (Agent
+        # Discovery REQ-05): the installed agents only.
+        for agent_id in registry.get_installed_project_agents(project):
             suffix = registry.get_agent(agent_id)['routing']['channelSuffix']
             add(registry.agent_stream_name(project, suffix), project, AGENT_CHANNEL_STREAM)
     return targets

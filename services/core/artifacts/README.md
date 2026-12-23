@@ -308,7 +308,7 @@ edited or removed, with its action). A consumer that handles only
 
 | Item | Where | Notes |
 | --- | --- | --- |
-| Credential | table `library_credential` | Class `agent` only, named for an id in the agents catalog (`AGENTS_CATALOG_PATH`, read at issue and at every use). Scopes `register`, `status`, `merge`, stored on the row; every call is authorized by them. Only the token's SHA-256 is stored (`ck_library_credential_token_hash`). |
+| Credential | table `library_credential` | Class `agent` only, named for an id an installed module offers (the manifests under `VERTAIR_MODULES_PATH`, read at issue and at every use). Scopes `register`, `status`, `merge`, stored on the row; every call is authorized by them. Only the token's SHA-256 is stored (`ck_library_credential_token_hash`). |
 | Issue | `python manage.py issue_library_credential --class agent --name <agent id>` | Prints the token alone on standard output, once; the id and scopes go to standard error. |
 | Revoke | `python manage.py revoke_library_credential <id>` | The credential is refused (401) from its next call. |
 | The token in the container | `services/pm-agents/credentials/<agent id>`, mounted read-only at `/run/pm-agents-source/library/<agent id>` (root only) and copied at every start to `/run/secrets/library/<agent id>`, owned by that agent's user and readable by it alone | Never committed, never in the image. The copy is made at start, so a reissued token takes a container restart. |
