@@ -48,6 +48,9 @@ test('each view opens in one click from any other, and the current one is marked
   await user.click(screen.getByRole('link', { name: 'Workflow' }));
   expect(await screen.findByRole('heading', { name: 'Workflow' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Workflow' })).toHaveAttribute('aria-current', 'page');
+  await user.click(screen.getByRole('link', { name: 'Prototypes' }));
+  expect(await screen.findByRole('heading', { name: 'Prototypes' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Prototypes' })).toHaveAttribute('aria-current', 'page');
   await user.click(screen.getByRole('link', { name: 'Overview' }));
   expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
 });

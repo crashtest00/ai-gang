@@ -41,3 +41,10 @@ test('the workflow view keeps its project and its tab in the fragment', () => {
   expect(formatRoute({ view: 'workflow', project: 'alpha', tab: 'statuses' })).toBe('#/workflow?project=alpha&tab=statuses');
   expect(formatRoute({ view: 'workflow' })).toBe('#/workflow');
 });
+
+test('the prototype view keeps its project in the fragment', () => {
+  expect(parseHash('#/prototypes?project=alpha')).toEqual({ view: 'prototypes', project: 'alpha' });
+  expect(parseHash('#/prototypes')).toEqual({ view: 'prototypes', project: undefined });
+  expect(formatRoute({ view: 'prototypes', project: 'alpha' })).toBe('#/prototypes?project=alpha');
+  expect(formatRoute({ view: 'prototypes' })).toBe('#/prototypes');
+});
