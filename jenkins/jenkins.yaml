@@ -44,8 +44,20 @@ credentials:
               id: "github-api-token"
               description: "GitHub PAT (Secret Text) — required by the classic github plugin's webhook/status-check management, which only accepts Secret Text credentials, not usernamePassword"
               secret: "${GITHUB_TOKEN}"
-          # Deploy credentials added here once deployment targets are decided
-          # e.g. Railway, Render, Fly.io
+          # The Beta and Prod deploy key, as an "SSH Username with private
+          # key" credential. docker-compose.yml mounts the file
+          # DEPLOY_SSH_KEY_FILE names (scripts/setup-beta-vm.sh generates the
+          # key and sets it) at this path; JCasC reads it at startup. Every
+          # deploy `ssh` step binds it with sshUserPrivateKey and checks the
+          # host against the mounted /run/vertair/deploy/known_hosts.
+          - basicSSHUserPrivateKey:
+              scope: GLOBAL
+              id: "deploy-ssh-key"
+              username: "beta-deploy"
+              description: "Beta and Prod deploy key — forced-command SSH to beta-deploy and prod-deploy"
+              privateKeySource:
+                directEntry:
+                  privateKey: "${readFile:/run/vertair/deploy/ssh-key}"
 
 unclassified:
   location:
@@ -125,11 +137,18 @@ jobs:
                   stage('Deploy SHA-pinned preview to the Beta VM') {
                     steps {
                       // Reuses the image already built and tested on the Beta VM for this SHA —
-                      // no rebuild. Runs over the restricted deploy SSH key used for the
-                      // Beta VM remote-deploy mechanism.
-                      sh "ssh beta-deploy@\$BETA_VM_HOST preview-deploy ^${PROJECT_NAME} ^${CANDIDATE_SHA} ^${WORK_ITEM_ID}"
+                      // no rebuild. Runs over the restricted deploy key (the deploy-ssh-key
+                      // credential), checking the Beta VM's host key against the recorded
+                      // known_hosts. preview-deploy.sh exits non-zero unless the
+                      // preview answers, and its last line is PREVIEW_URL=<url>: the link,
+                      // with the scheme and port the Beta VM's configuration gives it.
+                      withCredentials([sshUserPrivateKey(credentialsId: 'deploy-ssh-key', keyFileVariable: 'DEPLOY_KEY')]) {
+                        sh 'status=0; ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/vertair/deploy/known_hosts beta-deploy@"$BETA_VM_HOST" preview-deploy "$PROJECT_NAME" "$CANDIDATE_SHA" "$WORK_ITEM_ID" > preview-deploy.out || status=$?; cat preview-deploy.out; exit $status'
+                      }
                       script {
-                        env.PREVIEW_URL = "https://rc-^${env.CANDIDATE_SHA}.^${env.PREVIEW_DOMAIN}"
+                        def reported = readFile('preview-deploy.out').readLines().find { it.startsWith('PREVIEW_URL=') }
+                        if (!reported) { error('preview-deploy reported no PREVIEW_URL line, so there is no preview link to report.') }
+                        env.PREVIEW_URL = reported.substring('PREVIEW_URL='.length())
                       }
                     }
                   }
@@ -268,8 +287,11 @@ jobs:
                         // A failed deploy is recorded rather than thrown, so a desktop
                         // project's tag (the next stage, its release) is still made;
                         // 'Fail on a failed production deploy' then fails the job (BF-014).
-                        def status = sh(script: "ssh prod-deploy@\$PROD_VM_HOST deploy ^${PROJECT_NAME} ^${CANDIDATE_SHA}", returnStatus: true)
-                        if (status != 0) { env.DEPLOY_FAILED = env.STAGE_NAME }
+                        // Over the same deploy key and recorded known_hosts as Beta.
+                        withCredentials([sshUserPrivateKey(credentialsId: 'deploy-ssh-key', keyFileVariable: 'DEPLOY_KEY')]) {
+                          def status = sh(script: 'ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/vertair/deploy/known_hosts prod-deploy@"$PROD_VM_HOST" deploy "$PROJECT_NAME" "$CANDIDATE_SHA"', returnStatus: true)
+                          if (status != 0) { env.DEPLOY_FAILED = env.STAGE_NAME }
+                        }
                       }
                     }
                   }
@@ -308,7 +330,9 @@ jobs:
                   stage('Tear down the preview container') {
                     steps {
                       script { env.CURRENT_STAGE = env.STAGE_NAME }
-                      sh "ssh beta-deploy@\$BETA_VM_HOST preview-teardown ^${PROJECT_NAME} ^${CANDIDATE_SHA} || true"
+                      withCredentials([sshUserPrivateKey(credentialsId: 'deploy-ssh-key', keyFileVariable: 'DEPLOY_KEY')]) {
+                        sh 'ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/vertair/deploy/known_hosts beta-deploy@"$BETA_VM_HOST" preview-teardown "$PROJECT_NAME" "$CANDIDATE_SHA" || true'
+                      }
                     }
                   }
                   stage('Confirm on the release') {

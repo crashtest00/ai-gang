@@ -24,6 +24,16 @@ One task per invocation. Complete it fully before finishing.
 
 ---
 
+## The Beta Port Contract
+
+Every web app listens on port 8080 inside its container. The Beta VM routes each project's Beta and preview traffic to port 8080, and a Beta deploy reports success only once the app answers there, so an app on any other port never deploys.
+
+- A Dockerfile you write or change sets `ENV PORT=8080` and `EXPOSE 8080`.
+- The server reads `PORT` and defaults to 8080 when it is unset.
+- The app answers `/` with a status other than 404, 502, 503 or 504. The deploy's readiness check reads those as "not answering yet".
+
+---
+
 ## Requesting an Artifact
 
 Some tickets depend on an artifact — a design file, a spec document, a data

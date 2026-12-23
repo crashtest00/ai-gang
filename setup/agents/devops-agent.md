@@ -137,6 +137,8 @@ cleared and it resumes you.
   Jira or in the admin) → `production-promote`
 - `production-promote` job → merges the frozen `release/<sha> → prod` PR, deploy only (no re-test)
 
+**Beta port contract:** every web app listens on port 8080 inside its container. The Beta VM's deploy scripts route each project's Beta and preview traffic to port 8080 and report success only once the app answers there through Traefik. A Dockerfile you write or review sets `ENV PORT=8080` and `EXPOSE 8080`, and the server defaults to 8080 when `PORT` is unset. The readiness check reads a 404, 502, 503 or 504 at `/` as "not answering yet".
+
 **Jenkins container location:** `~/vertair/jenkins/`
 
 **Redis container location:** `~/vertair/services/redis/`
