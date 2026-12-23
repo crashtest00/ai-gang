@@ -19,13 +19,14 @@ import uuid
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.test import Client
 
 from artifacts.models import Artifact
 from tests.test_library_app_support import (
-    AGENT, bearer, csrf, git, git_ref, import_folder, issue, lib, merge, person, read, record_for, save,
+    AGENT, bearer, csrf, git, git_ref, import_folder, issue, lib, merge, person as _new_person, read, record_for, save,
 )
+from tests.artifacts_support import give_second_factor
 from workitems import assignment, store
 from workitems.models import AccessLog
 
@@ -36,6 +37,18 @@ OTHER_PROJECT = 'other-project'
 
 
 # ------------------------------------------------------------ work items
+
+def person(username: str = 'alice', **options) -> Client:
+    """The shared login helper's client; for a user the ``seeded`` fixture already made (it assigns work items to
+    them), the same login steps: change permission, second factor, session, CSRF enforced."""
+    existing = get_user_model().objects.filter(username=username).first()
+    if existing is None:
+        return _new_person(username, **options)
+    existing.user_permissions.add(Permission.objects.get(codename='change_artifact', content_type__app_label='artifacts'))
+    give_second_factor(existing)
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(existing)
+    return client
 
 def _new(project=PROJECT, *, type='task', status='proposed', name='item', priority=0, parent=None, user=None,
          agent=None) -> str:
@@ -334,9 +347,10 @@ def test_req05_listing_stages_nothing_and_leaves_the_working_tree_alone(lib):
 
 def test_req05_only_the_listed_keys_are_added(lib):
     _imported(lib)
-    body = person().get('/api/documents').json()
+    client = person()
+    body = client.get('/api/documents').json()
     (repo,) = body['git']
     assert set(repo) == {'repo', 'tree', 'unmerged'}
     assert set(body) == {'git', 'artifacts'}
-    entries = _entries(person())
+    entries = _entries(client)
     assert set(entries[git_ref('strategy/spec.md')]) == {'name', 'type', 'ref', 'id', 'documentType', 'status'}
