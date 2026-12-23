@@ -1,5 +1,5 @@
 /**
- * Editor-integration layer for the CodeMirror + Tauri desktop app. NOT exported
+ * Editor-integration layer for a CodeMirror-based editor. NOT exported
  * from the module barrel -- it is the only file here that needs an editor, and
  * importing the barrel must not drag CodeMirror in.
  *

@@ -22,7 +22,7 @@ file:
     [User | 2026-09-10T14:30:22+02:00]
     Where does this number come from?
 
-    [claude | 2026-09-10T14:31:05+02:00]
+    [review-agent | 2026-09-10T14:31:05+02:00]
     Q2 actuals, extrapolated. Citation added.
     -->
 

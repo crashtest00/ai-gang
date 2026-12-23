@@ -217,6 +217,55 @@ describe('the Chat panel (REQ-01)', () => {
     expect(screen.queryByRole('log', { name: 'Conversation' })).toBeNull();
   });
 
+  it.each([
+    ['503 (Redis down)', 503, { error: 'Chat is unavailable.' }],
+    ['400', 400, { error: 'bad request' }],
+  ])('keeps a live session listed when its stream answers %s, and opening it again retries', async (_n, status, body) => {
+    const env = await setup();
+    const session = await startAndOpen(env);
+    env.chat.emit(session.sessionId, { type: 'text', text: 'hello' });
+    await screen.findByText('hello');
+    env.chat.refuseNext('events', status, body);
+    act(() => env.chat.streams(session.sessionId)[0].drop());
+    env.chat.reconnect();
+    expect(await screen.findByRole('alert')).toHaveTextContent("The session's events could not be read. Open it again to retry.");
+    // Core's list still holds the session, so the panel does too, and says nothing about it ending.
+    const item = within(screen.getByRole('list', { name: 'Chat sessions' })).getByRole('listitem');
+    expect(item).toHaveAttribute('data-session', session.sessionId);
+    expect(screen.queryByText('The session has ended.')).toBeNull();
+    expect(env.chat.sessions.has(session.sessionId)).toBe(true);
+    // Opening it again connects afresh and shows its events from the first.
+    await env.user.click(within(item).getByRole('button', { name: /^Open session/ }));
+    expect(await screen.findByText('hello')).toBeInTheDocument();
+    expect(env.chat.streams(session.sessionId)).toHaveLength(2);
+  });
+
+  it('keeps the session listed and shows both errors when the stream and the list read both fail', async () => {
+    const env = await setup();
+    const session = await startAndOpen(env);
+    env.chat.refuseNext('events', 503, { error: 'Chat is unavailable.' });
+    env.chat.refuseNext('list', 503, { error: 'Chat is unavailable.' });
+    act(() => env.chat.streams(session.sessionId)[0].drop());
+    env.chat.reconnect();
+    expect(await screen.findByRole('alert')).toHaveTextContent("The session's events could not be read. Open it again to retry.");
+    expect(screen.getByText('Chat is unavailable.')).toBeInTheDocument();
+    const items = within(screen.getByRole('list', { name: 'Chat sessions' })).getAllByRole('listitem');
+    expect(items.map((li) => li.getAttribute('data-session'))).toEqual([session.sessionId]);
+    expect(screen.queryByText('The session has ended.')).toBeNull();
+  });
+
+  it('keeps a reopened session listed when its first connection is refused with 503', async () => {
+    const env = await setup();
+    const session = env.chat.seed();
+    cleanup();
+    renderApp('#/documents');
+    const item = within(await screen.findByRole('list', { name: 'Chat sessions' })).getByRole('listitem');
+    env.chat.refuseNext('events', 503, { error: 'Chat is unavailable.' });
+    await env.user.click(within(item).getByRole('button', { name: /^Open session/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent("The session's events could not be read.");
+    expect(within(screen.getByRole('list', { name: 'Chat sessions' })).getByRole('listitem')).toHaveAttribute('data-session', session.sessionId);
+  });
+
   it('shows an error event from the session in the conversation', async () => {
     const env = await setup();
     const session = await startAndOpen(env);

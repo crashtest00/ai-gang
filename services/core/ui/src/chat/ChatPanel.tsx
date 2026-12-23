@@ -4,8 +4,14 @@ import { refusalText } from '../platform/library';
 import { endSession, eventsUrl, interruptSession, listSessions, sendMessage, startSession, type ChatEvent, type ChatSession } from './api';
 import { applyEvent, emptyTranscript, withPrompt, type Entry, type Transcript } from './transcript';
 
-/** `EventSource.CLOSED`: the browser has given up, which it does for a 404 (the session is gone). */
+/**
+ * `EventSource.CLOSED`: the browser has given up. It does so for any answer but a stream: a 404 (the session is gone),
+ * and also a 503 (Core cannot reach its event store) or a 400, so CLOSED alone does not say the session ended.
+ */
 const CLOSED = 2;
+
+/** Shown when a live session's stream was refused: the session stays listed, and opening it again retries. */
+const STREAM_LOST = "The session's events could not be read. Open it again to retry.";
 
 const button = 'score-ui cursor-pointer rounded-control border border-border bg-transparent px-2 py-0.5 text-foreground disabled:cursor-default disabled:opacity-50';
 
@@ -99,12 +105,15 @@ export function ChatPanel({ repos }: { repos: string[] }) {
         setReconnecting(true);
         return;
       }
-      // Core answered 404: the session ended. It leaves the list.
+      // Whether the session ended is Core's answer, not the closed stream's: re-read the list. Only a list that was
+      // read and lacks the session means it ended; a failed read keeps the session listed, with the list's error.
       setReconnecting(false);
-      setOpen((o) => (o?.sessionId === openId ? null : o));
-      setSessions((list) => (list === null ? list : list.filter((s) => s.sessionId !== openId)));
-      setEndedNote('The session has ended.');
-      void refresh();
+      void refresh().then((live) => {
+        if (openRef.current?.sessionId !== openId) return;
+        setOpen(null);
+        if (live !== null && !live.some((s) => s.sessionId === openId)) setEndedNote('The session has ended.');
+        else setRefusal(STREAM_LOST);
+      });
     };
     return () => source.close();
   }, [openId, refresh]);
