@@ -74,6 +74,13 @@ while read -r name url _rest; do
   git --git-dir="$repo" config --add remote.origin.fetch '+refs/tags/*:refs/tags/*'
   git --git-dir="$repo" config credential.helper \
     "!f() { test \"\$1\" = get && exec git credential-store --file=$credentials get; }; f"
+  # No automatic maintenance. A fetch otherwise may start `git maintenance run
+  # --auto` (or `gc --auto`) detached in the background, and the chmod below
+  # then races it: its objects/maintenance.lock vanishes under `chmod -R`,
+  # which fails, and with `set -e` this script exits 1 after a good fetch (the
+  # v8.2 live run's audit-code-claims task blocked on exactly that).
+  git --git-dir="$repo" config gc.auto 0
+  git --git-dir="$repo" config maintenance.auto false
   if git --git-dir="$repo" fetch --quiet --prune origin; then
     echo "[pm-agents] $name fetched into $repo"
   else
