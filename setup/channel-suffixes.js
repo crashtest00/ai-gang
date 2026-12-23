@@ -79,4 +79,4 @@ function suffixesOrExit(env = process.env, { exit = process.exit, log = console.
   }
 }
 
-module.exports = { resolveSuffixes, suffixesOrExit, catalogPath };
+module.exports = { resolveSuffixes, suffixesOrExit };

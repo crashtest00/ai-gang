@@ -693,6 +693,8 @@ test("the generated compose file mounts the project's own subdirectory of the sh
   const compose = fs.readFileSync(path.join(projectsDir, 'acceptance-project', 'docker-compose.yml'), 'utf8');
   assert.match(compose, /- type: volume\n\s+source: harness\n\s+target: \/home\/vertair\/\.claude\/projects\n\s+volume:\n\s+subpath: acceptance-project\n/);
   assert.match(compose, /\nvolumes:\n  harness:\n    external: true\n    name: vertair-harness\n/);
+  // The subscriber resolves its role suffixes from the catalog; without this mount a project container refuses to start.
+  assert.match(compose, /services\/scrummaster\/config\/agents\.json:\/agent-config\/agents\.json:ro\n/);
   // Nothing else of the harness's configuration directory is mounted.
   assert.equal((compose.match(/\.claude/g) || []).length, 1);
 
