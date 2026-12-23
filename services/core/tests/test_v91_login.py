@@ -231,9 +231,11 @@ def test_req01_the_served_account_paths_answer(db):
         assert Client().get('/accounts/' + path).status_code != 404, path
 
 
-def test_req01_root_redirects_to_the_admin(db):
+def test_req01_root_serves_the_uis_page_not_a_redirect(db):
+    # UI Core Views REQ-01 replaces the redirect to the admin with the UI's
+    # page; logged out, that page is the one link to log in (REQ-02 there).
     response = Client().get('/')
-    assert response.status_code == 302 and response['Location'] == '/django-admin/'
+    assert response.status_code == 200 and b'href="/accounts/login/?next=%2F"' in response.content
 
 
 # --------------------------------------------------------------------------- REQ-02
