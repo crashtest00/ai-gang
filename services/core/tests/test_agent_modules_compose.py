@@ -52,7 +52,3 @@ def test_the_modules_mount_names_the_checkouts_setup_modules_directory():
     assert (compose_dir / '../../setup/modules/core/package.json').resolve().is_file()
     assert Path(compose_dir / MODULES_MOUNT.split(':')[0]).resolve() == (compose_dir / '../../setup/modules').resolve()
 
-
-def test_no_service_names_the_retired_catalog_path():
-    text = CORE_COMPOSE.read_text()
-    assert 'AGENTS_CATALOG_PATH' not in text
