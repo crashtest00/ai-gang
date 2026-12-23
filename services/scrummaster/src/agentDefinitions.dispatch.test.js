@@ -195,8 +195,7 @@ function harness(t, items, { archive } = {}) {
     return { deduped: false };
   });
   t.mock.method(handlers, 'findBlockedMarker', async () => null);
-  
-  
+  t.mock.method(console, 'error', () => {});
   t.mock.method(console, 'log', () => {});
   return out;
 }
