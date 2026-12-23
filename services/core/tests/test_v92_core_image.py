@@ -33,7 +33,10 @@ def _instructions(text: str) -> list[tuple[str, list[str]]]:
         if line == '' or line.startswith('#'):
             continue
         keyword, _, rest = line.partition(' ')
-        out.append((keyword.upper(), shlex.split(rest, posix=True)))
+        keyword = keyword.upper()
+        # Only these lines are tokenised: a shell line such as `RUN echo it's ok` need not be balanced.
+        words = shlex.split(rest, posix=True) if keyword in ('FROM', 'COPY', 'ADD') else rest.split()
+        out.append((keyword, words))
     return out
 
 
@@ -44,9 +47,11 @@ def _stages(text: str) -> list[Stage]:
             words = [w for w in words if not w.startswith('--')]
             name = words[2] if len(words) == 3 and words[1].upper() == 'AS' else None
             stages.append(Stage(image=words[0], name=name))
-        else:
-            assert stages, f'{keyword} before the first FROM'
+        elif stages:
             stages[-1].instructions.append((keyword, words))
+        else:
+            # Only an ARG (often a pinned base image) may come before the first FROM.
+            assert keyword == 'ARG', f'{keyword} before the first FROM'
     return stages
 
 
