@@ -621,15 +621,11 @@ module.exports = {
   issueLikeFromCanonical,
   // Exported for gateway.js's restored pipeline-retry redispatch (V5.2
   // Canonical Delivery State REQ-01), which "follows dispatchConsumer.js's
-  // canonical pattern". Exported rather than reimplemented so the ONE mode
-  // read this module keeps (line 112, the dispatch prompt's display line,
-  // REQ-09's kept exception) stays the only one: a second caller building
-  // its own issue-like object would need its own getMode call, which is
-  // exactly the mode leak REQ-09's search forbids.
-  issueLikeFor,
-  // Exported for the same caller: the pipeline-retry redispatch prepares its
-  // dispatch exactly as every dispatch path here does (the assignee's lookup,
-  // a PM Agent's entry, the resolved definition and the version comparison).
+  // canonical pattern": it prepares its dispatch exactly as every dispatch
+  // path here does (the assignee's lookup, a PM Agent's entry, the resolved
+  // definition and the version comparison), and builds its issue-like object
+  // here, so the ONE mode read this module keeps (the dispatch prompt's
+  // display line, REQ-09's kept exception) stays the only one.
   prepareDispatch,
   preparedIssueLike,
 };

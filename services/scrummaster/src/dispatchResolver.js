@@ -11,12 +11,12 @@
 // tool or model appears only in the tables, and only the subscriber's launch
 // turns the resolved terms into the harness's arguments.
 //
-// What it reads, all under VERTAIR_AGENT_DOCS_PATH (default /agent-docs, where
-// setup/ is mounted read-only):
+// What it reads, all under /agent-docs, where setup/ is mounted read-only:
 //
 //   binding/tables.json   the binding's tool and model tables
 //   commons/skills/       the commons skills, part of the approved set
 //   dispatch-snapshot.js  `hashSnapshot`, the digest each skill's version is
+//   modules/core/define.ts  the accepted-property list, beside the 0.2.0 types
 //
 // and, through the registry, each installed module's `skills/` and the
 // instruction files an agent names.
@@ -26,22 +26,34 @@ const fs = require('fs');
 const path = require('path');
 const registry = require('./registry');
 
+// VERTAIR_AGENT_DOCS_PATH is a test seam for fixture roots, not operator configuration.
 function agentDocsPath() {
   return path.resolve(process.env.VERTAIR_AGENT_DOCS_PATH || '/agent-docs');
 }
 
 // ---------------------------------------------------------------------------
 // The properties the binding accepts (Agent Definitions REQ-09), by name, on
-// the specification's 0.2.0 agent, side and prompt types. Every other property
-// is refused (REQ-04, REQ-10), whether the 0.2.0 types declare it or not.
+// the specification's 0.2.0 agent, side and prompt types. The list is the core
+// module's, written beside the 0.2.0 types it declares (`ACCEPTED_PROPERTIES`
+// in modules/core/define.ts on the agent docs mount). Every other property is
+// refused (REQ-04, REQ-10), whether the 0.2.0 types declare it or not.
 // `hooks` is accepted only when empty, and `stopOnResponse` only when true.
 // ---------------------------------------------------------------------------
-const ACCEPTED = Object.freeze({
-  agent: Object.freeze(['name', 'title', 'description', 'sideA', 'sideB', 'hooks']),
-  workingSide: Object.freeze(['prompt', 'label', 'stopOnResponse', 'maxSteps']),
-  humanSide: Object.freeze(['human', 'label']),
-  prompt: Object.freeze(['name', 'toolDescription', 'prompt', 'model', 'tools', 'hooks', 'instructions', 'skills']),
-});
+const ACCEPTED_KEYS = ['agent', 'workingSide', 'humanSide', 'prompt'];
+
+function acceptedProperties() {
+  const file = path.join(agentDocsPath(), 'modules', 'core', 'define.ts');
+  let accepted;
+  try {
+    accepted = require(file).ACCEPTED_PROPERTIES;
+  } catch (err) {
+    refuse(`the binding's list of accepted properties could not be read (${file}: ${err.message})`);
+  }
+  if (!accepted || !ACCEPTED_KEYS.every(key => Array.isArray(accepted[key]))) {
+    refuse(`${file} exports no ACCEPTED_PROPERTIES list for ${ACCEPTED_KEYS.join(', ')}`);
+  }
+  return accepted;
+}
 
 // The one-line form of the `## DISPATCH` block's fields. A value goes into the
 // subscriber's environment and argument list, so each name is one token that
@@ -96,7 +108,11 @@ function skillDigest(parentDir, name) {
 // ---------------------------------------------------------------------------
 
 // The approved set: every skill directory under commons/skills/ and under each
-// installed module's skills/, name -> the directories that hold it.
+// installed module's skills/, name -> the directories that hold it. A skill
+// directory is one that holds a SKILL.md, and an installed module is one the
+// registry found (a directory with a package.json): the same two rules the
+// subscriber's snapshot applies, so a name this set resolves is one the
+// snapshot finds, and a name it refuses never reaches the subscriber.
 function approvedSkills() {
   const sources = [path.join(agentDocsPath(), 'commons', 'skills')];
   for (const mod of registry.getModules()) sources.push(path.join(mod.dir, 'skills'));
@@ -111,6 +127,7 @@ function approvedSkills() {
     }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
+      if (!fs.existsSync(path.join(source, entry.name, 'SKILL.md'))) continue;
       if (!byName.has(entry.name)) byName.set(entry.name, []);
       byName.get(entry.name).push(path.join(source, entry.name));
     }
@@ -167,6 +184,7 @@ function refuseHooks(object, where, agentId) {
 // The terms of a standard-form agent: its definition, working side and prompt,
 // each checked against what the binding accepts.
 function standardTerms(agent) {
+  const ACCEPTED = acceptedProperties();
   const id = agent.id;
   const definition = agent.agentDefinition;
   refuseUnaccepted(definition, ACCEPTED.agent, 'on the agent', id);
