@@ -321,8 +321,9 @@ gateway's pipeline retry — is prepared by `dispatchConsumer.js`'s
    them when the project has none). A term the binding cannot apply is
    refused: an unaccepted property, a tool or `requests-tools` entry with no
    row in the tool table, an unmapped model reference, an unknown or
-   ambiguous skill, `maxSteps` where the harness has no turn limit, or a grant
-   holding a script tool but not `run-shell`.
+   ambiguous skill, a `maxSteps` that is not a positive whole number, or a
+   grant holding a script tool but not `run-shell`. (This binding's harness
+   has a turn limit, so a valid `maxSteps` is always applied.)
 4. **The versions** (REQ-07). The Task's previous record is read from
    `core`'s `GET /a2a/tasks/<task id>`; each part (the definition file, each
    instruction file, each skill) whose version changed, or that was added or
