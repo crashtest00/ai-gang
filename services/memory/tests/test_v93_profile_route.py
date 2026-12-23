@@ -124,7 +124,7 @@ def test_the_route_reads_the_profile_the_lifecycle_route_reads(monkeypatch, tmp_
 def test_a_property_declares_kind_parents_domain_and_range(monkeypatch, tmp_path):
     client = serve(monkeypatch, tmp_path, '''
 aig:A a owl:Class .
-aig:B a owl:Class ; rdfs:subClassOf aig:A, [ a owl:Restriction ; owl:onProperty aig:rel ; owl:someValuesFrom aig:A ] .
+aig:B a owl:Class ; rdfs:subClassOf aig:A, [ a owl:Restriction ; owl:onProperty aig:rel ; owl:allValuesFrom aig:A ] .
 aig:rel a owl:ObjectProperty ; rdfs:label "rel" ; rdfs:comment "relates" ;
     rdfs:domain aig:B, aig:A ; rdfs:range aig:A ; rdfs:subPropertyOf dcterms:references .
 aig:val a owl:DatatypeProperty ; rdfs:range xsd:string .
