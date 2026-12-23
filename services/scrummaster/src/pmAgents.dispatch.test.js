@@ -420,6 +420,10 @@ test('REQ-21: a step naming a model RUNNABLE_MODELS lists is dispatched with a M
   await maybeDispatch('build-1', ready('build-1'));
   assert.equal(out.dispatched.length, 1);
   assert.match(out.dispatched[0].prompt, opensWith('pm-drafting-agent', 'model-six'));
+  // The record keeps both models apart (Agent Definitions REQ-07, REQ-11):
+  // the reference is the definition's, the harness model is the step's.
+  assert.deepEqual(out.dispatched[0].envelope.payload.metadata.effectiveConfiguration.model,
+    { reference: 'standard', harnessModel: 'model-six' });
 });
 
 test('REQ-21: with RUNNABLE_MODELS empty (the default), a step that names a model is refused', async (t) => {
