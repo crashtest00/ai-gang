@@ -12,6 +12,8 @@ connection string is local to this settings module.
 import os
 from pathlib import Path
 
+from access import proxy_settings
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = os.environ.get(
@@ -21,7 +23,37 @@ SECRET_KEY = os.environ.get(
 
 DEBUG = os.environ.get('DJANGO_DEBUG', 'false').lower() in ('1', 'true', 'yes')
 
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get('DJANGO_ALLOWED_HOSTS', '*').split(',') if h.strip()]
+# --- Behind a reverse proxy (Login and Remote Access REQ-05 … REQ-07) ------
+# Three settings from the platform .env, which scripts/startup/derive-env.sh
+# copies into this service's .env when set; scripts/startup/validate-env.sh
+# refuses a bad value before any container exists, and access/proxy_settings.py
+# refuses it again here. The third, CORE_PUBLISH_ADDRESS, is a port mapping
+# only: scripts/startup/start-core.sh applies it, and nothing here reads it.
+#
+# CORE_PUBLIC_ORIGINS: the HTTPS origins people use. Each is trusted for
+# posted forms, and its host name is accepted.
+CORE_PUBLIC_ORIGINS = proxy_settings.public_origins(os.environ.get('CORE_PUBLIC_ORIGINS', ''))
+# CORE_TRUSTED_PROXIES: the reverse proxies' addresses or ranges, or `host`
+# (the gateway of Core's own default route). Only a request whose connection
+# comes from one of these has its X-Forwarded-For and X-Forwarded-Proto read
+# (access/forwarded.py).
+TRUSTED_PROXY_NETWORKS = proxy_settings.trusted_proxies(os.environ.get('CORE_TRUSTED_PROXIES', ''))
+
+# REQ-05: only these host names; any other answers 400.
+ALLOWED_HOSTS = proxy_settings.allowed_hosts(CORE_PUBLIC_ORIGINS)
+CSRF_TRUSTED_ORIGINS = CORE_PUBLIC_ORIGINS
+# With a public origin, people log in over HTTPS, so the session and CSRF
+# cookies are never sent over plain HTTP.
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = bool(CORE_PUBLIC_ORIGINS)
+# A request counts as HTTPS when X-Forwarded-Proto is `https`. Only a trusted
+# proxy's request still carries that header when Django reads it: every other
+# request has it removed first (REQ-06, access/forwarded.py).
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# REQ-07: the container port gunicorn listens on besides the internal 9100,
+# and the only one docker-compose.yml maps to the host (as host port 9100).
+# It serves only REQ-07's table (access/published_port.py).
+PUBLISHED_CONTAINER_PORT = 9101
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -45,6 +77,13 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # REQ-07: on the published port, a path outside the table answers 404
+    # first, before any credential, body, Host or X-Forwarded-For is read.
+    'access.published_port.PublishedPortMiddleware',
+    # REQ-06: forwarded headers count only from a trusted proxy and are
+    # removed from every other request before anything reads them; then
+    # REQ-05's host names. Outside T1's rules below, ahead of static files.
+    'access.forwarded.ForwardedHeadersMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     # Answers 503 to a counted POST under /accounts/ while the login counts'
