@@ -451,6 +451,11 @@ shift 4
 exec "$@"
 """
 
+# The runtime starts every turn under `tini -s` (Agent Runtime REQ-13). This
+# host has no `tini`, so the runtime's own tests' stand-in for it goes on the
+# runtime's PATH, as their support file puts it on theirs.
+INIT_STAND_IN_DIR = SETUP / 'runtime' / 'test' / 'fixtures' / 'init'
+
 # `id -un` in the launcher names the agent's user; here it names the user
 # the stand-in sudo was asked for.
 ID_STAND_IN = """#!/usr/bin/env bash
@@ -490,7 +495,7 @@ class Runtime:
         tmp.mkdir()
         self.home, self.tmp = home, tmp
         env = {
-            'PATH': f'{self.bin}:{os.environ["PATH"]}',
+            'PATH': f'{self.bin}:{INIT_STAND_IN_DIR}:{os.environ["PATH"]}',
             'NODE_PATH': subprocess.run(['npm', 'root', '-g'], capture_output=True, text=True,
                                         timeout=60, check=True).stdout.strip(),
             'PROJECT_NAME': self.project,

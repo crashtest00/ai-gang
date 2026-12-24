@@ -35,6 +35,9 @@ export const prompts = {
 export const agents = {
   'backend-agent': handlerAgent('backend-agent', 'harness_turn'),
   'frontend-agent': handlerAgent('frontend-agent', 'harness_turn'),
+  // A PM Agent's dispatch in the PM Agents container, where the session runs
+  // through the launcher as the agent's own user (checkout.test.js).
+  'pm-agent': handlerAgent('pm-agent', 'harness_turn'),
   'prompt-agent': promptAgent('prompt-agent', 'prompt-agent', {
     stopOnResponse: true,
     subagents: [{ agent: 'child-agent', as: 'helper', maxInstances: 1 }],

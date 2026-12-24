@@ -5,16 +5,13 @@
 // it starts its shell in a new session with `setsid`, and the shell starts the
 // live child.
 //
-// This host has no `tini`, so a stand-in for it is put first on PATH for the
-// whole suite: it takes `-s` (and refuses to run without it), makes itself a
-// child subreaper with prctl(PR_SET_CHILD_SUBREAPER), runs the command, passes
-// signals on to it, reaps every child and exits with the command's status, as
-// `tini -s` does. The images' real `tini` is exercised on a test install.
+// This host has no `tini`, so support.js puts a stand-in for it first on PATH
+// for every file that imports it (INIT_BIN there). The images' real `tini` is
+// exercised on a test install.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { startFakeCore } from './fake-core.js';
@@ -27,46 +24,6 @@ import { killTree } from '../cancel.ts';
 // ---------------------------------------------------------------------------
 // Shared with checkout.test.js
 // ---------------------------------------------------------------------------
-
-const INIT_STAND_IN = `#!/usr/bin/env python3
-import ctypes, os, signal, sys
-args = sys.argv[1:]
-subreaper = False
-while args and args[0] != '--' and args[0].startswith('-'):
-    if args[0] == '-s':
-        subreaper = True
-    args = args[1:]
-if args and args[0] == '--':
-    args = args[1:]
-if not subreaper or not args:
-    sys.stderr.write('init stand-in: -s and a command are required\\n')
-    sys.exit(64)
-if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
-    sys.exit(70)
-child = os.fork()
-if child == 0:
-    os.execvp(args[0], args)
-def forward(signum, _frame):
-    try:
-        os.kill(child, signum)
-    except ProcessLookupError:
-        pass
-for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2):
-    signal.signal(signum, forward)
-while True:
-    try:
-        pid, status = os.waitpid(-1, 0)
-    except ChildProcessError:
-        sys.exit(0)
-    if pid == child:
-        code = os.waitstatus_to_exitcode(status)
-        sys.exit(code if code >= 0 else 128 - code)
-`;
-
-export const INIT_BIN = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-init-'));
-fs.writeFileSync(path.join(INIT_BIN, 'tini'), INIT_STAND_IN, { mode: 0o755 });
-if (!(process.env.PATH || '').startsWith(`${INIT_BIN}:`)) process.env.PATH = `${INIT_BIN}:${process.env.PATH}`;
-process.on('exit', () => fs.rmSync(INIT_BIN, { recursive: true, force: true }));
 
 // The harness stand-in these tests run, written over support.js's in the
 // test's bin/. It records, as JSON lines in TEST_RECORD, its start (its pid,
