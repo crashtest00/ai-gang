@@ -37,6 +37,7 @@ from tests.a2a_support import (  # noqa: F401 - a2a_db and core are pytest fixtu
     pending_in_archive_group, scrummaster, stored, submit_tool, submitted, wait_archive_drained, wait_for,
     wait_stored, xadd,
 )
+from tests.module_support import agent_entry, write_module
 
 
 def xmin_of(table: str, column: str, value) -> int:
@@ -70,23 +71,23 @@ def dead_letters(redis_client, stream: str) -> int:
 # ---------------------------------------------------------------------------
 
 def _write_config(tmp_path: Path, *, shared_suffix: bool) -> tuple[str, str]:
-    agents = [
-        {'id': 'alpha-agent', 'displayName': 'Alpha', 'definitionPath': '/a.md', 'routing': {'channelSuffix': 'alpha'}},
-        {'id': 'beta-agent', 'displayName': 'Beta', 'definitionPath': '/b.md', 'routing': {'channelSuffix': 'beta'}},
-        {'id': 'gamma-agent', 'displayName': 'Gamma', 'definitionPath': '/c.md', 'routing': {'channelSuffix': 'gamma'}},
-    ]
+    agents = {
+        'alpha-agent': agent_entry('alpha-agent', 'alpha'),
+        'beta-agent': agent_entry('beta-agent', 'beta'),
+        'gamma-agent': agent_entry('gamma-agent', 'gamma'),
+    }
     projects = [
         {'name': 'Proj-One', 'agents': ['alpha-agent', 'beta-agent']},
         {'name': 'proj-two', 'agents': ['gamma-agent']},
     ]
     if shared_suffix:
-        agents.append({'id': 'alpha-twin', 'displayName': 'Alpha twin', 'definitionPath': '/d.md',
-                       'routing': {'channelSuffix': 'alpha'}})
+        agents['alpha-twin'] = agent_entry('alpha-twin', 'alpha')
         projects[0]['agents'].append('alpha-twin')
-    catalog, project_config = tmp_path / 'agents.json', tmp_path / 'projects.json'
-    catalog.write_text(json.dumps({'agents': agents}))
+    modules = tmp_path / 'modules'
+    write_module(modules, 'archive-test', agents)
+    project_config = tmp_path / 'projects.json'
     project_config.write_text(json.dumps({'projects': projects}))
-    return str(catalog), str(project_config)
+    return str(modules), str(project_config)
 
 
 class _Stop(Exception):
@@ -123,8 +124,8 @@ def _run_consumers_once(monkeypatch) -> list[tuple[str, str]]:
 
 @pytest.fixture(autouse=True)
 def _reload_registry_after():
-    """Set up before, so torn down after, `settings` restores the catalog
-    paths a case pointed elsewhere: the registry is reloaded from the
+    """Set up before, so torn down after, `settings` restores the modules
+    and projects paths a case pointed elsewhere: the registry is reloaded from the
     restored ones."""
     yield
     registry.load(force=True)
@@ -133,7 +134,7 @@ def _reload_registry_after():
 @pytest.fixture
 def configured(settings, tmp_path):
     def apply(shared_suffix: bool):
-        settings.AGENTS_CATALOG_PATH, settings.PROJECTS_CONFIG_PATH = _write_config(tmp_path, shared_suffix=shared_suffix)
+        settings.VERTAIR_MODULES_PATH, settings.PROJECTS_CONFIG_PATH = _write_config(tmp_path, shared_suffix=shared_suffix)
         registry.load(force=True)
     return apply
 
@@ -380,7 +381,7 @@ def test_the_jira_writer_and_scrummasters_dispatch_consumer_take_no_action_on_an
         assert jira_writer.handle_event_envelope(envelope) is None
 
     script = r"""
-      process.env.AGENTS_CATALOG_PATH = process.argv[1];
+      process.env.VERTAIR_MODULES_PATH = process.argv[1];
       process.env.PROJECTS_CONFIG_PATH = process.argv[2];
       const canonical = require('./src/canonicalWorkItems');
       const handlers = require('./src/handlers');
@@ -396,7 +397,7 @@ def test_the_jira_writer_and_scrummasters_dispatch_consumer_take_no_action_on_an
       })().catch(e => { console.error(e); process.exit(1); });
     """
     import os
-    out = subprocess.run(['node', '-e', script, os.environ['AGENTS_CATALOG_PATH'], os.environ['PROJECTS_CONFIG_PATH'],
+    out = subprocess.run(['node', '-e', script, os.environ['VERTAIR_MODULES_PATH'], os.environ['PROJECTS_CONFIG_PATH'],
                           json.dumps(envelopes)], cwd=str(SCRUMMASTER_DIR), capture_output=True, text=True,
                          timeout=30)
     assert out.returncode == 0, out.stderr

@@ -17,7 +17,7 @@ function buildTaskPrompt(issue, agent, context = {}) {
   const lines = [];
   lines.push(`## ROLE`);
   lines.push(`You are the ${agent.displayName}. Read your full agent definition before taking any action:`);
-  lines.push(agent.definitionPath);
+  lines.push(...agent.instructionPaths);
   lines.push('');
 
   lines.push(`## TICKET CONTEXT`);
@@ -89,7 +89,7 @@ function buildUnblockPrompt(issue, agent, task, message, blockedMarker, retrieve
   const lines = [];
   lines.push(`## ROLE`);
   lines.push(`You are the ${agent.displayName}. Read your full agent definition before taking any action:`);
-  lines.push(agent.definitionPath);
+  lines.push(...agent.instructionPaths);
   lines.push('');
 
   lines.push(`## TICKET CONTEXT`);
@@ -148,7 +148,7 @@ function buildRetryPrompt(issue, agent, evidence, task, message, retrieved) {
   const lines = [];
   lines.push(`## ROLE`);
   lines.push(`You are the ${agent.displayName}. Read your full agent definition before taking any action:`);
-  lines.push(agent.definitionPath);
+  lines.push(...agent.instructionPaths);
   lines.push('');
 
   lines.push(`## TICKET CONTEXT`);
@@ -198,27 +198,58 @@ function buildRetryPrompt(issue, agent, evidence, task, message, retrieved) {
   return withDispatchHeader(issue, lines.join('\n'));
 }
 
-// ---------------------------------------------------------------------------
-// PM Agent tasks (PM Agents REQ-17, REQ-20 to REQ-22, REQ-25). Present only
-// when dispatchConsumer.js's preparePmDispatch set `issue.pm`, so every other
-// agent's prompt is exactly what it was.
-// ---------------------------------------------------------------------------
-
-// The leading `## DISPATCH` block: the session's agent id and, when its step
-// names one, its model. It is the prompt's very first line, before anything
-// taken from a work item, and it ends at the first blank line, so text from a
-// description or a comment can never be read as part of it. The subscriber
-// (setup/subscriber.js) reads it, removes it from the prompt, and gives the
-// session the agent id as VERTAIR_AGENT_ID and the model as the harness's
-// model argument (REQ-20, REQ-21).
+// The leading `## DISPATCH` block, on every dispatch (Agent Definitions §4,
+// REQ-09): the resolved terms the subscriber's launch applies. It is the
+// prompt's very first line, before anything taken from a work item, and it
+// ends at the first blank line, so text from a description or a comment can
+// never be read as part of it. One `Name: value` line per field:
+//
+//   Agent id   the entry agent's id (VERTAIR_AGENT_ID)
+//   Model      the harness model the definition's reference resolves to, or a
+//              PM Agent step's model (REQ-11)
+//   Tools      the granted tools, comma-separated (REQ-08); always present,
+//              and empty (`Tools: `) when nothing is granted
+//   Skills     the effective skills, comma-separated, in order (REQ-06);
+//              always present, and empty (`Skills: `) when there are none
+//   Max steps  the working side's maxSteps, only when it sets one
+//   Max session turns
+//              the agent's maxSessionTurns, from its defineAgent or, for a
+//              non-standard agent, its manifest entry, only when it sets one;
+//              the runtime caps a session's turns at it (Agent Runtime
+//              REQ-08)
+//   Pin        the ref the runtime builds a verifier's snapshot at (Agent
+//              Runtime REQ-12), only where a specification says so: the
+//              Quality Engineer's `refs/pull/<number>/head` or `dev`
+//              (Quality Engineer REQ-02)
+//
+// `issue.dispatch` is dispatchResolver.resolveDispatch's `dispatch`, which
+// dispatchConsumer.prepareDispatch sets on every one of the four dispatch
+// paths before the prompt is built. A prompt built outside a dispatch (the
+// retrieval evaluation's, evaluation/run.js) has none and carries no block;
+// no such prompt reaches an agent's stream.
 const DISPATCH_HEADING = '## DISPATCH';
 
 function withDispatchHeader(issue, prompt) {
-  if (!issue.pm) return prompt;
-  const header = [DISPATCH_HEADING, `Agent id: ${issue.pm.agentId}`];
-  if (issue.pm.model) header.push(`Model: ${issue.pm.model}`);
+  const dispatch = issue.dispatch;
+  if (!dispatch) return prompt;
+  const header = [
+    DISPATCH_HEADING,
+    `Agent id: ${dispatch.agentId}`,
+    `Model: ${dispatch.model}`,
+    `Tools: ${dispatch.tools.join(',')}`,
+    `Skills: ${dispatch.skills.join(',')}`,
+  ];
+  if (dispatch.maxSteps !== undefined) header.push(`Max steps: ${dispatch.maxSteps}`);
+  if (dispatch.maxSessionTurns !== undefined) header.push(`Max session turns: ${dispatch.maxSessionTurns}`);
+  if (dispatch.pin !== undefined) header.push(`Pin: ${dispatch.pin}`);
   return `${header.join('\n')}\n\n${prompt}`;
 }
+
+// ---------------------------------------------------------------------------
+// PM Agent tasks (PM Agents REQ-17, REQ-20 to REQ-22, REQ-25). Present only
+// when dispatchConsumer.js's prepareDispatch set `issue.pm`, so every other
+// agent's prompt carries none of these sections.
+// ---------------------------------------------------------------------------
 
 function renderComments(comments) {
   return comments.map(c => `[${c.timestamp}] ${c.author}: ${c.body}`);

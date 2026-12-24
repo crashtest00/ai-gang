@@ -30,9 +30,9 @@ const RUN_FORMAT = 'semantic-evaluation-run/2';
 const LABELS = ['on', 'off', 'degraded'];
 const RETRIEVAL_LIMIT = 10;
 
-// ScrumMaster's builders take an agent only to print its name and definition
-// path; the harness launches none.
-const STUB_AGENT = { displayName: 'evaluation agent', definitionPath: 'none (evaluation run, no agent launched)' };
+// ScrumMaster's builders take an agent only to print its name and its
+// instruction files' paths; the harness launches none.
+const STUB_AGENT = { displayName: 'evaluation agent', instructionPaths: ['none (evaluation run, no agent launched)'] };
 const STUB_TASK = { id: 'evaluation-task' };
 const STUB_MESSAGE = { id: 'evaluation-message' };
 

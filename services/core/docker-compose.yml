@@ -66,6 +66,9 @@ services:
     command: python manage.py migrate --noinput
     volumes:
       - ../scrummaster/config:/app/config:ro
+      # The installed agent modules, read-only, where every reader finds
+      # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
+      - ../../setup/modules:/agent-docs/modules:ro
     networks:
       - vertair
     depends_on:
@@ -111,6 +114,9 @@ services:
       - "127.0.0.1:9100:9101"
     volumes:
       - ../scrummaster/config:/app/config:ro
+      # The installed agent modules, read-only, where every reader finds
+      # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
+      - ../../setup/modules:/agent-docs/modules:ro
       # Artifact ingress (strategy/v4.0/features/artifact-ingress.md
       # REQ-02). Not read-only — an upload and an agent's registration
       # write here — and a named volume rather than a bind mount so the
@@ -146,6 +152,9 @@ services:
     command: python manage.py relay
     volumes:
       - ../scrummaster/config:/app/config:ro
+      # The installed agent modules, read-only, where every reader finds
+      # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
+      - ../../setup/modules:/agent-docs/modules:ro
     networks:
       - vertair
     restart: unless-stopped
@@ -160,6 +169,9 @@ services:
     command: python manage.py run_consumers
     volumes:
       - ../scrummaster/config:/app/config:ro
+      # The installed agent modules, read-only, where every reader finds
+      # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
+      - ../../setup/modules:/agent-docs/modules:ro
     networks:
       - vertair
     restart: unless-stopped
@@ -191,6 +203,9 @@ services:
       - PROJECTS_REPO_SUBDIR=src
     volumes:
       - ../scrummaster/config:/app/config:ro
+      # The installed agent modules, read-only, where every reader finds
+      # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
+      - ../../setup/modules:/agent-docs/modules:ro
       # The artifact volume, READ-ONLY. The librarian only ever copies
       # OUT of it; upload is the admin's, on `api` (PRD §7.1, "upload is
       # the only way in"). `:ro` is what makes that a property of the
@@ -253,9 +268,12 @@ services:
     # that read, edit and create the library's documents. Its image is
     # built as a project container's image is (../pm-agents/Dockerfile,
     # from `Docker Templates/Dockerfile-node.template`). Its entrypoint
-    # starts one subscriber for each project whose `agents` list names a PM
+    # starts one runtime for each project whose `agents` list names a PM
     # Agent, consuming that project's PM Agent streams (v8.1 PM Agents
     # REQ-02), and runs each session as its agent's own user (REQ-23).
+    # Startup's step 3 does not start this service: step 9 starts it, after
+    # the project is registered and the services that read the project list
+    # are reloaded (Agent Runtime REQ-16).
     build:
       context: ../pm-agents
       # The image's agent user is created with these, as a project image's
@@ -274,7 +292,7 @@ services:
     user: "${VERTAIR_PROJECTS_UID:?run scripts/startup/derive-env.sh}:${VERTAIR_PROJECTS_GID:?run scripts/startup/derive-env.sh}"
     # No env_file: this stack's .env holds Core's database credentials,
     # which an agent has no use for. An agent reaches Core at
-    # http://core:9100 on the vertair network. The subscribers and the chat
+    # http://core:9100 on the vertair network. The runtimes and the chat
     # process (Chat Panel REQ-02, REQ-03) need only their stream connection,
     # the two variables below; the harness's credential is a file
     # (`../pm-agents/harness`, below), and a chat session's token reaches it
@@ -287,7 +305,7 @@ services:
       # mounts them (INV-03).
       - ../../setup:/agent-docs:ro
       # ScrumMaster's project configuration, read-only, where ScrumMaster
-      # reads it: the entrypoint starts a subscriber for each project whose
+      # reads it: the entrypoint starts a runtime for each project whose
       # `agents` list names a PM Agent (REQ-02).
       - ../scrummaster/config:/app/config:ro
       # The library, read-write: an agent writes under
@@ -304,7 +322,9 @@ services:
       # an image or a work item (../pm-agents/credentials/.gitignore),
       # beneath a directory only root in the container can enter. The
       # entrypoint copies each agent's file to /run/secrets/library/<agent
-      # id>, readable by that agent's user alone (REQ-23).
+      # id>, readable by that agent's user alone (REQ-23). Its core-tokens/
+      # subdirectory carries each project's token for Core's API, copied to
+      # /run/secrets/core/<project> for that project's runtime.
       - ../pm-agents/credentials:/run/pm-agents-source/library:ro
       # The harness's credential for the sessions: one file named for the
       # variable the harness reads (../pm-agents/harness/.gitignore),

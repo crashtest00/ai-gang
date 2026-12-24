@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+import ctypes, os, signal, sys
+args = sys.argv[1:]
+subreaper = False
+while args and args[0] != '--' and args[0].startswith('-'):
+    if args[0] == '-s':
+        subreaper = True
+    args = args[1:]
+if args and args[0] == '--':
+    args = args[1:]
+if not subreaper or not args:
+    sys.stderr.write('init stand-in: -s and a command are required\n')
+    sys.exit(64)
+if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
+    sys.exit(70)
+child = os.fork()
+if child == 0:
+    os.execvp(args[0], args)
+def forward(signum, _frame):
+    try:
+        os.kill(child, signum)
+    except ProcessLookupError:
+        pass
+for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2):
+    signal.signal(signum, forward)
+while True:
+    try:
+        pid, status = os.waitpid(-1, 0)
+    except ChildProcessError:
+        sys.exit(0)
+    if pid == child:
+        code = os.waitstatus_to_exitcode(status)
+        sys.exit(code if code >= 0 else 128 - code)

@@ -32,6 +32,8 @@ const { createClient } = require('redis');
 const { fromStreamFields } = require('./envelope');
 
 const REDIS_URL = process.env.REDIS_TEST_URL || 'redis://localhost:16399';
+// The child's port comes from the same URL, so a lane other than 1 works (v10.1 brief, Open item 2).
+const REDIS_PORT = String(new URL(REDIS_URL).port || 6379);
 const PROJECT = 'v5-constructor-test';
 const STREAM = `vertair:gateway:${PROJECT}`;
 const TASK_ID = 'HW-1';
@@ -86,7 +88,7 @@ function submit(dispatch, args, { env = {}, unset = [], taskId = TASK_ID } = {})
     ...process.env,
     PROJECT_NAME: PROJECT,
     REDIS_HOST: 'localhost',
-    REDIS_PORT: '16399',
+    REDIS_PORT: REDIS_PORT,
     A2A_TASK_ID: taskId,
     A2A_CONTEXT_ID: CONTEXT_ID,
     A2A_LAST_MESSAGE_ID: DISPATCH_MESSAGE_ID,
@@ -685,7 +687,7 @@ test('the per-dispatch snapshot marks the constructor executable, and it runs by
   const { createSnapshot, removeSnapshot } = require('../../dispatch-snapshot');
 
   // A stand-in for the mounted /agent-docs, holding the real tools. Every entry
-  // the snapshot carries has to be there, definitions and handbooks included:
+  // the snapshot carries has to be there, modules and handbooks included:
   // a dispatch that cannot carry one fails rather than leaving it on the mount
   // (Agent Commons REQ-02, Amendment 1).
   const source = fs.mkdtempSync(path.join(root, 'agent-docs-source-'));
@@ -694,8 +696,8 @@ test('the per-dispatch snapshot marks the constructor executable, and it runs by
     filter: src => !src.endsWith('.test.js'),
   });
   fs.mkdirSync(path.join(source, 'commons', 'skills'));
-  fs.mkdirSync(path.join(source, 'agents'));
-  fs.writeFileSync(path.join(source, 'agents', 'devops-agent.md'), '# DevOps Agent\n');
+  fs.mkdirSync(path.join(source, 'modules', 'core', 'instructions'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'modules', 'core', 'instructions', 'devops-agent.md'), '# DevOps Agent\n');
   fs.writeFileSync(path.join(source, 'DEVOPS_HANDBOOK_v1.md'), '# DevOps handbook\n');
   fs.writeFileSync(path.join(source, 'DESKTOP_HANDBOOK_v1.md'), '# Desktop handbook\n');
 
@@ -882,4 +884,115 @@ test('PM Agents: the usage text names each new operation', async () => {
   for (const operation of ['create-work-item', 'add-artifact-link', 'create-person-task', 'record-decision', 'update-open-decision', 'create-link']) {
     assert.match(result.stdout, new RegExp(`\\n  ${operation}  \\(state: working\\)`), `${operation} is missing from the usage text`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Coding-Agent Tool Suite REQ-02 / PRD AC-04 — the first tool refuses a
+// malformed subtask payload before the gateway, saying what to fix. Each case
+// runs the real tool as a child process and observes the gateway stream, which
+// must stay empty (INV-01).
+// ---------------------------------------------------------------------------
+
+const CREATE_SUBTASK_COMPLETE = [
+  '--summary', 'Add the export endpoint',
+  '--description', 'Expose GET /export and test it',
+  '--agent', 'backend-agent',
+];
+
+function without(args, flag) {
+  const at = args.indexOf(flag);
+  return [...args.slice(0, at), ...args.slice(at + 2)];
+}
+
+test('AC-04 missing field: create-subtask without --agent is refused, naming the flag and its wire field, and publishes nothing', async () => {
+  const dispatch = newDispatch();
+  const result = await submit(dispatch, ['create-subtask', ...without(CREATE_SUBTASK_COMPLETE, '--agent')]);
+  assert.notEqual(result.code, 0, 'the exit status must be non-zero');
+  assert.match(result.stderr, /"create-subtask" is missing something, so nothing was published:/);
+  assert.match(result.stderr, /--agent is required for "create-subtask" — it becomes data\.agentFieldValue/);
+  assert.match(result.stderr, /a2a-submit\.js help create-subtask/, 'the help command to run is named');
+  assert.equal(await client.xLen(STREAM), 0, 'nothing may reach the gateway stream');
+});
+
+test('AC-04 missing field: an empty --agent is refused like a missing one', async () => {
+  const dispatch = newDispatch();
+  const result = await submit(dispatch, ['create-subtask', ...without(CREATE_SUBTASK_COMPLETE, '--agent'), '--agent', '']);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /--agent is required for "create-subtask" — it becomes data\.agentFieldValue/);
+  assert.equal(await client.xLen(STREAM), 0);
+});
+
+test('AC-04 malformed input: create-subtask with an unknown flag is refused, naming the flag and printing the operation\'s usage', async () => {
+  const dispatch = newDispatch();
+  const result = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE, '--agnet', 'backend-agent']);
+  assert.notEqual(result.code, 0, 'the exit status must be non-zero');
+  assert.match(result.stderr, /Unknown option '--agnet'/, 'the unknown flag is named');
+  assert.match(result.stderr, /create-subtask {2}\(state: /, "the operation's usage follows");
+  assert.match(result.stderr, /--agent\b/, 'the usage names the flag to use instead');
+  assert.match(result.stderr, /Nothing was published\./);
+  assert.equal(await client.xLen(STREAM), 0, 'nothing may reach the gateway stream');
+});
+
+test('AC-04 malformed input: a flag given no value is refused with the usage, and publishes nothing', async () => {
+  const dispatch = newDispatch();
+  const result = await submit(dispatch, ['create-subtask', '--summary', 's', '--description', 'd', '--agent']);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /--agent/);
+  assert.match(result.stderr, /create-subtask {2}\(state: /);
+  assert.match(result.stderr, /Nothing was published\./);
+  assert.equal(await client.xLen(STREAM), 0);
+});
+
+test('AC-04 malformed input: a bare word is refused, saying every value goes with a named flag', async () => {
+  const dispatch = newDispatch();
+  const result = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE, 'stray']);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /unexpected argument "stray" — every value goes with a named flag\./);
+  assert.match(result.stderr, /Nothing was published\./);
+  assert.equal(await client.xLen(STREAM), 0);
+});
+
+test('AC-04 malformed input: a JSON object offered as an argument is refused, because the tool takes flags only', async () => {
+  const dispatch = newDispatch();
+  const result = await submit(dispatch, ['create-subtask', '{"operation":"create_subtask","summary":"s"']);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /unexpected argument/);
+  assert.match(result.stderr, /Nothing was published\./);
+  assert.equal(await client.xLen(STREAM), 0);
+});
+
+test('AC-04: --specification-artifact without --specification-requirement is refused naming both flags, and the reverse likewise', async () => {
+  for (const [given, other] of [
+    ['--specification-artifact', '--specification-requirement'],
+    ['--specification-requirement', '--specification-artifact'],
+  ]) {
+    const dispatch = newDispatch();
+    const result = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE, given, 'X']);
+    assert.notEqual(result.code, 0, `${given} alone`);
+    assert.ok(result.stderr.includes(given) && result.stderr.includes(other), `${given} alone names both flags`);
+    assert.match(result.stderr, /go together: give both or neither/);
+    assert.equal(await client.xLen(STREAM), 0);
+  }
+});
+
+test('AC-04: the complete create-subtask is published, so the refusals above are the checks and not a tool that refuses everything', async () => {
+  const dispatch = newDispatch();
+  const entry = await onlyEntry(await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE]));
+  const data = dataPart(entry.payload.message).data;
+  assert.equal(data.operation, 'create_subtask');
+  assert.equal(data.agentFieldValue, 'backend-agent');
+});
+
+test('AC-04: the help lists no create-subtask flag that takes a JSON payload', async () => {
+  const dispatch = newDispatch();
+  const result = await submit(dispatch, ['help']);
+  assert.equal(result.code, 0, result.stderr);
+  const block = result.stdout.split(/\n(?=  \S)/).find(b => /^ {2}create-subtask {2}\(state: /.test(`\n${b}`.replace(/^\n/, '')));
+  assert.ok(block, 'the usage has a create-subtask section');
+  const flags = [...block.matchAll(/--[a-z][a-z-]*/g)].map(m => m[0]);
+  assert.ok(flags.includes('--agent'), 'the section lists the flags');
+  for (const flag of flags) {
+    assert.doesNotMatch(flag, /json|payload|stdin|body|file$/, `${flag} must not take a payload`);
+  }
+  assert.doesNotMatch(block, /\bJSON\b/i);
 });

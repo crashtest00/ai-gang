@@ -8,6 +8,9 @@
 #                                 file/stdin entry point (gateway-publish.js)
 #   a2a-submit.test.js            the constructor an agent invokes (a2a-submit.js)
 #   ../../dispatch-snapshot.test.js  the per-dispatch commons snapshot
+#   ../../channel-suffixes.test.js  the streams the runtime consumes, from the
+#                                 module manifests
+#   ../../binding/tables.test.js  the binding's tool and model tables
 #   ../../../services/pm-agents/code-access.test.js  the PM Agents code mirror
 #   ../../../services/pm-agents/chat/chat-process.test.js  the PM Agents
 #                                 container's chat process, against real Redis
@@ -123,14 +126,14 @@ const path = require('node:path');
 const { isBuiltin } = require('node:module');
 
 // Exactly the files this suite loads: every .js in this directory (the four
-// test files and the tools they run as child processes), plus the fifth test
-// file and its module, which live in setup/. Not all of setup/ — subscriber.js
-// is the container runtime's and nothing here loads it, so a dependency of its
-// own must not be able to refuse this suite. And the chat process's files and
-// its adapters', in services/pm-agents/chat/, which its two test files load.
+// test files and the tools they run as child processes), plus the test files
+// and modules that live in setup/: the snapshot, the suffix module and its
+// test, and the binding's tables test. And the chat process's files and its
+// adapters', in services/pm-agents/chat/, which its two test files load.
 const chat = path.join('..', '..', '..', 'services', 'pm-agents', 'chat');
 const files = fs.readdirSync('.').filter((entry) => entry.endsWith('.js'))
-  .concat([path.join('..', '..', 'dispatch-snapshot.js'), path.join('..', '..', 'dispatch-snapshot.test.js')])
+  .concat(['dispatch-snapshot.js', 'dispatch-snapshot.test.js', 'channel-suffixes.js', 'channel-suffixes.test.js',
+     path.join('binding', 'tables.test.js')].map((file) => path.join('..', '..', file)))
   .concat(fs.readdirSync(chat).filter((entry) => entry.endsWith('.js')).map((entry) => path.join(chat, entry)))
   .concat(fs.readdirSync(path.join(chat, 'adapters')).filter((entry) => entry.endsWith('.js'))
     .map((entry) => path.join(chat, 'adapters', entry)));
@@ -179,6 +182,8 @@ flock "$LOCK_FILE" node --test \
   a2a-validate.test.js \
   a2a-submit.test.js \
   ../../dispatch-snapshot.test.js \
+  ../../channel-suffixes.test.js \
+  ../../binding/tables.test.js \
   ../../../services/pm-agents/code-access.test.js \
   ../../../services/pm-agents/chat/chat-process.test.js \
   ../../../services/pm-agents/chat/adapters/conformance.test.js

@@ -219,7 +219,7 @@ Jira plugin, no `jira-token` credential and no JCasC site block in
 ### Branch Naming Convention
 
 Branch names carry a work item's `<reference>` — its `External key` when the
-prompt shows one, its `Work item id` otherwise (`setup/agents/devops-agent.md`
+prompt shows one, its `Work item id` otherwise (`setup/modules/core/instructions/devops-agent.md`
 §Key Conventions) — not a Jira-key regex. Jenkins extracts no key from a
 branch name for any tracker purpose: both sites that used to do so are
 removed, not relocated (REQ-01).
@@ -278,7 +278,7 @@ see The Full Lifecycle and Production Promotion below for the full flow.
    - Durably dispatches to the agent's Redis Stream (vertair:agent:{project}:{suffix})
 
 4. SPECIALIST AGENTS WORK
-   - Container's Streams consumer (setup/subscriber.js) invokes Claude Code with prompt
+   - Container's Streams consumer (setup/runtime/main.ts) invokes Claude Code with prompt
    - Agent reads definition file from this dispatch's own snapshot of
      /agent-docs, not from the mount: every dispatch copies the definitions,
      the role handbooks and the agent commons into a snapshot of its own and

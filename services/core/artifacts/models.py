@@ -254,7 +254,7 @@ class LibraryCredential(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     credential_class = models.TextField(db_column='class')
-    # For class ``agent``: an id in the agents catalog, checked when issued
+    # For class ``agent``: an id an installed module offers, checked when issued
     # and again at every use.
     name = models.TextField()
     scopes = ArrayField(models.TextField())

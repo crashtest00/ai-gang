@@ -1,0 +1,40 @@
+{
+  "name": "vertair-archivist-agent",
+  "version": "1.0.0",
+  "description": "The Archivist Agent: archives an article verbatim, triages it, and runs the research sweep before a PRD.",
+  "private": true,
+  "type": "module",
+  "keywords": ["standardagent"],
+  "standardagent": {
+    "entryAgents": ["archivist-agent"]
+  },
+  "vertair": {
+    "specVersion": "0.2.0",
+    "agents": {
+      "archivist-agent": {
+        "displayName": "Archivist Agent",
+        "routing": { "channelSuffix": "archivist" },
+        "assignableByRefinement": false,
+        "agentCard": {
+          "name": "Archivist Agent",
+          "description": "Archives an article verbatim into the project's research folder, triages it, and lists the archived articles that bear on a subject.",
+          "version": "1.0.0",
+          "skills": [
+            {
+              "id": "archive-article",
+              "name": "Archive article",
+              "description": "Stores an article verbatim with its triage entry and index row, and opens a pull request."
+            },
+            {
+              "id": "research-sweep",
+              "name": "Research sweep",
+              "description": "Comments the archived articles that bear on a subject, each with why."
+            }
+          ]
+        },
+        "definition": "definitions.ts",
+        "prompt": "archivist"
+      }
+    }
+  }
+}

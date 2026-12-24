@@ -901,9 +901,6 @@ services:
     volumes:
       - ./src:/workspace
       - ../../setup:/agent-docs:ro
-      # ScrumMaster's agent catalog, read-only: setup/channel-suffixes.js
-      # reads the role suffixes this container consumes from it.
-      - ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro
       # The agent harness's session folder, and nothing else of its
       # configuration: this project's subdirectory of the shared harness
       # volume, which Memory copies every session from.
@@ -955,6 +952,49 @@ ENVFILE
     echo "     Required permissions: Contents (read/write), Pull requests (read/write), Commit statuses (read/write), Actions (read/write), Administration (read/write), Metadata (read)"
   fi
 fi
+
+# --- The project's token for Core's API (Agent Runtime REQ-03, C13) ---
+# The runtime reads the project's own token from VERTAIR_CORE_TOKEN in the
+# project's .env, and the PM Agents container reads the same token from
+# services/pm-agents/credentials/core-tokens/<project>, which its
+# copy-credentials copies to /run/secrets/core/<project>. Both are written
+# here, whether or not .env was just created: a project initialised before
+# the runtime has a .env and no token. A token is issued only when neither
+# place holds one, because the command prints it once. The value is never
+# echoed.
+CORE_TOKEN_DIR="${VERTAIR_CORE_TOKENS_DIR:-$REPO_ROOT/services/pm-agents/credentials/core-tokens}"
+CORE_TOKEN_FILE="$CORE_TOKEN_DIR/$PROJECT_NAME"
+env_token=""
+if [[ -f "$PROJECT_DIR/.env" ]]; then
+  env_token="$(sed -n 's/^VERTAIR_CORE_TOKEN=//p' "$PROJECT_DIR/.env" | tail -n 1)"
+fi
+file_token=""
+if [[ -f "$CORE_TOKEN_FILE" && ! -L "$CORE_TOKEN_FILE" ]]; then
+  file_token="$(head -n 1 "$CORE_TOKEN_FILE")"
+fi
+core_token="${env_token:-$file_token}"
+if [[ -z "$core_token" ]]; then
+  # The Core API container prints the token once on standard output.
+  core_token="$(docker exec core-api python manage.py issue_project_token --project "$PROJECT_NAME" 2>/dev/null | head -n 1 || true)"
+  if [[ -z "$core_token" ]]; then
+    echo "  ** No token for Core's API was issued for $PROJECT_NAME (is the core service running?)."
+    echo "     Re-run this script once it is; the project's runtime cannot reach Core without one."
+  fi
+fi
+if [[ -n "$core_token" ]]; then
+  if [[ -z "$env_token" ]]; then
+    ( umask 077; printf 'VERTAIR_CORE_TOKEN=%s\n' "$core_token" >> "$PROJECT_DIR/.env" )
+    chmod 600 "$PROJECT_DIR/.env"
+    echo "Wrote the project's Core token to $PROJECT_DIR/.env"
+  fi
+  if [[ -z "$file_token" ]]; then
+    mkdir -p "$CORE_TOKEN_DIR"
+    rm -f "$CORE_TOKEN_FILE"
+    ( umask 077; printf '%s\n' "$core_token" > "$CORE_TOKEN_FILE" )
+    echo "Wrote the project's Core token to $CORE_TOKEN_FILE"
+  fi
+fi
+unset core_token env_token file_token
 
 # --- Generate CLAUDE.md stub ---
 if [[ ! -f "$SRC_DIR/CLAUDE.md" ]]; then
@@ -1148,10 +1188,28 @@ PROJECTS_CONFIG="${VERTAIR_PROJECTS_CONFIG:-$REPO_ROOT/services/scrummaster/conf
 if jq -e --arg name "$PROJECT_NAME" '.projects[] | select(.name == $name)' "$PROJECTS_CONFIG" >/dev/null 2>&1; then
   echo "  Already registered — skipping."
 else
+  # The agents the project enables: every installed agent whose manifest
+  # entry does not set assignableByRefinement to false (the two PM Agents),
+  # read from the module manifests (Roster Changes REQ-06). This script runs
+  # on the host, so it reads the checkout's setup/modules unless
+  # VERTAIR_MODULES_PATH names another directory (a test points it at a
+  # fixture); it never falls back to /agent-docs/modules, which exists only
+  # inside a container.
+  MODULES_PATH="${VERTAIR_MODULES_PATH:-$REPO_ROOT/setup/modules}"
+  shopt -s nullglob
+  MANIFESTS=("$MODULES_PATH"/*/package.json)
+  shopt -u nullglob
+  if [[ ${#MANIFESTS[@]} -eq 0 ]]; then
+    echo "ERROR: no module manifest (package.json) under $MODULES_PATH, so no agents to enable." >&2
+    exit 1
+  fi
+  PROJECT_AGENTS=$(jq -cn '[inputs | (.vertair.agents // {}) | to_entries[] | select(.value.assignableByRefinement != false) | .key]
+                           | reduce .[] as $id ([]; if index($id) then . else . + [$id] end)' "${MANIFESTS[@]}")
   TMP_PROJECTS_CONFIG=$(mktemp)
   jq --arg name "$PROJECT_NAME" \
      --arg key "$PROJECT_KEY" \
-     '.projects += [{name: $name, jiraProjectKey: (if $key == "" then null else $key end), agents: ["refinement-agent", "backend-agent", "frontend-agent", "devops-agent"]}]' \
+     --argjson agents "$PROJECT_AGENTS" \
+     '.projects += [{name: $name, jiraProjectKey: (if $key == "" then null else $key end), agents: $agents}]' \
      "$PROJECTS_CONFIG" > "$TMP_PROJECTS_CONFIG"
   mv "$TMP_PROJECTS_CONFIG" "$PROJECTS_CONFIG"
   echo "  Added."
@@ -1179,7 +1237,7 @@ if [[ -z "$CONFIG_FILE" ]]; then
 fi
 echo "  $next_step. docker compose build && docker compose up -d"
 next_step=$((next_step + 1))
-echo "  $next_step. docker compose exec dev node /agent-docs/subscriber.js &"
+echo "  $next_step. docker compose exec dev tini -s -- node /agent-docs/runtime/main.ts &"
 echo ""
 if [[ -z "${GITHUB_URL:-}" ]]; then
   echo "  Git: repository initialised locally. When you've created the GitHub repo:"

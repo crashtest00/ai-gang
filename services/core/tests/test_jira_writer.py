@@ -34,10 +34,10 @@ from workitems.webhook_consumer import DEFAULT_JIRA_STATUS_MAP
 from tests.jira_fixture import permissive_jira  # noqa: F401 - a pytest fixture, used by name
 from tests.jira_fixture import posted_comment_texts, requests_to
 
-# The catalog fixture's one project (services/scrummaster/test/fixtures/
-# projects.json), so catalog-backed assignment validation has something real
+# The fixture's one project (services/scrummaster/test/fixtures/
+# projects.json), so manifest-backed assignment validation has something real
 # to validate against — the same reason conftest.py points
-# AGENTS_CATALOG_PATH/PROJECTS_CONFIG_PATH at those fixtures.
+# VERTAIR_MODULES_PATH/PROJECTS_CONFIG_PATH at the module manifests and that file.
 PROJECT = 'test-project'
 
 

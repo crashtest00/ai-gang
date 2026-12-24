@@ -9,10 +9,19 @@ service holds no database of its own.
 
 Its two catalogs are read once, at startup:
 
-- `config/agents.json` — the agents that exist, and the stream suffix each one
-  listens on.
-- `config/projects.json` — the projects, and which agents each may use. A
-  project added here needs a restart before anything routes to it.
+- The module manifests under `VERTAIR_MODULES_PATH` (default
+  `/agent-docs/modules`, which is `setup/modules`) — each module's
+  `package.json` names the agents it offers, the stream suffix each one
+  listens on, and its definition or, for a non-standard agent, its
+  instruction file.
+- `config/projects.json` — the projects, which agents each may use, and an
+  optional `tools` policy. A project added here needs a restart before
+  anything routes to it. A project naming an agent no module offers still
+  loads; the agent is logged as absent and a task assigned to it is refused.
+
+At each dispatch it reads the binding's tables
+(`/agent-docs/binding/tables.json`), the skills and the instruction files, so
+an edit to any of them takes effect on the next dispatch.
 
 ## Running the tests
 

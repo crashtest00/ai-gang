@@ -23,7 +23,7 @@ const path = require('node:path');
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-process.env.AGENTS_CATALOG_PATH = path.join(__dirname, '..', 'config', 'agents.json');
+require('./support/agentDocs').useAgentDocs();
 process.env.PROJECTS_CONFIG_PATH = path.join(__dirname, '..', 'config', 'projects.json');
 process.env.MEMORY_API_URL = ''; // no memory-api in this suite: dispatch records retrieval as skipped
 process.env.REDIS_HOST = process.env.REDIS_TEST_HOST || 'localhost';
@@ -33,6 +33,9 @@ const registry = require('../src/registry');
 const streams = require('../src/streams');
 const dependencies = require('../src/dependencies');
 const canonicalWorkItems = require('../src/canonicalWorkItems');
+// Core's A2A archive holds no earlier record for any Task here, so no dispatch
+// compares versions (Agent Definitions REQ-07); a test that needs one mocks it.
+canonicalWorkItems.getA2ATask = async () => null;
 const taskStore = require('../src/a2a/taskStore');
 const { buildTextPart, buildDataPart, buildMessage, buildTask } = require('../src/a2a/parts');
 const { buildEnvelope, KIND, fromStreamFields } = require('../src/envelope');

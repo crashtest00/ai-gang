@@ -27,7 +27,8 @@ services:
       # rather than assuming host user `vertair`; override VERTAIR_HOME (e.g.
       # in services/scrummaster/.env) if this repo was cloned somewhere else.
       - ${VERTAIR_HOME:-$HOME/vertair}/projects:/projects:ro
-      # Read-only access to agent definitions (for path validation)
+      # Read-only access to setup/: the installed modules (/agent-docs/modules),
+      # the commons skills, the binding's tables and the snapshot module.
       - ${VERTAIR_HOME:-$HOME/vertair}/setup:/agent-docs:ro
       # Live-mounted, not baked in via COPY like the rest of the image —
       # registering a project (init-project.sh writing config/projects.json)

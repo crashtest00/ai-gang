@@ -1179,3 +1179,176 @@ class PassRecord(models.Model):
 
     def __str__(self) -> str:
         return f'pass {self.id} of {self.story_id}: {self.outcome}'
+
+
+# ---------------------------------------------------------------------------
+# v10.1 — the Agent Runtime's threads (agent-runtime.md REQ-03, REQ-05,
+# REQ-09, REQ-11, REQ-12, REQ-13)
+# ---------------------------------------------------------------------------
+#
+# A thread is a work item's A2A Task, keyed by the task id, or a child thread
+# a subagent relationship created, which has no work item (REQ-09). The
+# runtime writes these tables through Core's API with a per-project token
+# (`ProjectToken`), and Core derives the project from that token, never from
+# the request. Written by `store.py`'s thread functions only; the checkout
+# lock is also removed through the admin (REQ-13).
+
+THREAD_STEP_OUTCOMES = ('completed', 'failed', 'cancelled')
+
+
+class ProjectToken(models.Model):
+    """REQ-03 — one project's token for the runtime's calls to Core. Only the
+    SHA-256 of the token is kept: ``ck_project_token_hash`` refuses any
+    ``token_hash`` that is not 64 lowercase hex digits, as the library
+    credential's does. Issued by ``issue_project_token``."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.TextField()
+    token_hash = models.TextField(unique=True)
+    issued_at = models.DateTimeField(default=timezone.now)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'project_token'
+        constraints = [
+            models.CheckConstraint(check=models.Q(token_hash__regex=r'^[0-9a-f]{64}$'), name='ck_project_token_hash'),
+        ]
+
+    def __str__(self) -> str:
+        return f'project token {self.project} ({self.id})'
+
+
+class RuntimeThread(models.Model):
+    """REQ-03, REQ-09 — a thread the runtime has written to. A work item's
+    thread has the work item's id as its id and as ``work_item_id``; a child
+    thread has a fresh id, no work item, its ``parent`` and its relationship
+    name ``relationship`` (the definition's ``as``), and the initial
+    arguments it was created with (CP-20). ``ck_runtime_thread_shape``
+    holds both shapes."""
+
+    id = models.TextField(primary_key=True)
+    project = models.TextField()
+    work_item_id = models.UUIDField(null=True, blank=True)
+    parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT,
+                               db_column='parent_id', related_name='children')
+    relationship = models.TextField(null=True, blank=True)
+    initial_arguments = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'runtime_thread'
+        indexes = [models.Index(fields=['parent', 'relationship'], name='idx_runtime_thread_parent')]
+        constraints = [
+            models.CheckConstraint(
+                check=(models.Q(parent__isnull=True, relationship__isnull=True, work_item_id__isnull=False)
+                       | models.Q(parent__isnull=False, relationship__isnull=False, work_item_id__isnull=True)),
+                name='ck_runtime_thread_shape',
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f'thread {self.id} ({self.project})'
+
+
+class ThreadStep(models.Model):
+    """REQ-03 — one runtime step on a thread: its start, written before its
+    turn is launched, and its end, with its messages, tool calls, tool
+    results and outcome. ``seq`` orders a thread's steps. ``message_id`` is
+    the inbound envelope's ``messageId``, unique per thread
+    (``uq_thread_step_message``), so a redelivered entry starts no second
+    step (REQ-04). An ended step is final: the trigger
+    ``thread_step_end_final`` (migration 0016) refuses any UPDATE or DELETE
+    of a row whose ``ended_at`` is set, so a late result from a cancelled
+    attempt cannot replace the recorded end (REQ-13)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    thread = models.ForeignKey(RuntimeThread, on_delete=models.PROTECT, db_column='thread_id', related_name='steps')
+    seq = models.PositiveIntegerField()
+    session = models.TextField(null=True, blank=True)
+    message_id = models.TextField(null=True, blank=True)
+    started_at = models.DateTimeField(default=timezone.now)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.TextField(null=True, blank=True)
+    stop = models.TextField(null=True, blank=True)
+    messages = models.JSONField(default=list)
+    tool_calls = models.JSONField(default=list)
+    tool_results = models.JSONField(default=list)
+    context = models.JSONField(null=True, blank=True)
+    detail = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'thread_step'
+        constraints = [
+            models.UniqueConstraint(fields=['thread', 'seq'], name='uq_thread_step_seq'),
+            models.UniqueConstraint(fields=['thread', 'message_id'], condition=models.Q(message_id__isnull=False),
+                                    name='uq_thread_step_message'),
+            models.CheckConstraint(
+                check=(models.Q(ended_at__isnull=True, outcome__isnull=True)
+                       | models.Q(ended_at__isnull=False, outcome__in=list(THREAD_STEP_OUTCOMES))),
+                name='ck_thread_step_outcome',
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f'step {self.seq} of {self.thread_id}'
+
+
+class ThreadValue(models.Model):
+    """REQ-11 — one key of a thread's durable key-value store (CP-25 to
+    CP-31). One row per thread and key (``uq_thread_value_key``); a key set
+    to null is deleted, so an unset key has no row."""
+
+    id = models.BigAutoField(primary_key=True)
+    thread = models.ForeignKey(RuntimeThread, on_delete=models.PROTECT, db_column='thread_id', related_name='thread_values')
+    key = models.TextField()
+    value = models.JSONField()
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'thread_value'
+        constraints = [
+            models.UniqueConstraint(fields=['thread', 'key'], name='uq_thread_value_key'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.thread_id}:{self.key}'
+
+
+class ThreadLease(models.Model):
+    """REQ-05 — the lease that holds a thread for one flow. The thread is the
+    primary key, so a thread has at most one lease row; a holder takes it when
+    it is absent or expired and renews it by its ``lease_id``."""
+
+    thread = models.OneToOneField(RuntimeThread, primary_key=True, on_delete=models.PROTECT,
+                                  db_column='thread_id', related_name='lease')
+    lease_id = models.UUIDField(default=uuid.uuid4)
+    holder = models.TextField()
+    taken_at = models.DateTimeField(default=timezone.now)
+    renewed_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        db_table = 'thread_lease'
+
+    def __str__(self) -> str:
+        return f'lease on {self.thread_id} by {self.holder}'
+
+
+class CheckoutLock(models.Model):
+    """REQ-12, REQ-13 — a project checkout's one writer. The project is the
+    primary key, so a project has at most one lock. It never expires: the
+    runtime releases it by its ``lock_id`` once the writer's processes are
+    confirmed ended, and otherwise an operator deletes it in Core's admin."""
+
+    project = models.TextField(primary_key=True)
+    lock_id = models.UUIDField(default=uuid.uuid4)
+    thread = models.ForeignKey(RuntimeThread, on_delete=models.PROTECT, db_column='thread_id',
+                               related_name='checkout_locks')
+    holder = models.TextField(null=True, blank=True)
+    acquired_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'checkout_lock'
+
+    def __str__(self) -> str:
+        return f'checkout lock of {self.project}, held by thread {self.thread_id}'

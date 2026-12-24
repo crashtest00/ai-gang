@@ -17,7 +17,7 @@
 //     one.
 //
 // Permissions are skipped, as a PM Agent session's are
-// (setup/subscriber.js): the session runs unattended as library-chat, whose
+// (setup/runtime/launch.ts): the session runs unattended as library-chat, whose
 // operating-system rights are the limit (REQ-03, REQ-08).
 
 const { randomUUID } = require('node:crypto');

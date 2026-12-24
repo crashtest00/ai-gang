@@ -11,18 +11,19 @@ presents the token as ``Authorization: Bearer <token>``.
 A credential names an agent, never a person: a person is named only by Core's
 session (REQ-11, REQ-12).
 
-The agents catalog is read from ``AGENTS_CATALOG_PATH`` at every use, not
-through ``workitems.registry``, which caches the catalog for the life of the
-process and refuses a catalog that drops an id ``projects.json`` still lists.
-An id removed from the catalog is refused at its credential's next call.
+The agent ids are read from the installed modules' manifests
+(``VERTAIR_MODULES_PATH``) at every use, through
+``workitems.registry.module_agent_ids``, not from ``workitems.registry``'s
+index, which caches the roster for the life of the process. An id removed
+with its module is refused at its credential's next call.
 
 **A chat session's credential** (class ``chat``, Chat Panel REQ-05, REQ-06)
 is issued by Core when a person starts a chat session (``library.chat``),
-not by an operator, and is not checked against the catalog. It is accepted
-only while its session's live key exists in Redis: a call with one whose
-live key or session record is gone is refused, and the credential is
+not by an operator, and is not checked against the installed modules. It is
+accepted only while its session's live key exists in Redis: a call with one
+whose live key or session record is gone is refused, and the credential is
 revoked then. When Redis cannot be read, it is refused and not revoked, as
-an agent's is when the catalog cannot be read. An accepted one carries its
+an agent's is when the manifests cannot be read. An accepted one carries its
 session's record as ``credential.chat_session``, from which the callers take
 the actor's session id and the merge's ``On-behalf-of`` person.
 """
@@ -30,13 +31,14 @@ the actor's session id and the merge's ``On-behalf-of`` person.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import secrets
 from typing import Optional
 
 from django.conf import settings
 from django.utils import timezone
+
+from workitems import registry
 
 from .models import CLASS_SCOPES, CREDENTIAL_CLASS_AGENT, CREDENTIAL_CLASS_CHAT, LibraryCredential
 
@@ -55,13 +57,8 @@ def hash_token(token: str) -> str:
 
 
 def catalog_agent_ids() -> set[str]:
-    """The agent ids in the catalog as the file stands now."""
-    path = settings.AGENTS_CATALOG_PATH
-    with open(path, encoding='utf-8') as fh:
-        raw = json.load(fh)
-    agents = raw.get('agents') if isinstance(raw, dict) else None
-    return {entry['id'] for entry in agents or []
-            if isinstance(entry, dict) and isinstance(entry.get('id'), str) and entry['id']}
+    """The agent ids the installed modules offer, as the manifests stand now."""
+    return registry.module_agent_ids()
 
 
 def issue(credential_class: str, name: str) -> tuple[LibraryCredential, str]:
@@ -74,10 +71,10 @@ def issue(credential_class: str, name: str) -> tuple[LibraryCredential, str]:
         try:
             known = catalog_agent_ids()
         except (OSError, ValueError) as err:
-            raise CredentialRefused(f'cannot read the agents catalog {settings.AGENTS_CATALOG_PATH}: {err}') from err
+            raise CredentialRefused(f'cannot read the agent modules {settings.VERTAIR_MODULES_PATH}: {err}') from err
         if name not in known:
-            raise CredentialRefused(f'{name!r} is not an agent id in the agents catalog '
-                                    f'{settings.AGENTS_CATALOG_PATH}')
+            raise CredentialRefused(f'{name!r} is not an agent id in the installed modules '
+                                    f'under {settings.VERTAIR_MODULES_PATH}')
     token = secrets.token_urlsafe(TOKEN_BYTES)
     credential = LibraryCredential.objects.create(
         credential_class=credential_class, name=name, scopes=list(CLASS_SCOPES[credential_class]),
@@ -111,9 +108,10 @@ def authenticate(request) -> Optional[LibraryCredential]:
 
     None when the request carries no bearer token, when the token matches no
     credential, when the credential is revoked, when an agent
-    credential's name is no longer in the catalog (or the catalog cannot be
-    read: the check fails closed), and when a chat credential's session is
-    no longer live (it is then revoked) or Redis cannot be read."""
+    credential's name is no longer an agent id an installed module offers (or
+    the manifests cannot be read: the check fails closed), and when a chat
+    credential's session is no longer live (it is then revoked) or Redis
+    cannot be read."""
     token = bearer_token(request)
     if token is None:
         return None
@@ -124,7 +122,7 @@ def authenticate(request) -> Optional[LibraryCredential]:
         try:
             known = catalog_agent_ids()
         except (OSError, ValueError) as err:
-            logger.error('library credential %s refused: cannot read the agents catalog: %s', credential.id, err)
+            logger.error('library credential %s refused: cannot read the agent modules: %s', credential.id, err)
             return None
         if credential.name not in known:
             return None
