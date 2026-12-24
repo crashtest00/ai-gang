@@ -1,11 +1,11 @@
-"""Ontology Profile's acceptance checks, end to end: REQ-03 (AI Gang's
+"""Ontology Profile's acceptance checks, end to end: REQ-03 (Vertair's
 profile), REQ-05 (SHACL reports, never gates), REQ-09 (OWL 2 RL without
 equality) and REQ-10 (the Dublin Core mappings).
 
 Each check runs a document through Core's upload (the stub), V6's real
 extraction, the production derivation registry and the real endpoint, and
-reads the result through SPARQL. A check that needs a profile other than AI
-Gang's runs a test profile (the built-in files plus one more) through the
+reads the result through SPARQL. A check that needs a profile other than
+Vertair's runs a test profile (the built-in files plus one more) through the
 same loader, because a deployment has no way to load one (PRD §9).
 
 Build brief I-78 and I-94: no citation form resolves to a document entity,
@@ -29,7 +29,7 @@ from tests.test_semantics_acceptance_support import (  # noqa: F401 - fixtures
 pytestmark = pytest.mark.django_db(transaction=True)
 
 DC = 'http://purl.org/dc/terms/'
-AIG = 'urn:aigang:ontology:'
+AIG = 'urn:vertair:ontology:'
 TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'
 
 
@@ -37,7 +37,7 @@ def values(layer, subject, predicate):
     return sorted(r['v'] for r in layer.rows(f'SELECT ?v WHERE {{ <{subject}> <{predicate}> ?v }}'))
 
 
-# --- REQ-03: AI Gang's profile -------------------------------------------------------------
+# --- REQ-03: Vertair's profile -------------------------------------------------------------
 
 PRD_FIXTURE = '''# Fixture Product Requirements
 
@@ -79,7 +79,7 @@ def test_req_03_a_prd_fixture_typed_major_version_prd_is_recorded_with_its_goals
 
     # The document is a member of the specification-document class; its type is Core's row.
     assert acc.ask(f'ASK {{ <{document}> a aig:SpecificationDocument }}')
-    assert values(acc, document, DC + 'type') == ['urn:aigang:documentType:Major-version%20PRD']
+    assert values(acc, document, DC + 'type') == ['urn:vertair:documentType:Major-version%20PRD']
 
 
 def test_req_03_a_document_core_types_with_no_specification_type_is_not_in_the_class(acc):

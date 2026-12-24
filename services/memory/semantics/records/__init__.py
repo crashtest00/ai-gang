@@ -20,7 +20,7 @@ and ``rebuild_semantics`` share.
 Values recorded at build (the specification leaves each to the build):
 
     follow           Core's four enumerations by event (the stream
-                     ``aigang:workitems:<project>:events`` under the group
+                     ``vertair:workitems:<project>:events`` under the group
                      ``memory-semantics-records``), the session listing every
                      MEMORY_INDEX_ARCHIVE_FOLLOW_SECONDS (5 seconds, V6's);
                      each from the cursor kept in ``semantics_record_cursor``

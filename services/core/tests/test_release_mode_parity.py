@@ -742,7 +742,7 @@ def test_jira_the_native_build_comment_precedes_the_note_and_is_recorded_only_fr
 
     # The comment reaches `core` as every comment does: its own webhook.
     comment_body = {'webhookEvent': 'comment_created', 'issue': {'key': key, 'fields': {}},
-                    'comment': {'id': '9001', 'author': {'displayName': 'AI Gang',
+                    'comment': {'id': '9001', 'author': {'displayName': 'Vertair',
                                                           'emailAddress': 'bot@example.com'},
                                 'body': {'type': 'doc', 'version': 1, 'content': [
                                     {'type': 'paragraph', 'content': [{'type': 'text', 'text': texts[0]}]}]}}}

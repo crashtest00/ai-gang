@@ -40,9 +40,9 @@ EXISTING = [
 SHELL_PRELUDE = '''
 set -u
 AUTH="u:t"; API="https://jira.example/rest/api/3"
-FUNCS=$(sed -n '/^jira_get()/,/^}/p;/^jira_post()/,/^}/p;/^ensure_workflow_statuses()/,/^}/p;/^ensure_ai_gang_workflow()/,/^}/p' "$INIT_SCRIPT")
+FUNCS=$(sed -n '/^jira_get()/,/^}/p;/^jira_post()/,/^}/p;/^ensure_workflow_statuses()/,/^}/p;/^ensure_vertair_workflow()/,/^}/p' "$INIT_SCRIPT")
 eval "$FUNCS"
-WORKFLOW_NAME="AI Gang Kanban"
+WORKFLOW_NAME="Vertair Kanban"
 STATUS_BACKLOG=""; STATUS_SHOVEL_READY=""; STATUS_IN_PROGRESS=""
 STATUS_IN_REVIEW=""; STATUS_DONE=""; STATUS_ABANDONED=""
 '''
@@ -83,7 +83,7 @@ def run_functions(tmp_path, existing, workflow_reply='{"entityId": "wf-1"}'):
     make_curl(bin_dir, log, existing, workflow_reply)
     script = SHELL_PRELUDE + '''
 ensure_workflow_statuses
-ensure_ai_gang_workflow
+ensure_vertair_workflow
 echo "ABANDONED_ID=$STATUS_ABANDONED"
 '''
     result = subprocess.run(

@@ -3,11 +3,11 @@ REQ-02, REQ-05, REQ-09).
 
 The retrieval route reads the semantic layer only through the interface that
 ``memory-semantics`` serves (``MEMORY_SEMANTICS_URL``, ``http://semantics:9300``
-on the ``ai-gang`` network), with a documented query's text: a SPARQL 1.1
+on the ``vertair`` network), with a documented query's text: a SPARQL 1.1
 Protocol ``POST /sparql`` with an ``application/sparql-query`` body. Every
-such request is recorded there; ``AIGang-Query-Record`` names the record,
+such request is recorded there; ``Vertair-Query-Record`` names the record,
 which ``GET /sparql/queries/<id>`` returns, and the route lists it in its
-response's ``semantic.queryRecords``. ``AIGang-Incomplete`` says whether the
+response's ``semantic.queryRecords``. ``Vertair-Incomplete`` says whether the
 layer may be incomplete (Semantic Query Interface REQ-08).
 
 ``ask`` raises ``Failed`` with the reason when the step cannot complete
@@ -42,9 +42,9 @@ from django.conf import settings
 # environment is never used for it, so no seed or path can leave (REQ-11).
 _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-QUERY_RECORD = 'AIGang-Query-Record'
-INCOMPLETE = 'AIGang-Incomplete'
-INCOMPLETE_REASONS = 'AIGang-Incomplete-Reasons'
+QUERY_RECORD = 'Vertair-Query-Record'
+INCOMPLETE = 'Vertair-Incomplete'
+INCOMPLETE_REASONS = 'Vertair-Incomplete-Reasons'
 
 
 class Failed(Exception):

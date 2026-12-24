@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * a2a-submit.js — the constructor entry point of AI Gang's gateway publish
+ * a2a-submit.js — the constructor entry point of Vertair's gateway publish
  * tool (V5.0 Deterministic Gateway Message Tooling REQ-01, REQ-02, REQ-03).
  *
  * An agent names an operation and gives it its fields. Everything else comes
@@ -21,7 +21,7 @@
  *   a2a-submit.js <operation> [flags]
  *
  * Reads: PROJECT_NAME, A2A_TASK_ID, A2A_CONTEXT_ID, A2A_LAST_MESSAGE_ID,
- * AIGANG_COMMONS_DIR (whose sibling `state/` directory holds the chain),
+ * VERTAIR_COMMONS_DIR (whose sibling `state/` directory holds the chain),
  * REDIS_HOST/REDIS_PORT for the connection, and CLAUDE_CODE_SESSION_ID — the
  * session id the agent harness assigned to this run, which every message
  * carries as `metadata.sessionId` (V6 Durable A2A Message Record REQ-12).
@@ -454,12 +454,12 @@ function dispatchContext() {
     taskId: read('A2A_TASK_ID'),
     contextId: read('A2A_CONTEXT_ID'),
     lastMessageId: read('A2A_LAST_MESSAGE_ID'),
-    commonsDir: read('AIGANG_COMMONS_DIR'),
+    commonsDir: read('VERTAIR_COMMONS_DIR'),
   };
   if (missing.length) {
     fail([
       `${TOOL}: this session is missing its dispatch context (${missing.join(', ')}).`,
-      'This tool runs inside an agent session the AI Gang subscriber started, which exports it.',
+      'This tool runs inside an agent session the Vertair subscriber started, which exports it.',
       'Nothing was published.',
     ]);
   }
@@ -628,7 +628,7 @@ async function main() {
     ]);
   }
 
-  const stream = `aigang:gateway:${context.project}`;
+  const stream = `vertair:gateway:${context.project}`;
   const envelope = buildEnvelope({
     kind: KIND.GATEWAY_OPERATION,
     project: context.project,

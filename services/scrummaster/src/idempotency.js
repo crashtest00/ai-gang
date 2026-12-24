@@ -11,7 +11,7 @@
 const DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 function keyFor(namespace, id) {
-  return `aigang:idem:${namespace}:${id}`;
+  return `vertair:idem:${namespace}:${id}`;
 }
 
 // Attempt to atomically claim an idempotency key. Returns true the first

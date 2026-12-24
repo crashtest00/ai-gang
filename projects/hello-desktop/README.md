@@ -1,6 +1,6 @@
 # Hello Desktop
 
-Tauri 2 + React/Vite example for the AI Gang desktop lane.
+Tauri 2 + React/Vite example for the Vertair desktop lane.
 
 - `npm run dev` runs the browser frontend used for fast iteration and web beta.
 - `npm run tauri dev` runs the native shell on a machine with Tauri prerequisites.

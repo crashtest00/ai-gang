@@ -108,7 +108,7 @@ class _Interface:
                     self.send_response(outer.status)
                     self.send_header('Content-Type', 'application/json')
                     self.send_header('Content-Length', str(len(outer.body)))
-                    self.send_header('AIGang-Query-Record', '77')
+                    self.send_header('Vertair-Query-Record', '77')
                     self.end_headers()
                     self.wfile.write(outer.body)
                 except OSError:

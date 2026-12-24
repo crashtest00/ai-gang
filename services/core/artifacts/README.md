@@ -4,7 +4,7 @@ The Django application that implements
 `strategy/v4.0/features/artifact-ingress.md` (Management repository) in the
 core service.
 
-An artifact is a file a human hands to a running AI Gang. This app stores
+An artifact is a file a human hands to a running Vertair. This app stores
 it, fixes its path, gives it a canonical id, and hands the bytes back when
 something names that id. It never parses a file or requires one to be shaped a
 particular way to be accepted. Since v7.0 a person may set metadata on the
@@ -15,7 +15,7 @@ metadata, with a credential of its own (below, "Agent access").
 ## Storage layout
 
 Artifact files live on a mounted volume rooted at `settings.ARTIFACT_ROOT`
-(environment variable `ARTIFACT_ROOT`, default `/var/lib/aigang/artifacts`).
+(environment variable `ARTIFACT_ROOT`, default `/var/lib/vertair/artifacts`).
 The path of an artifact under that root is derived from its canonical id
 and from nothing else:
 
@@ -26,7 +26,7 @@ and from nothing else:
 For example, artifact `3f2c1e5a-7b41-4f0a-9d2e-6c8b0a1d4e77` is the file:
 
 ```
-/var/lib/aigang/artifacts/3f/3f2c1e5a-7b41-4f0a-9d2e-6c8b0a1d4e77
+/var/lib/vertair/artifacts/3f/3f2c1e5a-7b41-4f0a-9d2e-6c8b0a1d4e77
 ```
 
 Three properties of that layout are load-bearing:
@@ -58,7 +58,7 @@ That asymmetry is a property of the design, not an oversight (REQ-06, PRD
 To find the host path of the volume in a Compose deployment:
 
 ```
-docker volume inspect core_artifact-data
+docker volume inspect vertair-core_artifact-data
 ```
 
 ## Upload
@@ -150,7 +150,7 @@ One Redis Streams entry per upload and per re-upload (REQ-06):
 
 | | |
 | --- | --- |
-| Stream | `aigang:artifacts:events` |
+| Stream | `vertair:artifacts:events` |
 | Envelope `kind` | `artifact_event` |
 | Envelope `project` | `_instance` |
 | Payload `eventType` | `artifact.uploaded` |
@@ -162,7 +162,7 @@ Payload fields: `eventType`, `artifactId`, `path`, `action`, `actor`,
 The stream is **instance-wide**, not per-project: an upload names no
 project, so there is no `{project}` segment to fill, and artifacts are not
 a work-item feature — nothing here publishes under
-`aigang:workitems:{project}:events`. No fixed consumer group is created;
+`vertair:workitems:{project}:events`. No fixed consumer group is created;
 an interested subscriber creates its own, as with the work-item event
 stream.
 
@@ -175,7 +175,7 @@ today.
 
 The event is written to Core's transactional outbox in the same
 transaction as the `artifact` row it announces, naming
-`aigang:artifacts:events` as its destination, and `python manage.py relay`
+`vertair:artifacts:events` as its destination, and `python manage.py relay`
 publishes it verbatim (V6 `durable-artifact-event-history.md` REQ-01). An
 upload whose record did not commit announces nothing, and a committed upload
 is announced even if Redis was down when it committed. The `outbox_event`
@@ -207,7 +207,7 @@ not a work-item id.
 ## Deployment
 
 `docker-compose.yml` mounts the named volume `artifact-data` at
-`/var/lib/aigang/artifacts` on the `api` service, read-write: upload is the
+`/var/lib/vertair/artifacts` on the `api` service, read-write: upload is the
 admin's, the admin is `api`, and `api` moves a registered file to its id
 path. Since the librarian merged, the `librarian` service mounts that same
 volume **read-only** at the same path and copies out of it
@@ -216,7 +216,7 @@ v8.0 the PM Agents container (`pm-agents`) mounts it read-write; nothing
 else does. The library's git portion is two more volumes: `library-main`
 (`main`), mounted at the subpath `git/` of the artifact root, read-write in
 `api` and read-only in `librarian`, `pm-agents` and `library-reconcile`; and `library-work` (the
-working tree), at `/var/lib/aigang/library-work`, read-write in `api` and
+working tree), at `/var/lib/vertair/library-work`, read-write in `api` and
 `pm-agents`.
 
 `api` runs `python manage.py prepare_library_volumes` as it starts, before
@@ -298,7 +298,7 @@ specification type, or it has none).
 
 ### Events
 
-On `aigang:artifacts:events`, written to the outbox in the same transaction:
+On `vertair:artifacts:events`, written to the outbox in the same transaction:
 `artifact.metadata_changed` (artifact id, what changed, type and status as they
 now stand, links added, actor, time) and `document_type.changed` (a row added,
 edited or removed, with its action). A consumer that handles only

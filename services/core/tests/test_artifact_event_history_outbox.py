@@ -265,9 +265,9 @@ def test_req05_every_row_claims_its_own_outbox_dedupe_key(clean_db, redis_client
     relay_once(redis_client)
 
     artifact_envelope = OutboxEvent.objects.get(id=artifact_row).envelope
-    assert redis_client.get(f'aigang:idem:publish:outbox:{artifact_row}') == artifact_envelope['messageId']
-    assert redis_client.get(f'aigang:idem:publish:outbox:{work_item_row}') == work_item_row
-    assert 0 < redis_client.ttl(f'aigang:idem:publish:outbox:{artifact_row}') <= 7 * 24 * 60 * 60
+    assert redis_client.get(f'vertair:idem:publish:outbox:{artifact_row}') == artifact_envelope['messageId']
+    assert redis_client.get(f'vertair:idem:publish:outbox:{work_item_row}') == work_item_row
+    assert 0 < redis_client.ttl(f'vertair:idem:publish:outbox:{artifact_row}') <= 7 * 24 * 60 * 60
 
 
 @pytest.mark.parametrize('make_row, stream_of', [
@@ -282,7 +282,7 @@ def test_req05_a_present_dedupe_key_is_read_as_deduplicated(clean_db, redis_clie
     ``test_streams_atomic_publish.py``); the key is set by hand to pin how
     an already-present key is read."""
     row_id = make_row()
-    redis_client.set(f'aigang:idem:publish:outbox:{row_id}', 'claimed-before-the-xadd')
+    redis_client.set(f'vertair:idem:publish:outbox:{row_id}', 'claimed-before-the-xadd')
 
     assert relay_once(redis_client) == 1
 

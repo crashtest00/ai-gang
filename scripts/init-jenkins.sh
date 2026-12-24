@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # init-jenkins.sh
 #
-# One-time bootstrap for the AI Gang Jenkins master container.
+# One-time bootstrap for the Vertair Jenkins master container.
 #
 # What it does:
 #   1. Validates prerequisites (Docker, docker compose, jq, required env vars)
-#   2. Ensures the ai-gang Docker network exists
+#   2. Ensures the vertair Docker network exists
 #   3. Generates a random JENKINS_ADMIN_PASSWORD if not already set
 #   4. Builds the Jenkins image (installs plugins at build time)
 #   5. Starts the container (JCasC applies credentials and job config on first boot)
@@ -16,7 +16,7 @@
 #   ./scripts/init-jenkins.sh
 #
 # Prerequisites:
-#   - ~/ai-gang/.env contains:
+#   - ~/vertair/.env contains:
 #       GITHUB_TOKEN
 #       JENKINS_URL      (optional — set after first boot, used by ScrumMaster)
 
@@ -25,7 +25,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 JENKINS_DIR="$REPO_ROOT/jenkins"
-HQ_ENV="${HQ_ENV:-$HOME/ai-gang/.env}"
+HQ_ENV="${HQ_ENV:-$HOME/vertair/.env}"
 
 # ── Colours ──────────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; NC='\033[0m'
@@ -72,12 +72,12 @@ ok "Required env vars present"
 
 
 # ── Docker network ────────────────────────────────────────────────────────────
-step "Ensuring ai-gang Docker network..."
-if docker network inspect ai-gang &>/dev/null; then
-  ok "Network 'ai-gang' already exists."
+step "Ensuring vertair Docker network..."
+if docker network inspect vertair &>/dev/null; then
+  ok "Network 'vertair' already exists."
 else
-  docker network create ai-gang
-  ok "Created network 'ai-gang'."
+  docker network create vertair
+  ok "Created network 'vertair'."
 fi
 
 # ── Admin password ────────────────────────────────────────────────────────────
@@ -129,9 +129,9 @@ ok "Image built."
 step "Starting Jenkins container..."
 
 # Stop and remove if already running, so JCasC gets a clean apply
-if docker ps -a --format '{{.Names}}' | grep -q '^ai-gang-jenkins$'; then
-  warn "Existing ai-gang-jenkins container found — stopping and removing for clean config apply."
-  docker rm -f ai-gang-jenkins
+if docker ps -a --format '{{.Names}}' | grep -q '^vertair-jenkins$'; then
+  warn "Existing vertair-jenkins container found — stopping and removing for clean config apply."
+  docker rm -f vertair-jenkins
 fi
 
 docker compose -f "$JENKINS_DIR/docker-compose.yml" up -d
@@ -154,7 +154,7 @@ while true; do
 
   if [[ $elapsed -ge $MAX_WAIT ]]; then
     echo ""
-    fail "Jenkins did not become ready within ${MAX_WAIT}s. Check logs: docker logs ai-gang-jenkins"
+    fail "Jenkins did not become ready within ${MAX_WAIT}s. Check logs: docker logs vertair-jenkins"
   fi
 
   echo -n "."

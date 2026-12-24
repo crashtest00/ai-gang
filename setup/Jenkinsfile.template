@@ -1,8 +1,8 @@
 // Jenkinsfile.template
 //
 // Canonical per-project Jenkinsfile. Copy into a project's repo root, set
-// PROJECT_NAME below, and fill in the four TODO blocks with that project's
-// actual install/test/build/deploy commands (see docs/ClaudeInstructions.md
+// PROJECT_NAME below, and fill in the three TODO blocks with that project's
+// actual install/test/build commands (see docs/ClaudeInstructions.md
 // Phase 2, and the DevOps handbook — a dispatched DevOps session reads its
 // own snapshot copy of that, at the path its dispatch context gives, not a
 // `setup/` directory relative to this file).
@@ -81,10 +81,15 @@ pipeline {
   }
 
   stages {
+    // Each stage's first step records its own name in CURRENT_STAGE. The
+    // failure handler below reads it. A failed build's `pipeline_retry` carries failed_stage and failure_log:
+    // the last stage entered, and the end of the build log. A project's own
+    // added stages do the same with one line: script { env.CURRENT_STAGE = '<name>' }
     stage('Resolve') {
       // Work out what this build is for BEFORE testing, so a failure
       // anywhere below can still be attributed to the right ticket(s).
       steps {
+        script { env.CURRENT_STAGE = 'Resolve' }
         script {
           if (env.CHANGE_ID) {
             env.PIPELINE_KIND = 'pr'
@@ -159,6 +164,7 @@ pipeline {
 
     stage('Install') {
       steps {
+        script { env.CURRENT_STAGE = 'Install' }
         // TODO: project-specific dependency install, e.g.:
         //   sh 'npm ci'
         //   sh 'pip install -r requirements.txt'
@@ -168,6 +174,7 @@ pipeline {
 
     stage('Test') {
       steps {
+        script { env.CURRENT_STAGE = 'Test' }
         // TODO: project-specific test command, e.g.:
         //   sh 'npm test'
         //   sh 'pytest'
@@ -177,6 +184,7 @@ pipeline {
 
     stage('Build') {
       steps {
+        script { env.CURRENT_STAGE = 'Build' }
         // TODO: project-specific build command, e.g.:
         //   sh 'npm run build'
         echo 'TODO: build artifact'
@@ -196,6 +204,7 @@ pipeline {
         }
       }
       steps {
+        script { env.CURRENT_STAGE = 'Queue merge to dev' }
         // Jenkins' own test gate is the only gate -- no tracker transition is
         // needed to reach this point.
         //
@@ -234,6 +243,7 @@ pipeline {
     stage('Promote to beta and deploy') {
       when { expression { env.PIPELINE_KIND == 'dev' && env.PROMOTE_SHA != env.BETA_SHA } }
       steps {
+        script { env.CURRENT_STAGE = 'Promote to beta and deploy' }
         // Branches make batching free: this is a fast-forward of exactly
         // the tested commit, not a rebuild -- beta always mirrors dev. It's
         // rejected (and this build fails loudly) if beta has somehow
@@ -246,33 +256,56 @@ pipeline {
           sh 'git push origin "$PROMOTE_SHA:refs/heads/beta"'
         }
 
-        // TODO: project-specific deploy-to-Beta-VM command. Per the Beta VM
-        // remote-deploy mechanism, Jenkins connects over a restricted SSH
-        // key forced to a fixed
-        // deploy command -- it never gets a shell or direct Docker API access:
-        //   sh "ssh beta-deploy@\$BETA_VM_HOST deploy ${env.PROJECT_NAME} ${env.PROMOTE_SHA}"
-        echo 'TODO: deploy this build to the Beta VM'
+        // Deploy to the Beta VM. Jenkins connects as beta-deploy with the
+        // restricted deploy key (the deploy-ssh-key credential), which the
+        // VM forces to a fixed deploy command -- it never gets a shell or
+        // direct Docker API access. The VM's host key is checked against the
+        // known_hosts file scripts/setup-beta-vm.sh recorded, never accepted
+        // on first use. deploy.sh exits non-zero unless the app answers
+        // through Traefik in time, and its last line is BETA_URL=<url>: the
+        // link, with the scheme and port the Beta VM's configuration gives
+        // it. A project that deploys elsewhere replaces this command with
+        // one that also fails when the app does not answer and also prints
+        // BETA_URL=<url>.
+        withCredentials([sshUserPrivateKey(credentialsId: 'deploy-ssh-key', keyFileVariable: 'DEPLOY_KEY')]) {
+          sh '''
+            status=0
+            ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o BatchMode=yes \\
+                -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/vertair/deploy/known_hosts \\
+                beta-deploy@"$BETA_VM_HOST" deploy "$PROJECT_NAME" "$PROMOTE_SHA" > .beta-deploy.out || status=$?
+            cat .beta-deploy.out
+            exit $status
+          '''
+        }
 
+        // Reached only when the deploy step above succeeded: a failed step
+        // fails the build here, before BETA_DEPLOYED is set.
         script {
+          def reported = readFile('.beta-deploy.out').readLines().find { it.startsWith('BETA_URL=') }
+          if (!reported) {
+            error('The Beta deploy reported no BETA_URL line, so there is no Beta link to publish.')
+          }
+          env.BETA_URL = reported.substring('BETA_URL='.length())
           env.DEPLOYED_SHA = env.PROMOTE_SHA
           env.BUILD_IDENTIFIER = "${env.PROJECT_NAME}-${env.PROMOTE_SHA.take(7)}-${env.BUILD_NUMBER}"
+          env.BETA_DEPLOYED = 'true'
         }
       }
     }
 
     stage('Publish the beta deployment') {
-      when { expression { env.PIPELINE_KIND == 'dev' && env.PROMOTE_SHA != env.BETA_SHA } }
+      // Only after this build's Beta deploy ran and succeeded.
+      when { expression { env.PIPELINE_KIND == 'dev' && env.BETA_DEPLOYED == 'true' } }
       steps {
+        script { env.CURRENT_STAGE = 'Publish the beta deployment' }
         // ONE canonical event describing the deployment (V5.2 Canonical
         // Delivery State REQ-01): the promoted pull requests, the deployed
         // SHA, the build identifier, the build url and the beta url -- which
-        // Jenkins builds from the project name and the platform cannot
-        // derive. Nothing tracker-shaped is in it, and nothing here writes
+        // the deploy step reported and the platform cannot derive. Nothing
+        // tracker-shaped is in it, and nothing here writes
         // to a tracker: the evidence comment and the move into review are
         // the platform's, made in one handler, evidence first (REQ-04,
         // REQ-05).
-        //
-        // TODO: replace yourdomain.com with this project's actual BETA_DOMAIN
         //
         // Built with `jq` and published through the raw entry point of the
         // commons publish tool, which validates it before the write -- so a
@@ -289,7 +322,6 @@ pipeline {
         // build that passed.
         script {
           withEnv([
-            "BETA_URL=https://${env.PROJECT_NAME}.beta.yourdomain.com",
             "PUBLISH_FAILURE_MARKER=.beta-deployed-publish-failure"
           ]) {
             sh '''
@@ -360,17 +392,38 @@ pipeline {
             withEnv([
               "FAILED_PRS=${promotedPrs.join(' ')}",
               "FAILURE_TEXT=${what}",
+              "FAILED_STAGE=${env.CURRENT_STAGE ?: ''}",
               "RETRY_FAILURE_MARKER=.pipeline-retry-failures"
             ]) {
               sh '''
                 rm -f "$RETRY_FAILURE_MARKER"
                 PR_JSON=$(printf '%s\\n' $FAILED_PRS | jq -Rsc 'split("\\n") | map(select(length > 0))')
+                # The tail of this build's own console log, read from its file
+                # under JENKINS_HOME (the build URL is Jenkins' own address and
+                # is not reachable from a project container, so the log has to
+                # travel in the message). Jenkins' console markup and colour
+                # codes are stripped; at most the last 40 lines and 4000
+                # bytes are kept. A log that cannot be read is left out of the
+                # message, which then carries the stage alone.
+                FAILURE_LOG=""
+                LOG_PARENT="${JOB_NAME%/*}"
+                LOG_LEAF="${JOB_NAME##*/}"
+                LOG_FILE="${JENKINS_HOME:-/var/jenkins_home}/jobs/$(printf '%s' "$LOG_PARENT" | sed 's#/#/jobs/#g')/branches/$LOG_LEAF/builds/$BUILD_NUMBER/log"
+                if [ -r "$LOG_FILE" ]; then
+                  FAILURE_LOG=$(tail -n 40 "$LOG_FILE" \\
+                    | sed -e 's/\\x1b\\[8mha:[^\\x1b]*\\x1b\\[0m//g' -e 's/\\x1b\\[[0-9;]*[A-Za-z]//g' \\
+                    | tail -c 4000)
+                fi
                 jq -nc \
                     --argjson prs "$PR_JSON" \
                     --arg t "$FAILURE_TEXT" \
                     --arg u "$BUILD_URL" \
                     --arg n "$BUILD_NUMBER" \
-                    '{type:"pipeline_retry",pull_requests:$prs,failure_text:$t,build_url:$u,build_number:$n}' \
+                    --arg stage "$FAILED_STAGE" \
+                    --arg log "$FAILURE_LOG" \
+                    '{type:"pipeline_retry",pull_requests:$prs,failure_text:$t,build_url:$u,build_number:$n}
+                     + (if $stage != "" then {failed_stage:$stage} else {} end)
+                     + (if $log != "" then {failure_log:$log} else {} end)' \
                   | node /agent-docs/commons/tools/gateway-publish.js "$PROJECT_NAME" - \
                   || { echo "WARN: could not publish pipeline_retry for $FAILED_PRS" >&2; echo "$FAILED_PRS" >> "$RETRY_FAILURE_MARKER"; }
               '''

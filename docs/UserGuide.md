@@ -1,25 +1,27 @@
-# AI Gang - User Guide
+# Vertair - User Guide
 
-**Purpose**: How the AI Gang platform works and how to create a new project workspace.
+**Purpose**: How the Vertair platform works and how to create a new project workspace.
 
 ---
 
 ## Overview
 
-AI Gang HQ is a cloud VM that hosts isolated Docker containers — one per repo. Each container has Claude Code installed and mounts the shared agent definitions from `~/ai-gang/setup/`. Agents run inside these containers and interact with GitHub on your behalf. They are never given a tracker: a work item reaches an agent through its prompt, and everything an agent reports goes back through ScrumMaster to the core service.
+Vertair HQ is a cloud VM that hosts isolated Docker containers — one for each project's repository. Each container has Claude Code installed and mounts the shared agent definitions from `~/vertair/setup/`. Agents run inside these containers and interact with GitHub on your behalf. They are never given a tracker: a work item reaches an agent through its prompt, and everything an agent reports goes back through ScrumMaster to the core service.
 
 Four shared services run alongside the project containers, and platform
 startup brings up all four: **Redis** (message broker), the **core
 service** (the datastore and the Django admin panel you write stories in,
-at `http://127.0.0.1:9100/django-admin/`), **ScrumMaster** (work
+at `http://127.0.0.1:9100/django-admin/`, behind a login with a
+password and an authenticator-app code), **ScrumMaster** (work
 router), and **Memory** (keeps every agent session's record after its
 container is gone). **Jenkins** (CI/CD — auto-merges to `dev` on test pass, promotes
-to `beta` when a ticket moves to Done) is a later addition an operator
+`dev` to `beta` on every merge, and ships a release when its Release ticket moves to
+Done) is a later addition an operator
 sets up separately; so are Jira, Cloudflare and the Beta VM.
 
 Each project gets:
 
-- Its own directory under `~/ai-gang/projects/`
+- Its own directory under `~/vertair/projects/`
 - Its own Docker container (isolated from all others)
 - Access to shared agent definitions via `/agent-docs`
 - Its own git workspace at `/workspace`
@@ -28,10 +30,10 @@ Each project gets:
 
 ## Prerequisites
 
-- AI Gang is running. If it is not, see "Starting AI Gang" below — one
+- Vertair is running. If it is not, see "Starting Vertair" below — one
   command brings the whole platform up.
 - You can reach the machine it runs on (if that is a server rather than
-  your own machine, e.g. `ssh ai-gang-cloud`).
+  your own machine, e.g. `ssh vertair-cloud`).
 
 ---
 
@@ -75,13 +77,13 @@ If the repository cannot be selected, check the documented fine-grained-token
 limitations for outside/repository collaborators; another collaborator grant
 alone will not resolve that limitation.
 
-The same token is used by FE/BE agents (push branches + open PRs) and by Jenkins (auto-merge to `dev` on test pass). Jenkins is the merge authority for `dev` — agents never merge directly. Branch protection on `dev`, `beta`, and `prod` with **"Do not allow bypassing the above settings"** enforces the full flow: agents push feature branches → Jenkins merges to `dev` on green tests → Jenkins promotes to `beta` when a ticket moves to Done → human opens a PR to `prod`. No code reaches `prod` without human sign-off.
+The same token is used by FE/BE agents (push branches + open PRs) and by Jenkins (auto-merge to `dev` on test pass). Jenkins is the merge authority for `dev` — agents never merge directly. Branch protection on `dev`, `beta`, and `prod` with **"Do not allow bypassing the above settings"** enforces the full flow: agents push feature branches → Jenkins merges to `dev` on green tests → Jenkins promotes `dev` to `beta` on every merge → a human requests a release, reviews its preview and moves the Release ticket to Done → Jenkins merges the frozen `release/<sha>` → `prod` PR. In local mode the Release is a work item in the core admin panel and Done is set there; in Jira mode it is a Jira ticket. No code reaches `prod` without that human sign-off, and a person never opens the `prod` PR by hand.
 
 ---
 
-## Starting AI Gang
+## Starting Vertair
 
-If AI Gang is not running yet, this is how you start it — on your own
+If Vertair is not running yet, this is how you start it — on your own
 machine or on a server you have Docker on. One command does all of it.
 
 ### What you need first
@@ -89,30 +91,43 @@ machine or on a server you have Docker on. One command does all of it.
 - **Docker**, with the Compose plugin. `./scripts/install-docker.sh`
   installs both if you do not have them.
 - **A Claude credential**, matching the `authMethod` you will set in
-  `ai-gang.config.json`:
+  `vertair.config.json`:
   - `api-key` — a Claude Console API key,
     <https://console.anthropic.com/settings/keys>, goes in `.env` as
     `ANTHROPIC_API_KEY`.
   - `oauth-token` — a long-lived OAuth token for a Claude subscription. Run
     `claude setup-token` once, complete the browser login it opens, and
     paste the token it prints into `.env` as `CLAUDE_CODE_OAUTH_TOKEN`.
+- **`jq`**, the command-line JSON processor. The host scripts
+  (`scripts/init-project.sh`, `scripts/init-jenkins.sh` and others) refuse
+  to run, or fail partway, without it. `./scripts/install-docker.sh` does not
+  install it: use your package manager (for example `sudo apt-get install jq`).
+- **Disk space.** Plan for about **30 GB for a web project and 40 GB for a
+  desktop project**, plus the operating system. These are estimates, not
+  limits: they come from one desktop project's run (build cache 8.9 GB, images
+  11.4 GB, `src-tauri/target` 4.4 GB, Jenkins workspaces 7.6 GB at their
+  overnight peak, about 32 GB in all). The web figure drops the 4.4 GB target
+  directory and the desktop toolchain's image layers (about 3.5 GB), about
+  24 GB, and the disk sweep acts at 85% full
+  (`jenkins/scripts/lib/retention-policy.js`), so each figure leaves that
+  headroom. Projects of other sizes will differ.
 - **An empty GitHub repository** for the project you want built, and a
-  fine-grained PAT for it (see "GitHub Fine-Grained PAT" above). AI Gang
+  fine-grained PAT for it (see "GitHub Fine-Grained PAT" above). Vertair
   does not create the repository; it pushes into the one you made.
 
 ### The six steps
 
 ```bash
-git clone https://github.com/crashtest00/ai-gang.git ~/ai-gang
-cd ~/ai-gang
+git clone https://github.com/crashtest00/ai-gang.git ~/vertair
+cd ~/vertair
 
-cp ai-gang.config.template.json ai-gang.config.json   # then edit it
+cp vertair.config.template.json vertair.config.json   # then edit it
 cp .env.template .env                                 # then edit it
 
-docker compose up --exit-code-from ai-gang
+docker compose up --exit-code-from vertair
 ```
 
-`ai-gang.config.json` is five values — how Claude authenticates, what to
+`vertair.config.json` is five values — how Claude authenticates, what to
 build, and where its code lives:
 
 ```json
@@ -148,8 +163,8 @@ your method requires, naming it. If `.env` carries both, Claude Code uses
 into that service's own `.env` (and the project's), each written
 owner-readable only; nothing else holds a copy.
 The first section of `.env.template` is what startup needs: your Anthropic
-key, the project's `GH_TOKEN`, the Django admin account you will sign in
-with, and two PostgreSQL passwords and two Django secret keys you invent —
+key, the project's `GH_TOKEN`, the Django admin account you will log in
+with (a password, then an authenticator-app code), and two PostgreSQL passwords and two Django secret keys you invent —
 one of each for the core service, one of each for Memory
 (`openssl rand -hex 24` four times). Everything below that first section
 belongs to Jira, Cloudflare, Jenkins and the Beta VM, which you add later
@@ -157,19 +172,19 @@ if you want them — leave them blank.
 
 ### What happens then
 
-`docker compose up --exit-code-from ai-gang` builds and starts one
+`docker compose up --exit-code-from vertair` builds and starts one
 container, and streams what it is doing. That container brings up the rest
 — Redis, the core service, ScrumMaster, Memory, and your project's own
 container — and then exits, and the command exits with the same status.
-Status 0 means AI Gang is up. Nothing to run in between. (The
+Status 0 means Vertair is up. Nothing to run in between. (The
 `--exit-code-from` flag is what carries the container's status out to your
 shell; plain `docker compose up` would return 0 even after a failed run.)
 
 A first run builds five images and takes a while. Run it in the
 foreground and watch; if you would rather watch from elsewhere,
-`.ai-gang/status.json` in the checkout says which step is in progress and
-how each service is doing, and `.ai-gang/startup.log` holds the same
-step-by-step lines, tailed live into your terminal. `.ai-gang/agent.log`
+`.vertair/status.json` in the checkout says which step is in progress and
+how each service is doing, and `.vertair/startup.log` holds the same
+step-by-step lines, tailed live into your terminal. `.vertair/agent.log`
 holds everything the platform itself printed while working through those
 steps.
 
@@ -178,24 +193,34 @@ failed. Fix it and run the same command again — re-running is safe, and
 picks up where it left off rather than starting a second copy of anything.
 
 All three files stay in the checkout after the run ends, whether it
-succeeded or failed, and nothing deletes them. `.ai-gang/startup.log` is
+succeeded or failed, and nothing deletes them. `.vertair/startup.log` is
 not the whole of what scrolled past in your terminal, though: it holds
 each step's own progress lines, not the two lines printed before that
 tail starts, and not the platform's own setup output while it works
-through those steps — that goes to `.ai-gang/agent.log`, which is the
+through those steps — that goes to `.vertair/agent.log`, which is the
 file to read when a run stops partway and you want to know what it was
 doing. It can quote whatever the setup was looking at, so it is readable
 only by you. A run that ends without finishing also copies that file's
-last 40 lines into `.ai-gang/startup.log`, under the line saying it did
+last 40 lines into `.vertair/startup.log`, under the line saying it did
 not complete, so one file answers the first question. Running again moves
 the previous run's log, status record and `agent.log` to
-`.ai-gang/previous/` rather than overwriting them, so you still have the
+`.vertair/previous/` rather than overwriting them, so you still have the
 failed run to look at.
 
 ### Writing your first story
 
-Open <http://127.0.0.1:9100/django-admin/> and sign in with the
-`AIGANG_ADMIN_USER` and `AIGANG_ADMIN_PASSWORD` you put in `.env`.
+Open <http://127.0.0.1:9100/django-admin/>. It sends you to Core's login
+page at `/accounts/login/`. Log in with the `VERTAIR_ADMIN_USER` and
+`VERTAIR_ADMIN_PASSWORD` you put in `.env`.
+
+Every person needs a second factor, so the first login leads to
+enrolment: Core asks you to confirm your password once more, then shows a
+secret and a QR code. Add the secret to an authenticator app on your phone,
+type the six-digit code the app shows, and save the recovery codes Core
+then displays. Each recovery code works once. From then on a login takes
+the password and a current code, and until you have enrolled the admin
+stays closed to you. "Accounts" below covers further people and what to do
+when you are locked out.
 
 Under **Workitems → Work items**, add a work item with your project's
 name, **Type** `story`, an **Assignee agent id** of `refinement-agent`,
@@ -227,46 +252,146 @@ read its comments, which is where anything that refused to run says why.
 ### Changing your mind later
 
 The configuration is recorded the first time it succeeds, in
-`.ai-gang/config-identity.json`. Changing `project.name` or
+`.vertair/config-identity.json`. Changing `project.name` or
 `repository.url` afterwards and re-running is refused, with nothing
 touched — otherwise you would quietly get a second project rather than a
 renamed one. To build something else, start from a fresh checkout.
 
-Adding a second repository to a project you already have is a different
-thing, and is the "Adding a repo to an existing project" path in
-`ClaudeInstructions.md`.
-
 ### Upgrading
 
 Pulling a later version and running `docker compose up --exit-code-from
-ai-gang` again is usually all an upgrade takes. One past change is the
-exception, carrying a one-time manual step: if your checkout has canonical
-state (work items, artifacts, deliveries) recorded from before the
-internal core service's own directory and containers were renamed, read
-[services/core/UPGRADE.md](../services/core/UPGRADE.md) before you pull —
-skipping it does not fail loudly, it silently starts you over with an
-empty installation. A fresh install has nothing to do here.
+vertair` again is all an upgrade takes.
+
+---
+
+## Running Vertair behind a reverse proxy
+
+Out of the box Core answers only on this host's loopback, at
+`http://127.0.0.1:9100`, and a person on the host logs in there over plain
+HTTP. To let people reach Vertair from other machines, put it behind a
+reverse proxy you already run. Vertair ships no proxy and this guide does
+not explain how to install or configure one, a tunnel, a VPN or a firewall.
+
+### What Core expects from the proxy
+
+Core assumes the proxy does these four things:
+
+- It terminates TLS and forwards every request to Core's published port over plain HTTP.
+- It passes the browser's `Host` header unchanged.
+- It sets `X-Forwarded-Proto` to `https`.
+- It sets `X-Forwarded-For` so that the last entry is the client's address.
+
+### The three settings
+
+Put these in the platform `.env` (`.env.template` describes each). Startup
+copies each one that is set into `services/core/.env`, and stops before any
+container starts, naming the setting, when a value is unusable.
+
+| Setting | Example value | What it does |
+|---|---|---|
+| `CORE_PUBLIC_ORIGINS` | `https://vertair.example.com` | The HTTPS origins people use, comma-separated. Core trusts each one for posted forms and accepts its host name. Once it is set, the session and CSRF cookies are `Secure`, so logging in over plain HTTP on loopback no longer works on this install. |
+| `CORE_TRUSTED_PROXIES` | `192.0.2.10` or `192.0.2.0/28` | The proxies' addresses or CIDR ranges, comma-separated. The word `host` means a proxy on this same host. Core believes `X-Forwarded-For` and `X-Forwarded-Proto` only from these. |
+| `CORE_PUBLISH_ADDRESS` | `192.0.2.20` | One address of this host on which to publish Core's port 9100, in addition to loopback. Not a loopback address, and not `0.0.0.0` or `::`. |
+
+Startup refuses these faults:
+
+- a public origin that is not `https://` followed by a host and an optional port;
+- `CORE_PUBLIC_ORIGINS` set while `CORE_TRUSTED_PROXIES` is empty, because every person would then share one login limit;
+- a trusted proxy that is neither an address, a range nor `host` (an IPv4-mapped entry such as `::ffff:192.0.2.10` is read as its IPv4 address, and an IPv4-mapped range shorter than `/96` is refused);
+- `CORE_PUBLISH_ADDRESS` set to something that is not an IP address, or to a loopback or all-interfaces address.
+
+Core answers 400 for any host name other than `localhost`, `127.0.0.1`,
+`[::1]`, `core`, `core-api` and the host of each public origin. The
+published port serves only the UI's page at `/`, the login, the admin, the
+library API, static files, `/health` and a person's assertion calls. Every
+other path answers 404 there; the machine routes that services and agents
+call are on Core's internal port, `core:9100` inside the Docker network,
+which is never published.
+
+The `CORE_PUBLISH_ADDRESS` mapping is added by platform startup. If you run
+`docker compose up` by hand in `services/core`, you get only the loopback
+mapping.
+
+### Which value of `CORE_TRUSTED_PROXIES`
+
+When the proxy's own address reaches Core unchanged, list that address (or
+its range). Docker can instead present a connection that arrives through a
+published port as coming from the Docker network's gateway, so that the
+proxy does not match its entry. Every person would then share one login
+limit. If that happens, list `host`.
+
+Listing `host` trusts every client that reaches the published port, so this remedy is safe only when the proxy is the only client that can reach it.
+
+Which of the two applies on your network has not been measured: the check,
+from another machine and from the host itself, comes with the live campaign
+of a later release (v9.3). Until then, start with the proxy's address and
+change to `host` if every person shares one login limit.
+
+### Keep the network between the proxy and Core private
+
+Passwords, authenticator codes and session cookies reach Core over plain
+HTTP. The network between the proxy and Core therefore has to be private,
+and only the proxy should be able to reach the published port. Core limits
+failed logins to 5 per client address in 300 seconds, but a client that
+keeps failing from one address is stopped only by keeping it off the
+published port.
+
+### Accounts
+
+**Create a user.** Log in to the admin as an administrator and open
+**Authentication and Authorization → Users → Add user**. Set a username and
+a password, then on the next page tick **Staff status** to let that person
+into the admin and grant the permissions they need. Core has no signup,
+email or password-reset page: an operator creates users and resets
+passwords.
+
+**Enrol.** A new person's first login leads to enrolment, as described under
+"Writing your first story". The password alone leaves the admin closed.
+
+**Regain access from the host.** An operator with root on Core's host can
+always recover an administrator's access without the login page, the
+second factor or the login limit. Run each command in the `core-api`
+container:
+
+```bash
+# Set a new password (asks for it at the terminal)
+docker exec -it core-api python manage.py changepassword <username>
+
+# Create another administrator
+docker exec -it core-api python manage.py createsuperuser
+
+# The person lost their phone: remove their authenticator and recovery
+# codes and end their sessions; they enrol again at their next login
+docker exec core-api python manage.py clear_second_factor <username>
+
+# A client address is at the login limit: clear its count so it can log in at once
+docker exec core-api python manage.py clear_login_limit <address>
+```
+
+`clear_second_factor` exits non-zero for an unknown username, and
+`clear_login_limit` exits non-zero for a value that is not an IP address.
+Without `clear_login_limit`, the limit clears by itself after five minutes.
 
 ---
 
 ## Creating a New Project
 
-*Platform startup already creates the project your `ai-gang.config.json`
+*Platform startup already creates the project your `vertair.config.json`
 names — you do not need this section for that one. This is how to add
-another project by hand to an AI Gang that is already running.*
+another project by hand to a Vertair that is already running.*
 
 ### Before you run the script
 
 Two things must exist before `init-project.sh` can finish:
 
-1. **Memory's shared harness volume**, `aigang-harness` — platform startup creates it; by hand, see `docs/ClaudeInstructions.md` "2.6 Memory". The script checks for it before asking anything and refuses, naming Memory, without it.
+1. **Memory's shared harness volume**, `vertair-harness` — platform startup creates it; by hand, see `docs/ClaudeInstructions.md` "2.6 Memory". The script checks for it before asking anything and refuses, naming Memory, without it.
 2. **GitHub repository** — create it on GitHub first (empty is fine). The script will prompt for its HTTPS URL, your `GH_TOKEN` (fine-grained PAT — entered securely, not echoed to the terminal), and will push the initial commit automatically. No deploy key setup required.
 
 ### The fast path: ask Claude
 
 The easiest way to create a new project is to ask Claude Code to do it. Claude will run `scripts/init-project.sh` on your behalf and prompt you through the steps:
 
-> "Set up a new AI Gang project called hello-world"
+> "Set up a new Vertair project called hello-world"
 
 Claude will:
 
@@ -277,8 +402,8 @@ Claude will:
 ### The manual path: run the script directly
 
 ```bash
-ssh ai-gang-cloud
-cd ~/ai-gang
+ssh vertair-cloud
+cd ~/vertair
 ./scripts/init-project.sh
 ```
 
@@ -291,7 +416,7 @@ The script will prompt for:
 
 It creates:
 
-- `projects/hello-world/docker-compose.yml` — pre-configured with the `ai-gang` network, env file, agent-docs mount, and the harness mount (the project's subdirectory of Memory's shared `aigang-harness` volume at `/home/aigang/.claude/projects`, so agent sessions survive a recreate); container startup runs `gh auth setup-git` using `GH_TOKEN`
+- `projects/hello-world/docker-compose.yml` — pre-configured with the `vertair` network, env file, agent-docs mount, the `agents.json` mount (`/agent-config/agents.json`, which the subscriber reads to resolve its roles), and the harness mount (the project's subdirectory of Memory's shared `vertair-harness` volume at `/home/vertair/.claude/projects`, so agent sessions survive a recreate); container startup runs `gh auth setup-git` using `GH_TOKEN`
 - `projects/hello-world/.env` — with `PROJECT_NAME`, `REDIS_HOST`, the Claude credential for the platform's `authMethod` (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`), `GITHUB_URL`, and `GH_TOKEN`
 - `projects/hello-world/src/CLAUDE.md` — project map stub; fill in before the first agent run
 - The Jira project (company-managed Kanban) with all custom fields applied to every screen
@@ -302,7 +427,7 @@ It creates:
 
 > **Manual step required — configure board columns**
 >
-> `init-project.sh` applies the AI Gang Kanban workflow (`Backlog → Shovel Ready → In Progress → In Review → Done`, plus an `Abandoned` status in the Done category, reachable from every status) to your Jira project, but Jira's board column configuration cannot be updated via API. Without this step your board will show the wrong columns and statuses will appear unmapped.
+> `init-project.sh` applies the Vertair Kanban workflow (`Backlog → Shovel Ready → In Progress → In Review → Done`, plus an `Abandoned` status in the Done category, reachable from every status) to your Jira project, but Jira's board column configuration cannot be updated via API. Without this step your board will show the wrong columns and statuses will appear unmapped.
 >
 > Go to your board → **Board Settings → Columns** and:
 >
@@ -317,10 +442,10 @@ It creates:
 Choose the appropriate template for your tech stack:
 
 ```bash
-cd ~/ai-gang/projects/<project-name>
-cp ~/ai-gang/Docker\ Templates/Dockerfile-node.template ./Dockerfile
+cd ~/vertair/projects/<project-name>
+cp ~/vertair/Docker\ Templates/Dockerfile-node.template ./Dockerfile
 # or
-cp ~/ai-gang/Docker\ Templates/Dockerfile-python.template ./Dockerfile
+cp ~/vertair/Docker\ Templates/Dockerfile-python.template ./Dockerfile
 ```
 
 Customize as needed for your project's dependencies.
@@ -356,78 +481,13 @@ docker compose exec dev node /agent-docs/subscriber.js &
 
 ---
 
-## Multi-repo projects (FE + BE)
-
-When a project has separate frontend and backend repos, each repo gets its own container on the shared `ai-gang` network.
-
-### Directory layout
-
-```
-projects/myapp/
-  docker-compose.yml     ← two services: frontend + backend
-  frontend/              ← /workspace in FE container, cloned from myapp-frontend repo
-  backend/               ← /workspace in BE container, cloned from myapp-backend repo
-```
-
-### Per-container .env
-
-Each container needs its own `.env` with `AGENT_CHANNEL_SUFFIX` set to its role:
-
-```
-# frontend/.env
-PROJECT_NAME=myapp
-AGENT_CHANNEL_SUFFIX=frontend
-REDIS_HOST=ai-gang-redis
-ANTHROPIC_API_KEY=...   # or CLAUDE_CODE_OAUTH_TOKEN=..., per authMethod
-GH_TOKEN=...   # fine-grained PAT scoped to myapp-frontend only
-
-# backend/.env
-PROJECT_NAME=myapp
-AGENT_CHANNEL_SUFFIX=backend
-REDIS_HOST=ai-gang-redis
-ANTHROPIC_API_KEY=...   # or CLAUDE_CODE_OAUTH_TOKEN=..., per authMethod
-GH_TOKEN=...   # fine-grained PAT scoped to myapp-backend only
-```
-
-ScrumMaster routes `frontend-agent` tasks to `agent:myapp-frontend` and `backend-agent` tasks to `agent:myapp-backend`. Containers only receive work relevant to their repo.
-
-### Agent definition mounts
-
-Each container mounts the whole `setup/` directory read-only, the same way `init-project.sh` generates it for a single-repo project — not a per-file selection of just the definitions the role needs. `subscriber.js` requires `./commons/tools/envelope`, `./dispatch-snapshot` and the rest of the commons at startup, so a container mounting only its own role's `.md` files and `subscriber.js` cannot start the subscriber at all:
-
-```yaml
-frontend:
-  volumes:
-    - ./frontend:/workspace
-    - ../../setup:/agent-docs:ro
-
-backend:
-  volumes:
-    - ./backend:/workspace
-    - ../../setup:/agent-docs:ro
-```
-
-Routing to the right repo is ScrumMaster's job (`AGENT_CHANNEL_SUFFIX`, above), not a matter of which definitions are visible inside a container — every container sees every definition.
-
-### Integration testing
-
-Start the BE dev server under PM2 so the FE container can call it at `http://backend:PORT`:
-
-```bash
-docker compose exec backend pm2 start npm -- run dev
-```
-
-The FE container's tests hit a real running API — no mocks needed.
-
----
-
 ## Connecting VS Code (Optional)
 
 If you want to develop interactively inside the container:
 
 1. Open VS Code on your laptop
-2. `Cmd+Shift+P` → "Remote-SSH: Connect to Host" → select `ai-gang-cloud`
-3. Open folder: `/home/aigang/ai-gang/projects/<project-name>`
+2. `Cmd+Shift+P` → "Remote-SSH: Connect to Host" → select `vertair-cloud`
+3. Open folder: `/home/vertair/vertair/projects/<project-name>`
 4. Open a terminal — you're now on the HQ droplet inside the project directory
 
 ---
@@ -455,6 +515,8 @@ docker compose exec dev ls /agent-docs
 # - ../../setup:/agent-docs:ro
 ```
 
+With no `AGENT_CHANNEL_SUFFIX` set, the container consumes every agent in `agents.json` except those marked `assignableByRefinement: false` (refinement, backend, frontend, devops and desktop). It needs `- ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro` to know them, and a suffix no agent owns makes it exit at start with an error naming the suffix.
+
 **Claude Code not found inside container**
 
 ```bash
@@ -467,7 +529,7 @@ docker compose up -d
 
 - Confirm `PROJECT_NAME` in `.env` matches the project name recorded on the work items in `core`
 - Confirm the Redis subscriber is running: `docker compose exec dev ps aux | grep subscriber`
-- Check ScrumMaster logs: `cd ~/ai-gang/services/scrummaster && docker compose logs`
+- Check ScrumMaster logs: `cd ~/vertair/services/scrummaster && docker compose logs`
 
 ---
 

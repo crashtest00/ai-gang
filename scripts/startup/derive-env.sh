@@ -11,7 +11,7 @@
 #     as the interpolation source for the ${PGUSER}/${PGPASSWORD}/
 #     ${PGDATABASE} references in that stack's docker-compose.yml.
 #
-#     It also carries AIGANG_PROJECTS_UID and AIGANG_PROJECTS_GID, the
+#     It also carries VERTAIR_PROJECTS_UID and VERTAIR_PROJECTS_GID, the
 #     owner of the host's projects/ directory, read from it every run. The
 #     librarian's `user:` interpolates both, so it writes into a project's
 #     checkout as the user who owns it, on any host.
@@ -26,6 +26,15 @@
 #     .env only when set there; an unset one is left out of the generated
 #     file entirely rather than written empty, same as an unset one is
 #     absent from .env itself.
+#
+#     It also carries the three settings that place Core behind a reverse
+#     proxy (Login and Remote Access REQ-05): CORE_PUBLIC_ORIGINS and
+#     CORE_TRUSTED_PROXIES, which core/settings.py reads, and
+#     CORE_PUBLISH_ADDRESS, which start-core.sh reads to publish Core's port
+#     on one more address. Each is copied only when set, as WEBHOOK_SECRET is,
+#     so an install that sets none gets the same file as before and Core
+#     answers on loopback only. validate-env.sh has already refused a value
+#     Core or Docker could not use.
 #
 #   services/memory/.env — generated in full, every run, like the core
 #     service's. Memory's database credential and Django secret key are its
@@ -54,8 +63,8 @@
 #     services/core/.env above, not into this file —
 #     canonical-delivery-state.md REQ-10.)
 #
-#     AI_GANG_HOME is the one that matters most: ScrumMaster's compose file
-#     resolves /projects and /agent-docs from ${AI_GANG_HOME:-$HOME/ai-gang},
+#     VERTAIR_HOME is the one that matters most: ScrumMaster's compose file
+#     resolves /projects and /agent-docs from ${VERTAIR_HOME:-$HOME/vertair},
 #     and the daemon evaluates that path on the host. Left unset, the
 #     daemon would create two empty directories and ScrumMaster would come
 #     up healthy and blind — able to see neither the project workspaces it
@@ -83,9 +92,9 @@ STARTUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$STARTUP_DIR/lib.sh"
 
-WIS_DIR="$AIGANG_ROOT/services/core"
-SM_DIR="$AIGANG_ROOT/services/scrummaster"
-MEMORY_DIR="$AIGANG_ROOT/services/memory"
+WIS_DIR="$VERTAIR_ROOT/services/core"
+SM_DIR="$VERTAIR_ROOT/services/scrummaster"
+MEMORY_DIR="$VERTAIR_ROOT/services/memory"
 
 # Every JIRA_*_FIELD_ID workitems/jira_interpret.py and
 # workitems/webhook_consumer.py read via os.environ (grepped from both —
@@ -153,8 +162,8 @@ set_env_var() {
 # projects/ directory that holds them, or, before it exists, the checkout
 # that will. Read the way scripts/startup/entrypoint.sh reads the user
 # every startup step, and so every project it creates, runs as.
-PROJECTS_OWNER_DIR="$AIGANG_ROOT/projects"
-[[ -d "$PROJECTS_OWNER_DIR" ]] || PROJECTS_OWNER_DIR="$AIGANG_ROOT"
+PROJECTS_OWNER_DIR="$VERTAIR_ROOT/projects"
+[[ -d "$PROJECTS_OWNER_DIR" ]] || PROJECTS_OWNER_DIR="$VERTAIR_ROOT"
 PROJECTS_UID="$(stat -c %u "$PROJECTS_OWNER_DIR")"
 PROJECTS_GID="$(stat -c %g "$PROJECTS_OWNER_DIR")"
 
@@ -163,7 +172,7 @@ PROJECTS_GID="$(stat -c %g "$PROJECTS_OWNER_DIR")"
 # owner of projects/. When the two differ, a delivery fails with EACCES or
 # writes files the agent cannot edit. Warn, name the fix, and carry on, so
 # an install with several projects keeps starting.
-for project_src in "$AIGANG_ROOT"/projects/*/src; do
+for project_src in "$VERTAIR_ROOT"/projects/*/src; do
   [[ -d "$project_src" ]] || continue
   src_uid="$(stat -c %u "$project_src")"
   src_gid="$(stat -c %g "$project_src")"
@@ -184,22 +193,31 @@ WIS_TMP="$(mktemp)"
   echo "PGPASSWORD=$(env_value PGPASSWORD)"
   echo "PGDATABASE=$(env_value PGDATABASE)"
   echo "DJANGO_SECRET_KEY=$(env_value DJANGO_SECRET_KEY)"
-  echo "REDIS_HOST=ai-gang-redis"
+  echo "REDIS_HOST=vertair-redis"
   echo "REDIS_PORT=6379"
   echo "PORT=9100"
   echo "ASSERTION_RELAY_SECRET=$(env_value ASSERTION_RELAY_SECRET)"
-  echo "AIGANG_PROJECTS_UID=$PROJECTS_UID"
-  echo "AIGANG_PROJECTS_GID=$PROJECTS_GID"
-  if webhook_secret="$(env_file_get "$AIGANG_ENV_FILE" WEBHOOK_SECRET)" && [[ -n "$webhook_secret" ]]; then
+  echo "VERTAIR_PROJECTS_UID=$PROJECTS_UID"
+  echo "VERTAIR_PROJECTS_GID=$PROJECTS_GID"
+  if webhook_secret="$(env_file_get "$VERTAIR_ENV_FILE" WEBHOOK_SECRET)" && [[ -n "$webhook_secret" ]]; then
     printf '%s=%s\n' WEBHOOK_SECRET "$webhook_secret"
   fi
+  if core_public_origins="$(env_file_get "$VERTAIR_ENV_FILE" CORE_PUBLIC_ORIGINS)" && [[ -n "$core_public_origins" ]]; then
+    printf '%s=%s\n' CORE_PUBLIC_ORIGINS "$core_public_origins"
+  fi
+  if core_trusted_proxies="$(env_file_get "$VERTAIR_ENV_FILE" CORE_TRUSTED_PROXIES)" && [[ -n "$core_trusted_proxies" ]]; then
+    printf '%s=%s\n' CORE_TRUSTED_PROXIES "$core_trusted_proxies"
+  fi
+  if core_publish_address="$(env_file_get "$VERTAIR_ENV_FILE" CORE_PUBLISH_ADDRESS)" && [[ -n "$core_publish_address" ]]; then
+    printf '%s=%s\n' CORE_PUBLISH_ADDRESS "$core_publish_address"
+  fi
   for jira_credential_var in "${JIRA_CREDENTIAL_VARS[@]}"; do
-    if jira_credential_value="$(env_file_get "$AIGANG_ENV_FILE" "$jira_credential_var")" && [[ -n "$jira_credential_value" ]]; then
+    if jira_credential_value="$(env_file_get "$VERTAIR_ENV_FILE" "$jira_credential_var")" && [[ -n "$jira_credential_value" ]]; then
       printf '%s=%s\n' "$jira_credential_var" "$jira_credential_value"
     fi
   done
   for jira_var in "${JIRA_FIELD_ID_VARS[@]}"; do
-    if jira_value="$(env_file_get "$AIGANG_ENV_FILE" "$jira_var")" && [[ -n "$jira_value" ]]; then
+    if jira_value="$(env_file_get "$VERTAIR_ENV_FILE" "$jira_var")" && [[ -n "$jira_value" ]]; then
       printf '%s=%s\n' "$jira_var" "$jira_value"
     fi
   done
@@ -228,7 +246,7 @@ MEMORY_TMP="$(mktemp)"
   echo "DJANGO_SECRET_KEY=$(env_value MEMORY_DJANGO_SECRET_KEY)"
   echo "ASSERTION_RELAY_SECRET=$(env_value ASSERTION_RELAY_SECRET)"
   for memory_indexer_var in "${MEMORY_INDEXER_VARS[@]}"; do
-    if memory_indexer_value="$(env_file_get "$AIGANG_ENV_FILE" "$memory_indexer_var")" && [[ -n "$memory_indexer_value" ]]; then
+    if memory_indexer_value="$(env_file_get "$VERTAIR_ENV_FILE" "$memory_indexer_var")" && [[ -n "$memory_indexer_value" ]]; then
       printf '%s=%s\n' "$memory_indexer_var" "$memory_indexer_value"
     fi
   done
@@ -253,24 +271,24 @@ if [[ ! -f "$SM_ENV" ]]; then
 fi
 chmod 600 "$SM_ENV"
 
-set_env_var "$SM_ENV" AI_GANG_HOME "$AIGANG_ROOT"
-set_env_var "$SM_ENV" REDIS_HOST ai-gang-redis
+set_env_var "$SM_ENV" VERTAIR_HOME "$VERTAIR_ROOT"
+set_env_var "$SM_ENV" REDIS_HOST vertair-redis
 set_env_var "$SM_ENV" REDIS_PORT 6379
 set_env_var "$SM_ENV" PORT 9000
-log "set AI_GANG_HOME=$AIGANG_ROOT in $SM_ENV"
+log "set VERTAIR_HOME=$VERTAIR_ROOT in $SM_ENV"
 
 # --- PM Agents' harness credential ------------------------------------
 # The configured method, through the same validator that gated the run (the
 # entrypoint runs validate-config.sh and validate-env.sh before this step, so
 # the variable is present and filled in).
 load_decisions
-HARNESS_DIR="$AIGANG_ROOT/services/pm-agents/harness"
+HARNESS_DIR="$VERTAIR_ROOT/services/pm-agents/harness"
 HARNESS_VAR="$(auth_credential_name "$AUTH_METHOD")"
 mkdir -p "$HARNESS_DIR"
 
 # A missing or empty value stops the run rather than writing an empty file.
 HARNESS_VALUE="$(env_value "$HARNESS_VAR")"
-[[ -n "$HARNESS_VALUE" ]] || die "$HARNESS_VAR is missing or empty in $AIGANG_ENV_FILE; authMethod needs it for the PM Agents' harness credential"
+[[ -n "$HARNESS_VALUE" ]] || die "$HARNESS_VAR is missing or empty in $VERTAIR_ENV_FILE; authMethod needs it for the PM Agents' harness credential"
 HARNESS_FILE="$HARNESS_DIR/$HARNESS_VAR"
 HARNESS_TMP="$(mktemp "$HARNESS_DIR/.$HARNESS_VAR.XXXXXX")"
 chmod 600 "$HARNESS_TMP"

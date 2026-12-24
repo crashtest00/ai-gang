@@ -1,8 +1,8 @@
-# AI Gang - ScrumMaster Service
+# Vertair - ScrumMaster Service
 
 ## Technical Specification
 
-**Purpose**: Defines the architecture, responsibilities, and behavior of the ScrumMaster service — the exclusive communication bridge between Django/`core`'s canonical work items and the AI Gang agent ecosystem.
+**Purpose**: Defines the architecture, responsibilities, and behavior of the ScrumMaster service — the exclusive communication bridge between Django/`core`'s canonical work items and the Vertair agent ecosystem.
 
 **Date**: March 25, 2026
 **Version**: 1.1
@@ -28,7 +28,7 @@
 
 ## Overview
 
-ScrumMaster is a persistent service running on the AI Gang HQ droplet. It has two jobs: listen for canonical work-item events from Django/`core` and route them to the correct agent, and listen for messages from agents and publish the canonical commands they imply back to `core`.
+ScrumMaster is a persistent service running on the Vertair HQ droplet. It has two jobs: listen for canonical work-item events from Django/`core` and route them to the correct agent, and listen for messages from agents and publish the canonical commands they imply back to `core`.
 
 No agent, and no ScrumMaster module, has direct access to Jira: Django/`core` is the running platform's only Jira client (V5.1 REQ-01), and `core`'s outbound writer makes every Jira write for a Jira-mode project. ScrumMaster reads canonical work items from `core` and publishes canonical commands back to it on agents' behalf — formatting, error handling, rate limiting, and audit logging for that path live here.
 
@@ -108,18 +108,18 @@ ScrumMaster does not make decisions about work. It routes, fetches context, cons
 │  │ Redis (Streams + consumer groups — durable, ack'd)    │  │
 │  │                                                       │  │
 │  │  Inbound (core -> ScrumMaster):                       │  │
-│  │   aigang:workitems:{project}:events  group: dispatch  │  │
+│  │   vertair:workitems:{project}:events  group: dispatch  │  │
 │  │                                                       │  │
 │  │  Inbound (ScrumMaster -> agents):                     │  │
-│  │   aigang:agent:{project}:{suffix}                     │  │
+│  │   vertair:agent:{project}:{suffix}                     │  │
 │  │     groups: agent-{suffix}, core-a2a-archive          │  │
 │  │                                                       │  │
 │  │  Outbound (agents -> ScrumMaster):                    │  │
-│  │   aigang:gateway:{project}                            │  │
+│  │   vertair:gateway:{project}                            │  │
 │  │     groups: scrummaster, core-a2a-archive             │  │
 │  │                                                       │  │
 │  │  Outbound (ScrumMaster -> core):                      │  │
-│  │   aigang:workitems:{project}     group: core          │  │
+│  │   vertair:workitems:{project}     group: core          │  │
 │  │                                                       │  │
 │  │  Failed messages: <source-stream>:dead                │  │
 │  └───────────────────────────────────────────────────────┘  │
@@ -242,7 +242,7 @@ whose status is `ready` and which has an assigned agent (`dispatchConsumer.js`'s
 3. Construct Claude Code prompt (see Prompt Construction) from the work
    item's own canonical fields — behavior, acceptance criteria, comment
    thread, parent, external key if any
-4. Durably dispatch prompt to `aigang:agent:{project}:{suffix}`
+4. Durably dispatch prompt to `vertair:agent:{project}:{suffix}`
 5. Log event
 
 **A person's task.** A work item with a User Assignee (`assignee_user`, a
@@ -265,7 +265,7 @@ pipeline retry, with four additions that no other agent's dispatch gets
 - **Its step.** A task named `Open version` or `Open feature` whose parent is a
   `version` is an Open task (REQ-25). Any other task's step is the `type` of
   the first item above it whose type is in the step namespace
-  (`urn:aigang:ontology:`). A task with no step item above it that is not an
+  (`urn:vertair:ontology:`). A task with no step item above it that is not an
   Open task reads no lifecycle and runs on the deployment's default model.
 - **Its lifecycle entry** (REQ-22), read fresh from memory-api's
   `GET {MEMORY_API_URL}/lifecycle` for this dispatch and kept nowhere after it:
@@ -291,7 +291,7 @@ Model: <model, only when the step names one>
 ```
 
 The container's `subscriber.js` removes the block, gives the session its
-agent id as `AIGANG_AGENT_ID` and passes the harness's model argument only
+agent id as `VERTAIR_AGENT_ID` and passes the harness's model argument only
 when a `Model:` line is present (REQ-20, REQ-21). The session id is the
 harness's own, which the submit tool sends as `message.metadata.sessionId`.
 
@@ -315,14 +315,14 @@ record that a dev-agent ticket's block was lifted (`dispatchConsumer.js`'s
    the work item's own canonical id, to identify the resume point
 4. Construct Claude Code prompt (see Prompt Construction) including the
    comment thread and the marker's file/line, if found
-5. Durably dispatch prompt to `aigang:agent:{project}:{suffix}`
+5. Durably dispatch prompt to `vertair:agent:{project}:{suffix}`
 6. Log event
 
 ---
 
 ## Outbound Canonical Operations
 
-ScrumMaster runs one durable Streams consumer per project on that project's gateway stream (`aigang:gateway:{project-name}`, consumer group `scrummaster`) and processes outbound messages from that project's container(s). Project identity is derived from which stream a consumer is bound to — never from message content. All messages must conform to the message contract defined below, and each is processed at most once per messageId even if redelivered.
+ScrumMaster runs one durable Streams consumer per project on that project's gateway stream (`vertair:gateway:{project-name}`, consumer group `scrummaster`) and processes outbound messages from that project's container(s). Project identity is derived from which stream a consumer is bound to — never from message content. All messages must conform to the message contract defined below, and each is processed at most once per messageId even if redelivered.
 
 Alongside the operations below, ScrumMaster publishes `recordA2AVerdict`
 commands to `core` on the project's command stream, so the message record
@@ -491,7 +491,7 @@ continuations of the *same* Task and context — none of them creates a new
 assignment. Terminal states (`completed`, `failed`, `canceled`, `rejected`)
 cannot accept further messages.
 
-### Inbound: ScrumMaster → Agent (`aigang:agent:{project-name}:{suffix}`)
+### Inbound: ScrumMaster → Agent (`vertair:agent:{project-name}:{suffix}`)
 
 Envelope `kind: "task"`. `payload` is a single A2A Message (`role: "client"`):
 
@@ -515,12 +515,12 @@ and instructions are all embedded in that prompt text. The container-side
 --dangerously-skip-permissions -` via stdin; it parses nothing else of the
 message but a PM Agent prompt's leading `## DISPATCH` block (see Handler 1),
 which it removes, adding `--model <model>` when the block names one and
-exporting the agent id as `AIGANG_AGENT_ID`. On completion, `subscriber.js` durably publishes a terminal
+exporting the agent id as `VERTAIR_AGENT_ID`. On completion, `subscriber.js` durably publishes a terminal
 `task_status` envelope (`completed` or, after retries are exhausted,
 `failed`) back on the gateway stream; this is a
 Streams-level execution-outcome signal, not agent-authored A2A content.
 
-### Outbound: Agent → ScrumMaster (`aigang:gateway:{project-name}`)
+### Outbound: Agent → ScrumMaster (`vertair:gateway:{project-name}`)
 
 ScrumMaster derives project identity from which stream a message arrived on,
 not from any field in the payload, and cross-checks it against the Task's own
@@ -566,7 +566,7 @@ Envelope `kind: "gateway_operation"`. `payload` is one A2A submission:
 
 `artifacts` is present only alongside a `completed` submission that reports a
 durable output (currently: an opened pull request). Jira identifiers and
-other AI Gang integration fields live in the Task's own metadata (tracked
+other Vertair integration fields live in the Task's own metadata (tracked
 server-side, keyed by `taskId`) — never as fields on the message or artifact
 themselves.
 
@@ -707,7 +707,7 @@ Every prompt ScrumMaster constructs for Claude Code invocation must include the 
    Artifact links: {artifact id}, {artifact id}           — or "none"
 
    The work item's own references, which the agent reads to ask the librarian
-   for an artifact. AI Gang canonical ids and, in Jira mode only, a
+   for an artifact. Vertair canonical ids and, in Jira mode only, a
    display-only tracker key — never a delivered path, and never read back by
    any ScrumMaster module (V5.1 REQ-06, REQ-07). A work item carrying neither
    specification nor artifact reference renders "none" rather than omitting
@@ -827,7 +827,7 @@ ScrumMaster runs as a persistent container on the HQ droplet alongside Jenkins a
 **Directory layout:**
 
 ```
-~/ai-gang/
+~/vertair/
 ├── setup/          # Agent definitions
 ├── projects/       # Project containers
 ├── jenkins/        # Jenkins master
@@ -859,7 +859,7 @@ REDIS_HOST           # Redis container hostname on Docker network
 REDIS_PORT           # Default 6379
 AGENTS_CATALOG_PATH   # Path to agents.json (canonical agent catalog)
 PROJECTS_CONFIG_PATH  # Path to projects.json (per-project allowed-agent set)
-PROJECTS_BASE_PATH    # Path to ~/ai-gang/projects/ for BLOCKED marker search
+PROJECTS_BASE_PATH    # Path to ~/vertair/projects/ for BLOCKED marker search
 RUNNABLE_MODELS       # Comma-separated models the agent harness can run; empty by default.
                       # A PM Agent step naming a model not listed here is not dispatched.
 
@@ -894,7 +894,7 @@ Redis Streams durably persist every accepted message. A project container does n
 
 ---
 
-**Author**: AI Gang Team
+**Author**: Vertair Team
 **Version**: 1.1
 **Date**: March 25, 2026
 **Status**: Current — reflects implemented service

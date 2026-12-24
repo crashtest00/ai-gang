@@ -1,0 +1,26 @@
+/* The document view's own names (from the editor this UI is built on), mapped onto the brand's tokens. */
+:root, [data-theme="light"], [data-theme="dark"] {
+  --background: var(--bone);
+  --surface: var(--bone-raised);
+  --surface-sunken: var(--bone-sunken);
+  --foreground: var(--graphite);
+  --primary: var(--cobalt);
+  --primary-hover: var(--graphite);
+  --primary-foreground: var(--bone);
+  --accent: color-mix(in srgb, var(--cobalt) 22%, transparent);
+  --accent-foreground: var(--graphite);
+  --muted-foreground: var(--graphite-soft);
+  --destructive: var(--critical);
+  --destructive-foreground: var(--bone);
+  --ring: var(--focus);
+  --radius-control: var(--radius-sm);
+  --radius-container: var(--radius-sm);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, .10);
+  --shadow-dialog: 0 12px 32px rgba(0, 0, 0, .22);
+  --brass-hairline-v: linear-gradient(180deg, var(--brass), var(--brass-light) 50%, var(--brass));
+  --font-sans: var(--font-score-sans);
+  --font-serif: var(--font-score-serif);
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', monospace;
+  --text-code: 13.5px;
+  --leading-code: 1.6;
+}

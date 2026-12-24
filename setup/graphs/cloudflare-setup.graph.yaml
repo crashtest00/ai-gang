@@ -24,7 +24,7 @@ nodes:
     kind: decision
     check:
       description: "Is a Cloudflare API token configured with the required scopes?"
-      probe: "CF_API_KEY set in ~/ai-gang/.env, validated via GET /user/tokens/verify"
+      probe: "CF_API_KEY set in ~/vertair/.env, validated via GET /user/tokens/verify"
       error_when: probe-error
     branches:
       - when: present
@@ -42,7 +42,7 @@ nodes:
       your zone. If PREVIEW_SUBDOMAIN or BETA_DOMAIN will be set (see the
       cf-subdomain-vars-check branch below), also add Account -> Access:
       Apps and Policies -> Edit to the same token. Add it to
-      ~/ai-gang/.env as CF_API_KEY.
+      ~/vertair/.env as CF_API_KEY.
     next: cf-token-present
 
   - id: remediate-cf-token-probe-error
@@ -58,8 +58,8 @@ nodes:
   - id: cf-tunnel-exists
     kind: decision
     check:
-      description: "Does a tunnel named 'ai-gang' already exist for this account?"
-      probe: "GET /accounts/{CF_ACCOUNT_ID}/cfd_tunnel?name=ai-gang&is_deleted=false"
+      description: "Does a tunnel named 'vertair' already exist for this account?"
+      probe: "GET /accounts/{CF_ACCOUNT_ID}/cfd_tunnel?name=vertair&is_deleted=false"
       error_when: probe-error
     branches:
       - when: exists
@@ -74,7 +74,7 @@ nodes:
     guidance: |
       [HUMAN] The tunnel-list API call failed to execute. This branch
       point also requires CF_ACCOUNT_ID (Cloudflare dashboard -> right
-      sidebar) — confirm it is set in ~/ai-gang/.env, then check network
+      sidebar) — confirm it is set in ~/vertair/.env, then check network
       connectivity and re-run.
     next: cf-tunnel-exists
 
@@ -110,7 +110,7 @@ nodes:
       description: >-
         Are PREVIEW_SUBDOMAIN/BETA_DOMAIN requested, and if so, is
         BETA_VM_HOST also set (required to reach Traefik on the Beta VM)?
-      probe: "Read PREVIEW_SUBDOMAIN, BETA_DOMAIN, BETA_VM_HOST from ~/ai-gang/.env"
+      probe: "Read PREVIEW_SUBDOMAIN, BETA_DOMAIN, BETA_VM_HOST from ~/vertair/.env"
       error_when: probe-error
     branches:
       - when: none-requested
@@ -128,7 +128,7 @@ nodes:
       [HUMAN] PREVIEW_SUBDOMAIN or BETA_DOMAIN is set, but BETA_VM_HOST is
       not. This script normally runs on the Dev VM, so Traefik on the Beta
       VM must be reached over the network, not localhost. Add
-      BETA_VM_HOST=<Beta VM's LAN/VPC IP or hostname> to ~/ai-gang/.env
+      BETA_VM_HOST=<Beta VM's LAN/VPC IP or hostname> to ~/vertair/.env
       (see docs/ClaudeInstructions.md Phase 2.5).
     next: cf-subdomain-vars-check
 
@@ -136,7 +136,7 @@ nodes:
     kind: remediation
     guidance: |
       [HUMAN] Reading PREVIEW_SUBDOMAIN/BETA_DOMAIN/BETA_VM_HOST from
-      ~/ai-gang/.env failed unexpectedly. Confirm the file exists and is
+      ~/vertair/.env failed unexpectedly. Confirm the file exists and is
       readable, then re-run.
     next: cf-subdomain-vars-check
 
@@ -154,7 +154,7 @@ nodes:
     kind: decision
     check:
       description: "Is CF_ACCOUNT_ID set (required for Access application creation)?"
-      probe: "Read CF_ACCOUNT_ID from ~/ai-gang/.env"
+      probe: "Read CF_ACCOUNT_ID from ~/vertair/.env"
       error_when: probe-error
     branches:
       - when: present
@@ -170,7 +170,7 @@ nodes:
       [HUMAN] PREVIEW_SUBDOMAIN or BETA_DOMAIN is set, so Cloudflare Access
       needs to be configured, which requires CF_ACCOUNT_ID (Cloudflare
       dashboard -> right sidebar). Add CF_ACCOUNT_ID=<account id> to
-      ~/ai-gang/.env. If you'd rather configure Access manually via the
+      ~/vertair/.env. If you'd rather configure Access manually via the
       Zero Trust dashboard instead, that remains available — see
       scripts/setup-cloudflare-tunnel.sh's configure_access() fallback.
     next: cf-account-id-check
@@ -178,7 +178,7 @@ nodes:
   - id: remediate-cf-account-id-probe-error
     kind: remediation
     guidance: |
-      [HUMAN] Reading CF_ACCOUNT_ID from ~/ai-gang/.env failed
+      [HUMAN] Reading CF_ACCOUNT_ID from ~/vertair/.env failed
       unexpectedly. Confirm the file exists and is readable, then re-run.
     next: cf-account-id-check
 

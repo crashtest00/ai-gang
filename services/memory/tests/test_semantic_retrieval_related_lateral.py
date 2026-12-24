@@ -33,7 +33,7 @@ from tests.test_semantic_retrieval_support import (  # noqa: F401 - fixtures
 pytestmark = pytest.mark.django_db(transaction=True)
 
 EARLIER = Path(__file__).resolve().parent / 'fixtures' / 'related_one_optional_per_path.rq'
-PREFIX = 'PREFIX aig: <urn:aigang:ontology:>\n'
+PREFIX = 'PREFIX aig: <urn:vertair:ontology:>\n'
 
 
 def text(template: Path, seed_rows=(), passage_rows=()) -> str:
@@ -109,11 +109,11 @@ def seed_sets(layer, grown) -> list[tuple[str, list, list]]:
         windows = [seeds.Seed(literal(f'unit:{k}'), 'ranking', (f"<{row['d']}>", start, start + (k % 3) * 3), k)
                    for k, start in enumerate(range(1, last + 8, 4))]
         sets.append((f"passages {row['d']}", [], windows))
-    notes = f"<urn:aigang:artifact:{grown['notes']}>"
+    notes = f"<urn:vertair:artifact:{grown['notes']}>"
     sets.append(('untyped passage', [], [seeds.Seed('"unit:n"', 'ranking', (notes, 3, 8), 1)]))
     sets.append(('unresolved', [seeds.work_item('00000000-0000-4000-8000-000000000000'),
                                 seeds.Seed('"FEATURE-NONE#REQ-01"', 'question')], []))
-    alpha = f"<urn:aigang:artifact:{grown['alpha']}>"
+    alpha = f"<urn:vertair:artifact:{grown['alpha']}>"
     sets.append(('mixed', [seeds.work_item(grown['W']), seeds.Seed('"FEATURE-DELTA"', 'question'),
                            seeds.Seed(f"<{grown['pull']}>", 'ranking'), seeds.Seed(literal(produced[0]), 'random'),
                            seeds.work_item('00000000-0000-4000-8000-000000000000')],
@@ -161,7 +161,7 @@ ROUNDS = 7
 
 def test_the_lateral_form_costs_a_fraction_of_the_one_optional_per_path_form(layer, grown):
     served = layer.endpoint.served
-    alpha = f"<urn:aigang:artifact:{grown['alpha']}>"
+    alpha = f"<urn:vertair:artifact:{grown['alpha']}>"
     cases = [([seeds.work_item(grown['W'])], []),
              (seeds.from_question('What cites FEATURE-ALPHA#REQ-04 and FEATURE-DELTA?'), []),
              ([seeds.work_item(grown['W'])], [seeds.Seed('"unit:1"', 'ranking', (alpha, 18, 30), 1),

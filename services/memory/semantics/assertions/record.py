@@ -26,7 +26,7 @@ from . import evidence as ev
 
 OPEN, PROMOTED, REJECTED = 'open', 'promoted', 'rejected'
 ENTERED, PROPOSED = 'entered', 'proposed'
-IRI_PREFIX = 'urn:aigang:assertion:'
+IRI_PREFIX = 'urn:vertair:assertion:'
 
 # Refusal codes.
 INVALID = 'invalid-request'

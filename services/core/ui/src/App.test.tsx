@@ -1,0 +1,113 @@
+import { screen, within } from '@testing-library/react';
+import { mockApi, renderApp } from './testing/mockApi';
+
+const WORK = [
+  { id: 'w1', project: 'alpha', type: 'story', display_name: 'Story one', status: 'ready', assignee_user: 'alice', assignee_agent_id: null, priority: 2 },
+];
+
+test('with no view in the fragment the overview shows, inside the shell', async () => {
+  mockApi({ workItems: WORK });
+  renderApp('');
+  expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+  const nav = screen.getByRole('navigation', { name: 'Views' });
+  expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
+  expect(within(nav).getByRole('link', { name: 'Tasks' })).not.toHaveAttribute('aria-current');
+});
+
+test("the shell shows the session's username, and links to the admin and to log out", async () => {
+  mockApi({ username: 'alice' });
+  renderApp('#/overview');
+  expect(await screen.findByLabelText('Signed in as')).toHaveTextContent('alice');
+  expect(screen.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', '/django-admin/');
+  expect(screen.getByRole('link', { name: 'Log out' })).toHaveAttribute('href', '/accounts/logout/');
+});
+
+test('the page has no password field and no input bound to a name', async () => {
+  mockApi({ workItems: WORK, files: { 'git/library/strategy/a.md': 'Hi\n' } });
+  const user = renderApp('#/overview');
+  for (const name of ['Overview', 'Tasks', 'Documents']) {
+    await user.click(await screen.findByRole('link', { name }));
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    expect(document.querySelector('input[name*="name" i], input[aria-label*="name" i]')).toBeNull();
+  }
+});
+
+test('each view opens in one click from any other, and the current one is marked', async () => {
+  mockApi({ workItems: WORK, files: { 'git/library/strategy/a.md': 'Hi\n' } });
+  const user = renderApp('#/overview');
+  await screen.findByRole('heading', { name: 'Overview' });
+  await user.click(screen.getByRole('link', { name: 'Tasks' }));
+  expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page');
+  await user.click(screen.getByRole('link', { name: 'Documents' }));
+  expect(await screen.findByRole('navigation', { name: 'Documents' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute('aria-current', 'page');
+  await user.click(screen.getByRole('link', { name: 'Ontology' }));
+  expect(await screen.findByRole('heading', { name: 'Ontology' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Ontology' })).toHaveAttribute('aria-current', 'page');
+  await user.click(screen.getByRole('link', { name: 'Workflow' }));
+  expect(await screen.findByRole('heading', { name: 'Workflow' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Workflow' })).toHaveAttribute('aria-current', 'page');
+  await user.click(screen.getByRole('link', { name: 'Prototypes' }));
+  expect(await screen.findByRole('heading', { name: 'Prototypes' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Prototypes' })).toHaveAttribute('aria-current', 'page');
+  await user.click(screen.getByRole('link', { name: 'Overview' }));
+  expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+});
+
+test('a fragment naming the task view and a project opens that board', async () => {
+  mockApi({ workItems: [...WORK, { ...WORK[0], id: 'w2', project: 'beta', display_name: 'Beta item' }] });
+  renderApp('#/tasks?project=beta');
+  expect(await screen.findByRole('link', { name: 'Beta item' })).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Story one' })).toBeNull();
+  expect(screen.getByRole('combobox', { name: 'Project' })).toHaveValue('beta');
+});
+
+test('without a session the page shows only the login link, with next set to /', async () => {
+  const api = mockApi();
+  api.on((req) => (req.path === '/api/me' ? { status: 401, body: { error: 'log in', login: '/accounts/login/' } } : undefined));
+  renderApp('#/tasks');
+  const link = await screen.findByRole('link', { name: 'Log in to Vertair' });
+  expect(link).toHaveAttribute('href', '/accounts/login/?next=%2F');
+  expect(screen.getAllByRole('link')).toHaveLength(1);
+  expect(screen.queryByRole('navigation')).toBeNull();
+});
+
+test('a 403 naming enrolment shows only that link', async () => {
+  const api = mockApi();
+  api.on((req) => (req.path === '/api/me' ? { status: 403, body: { error: 'enrol', enrol: '/accounts/two-factor/setup/' } } : undefined));
+  renderApp('');
+  const link = await screen.findByRole('link', { name: 'Set up your second factor' });
+  expect(link).toHaveAttribute('href', '/accounts/two-factor/setup/');
+  expect(screen.getAllByRole('link')).toHaveLength(1);
+});
+
+test("any other 403 shows Core's error and the log-out link, and no view", async () => {
+  const api = mockApi();
+  api.on((req) => (req.path === '/api/me' ? { status: 403, body: { error: 'This account may not use the library.' } } : undefined));
+  renderApp('#/documents');
+  expect(await screen.findByRole('alert')).toHaveTextContent('This account may not use the library.');
+  expect(screen.getByRole('link', { name: 'Log out' })).toHaveAttribute('href', '/accounts/logout/');
+  expect(screen.queryByRole('navigation')).toBeNull();
+});
+
+test('a gate answered by a later call replaces the view', async () => {
+  const api = mockApi({ workItems: WORK });
+  api.on((req) => (req.path.startsWith('/api/work-items') ? { status: 401, body: { error: 'expired', login: '/accounts/login/' } } : undefined));
+  renderApp('#/tasks');
+  expect(await screen.findByRole('link', { name: 'Log in to Vertair' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Tasks' })).toBeNull();
+});
+
+test('the overview, tasks and documents views call only the library API', async () => {
+  const api = mockApi({ workItems: WORK, files: { 'git/library/strategy/a.md': 'Hi ![p](p.png)\n', 'git/library/strategy/p.png': 'x' } });
+  const user = renderApp('#/overview');
+  await screen.findByRole('heading', { name: 'Overview' });
+  await user.click(screen.getByRole('link', { name: 'Tasks' }));
+  await screen.findByRole('link', { name: 'Story one' });
+  await user.click(screen.getByRole('link', { name: 'Documents' }));
+  await user.click(await screen.findByRole('button', { name: /a\.md/ }));
+  await screen.findByTestId('editor');
+  expect(api.requests.length).toBeGreaterThan(4);
+  for (const r of api.requests) expect(r.path.startsWith('/api/')).toBe(true);
+});

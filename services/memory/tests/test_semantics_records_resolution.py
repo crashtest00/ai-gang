@@ -11,7 +11,7 @@ from tests.test_semantics_records_support import (  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-WI = 'urn:aigang:work-item:'
+WI = 'urn:vertair:work-item:'
 CODE = 'unresolved-specification-link'
 
 
@@ -30,7 +30,7 @@ def test_a_specification_link_follows_its_requirement_through_a_retitle_a_remova
     document = rlayer.upload_fixture()
     wi = core.work_item(spec=(document, 'REQ-03'))
     rlayer.settle()
-    requirement = f'urn:aigang:artifact:{document}#REQ-03'
+    requirement = f'urn:vertair:artifact:{document}#REQ-03'
     assert _implements(rlayer, wi) == {requirement}
     assert {r['identity'] for r in rlayer.rows(f'SELECT ?identity WHERE {{ <{requirement}> aig:identity ?identity }}')} \
         == {'FEATURE-FIXTURE#REQ-03'}
@@ -47,7 +47,7 @@ def test_a_specification_link_follows_its_requirement_through_a_retitle_a_remova
     record(document, without, updated_at=rlayer.core.reupload(document), filename='fixture.md')
     rlayer.settle()
     assert _implements(rlayer, wi) == set()
-    assert rlayer.objects(WI + wi, 'specificationArtifact') == {f'urn:aigang:artifact:{document}'}
+    assert rlayer.objects(WI + wi, 'specificationArtifact') == {f'urn:vertair:artifact:{document}'}
     [found] = _diagnostics(rlayer, CODE)
     assert found['about'] == WI + wi and found['localIdentifier'] == 'REQ-03' and found['level'].endswith('Warning')
     assert wi in found['message'] and document in found['message'] and 'REQ-03' in found['message']
@@ -93,7 +93,7 @@ def test_a_specification_link_added_to_a_work_item_is_resolved_against_documents
     assert _implements(rlayer, wi) == set() and len(_diagnostics(rlayer, CODE)) == 1
     record(document, fixture_text('fixture.md'), filename='fixture.md')
     rlayer.settle()
-    assert _implements(rlayer, wi) == {f'urn:aigang:artifact:{document}#REQ-03'}
+    assert _implements(rlayer, wi) == {f'urn:vertair:artifact:{document}#REQ-03'}
     assert _diagnostics(rlayer, CODE) == []
 
 
@@ -104,7 +104,7 @@ def test_a_message_naming_an_unarchived_session_warns_until_the_session_is_archi
     wi = core.work_item()
     core.task(wi, [('m-1', 'sess-late')])
     rlayer.settle()
-    message = 'urn:aigang:a2a-message:m-1'
+    message = 'urn:vertair:a2a-message:m-1'
     assert rlayer.objects(message, 'sentBySession') == set()
     [warning] = _diagnostics(rlayer, 'unarchived-session')
     assert warning['about'] == message and warning['localIdentifier'] == 'sess-late'
@@ -113,7 +113,7 @@ def test_a_message_naming_an_unarchived_session_warns_until_the_session_is_archi
 
     archive.session('sess-late')
     rlayer.settle()
-    assert rlayer.objects(message, 'sentBySession') == {'urn:aigang:session:sess-late'}
+    assert rlayer.objects(message, 'sentBySession') == {'urn:vertair:session:sess-late'}
     assert _diagnostics(rlayer, 'unarchived-session') == []
 
 
@@ -122,7 +122,7 @@ def test_a_message_without_a_session_id_relates_to_no_session_and_warns_of_nothi
     rlayer.loopback.task(wi, [('plain', None)])
     rlayer.settle()
     assert _diagnostics(rlayer, 'unarchived-session') == []
-    assert rlayer.objects('urn:aigang:a2a-message:plain', 'sentBySession') == set()
+    assert rlayer.objects('urn:vertair:a2a-message:plain', 'sentBySession') == set()
 
 
 def test_a_commit_two_sessions_list_by_the_same_prefix_is_committed_by_both_and_marked_ambiguous(rlayer):
@@ -132,14 +132,14 @@ def test_a_commit_two_sessions_list_by_the_same_prefix_is_committed_by_both_and_
     first, second = archive.session(commits=[SQUASH[:7]]), archive.session(commits=[SQUASH[:7].upper()])
     other = archive.session(commits=['deadbee'])
     rlayer.settle()
-    commit = f'urn:aigang:commit:{SQUASH}'
-    assert rlayer.objects(commit, 'committedBySession') == {f'urn:aigang:session:{first}',
-                                                            f'urn:aigang:session:{second}'}
+    commit = f'urn:vertair:commit:{SQUASH}'
+    assert rlayer.objects(commit, 'committedBySession') == {f'urn:vertair:session:{first}',
+                                                            f'urn:vertair:session:{second}'}
     flagged = rlayer.rows(f'''SELECT ?o ?a WHERE {{ ?r rdf:subject <{commit}> ; rdf:predicate aig:committedBySession ;
                               rdf:object ?o ; aig:ambiguous ?a }}''')
-    assert {(r['o'], r['a']) for r in flagged} == {(f'urn:aigang:session:{first}', 'true'),
-                                                  (f'urn:aigang:session:{second}', 'true')}
-    assert f'urn:aigang:session:{other}' not in rlayer.objects(commit, 'committedBySession')
+    assert {(r['o'], r['a']) for r in flagged} == {(f'urn:vertair:session:{first}', 'true'),
+                                                  (f'urn:vertair:session:{second}', 'true')}
+    assert f'urn:vertair:session:{other}' not in rlayer.objects(commit, 'committedBySession')
     rows = [r for r in rlayer.trace(WI + wi) if r['relation'] == aig('committedBySession')]
     assert {r['ambiguous'] for r in rows} == {'true'} and len(rows) >= 2
 
@@ -150,8 +150,8 @@ def test_a_commit_one_session_lists_is_not_ambiguous(rlayer):
     core.artifact(wi, 'commit', SQUASH)
     session = archive.session(commits=[SQUASH[:9]])
     rlayer.settle()
-    commit = f'urn:aigang:commit:{SQUASH}'
-    assert rlayer.objects(commit, 'committedBySession') == {f'urn:aigang:session:{session}'}
+    commit = f'urn:vertair:commit:{SQUASH}'
+    assert rlayer.objects(commit, 'committedBySession') == {f'urn:vertair:session:{session}'}
     assert rlayer.rows('SELECT ?r WHERE { ?r aig:ambiguous ?a }') == []
 
 
@@ -163,6 +163,6 @@ def test_sessions_are_never_related_by_time(rlayer):
     opener = archive.session(prs=['https://github.com/Acme/App/pull/9/'])
     bystander = archive.session()
     rlayer.settle()
-    assert rlayer.objects('urn:aigang:pull-request:https://github.com/acme/app/pull/9', 'openedBySession') == \
-        {f'urn:aigang:session:{opener}'}
+    assert rlayer.objects('urn:vertair:pull-request:https://github.com/acme/app/pull/9', 'openedBySession') == \
+        {f'urn:vertair:session:{opener}'}
     assert bystander not in str(rlayer.rows('SELECT ?o WHERE { ?s aig:openedBySession ?o }'))

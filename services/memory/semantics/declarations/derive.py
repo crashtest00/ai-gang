@@ -74,12 +74,12 @@ TYPE_FIELD = 'artifact.document_type'
 
 def artifact_node(artifact_id: str) -> NamedNode:
     """A document, typed or not, is the artifact it was read from."""
-    return NamedNode(f'urn:aigang:artifact:{artifact_id}')
+    return NamedNode(f'urn:vertair:artifact:{artifact_id}')
 
 
 def concept_node(type_name: str) -> NamedNode:
     """The ``skos:Concept`` for a row of Core's type table."""
-    return NamedNode('urn:aigang:documentType:' + quote(type_name, safe=''))
+    return NamedNode('urn:vertair:documentType:' + quote(type_name, safe=''))
 
 
 # --- the document deriver -----------------------------------------------------

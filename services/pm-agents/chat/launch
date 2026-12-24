@@ -1,0 +1,104 @@
+#!/bin/sh
+# Chat Panel REQ-03, REQ-06: one turn of a chat session's agent tool, run as
+# the chat user `library-chat`.
+#
+# The chat process (chat-process.js) runs it, in this container only, as
+#   sudo -n -u library-chat -- launch <tool command and arguments>
+# (/etc/sudoers.d/pm-agents: the container's user may run this, and only
+# this, as library-chat, with its environment kept). library-chat is no PM
+# Agent's user: the image creates it apart from the agents list, in the
+# agents' group, so it writes the library and reads /run/secrets/harness, and
+# it has no rule to run fetch-code (REQ-08).
+#
+# `session` is not reused: it requires a project and a dispatch snapshot, and
+# a chat session has neither. This launcher:
+#   - gives the session a home and temporary directory of its own, under
+#     library-chat's directory (mode 0700, the image), named for the session
+#     id, so each session's are its own and every turn of a session finds
+#     what the earlier turns kept there;
+#   - exports the harness's credential from /run/secrets/harness, where every
+#     agent session reads it;
+#   - runs the tool in the working tree, in a process group of its own, and
+#     on SIGTERM, SIGINT or SIGHUP, which sudo relays from the chat process,
+#     ends the session's processes as `end-processes.js` finds them (REQ-06):
+#     those carrying the session id in their own environment, those in the
+#     tool's process group, and their descendants.
+#     When the tool exits by itself, whatever it left behind is ended too.
+#     The trap is set before the tool starts, so a signal that arrives as
+#     it starts still ends it.
+# umask 002 keeps what the session writes in the library group-writable, as
+# `session` does, so the PM Agents can still edit it.
+#
+# The chat process gives it, in the environment:
+#   VERTAIR_CHAT_SESSION_ID  the session id Core assigned (a UUID)
+#   VERTAIR_CHAT_WORKDIR     the repository's working tree
+#
+# PM_AGENTS_CHAT_ROOT and PM_AGENTS_HARNESS_DIR default to the image's paths;
+# a test points them at a checkout.
+#
+#   launch --end-all
+# ends every chat session's processes and runs no tool. The chat process runs
+# it on start, since no session survives a restart (REQ-06).
+set -eu
+umask 002
+
+end_processes="$(dirname "$0")/end-processes.js"
+if [ "${1:-}" = --end-all ] && [ "$#" -eq 1 ]; then
+  exec node "$end_processes" --all
+fi
+
+: "${VERTAIR_CHAT_SESSION_ID:?VERTAIR_CHAT_SESSION_ID is required}"
+: "${VERTAIR_CHAT_WORKDIR:?VERTAIR_CHAT_WORKDIR is required}"
+case "$VERTAIR_CHAT_SESSION_ID" in
+  *[!0-9a-f-]*)
+    echo "launch: VERTAIR_CHAT_SESSION_ID is not a session id" >&2
+    exit 64
+    ;;
+esac
+if [ "$#" -eq 0 ]; then
+  echo "usage: launch <tool command> [argument ...]" >&2
+  exit 64
+fi
+
+chat_root="${PM_AGENTS_CHAT_ROOT:-/var/lib/pm-agents/chat-sessions}"
+harness_dir="${PM_AGENTS_HARNESS_DIR:-/run/secrets/harness}"
+
+dir="$chat_root/$VERTAIR_CHAT_SESSION_ID"
+mkdir -p "$dir/home" "$dir/tmp"
+chmod 0700 "$dir"
+HOME="$dir/home"
+TMPDIR="$dir/tmp"
+export HOME TMPDIR
+
+for file in "$harness_dir"/*; do
+  name="${file##*/}"
+  case "$name" in '' | [0-9]* | *[!A-Za-z0-9_]*) continue ;; esac
+  [ -f "$file" ] || continue
+  value="$(cat "$file")"
+  export "$name=$value"
+done
+
+cd "$VERTAIR_CHAT_WORKDIR"
+
+# Ends the session's processes, the tool's group among them. If that cannot
+# run, the group is still killed.
+group=
+end_session() {
+  node "$end_processes" "$VERTAIR_CHAT_SESSION_ID" $group || true
+  if [ -n "$group" ]; then kill -KILL "-$group" 2>/dev/null || true; fi
+}
+
+trap 'end_session; exit 143' TERM INT HUP
+
+# The tool reads its prompt on standard input. An asynchronous command's
+# standard input is /dev/null unless it is redirected explicitly, so it is
+# passed on through descriptor 3.
+exec 3<&0
+setsid "$@" <&3 3<&- &
+group=$!
+exec 3<&-
+
+status=0
+wait "$group" || status=$?
+end_session
+exit "$status"

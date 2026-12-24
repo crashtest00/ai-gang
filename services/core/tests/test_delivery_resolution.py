@@ -224,6 +224,32 @@ def test_record_pipeline_failure_comments_and_publishes_the_retry_with_the_canon
                                     'build_url': 'https://ci.test/job/dev/42/', 'build_number': '42'}
 
 
+def test_the_failing_stage_and_log_tail_reach_the_comment_and_the_retry(clean_db, redis_client):
+    """BF-027 — the retry ScrumMaster dispatches from carries the failing
+    stage and the tail of the log, bounded, and the comment names them."""
+    item_id = make_item()
+    store.attach_artifact(item_id, 'pull_request', PR_URL)
+    log_tail = 'x' * 5000 + 'npm ERR! test failed'
+
+    handle_command(command({
+        'command': 'recordPipelineFailure', 'sourceMessageId': 'gw-stage',
+        'type': 'pipeline_retry', 'pull_requests': [PR_URL],
+        'failure_text': 'Pipeline failed on the PR build.',
+        'build_url': 'https://ci.test/job/pr/9/', 'build_number': '9',
+        'failed_stage': 'Test', 'failure_log': log_tail,
+    }))
+
+    comment = WorkItemComment.objects.get(work_item_id=item_id)
+    assert 'Failed stage: Test' in comment.body
+    assert 'npm ERR! test failed' in comment.body
+
+    entries = redis_client.xrange(registry.gateway_stream_name(PROJECT))
+    payload = json.loads(entries[0][1]['data'])['payload']
+    assert payload['failed_stage'] == 'Test'
+    assert payload['failure_log'].endswith('npm ERR! test failed')
+    assert len(payload['failure_log']) == 4000, 'the log tail is bounded'
+
+
 def test_a_re_relayed_pipeline_failure_adds_no_second_comment_and_no_second_retry(clean_db, redis_client):
     """REQ-01 — each comment carries `<sourceMessageId>:<workItemId>`, "so a
     redelivery, or a re-relay of the same Jenkins message, adds none". The

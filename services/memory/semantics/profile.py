@@ -1,6 +1,6 @@
 """The profile loader (Ontology Profile REQ-01, REQ-02, REQ-10).
 
-The profile is a directory of Turtle files. AI Gang's is ``BUILT_IN``
+The profile is a directory of Turtle files. Vertair's is ``BUILT_IN``
 (``semantics/profile/``), shipped with Memory as data; nothing in a
 deployment selects, replaces or extends it (PRD §7.1, §9). ``load`` takes
 the directory as its argument so a test can run a test profile through the

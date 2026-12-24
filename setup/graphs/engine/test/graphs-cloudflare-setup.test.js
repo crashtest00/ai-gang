@@ -107,7 +107,7 @@ test('tunnel already exists -> create-tunnel-api is skipped', async () => {
   const doc = loadGraph();
   const env = { CF_API_KEY: 'tok', CF_ACCOUNT_ID: 'acct' };
   const handlers = makeHandlers(env, [
-    ['cfd_tunnel', () => ({ status: 200, json: async () => ({ success: true, result: [{ id: 'uuid', name: 'ai-gang' }] }) })],
+    ['cfd_tunnel', () => ({ status: 200, json: async () => ({ success: true, result: [{ id: 'uuid', name: 'vertair' }] }) })],
   ]);
   const actionsRun = [];
   handlers.runAction = async (node) => actionsRun.push(node.id);

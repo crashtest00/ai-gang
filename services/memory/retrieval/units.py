@@ -45,7 +45,7 @@ from django.db import connection
 from index.models import (CLASS_A2A, CLASS_COMMENT, CLASS_DELIVERY, CLASS_LIBRARY, CLASS_SESSION,
                           CLASS_SPECIFICATION, CLASS_WORK_ITEM, SCOPE_PROJECT)
 
-AIG = 'urn:aigang:ontology:'
+AIG = 'urn:vertair:ontology:'
 SPEC_TYPES = {AIG + 'Document', AIG + 'Section', AIG + 'Item'}
 DELIVERY_TYPES = {AIG + 'PullRequest', AIG + 'Commit', AIG + 'CIBuild', AIG + 'Deployment'}
 _ARTIFACT_ROW = re.compile(r'#artifacts\[([^\]]+)\]$')

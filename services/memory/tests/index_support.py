@@ -157,7 +157,7 @@ class FakeCore:
 
     def a2a_task(self, texts, *, work_item_id=None, task_id=None, project=PROJECT):
         tid = task_id or f'task-{uuid.uuid4()}'
-        messages = [{'messageId': f'msg-{uuid.uuid4()}', 'direction': 'inbound', 'stream': 'aigang:gw',
+        messages = [{'messageId': f'msg-{uuid.uuid4()}', 'direction': 'inbound', 'stream': 'vertair:gw',
                      'entryId': f'{i}-0', 'role': 'agent', 'parts': [{'kind': 'text', 'text': text}],
                      'referenceMessageId': None, 'metadata': None, 'timestamp': _now(), 'state': 'working',
                      'recordedAt': _now(), 'message': {}, 'envelope': {}, 'artifacts': [], 'verdict': None,
@@ -198,7 +198,7 @@ def upload_event(artifact_id, uploaded_at, action='created'):
 
 
 def stream(project=PROJECT):
-    return f'aigang:workitems:{project}:events'
+    return f'vertair:workitems:{project}:events'
 
 
 @pytest.fixture

@@ -1,13 +1,13 @@
 'use strict';
 
 // BF-08 — two operational findings a dead-export sweep surfaced
-// (../../../../aigang-mgmt/strategy/v5.0/v5.1/BUGFIXES.md, "BF-08"):
+// (../../../../vertair-mgmt/strategy/v5.0/v5.1/BUGFIXES.md, "BF-08"):
 //
 //   1. services/scrummaster has no SIGTERM/SIGINT handler anywhere, so
 //      gateway.js's stopGatewaySubscriber and dispatchConsumer.js's
 //      stopDispatchConsumers are unreachable in production and Redis
 //      consumer groups are never released on shutdown.
-//   2. core's command stream (aigang:workitems:{project}) is never
+//   2. core's command stream (vertair:workitems:{project}) is never
 //      trimmed — core's trim_acknowledged/trim_dead_letters have no
 //      caller, and ScrumMaster's own retention list didn't know about
 //      core's stream.
@@ -44,8 +44,8 @@ const CONFIG_DIR = path.join(__dirname, '..', 'config');
 // 7-day-cutoff behaviour is checked on a different project's stream).
 const PROJECT_A = 'hello-world';
 const PROJECT_B = 'hello-desktop';
-const COMMAND_STREAM_A = `aigang:workitems:${PROJECT_A}`;
-const COMMAND_STREAM_B = `aigang:workitems:${PROJECT_B}`;
+const COMMAND_STREAM_A = `vertair:workitems:${PROJECT_A}`;
+const COMMAND_STREAM_B = `vertair:workitems:${PROJECT_B}`;
 const DEAD_LETTER_STREAM_B = `${COMMAND_STREAM_B}:dead`;
 const CORE_GROUP = 'core';
 

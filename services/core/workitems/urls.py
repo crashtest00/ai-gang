@@ -62,7 +62,7 @@ unchanged:
   POST /webhooks/jira  — amended
     2026-09-09: the Jira webhook endpoint, moved here from
     services/scrummaster/src/server.js's deleted `/webhook/jira` route now that
-    this service is AI Gang's sole external-facing surface.
+    this service is Vertair's sole external-facing surface.
 
 There is deliberately NO write route here for the specification link or the
 artifact links (work-items.md REQ-03) — recording either travels only as a

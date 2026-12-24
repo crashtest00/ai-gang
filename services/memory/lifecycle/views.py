@@ -1,7 +1,7 @@
 """memory-api's lifecycle route (Lifecycle Profile REQ-07).
 
 ``GET /lifecycle`` returns the active lifecycle steps in ascending order,
-each with its IRI, and each step's checks, read from AI Gang's loaded
+each with its IRI, and each step's checks, read from Vertair's loaded
 profile. The same profile yields byte-identical responses. There is no route
 that writes the lifecycle: any method but GET is refused with 405.
 
@@ -25,7 +25,7 @@ from . import steps
 
 @functools.lru_cache(maxsize=1)
 def built_in():
-    """AI Gang's profile, loaded once per process. Nothing selects another."""
+    """Vertair's profile, loaded once per process. Nothing selects another."""
     return profile.load(profile.BUILT_IN)
 
 

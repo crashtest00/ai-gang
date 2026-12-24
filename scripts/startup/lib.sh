@@ -5,38 +5,38 @@
 # root, the logging format, the .env reader and the status-record calls
 # are defined once.
 
-# AIGANG_ROOT is the operator's checkout — the directory holding
-# docker-compose.yml, .env and ai-gang.config.json. Inside the AI Gang
+# VERTAIR_ROOT is the operator's checkout — the directory holding
+# docker-compose.yml, .env and vertair.config.json. Inside the Vertair
 # container it is the same absolute path as on the host, because the
 # checkout is mounted at its own path (see the root docker-compose.yml).
-# AIGANG_ROOT, AIGANG_ENV_FILE, AIGANG_CONFIG_FILE and AIGANG_STATE_DIR
+# VERTAIR_ROOT, VERTAIR_ENV_FILE, VERTAIR_CONFIG_FILE and VERTAIR_STATE_DIR
 # are all overridable so the test suite can drive these steps against a
 # temporary tree instead of the real checkout — the same reason
-# scripts/init-project.sh takes AIGANG_PROJECTS_DIR and
-# AIGANG_PROJECTS_CONFIG.
+# scripts/init-project.sh takes VERTAIR_PROJECTS_DIR and
+# VERTAIR_PROJECTS_CONFIG.
 STARTUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-AIGANG_ROOT="${AIGANG_ROOT:-$(cd "$STARTUP_DIR/../.." && pwd)}"
+VERTAIR_ROOT="${VERTAIR_ROOT:-$(cd "$STARTUP_DIR/../.." && pwd)}"
 
-AIGANG_ENV_FILE="${AIGANG_ENV_FILE:-$AIGANG_ROOT/.env}"
-AIGANG_ENV_TEMPLATE="${AIGANG_ENV_TEMPLATE:-$AIGANG_ROOT/.env.template}"
-AIGANG_CONFIG_FILE="${AIGANG_CONFIG_FILE:-$AIGANG_ROOT/ai-gang.config.json}"
-AIGANG_STATE_DIR="${AIGANG_STATE_DIR:-$AIGANG_ROOT/.ai-gang}"
-AIGANG_STATUS_FILE="$AIGANG_STATE_DIR/status.json"
-AIGANG_IDENTITY_FILE="$AIGANG_STATE_DIR/config-identity.json"
+VERTAIR_ENV_FILE="${VERTAIR_ENV_FILE:-$VERTAIR_ROOT/.env}"
+VERTAIR_ENV_TEMPLATE="${VERTAIR_ENV_TEMPLATE:-$VERTAIR_ROOT/.env.template}"
+VERTAIR_CONFIG_FILE="${VERTAIR_CONFIG_FILE:-$VERTAIR_ROOT/vertair.config.json}"
+VERTAIR_STATE_DIR="${VERTAIR_STATE_DIR:-$VERTAIR_ROOT/.vertair}"
+VERTAIR_STATUS_FILE="$VERTAIR_STATE_DIR/status.json"
+VERTAIR_IDENTITY_FILE="$VERTAIR_STATE_DIR/config-identity.json"
 
 # The one address an operator opens. The core service's `api` service
 # publishes 127.0.0.1:9100 (services/core/docker-compose.yml)
 # and Django's admin site is mounted at /django-admin/
 # (services/core/core/urls.py). status.sh holds
 # the value, since it is what writes it into the status record.
-AIGANG_ADMIN_URL="$("$STARTUP_DIR/status.sh" admin-url)"
+VERTAIR_ADMIN_URL="$("$STARTUP_DIR/status.sh" admin-url)"
 
 # Every step's log goes to two places: the caller's own output, and
-# .ai-gang/startup.log. The AI Gang container tails that file to its
+# .vertair/startup.log. The Vertair container tails that file to its
 # stdout while the Initialization Agent works, which is how a
 # `docker compose up` in the foreground shows each step as it happens —
 # the agent's own tool output never reaches the container's stdout.
-AIGANG_LOG_FILE="$AIGANG_STATE_DIR/startup.log"
+VERTAIR_LOG_FILE="$VERTAIR_STATE_DIR/startup.log"
 
 # Everything the Initialization Agent printed, stdout and stderr together.
 # The agent's output is the only account of why it stopped where it did,
@@ -47,7 +47,7 @@ AIGANG_LOG_FILE="$AIGANG_STATE_DIR/startup.log"
 # the container like the other records do. It is written owner-readable
 # only: unlike the step log, which holds only lines the steps chose to
 # print, this is an unfiltered transcript and nothing here filters it.
-AIGANG_AGENT_LOG_FILE="$AIGANG_STATE_DIR/agent.log"
+VERTAIR_AGENT_LOG_FILE="$VERTAIR_STATE_DIR/agent.log"
 
 # Where the run before this one is kept. A run's records are the only
 # account of what it did, and they outlive the container that wrote them:
@@ -56,35 +56,35 @@ AIGANG_AGENT_LOG_FILE="$AIGANG_STATE_DIR/agent.log"
 # them, so the previous run's status record and log are moved here first
 # — which is what makes the evidence of a failed run survive the re-run
 # that follows it.
-AIGANG_PREVIOUS_DIR="$AIGANG_STATE_DIR/previous"
+VERTAIR_PREVIOUS_DIR="$VERTAIR_STATE_DIR/previous"
 
 # Moves the previous run's records aside, if there are any. Called once,
 # by the entrypoint, before a new run's record is created.
 keep_previous_run() {
-  if [[ ! -f "$AIGANG_STATUS_FILE" && ! -f "$AIGANG_LOG_FILE" && ! -f "$AIGANG_AGENT_LOG_FILE" ]]; then
+  if [[ ! -f "$VERTAIR_STATUS_FILE" && ! -f "$VERTAIR_LOG_FILE" && ! -f "$VERTAIR_AGENT_LOG_FILE" ]]; then
     return 0
   fi
-  mkdir -p "$AIGANG_PREVIOUS_DIR"
-  if [[ -f "$AIGANG_STATUS_FILE" ]]; then
-    mv -f "$AIGANG_STATUS_FILE" "$AIGANG_PREVIOUS_DIR/status.json"
+  mkdir -p "$VERTAIR_PREVIOUS_DIR"
+  if [[ -f "$VERTAIR_STATUS_FILE" ]]; then
+    mv -f "$VERTAIR_STATUS_FILE" "$VERTAIR_PREVIOUS_DIR/status.json"
   fi
-  if [[ -f "$AIGANG_LOG_FILE" ]]; then
-    mv -f "$AIGANG_LOG_FILE" "$AIGANG_PREVIOUS_DIR/startup.log"
+  if [[ -f "$VERTAIR_LOG_FILE" ]]; then
+    mv -f "$VERTAIR_LOG_FILE" "$VERTAIR_PREVIOUS_DIR/startup.log"
   fi
-  if [[ -f "$AIGANG_AGENT_LOG_FILE" ]]; then
-    mv -f "$AIGANG_AGENT_LOG_FILE" "$AIGANG_PREVIOUS_DIR/agent.log"
+  if [[ -f "$VERTAIR_AGENT_LOG_FILE" ]]; then
+    mv -f "$VERTAIR_AGENT_LOG_FILE" "$VERTAIR_PREVIOUS_DIR/agent.log"
   fi
   return 0
 }
 
 log_line() {
   local line="$1"
-  if [[ -d "$AIGANG_STATE_DIR" ]]; then
-    printf '%s\n' "$line" >> "$AIGANG_LOG_FILE" 2>/dev/null || true
+  if [[ -d "$VERTAIR_STATE_DIR" ]]; then
+    printf '%s\n' "$line" >> "$VERTAIR_LOG_FILE" 2>/dev/null || true
   fi
 }
 
-# While the AI Gang container is tailing the log file to its own stdout,
+# While the Vertair container is tailing the log file to its own stdout,
 # that tail is the only path to it: printing here as well would show the
 # operator every line twice. Run anywhere else — by hand, by the agent as
 # a tool call, by a test — the log file is not being tailed and these
@@ -92,14 +92,14 @@ log_line() {
 log() {
   local line
   line="$(printf '[startup] %s' "$*")"
-  [[ "${AIGANG_LOG_TAILED:-0}" == "1" ]] || printf '%s\n' "$line"
+  [[ "${VERTAIR_LOG_TAILED:-0}" == "1" ]] || printf '%s\n' "$line"
   log_line "$line"
 }
 
 warn() {
   local line
   line="$(printf '[startup] %s' "$*")"
-  [[ "${AIGANG_LOG_TAILED:-0}" == "1" ]] || printf '%s\n' "$line" >&2
+  [[ "${VERTAIR_LOG_TAILED:-0}" == "1" ]] || printf '%s\n' "$line" >&2
   log_line "$line"
 }
 
@@ -107,7 +107,7 @@ warn() {
 # reader of either learns the same thing.
 die() {
   warn "ERROR: $*"
-  if [[ -d "$AIGANG_STATE_DIR" ]]; then
+  if [[ -d "$VERTAIR_STATE_DIR" ]]; then
     "$STARTUP_DIR/status.sh" fail "$*" || true
   fi
   exit 1
@@ -141,7 +141,7 @@ env_file_get() {
 # contract's default when .env is silent and the contract has one.
 env_value() {
   local name="$1" value
-  if value="$(env_file_get "$AIGANG_ENV_FILE" "$name")"; then
+  if value="$(env_file_get "$VERTAIR_ENV_FILE" "$name")"; then
     if [[ -n "$value" ]]; then
       printf '%s' "$value"
       return 0
@@ -218,7 +218,7 @@ load_decisions() {
 # subdirectory of, at the agent harness's `projects/` directory (Durable
 # Agent Session Record REQ-01). Created by start-memory.sh;
 # scripts/init-project.sh refuses to generate a project without it.
-AIGANG_HARNESS_VOLUME=aigang-harness
+VERTAIR_HARNESS_VOLUME=vertair-harness
 
 # Memory is up when all seven of its long-running containers are running:
 # the copier, which keeps the archive; the API, which serves it and answers
@@ -270,7 +270,7 @@ memory_semantics_running() {
 # and every relative bind mount are what that compose file expects.
 compose_in() {
   local dir="$1"; shift
-  ( cd "$AIGANG_ROOT/$dir" && docker compose "$@" )
+  ( cd "$VERTAIR_ROOT/$dir" && docker compose "$@" )
 }
 
 # The Django API of the core service, answering its own health
@@ -287,7 +287,7 @@ workitem_api_healthy() {
 WORKITEM_COMMAND_GROUP="core"
 
 workitem_command_stream() {
-  printf 'aigang:workitems:%s' "$1"
+  printf 'vertair:workitems:%s' "$1"
 }
 
 # True when the core service is actually consuming a project's
@@ -308,18 +308,18 @@ workitem_command_stream() {
 # suppressed, removes the only thing pipefail had to complain about.
 workitem_commands_consumed() {
   local project="$1"
-  docker exec ai-gang-redis redis-cli XINFO GROUPS "$(workitem_command_stream "$project")" 2>/dev/null \
+  docker exec vertair-redis redis-cli XINFO GROUPS "$(workitem_command_stream "$project")" 2>/dev/null \
     | grep -x "$WORKITEM_COMMAND_GROUP" >/dev/null
 }
 
 # Retries a condition until it holds, or gives up. The attempt count is
 # the caller's; both it and the pause between attempts are overridable
 # through the environment, so a test can drive a wait that never succeeds
-# without sitting out the real timeout — the same reason AIGANG_ROOT and
-# AIGANG_STATE_DIR are overridable.
+# without sitting out the real timeout — the same reason VERTAIR_ROOT and
+# VERTAIR_STATE_DIR are overridable.
 wait_until() {
-  local attempts="${AIGANG_WAIT_ATTEMPTS:-$1}"; shift
-  local interval="${AIGANG_WAIT_INTERVAL:-2}"
+  local attempts="${VERTAIR_WAIT_ATTEMPTS:-$1}"; shift
+  local interval="${VERTAIR_WAIT_INTERVAL:-2}"
   local attempt
   for ((attempt = 0; attempt < attempts; attempt++)); do
     if "$@" >/dev/null 2>&1; then

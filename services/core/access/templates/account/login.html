@@ -1,0 +1,30 @@
+{% extends "account/base_entrance.html" %}
+{% comment %}
+Core's login page (Login and Remote Access REQ-01). allauth's own template
+also tells the person to sign up; Core has no signup, so this one carries
+only the form. Its fields are allauth's: `login` and `password`.
+{% endcomment %}
+{% load i18n %}
+{% load allauth account %}
+{% block head_title %}
+    {% trans "Sign In" %}
+{% endblock head_title %}
+{% block content %}
+    {% element h1 %}
+        {% trans "Sign In" %}
+    {% endelement %}
+    {% url 'account_login' as login_url %}
+    {% element form form=form method="post" action=login_url tags="entrance,login" %}
+        {% slot body %}
+            {% csrf_token %}
+            {% element fields form=form unlabeled=True %}
+            {% endelement %}
+            {{ redirect_field }}
+        {% endslot %}
+        {% slot actions %}
+            {% element button type="submit" tags="prominent,login" %}
+                {% trans "Sign In" %}
+            {% endelement %}
+        {% endslot %}
+    {% endelement %}
+{% endblock content %}

@@ -1,0 +1,7 @@
+{
+  "steps": [
+    { "event": { "type": "system", "subtype": "init", "session_id": "recorded-by-the-stand-in" } },
+    { "event": { "type": "assistant", "message": { "role": "assistant", "content": [ { "type": "text", "text": "Starting." } ] } } },
+    { "event": { "type": "result", "subtype": "error_during_execution", "is_error": true, "result": "the model refused the request" } }
+  ]
+}

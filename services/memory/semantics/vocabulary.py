@@ -3,18 +3,18 @@
 Three namespaces, each a URN so that nothing about them suggests a place to
 fetch from (Ontology Profile REQ-10: loading the profile fetches nothing):
 
-    aig:   urn:aigang:ontology:     AI Gang's profile terms (profile/*.ttl).
+    aig:   urn:vertair:ontology:     Vertair's profile terms (profile/*.ttl).
                                     The driver writes the source-reference,
                                     category and diagnostic terms itself, so
                                     they are fixed here as well as declared
                                     in the profile.
-    rec:   urn:aigang:recognition:  the recognition vocabulary (REQ-02;
+    rec:   urn:vertair:recognition:  the recognition vocabulary (REQ-02;
                                     recognition.py)
-           urn:aigang:semantics:    the store's own graph names and its
+           urn:vertair:semantics:    the store's own graph names and its
                                     internal bookkeeping, never profile terms
 
 A document is the artifact it was read from, named by the artifact's
-canonical id, ``urn:aigang:artifact:<id>`` (Document Declarations REQ-04,
+canonical id, ``urn:vertair:artifact:<id>`` (Document Declarations REQ-04,
 REQ-06: each artifact is its own node).
 """
 
@@ -24,9 +24,9 @@ import hashlib
 
 from pyoxigraph import NamedNode
 
-AIG = 'urn:aigang:ontology:'
-REC = 'urn:aigang:recognition:'
-SEMANTICS = 'urn:aigang:semantics:'
+AIG = 'urn:vertair:ontology:'
+REC = 'urn:vertair:recognition:'
+SEMANTICS = 'urn:vertair:semantics:'
 
 RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#'
 RDFS = 'http://www.w3.org/2000/01/rdf-schema#'

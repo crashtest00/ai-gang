@@ -57,8 +57,8 @@ from tests.test_semantics_declarations_support import (  # noqa: F401 - fixtures
 from tests.test_semantics_query_support import QueryLayer
 from tests.test_semantics_specifications_support import FEATURE, fixture_text
 
-AIG = 'urn:aigang:ontology:'
-STREAM = 'aigang:workitems:test:events'
+AIG = 'urn:vertair:ontology:'
+STREAM = 'vertair:workitems:test:events'
 PAGE = 2          # a page of two, so every read crosses pages
 
 SHA = 'a' * 40
@@ -382,7 +382,7 @@ class RecordLayer(QueryLayer):
         return artifact
 
     def rows(self, text: str) -> list[dict]:
-        return self.sparql('PREFIX aig: <urn:aigang:ontology:>\n'
+        return self.sparql('PREFIX aig: <urn:vertair:ontology:>\n'
                            'PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>\n' + text).rows()
 
     def trace(self, entity: str) -> list[dict]:

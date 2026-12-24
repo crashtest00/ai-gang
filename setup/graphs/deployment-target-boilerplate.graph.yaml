@@ -15,7 +15,7 @@ nodes:
     check:
       description: "Does the project's selected target deployment have a corresponding boilerplate?"
       probe: >-
-        If the project has a `.aigang-config-identity.json` file (written
+        If the project has a `.vertair-config-identity.json` file (written
         by `scripts/init-project.sh --config` in the project's root), read
         its `type` field and use that value directly — it is already
         validated, so do not ask again. Otherwise, read the project's

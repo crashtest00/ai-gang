@@ -27,8 +27,8 @@ from tests.test_semantics_query_support import DOCUMENTED
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-AIG = 'urn:aigang:ontology:'
-GRAPHS = 'FILTER(STRSTARTS(STR(?g), "urn:aigang:semantics:graph:"))'
+AIG = 'urn:vertair:ontology:'
+GRAPHS = 'FILTER(STRSTARTS(STR(?g), "urn:vertair:semantics:graph:"))'
 
 EVERY_STATEMENT = f'''SELECT ?s ?p ?o ?category ?inferredBy ?artifact ?updated ?sha ?start ?end ?coreRecord WHERE {{
   GRAPH ?g {{ ?s ?p ?o }} {GRAPHS} ?g aig:category ?category .
@@ -49,7 +49,7 @@ def key(rows):
 
 
 def triples(layer, query):
-    reply = layer.sparql('PREFIX aig: <urn:aigang:ontology:>\n' + query)
+    reply = layer.sparql('PREFIX aig: <urn:vertair:ontology:>\n' + query)
     assert reply.status == 200, reply.body
     return {(str(t.subject), str(t.predicate), str(t.object))
             for t in parse(reply.body, format=RdfFormat.TURTLE)}
@@ -119,7 +119,7 @@ def test_req_06_dropping_the_store_and_rebuilding_restores_every_statement_and_d
     codes = {json.loads(r)['code'] for r in before['diagnostics']}
     assert {'duplicate-document-id', 'unresolved-reference'} <= codes
     assert all(r.get('artifact') is not None for r in selected if r['category'] == AIG + 'DerivedFact')
-    assert ('urn:aigang:ontology:Document' in {r['o'] for r in selected if r['s'] == doc(ids['untyped'])}) is False
+    assert ('urn:vertair:ontology:Document' in {r['o'] for r in selected if r['s'] == doc(ids['untyped'])}) is False
 
     # Drop the store (its volume's contents), and rebuild it as ``rebuild_semantics`` does in a new process.
     acc.drop_store()
@@ -142,7 +142,7 @@ def test_req_06_a_status_belongs_to_core_alone_and_is_not_in_the_store(acc, acor
     assert acore.call(artifact, status='Draft')[0] == 200
     acc.settle()
     held = {r['o'] for r in acc.rows(EVERY_STATEMENT)} | {r['p'] for r in acc.rows(EVERY_STATEMENT)}
-    assert 'Draft' not in held and not any('status' in v.lower() for v in held if v.startswith('urn:aigang'))
+    assert 'Draft' not in held and not any('status' in v.lower() for v in held if v.startswith('urn:vertair'))
 
 
 # --- REQ-07: derivation lag is visible --------------------------------------------------------------
@@ -154,14 +154,14 @@ def test_req_07_an_uploaded_and_typed_document_is_queryable_within_the_bound_and
     assert time.monotonic() - started < FRESHNESS_BOUND_SECONDS
     assert [r['v'] for r in acc.rows(f'SELECT ?v WHERE {{ <{doc(artifact)}> aig:documentIdentifier ?v }}')] == [
         'FEATURE-A']
-    assert acc.ask(f'ASK {{ <{doc(artifact)}> dcterms:type <urn:aigang:documentType:Feature%20Specification> }}')
+    assert acc.ask(f'ASK {{ <{doc(artifact)}> dcterms:type <urn:vertair:documentType:Feature%20Specification> }}')
 
     started = time.monotonic()
     acore.type_as(artifact, 'Build Brief')
     acc.settle()
     assert time.monotonic() - started < FRESHNESS_BOUND_SECONDS
-    assert acc.ask(f'ASK {{ <{doc(artifact)}> dcterms:type <urn:aigang:documentType:Build%20Brief> }}')
-    assert not acc.ask(f'ASK {{ <{doc(artifact)}> dcterms:type <urn:aigang:documentType:Feature%20Specification> }}')
+    assert acc.ask(f'ASK {{ <{doc(artifact)}> dcterms:type <urn:vertair:documentType:Build%20Brief> }}')
+    assert not acc.ask(f'ASK {{ <{doc(artifact)}> dcterms:type <urn:vertair:documentType:Feature%20Specification> }}')
     assert not acc.ask(f'ASK {{ <{doc(artifact)}> a aig:SpecificationDocument }}')
 
 
@@ -173,9 +173,9 @@ def test_req_07_a_new_type_row_is_queryable_within_the_bound_and_a_document_can_
     started = time.monotonic()
     acc.settle()
     assert time.monotonic() - started < FRESHNESS_BOUND_SECONDS
-    assert acc.rows('SELECT ?label WHERE { <urn:aigang:documentType:Runbook> skos:prefLabel ?label }') == [
+    assert acc.rows('SELECT ?label WHERE { <urn:vertair:documentType:Runbook> skos:prefLabel ?label }') == [
         {'label': 'Runbook'}]
-    assert acc.ask(f'ASK {{ <{doc(artifact)}> dcterms:type <urn:aigang:documentType:Runbook> }}')
+    assert acc.ask(f'ASK {{ <{doc(artifact)}> dcterms:type <urn:vertair:documentType:Runbook> }}')
     assert acore.call(artifact, status='Draft')[0] == 400    # not a specification type: no status
 
 
@@ -193,12 +193,12 @@ def test_req_07_lag_is_observable_while_derivation_is_behind_and_clears_when_it_
     status = acc.semantics.status()
     assert status['incomplete'] and status['behind'].get('extraction', 0) >= 1 and status['behind'].get('core-metadata')
     # The old state is still what is served, flagged as possibly incomplete.
-    assert acc.ask(f'ASK {{ <{doc(first)}> dcterms:type <urn:aigang:documentType:Feature%20Specification> }}')
+    assert acc.ask(f'ASK {{ <{doc(first)}> dcterms:type <urn:vertair:documentType:Feature%20Specification> }}')
 
     acc.settle()
     assert acc.sparql('ASK { ?s ?p ?o }').incomplete is False
     assert acc.ask(f'ASK {{ <{doc(second)}> aig:documentIdentifier "FEATURE-B" }}')
-    assert acc.ask(f'ASK {{ <{doc(first)}> dcterms:type <urn:aigang:documentType:Build%20Brief> }}')
+    assert acc.ask(f'ASK {{ <{doc(first)}> dcterms:type <urn:vertair:documentType:Build%20Brief> }}')
 
 
 def test_req_07_after_downtime_the_backlog_is_derived_without_loss_even_for_a_missed_notification(
@@ -212,7 +212,7 @@ def test_req_07_after_downtime_the_backlog_is_derived_without_loss_even_for_a_mi
     second = acc.upload(CORPUS['b'][1], SPECIFICATION)
     assert acore.call(second, supersedes=[old])[0] == 200
     acore.type_as(first, 'Test Plan')
-    stream_clean.delete('aigang:artifacts:events')      # a notification that was never read
+    stream_clean.delete('vertair:artifacts:events')      # a notification that was never read
     acc.reupload(old, spec('FEATURE-OLD', 'Feature Old, retitled', '## REQ-01 — Replaced\n'))
 
     from semantics.declarations.events import MetadataConsumer
@@ -225,7 +225,7 @@ def test_req_07_after_downtime_the_backlog_is_derived_without_loss_even_for_a_mi
     assert reply.incomplete is True                     # the lag is observable before the backlog is derived
     acc.settle()
     assert acc.sparql('ASK { ?s ?p ?o }').incomplete is False
-    assert acc.ask(f'ASK {{ <{doc(first)}> dcterms:type <urn:aigang:documentType:Test%20Plan> }}')
+    assert acc.ask(f'ASK {{ <{doc(first)}> dcterms:type <urn:vertair:documentType:Test%20Plan> }}')
     assert acc.ask(f'ASK {{ <{doc(second)}> aig:supersedes <{doc(old)}> }}')
     assert acc.ask(f'ASK {{ <{doc(old)}> aig:title "Feature Old, retitled" }}')
     assert acc.ask(f'ASK {{ <{doc(second)}> aig:documentIdentifier "FEATURE-B" }}')

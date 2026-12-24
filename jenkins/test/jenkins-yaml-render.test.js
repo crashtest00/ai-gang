@@ -25,7 +25,7 @@
 //
 // Needs `java` (17 or later) on PATH and the job-dsl-core jar. The jar is
 // downloaded once from repo.jenkins-ci.org, checked against JOB_DSL_SHA256,
-// and cached in $XDG_CACHE_HOME/ai-gang/job-dsl (default ~/.cache). Offline,
+// and cached in $XDG_CACHE_HOME/vertair/job-dsl (default ~/.cache). Offline,
 // pre-seed that file, or point JOB_DSL_JAR at a copy. If neither java nor the
 // jar can be had, the test fails; it never skips.
 
@@ -58,7 +58,7 @@ async function jobDslJar() {
     return process.env.JOB_DSL_JAR;
   }
   const cacheDir = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'),
-    'ai-gang', 'job-dsl');
+    'vertair', 'job-dsl');
   const jar = path.join(cacheDir, JOB_DSL_FILE);
   if (fs.existsSync(jar) && sha256(jar) === JOB_DSL_SHA256) return jar;
   fs.mkdirSync(cacheDir, { recursive: true });
@@ -258,18 +258,18 @@ test("a failed production deploy doesn't stop the desktop tag, and still fails t
 });
 
 test('no job names a host path; every script a job runs is mounted where the job looks (BF-012)', async () => {
-  assert.equal((YAML.match(/\/home\/aigang/g) || []).length, 0);
+  assert.equal((YAML.match(/\/home\/vertair/g) || []).length, 0);
   const compose = fs.readFileSync(path.join(JENKINS_DIR, 'docker-compose.yml'), 'utf8');
-  assert.match(compose, /^\s*- \.\/scripts:\/opt\/ai-gang\/jenkins\/scripts:ro$/m);
-  assert.match(compose, /^\s*- \.\.\/projects:\/aigang\/projects:ro$/m);
+  assert.match(compose, /^\s*- \.\/scripts:\/opt\/vertair\/jenkins\/scripts:ro$/m);
+  assert.match(compose, /^\s*- \.\.\/projects:\/vertair\/projects:ro$/m);
   const out = await renderedJobs();
   const used = new Set();
   for (const job of out.jobs.filter((j) => j.pipeline)) {
     for (const step of job.pipeline.sh) {
-      for (const m of step.strings.join('').matchAll(/\/opt\/ai-gang\/jenkins\/scripts\/([\w./-]+)/g)) used.add(m[1]);
+      for (const m of step.strings.join('').matchAll(/\/opt\/vertair\/jenkins\/scripts\/([\w./-]+)/g)) used.add(m[1]);
     }
   }
-  assert.deepEqual([...used].sort(), ['checkout-project.sh', 'disk-usage-sweep.js', 'prune-docker-cache.js',
+  assert.deepEqual([...used].sort(), ['checkout-project.sh', 'close-release-pr.sh', 'disk-usage-sweep.js', 'prune-docker-cache.js',
     'prune-workspaces.js', 'tag-desktop-release.sh', 'trigger-native-build.sh']);
   for (const file of used) assert.ok(fs.existsSync(path.join(JENKINS_DIR, 'scripts', file)), file);
 });

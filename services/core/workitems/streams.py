@@ -4,7 +4,7 @@ reimplemented against redis-py rather than required cross-language —
 Redis Streams is a wire protocol, not a language-specific library. Same
 stream/consumer-group
 topology, same ack/retry/dead-letter semantics, same
-dedupe-on-publish key namespace (``aigang:idem:publish:``) as the Node
+dedupe-on-publish key namespace (``vertair:idem:publish:``) as the Node
 original. The two publishers differ: this one checks the key, appends and
 sets the key in one atomic Redis script, while the Node publisher still
 claims the key and appends in two steps. See each function's docstring for
@@ -48,11 +48,11 @@ def dead_letter_stream_name(stream: str) -> str:
 
 
 def attempts_key(stream: str, group: str) -> str:
-    return f'aigang:attempts:{stream}:{group}'
+    return f'vertair:attempts:{stream}:{group}'
 
 
 def health_key(stream: str, group: str) -> str:
-    return f'aigang:health:{stream}:{group}'
+    return f'vertair:health:{stream}:{group}'
 
 
 def ensure_group(client, stream: str, group: str) -> None:
@@ -90,7 +90,7 @@ return entry_id
 def publish(client, stream: str, envelope: dict[str, Any], *, dedupe_key: Optional[str] = None,
             dedupe_ttl_seconds: int = 7 * 24 * 60 * 60) -> dict[str, Any]:
     """Durably enqueue an envelope. If dedupe_key is given, the add is
-    idempotent and atomic: one Redis script checks ``aigang:idem:publish:<key>``,
+    idempotent and atomic: one Redis script checks ``vertair:idem:publish:<key>``,
     appends the entry, and sets the key (value = messageId, TTL =
     dedupe_ttl_seconds), so Redis failing part-way never leaves the key set
     with no entry — a retry then writes the entry. A caller that already
@@ -101,7 +101,7 @@ def publish(client, stream: str, envelope: dict[str, Any], *, dedupe_key: Option
     fields = to_stream_fields(envelope)
 
     if dedupe_key:
-        idem_key = f'aigang:idem:publish:{dedupe_key}'
+        idem_key = f'vertair:idem:publish:{dedupe_key}'
         flat: list[Any] = []
         for name, value in fields.items():
             flat.extend((name, value))

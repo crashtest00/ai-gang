@@ -2,12 +2,12 @@
 
 // Unit-level coverage of the platform half of
 // setup/graphs/engine/lib/config/validate.js: the `repository` object and
-// the template-placeholder check that ai-gang.config.json is held to, and
+// the template-placeholder check that vertair.config.json is held to, and
 // the guarantee that neither of them changed anything for a project
 // configuration going through scripts/init-project.sh --config.
 //
 // The entrypoint that actually runs these rules is cli.js --platform (see
-// config-cli-platform.test.js) and, above that, the AI Gang container's
+// config-cli-platform.test.js) and, above that, the Vertair container's
 // entrypoint. This file covers the shape cases exhaustively and quickly.
 
 const { test } = require('node:test');
@@ -21,14 +21,14 @@ const {
 } = require('../lib/config/validate');
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..', '..');
-const PLATFORM_TEMPLATE_PATH = path.join(REPO_ROOT, 'ai-gang.config.template.json');
+const PLATFORM_TEMPLATE_PATH = path.join(REPO_ROOT, 'vertair.config.template.json');
 
 // The platform rules have one entry point, `validatePlatformConfigFile` —
 // the one cli.js --platform calls. These cases are about the text, so
-// they write it where an operator's ai-gang.config.json would be and go
+// they write it where an operator's vertair.config.json would be and go
 // in through that same door.
 function validatePlatformConfigText(text) {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-platform-config-')), 'ai-gang.config.json');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-platform-config-')), 'vertair.config.json');
   fs.writeFileSync(file, text);
   return validatePlatformConfigFile(file);
 }
@@ -36,7 +36,7 @@ function validatePlatformConfigText(text) {
 // Same reasoning for the project rules' one entry point,
 // `validateConfigFile` — the one cli.js calls without --platform.
 function validateConfigText(text) {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-project-config-')), 'config.json');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-project-config-')), 'config.json');
   fs.writeFileSync(file, text);
   return validateConfigFile(file);
 }
@@ -91,7 +91,7 @@ test('the template with only authMethod left at its placeholder is rejected, nam
   const result = validatePlatformConfigText(JSON.stringify(config));
   assert.equal(result.valid, false);
   assert.equal(result.errors.length, 1);
-  assert.match(result.errors[0], /"authMethod" is still at its ai-gang\.config\.template\.json placeholder/);
+  assert.match(result.errors[0], /"authMethod" is still at its vertair\.config\.template\.json placeholder/);
 });
 
 test('a placeholder diagnostic for a catalog-backed field lists the supported values', () => {
@@ -108,7 +108,7 @@ test('one field left at its placeholder is rejected even when the rest are fille
   const result = validatePlatformConfigText(JSON.stringify(config));
   assert.equal(result.valid, false);
   assert.equal(result.errors.length, 1);
-  assert.match(result.errors[0], /"repository\.url" is still at its ai-gang\.config\.template\.json placeholder/);
+  assert.match(result.errors[0], /"repository\.url" is still at its vertair\.config\.template\.json placeholder/);
 });
 
 // ---- the repository object ----

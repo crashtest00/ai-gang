@@ -261,7 +261,7 @@ def submit_tool(dispatched: dict, args: list[str], *, session_id: str = 'a2a-tes
         'A2A_TASK_ID': dispatched['taskId'],
         'A2A_CONTEXT_ID': dispatched['contextId'],
         'A2A_LAST_MESSAGE_ID': dispatched['messageId'],
-        'AIGANG_COMMONS_DIR': os.path.join(session_root, 'commons'),
+        'VERTAIR_COMMONS_DIR': os.path.join(session_root, 'commons'),
         'REDIS_HOST': host,
         'REDIS_PORT': port,
         'NODE_PATH': str(SCRUMMASTER_DIR / 'node_modules'),

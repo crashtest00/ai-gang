@@ -9,7 +9,7 @@
  *
  * The librarian itself is Python and out of this track's scope
  * (librarian/README.md, librarian/consumer.py) — these tests simulate it by
- * writing the reply entry directly onto aigang:librarian:responses, exactly
+ * writing the reply entry directly onto vertair:librarian:responses, exactly
  * the way librarian/README.md's contract says any requester's answer
  * arrives. request-artifact.js is run as a real child process talking to
  * real Redis throughout; no internal function is called in its place.
@@ -24,7 +24,7 @@
  * setup/commons/tools/test.sh, not a bare `node --test` invocation, because these
  * tests share the real test Redis (REDIS_TEST_URL above) with
  * services/core's own suite and write to the real
- * aigang:librarian:requests/:responses stream names a live librarian
+ * vertair:librarian:requests/:responses stream names a live librarian
  * consumer also reads (V4 audit Pass 2 row 35) — the script holds the
  * same /tmp/v4-wis-suite.lock that suite's run_tests.sh does, so the two
  * never run concurrently against the shared container.
@@ -40,8 +40,8 @@ const { buildEnvelope, KIND, toStreamFields, fromStreamFields } = require('./env
 
 const REDIS_URL = process.env.REDIS_TEST_URL || 'redis://localhost:16399';
 const HELPER_PATH = path.join(__dirname, 'request-artifact.js');
-const REQUEST_STREAM = 'aigang:librarian:requests';
-const RESPONSE_STREAM = 'aigang:librarian:responses';
+const REQUEST_STREAM = 'vertair:librarian:requests';
+const RESPONSE_STREAM = 'vertair:librarian:responses';
 
 let client;
 let requestStreamStartId;
@@ -56,7 +56,7 @@ after(async () => {
   await client.quit();
 });
 
-// These streams are the real, shared aigang:librarian:requests/:responses
+// These streams are the real, shared vertair:librarian:requests/:responses
 // names a live librarian consumer also reads — `flushDb()` between tests
 // would be a bigger hammer than this file owns: it would erase whatever
 // unrelated state that consumer, or a concurrent test run of another

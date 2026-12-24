@@ -20,12 +20,12 @@ begin_step install-project-dockerfile
 
 load_decisions
 
-PROJECT_DIR="$AIGANG_ROOT/projects/$PROJECT_NAME"
+PROJECT_DIR="$VERTAIR_ROOT/projects/$PROJECT_NAME"
 [[ -d "$PROJECT_DIR" ]] || die "project directory $PROJECT_DIR does not exist — run the project initialization step first"
 
 TEMPLATE_REL="$("$STARTUP_DIR/stack-dockerfile.sh" "$PROJECT_TYPE" "$PROJECT_STACK")" \
   || die "no container image template for $PROJECT_TYPE / $PROJECT_STACK"
-TEMPLATE_PATH="$AIGANG_ROOT/$TEMPLATE_REL"
+TEMPLATE_PATH="$VERTAIR_ROOT/$TEMPLATE_REL"
 [[ -f "$TEMPLATE_PATH" ]] || die "container image template missing at $TEMPLATE_PATH"
 
 if [[ -f "$PROJECT_DIR/Dockerfile" ]]; then

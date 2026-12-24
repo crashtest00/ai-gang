@@ -124,7 +124,7 @@ def test_req05_each_announcement_appears_once_after_updates_that_fail_once_per_r
         # Every row's redo was deduplicated, so it keeps stream_entry_id NULL.
         assert row.stream_entry_id is None
         message_id = row.envelope['messageId'] if row.envelope else str(row.id)
-        assert redis.get(f'aigang:idem:publish:outbox:{row.id}') == message_id
+        assert redis.get(f'vertair:idem:publish:outbox:{row.id}') == message_id
 
     for stream, row in ((ARTIFACT_EVENT_STREAM, rows[0]), (RESPONSE_STREAM, rows[1]),
                         (event_stream_name(PROJECT), rows[2])):

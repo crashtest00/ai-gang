@@ -2,7 +2,7 @@
 (test_semantics_query_*.py).
 
 The endpoint is tested as ``memory-semantics`` serves it: the real driver and
-store under AI Gang's built-in profile, the real endpoint
+store under Vertair's built-in profile, the real endpoint
 (``semantics.query.endpoint.Endpoint``) on a real HTTP port, its real query
 process, and real requests. Core is track 3's ``MetaCore`` stub over HTTP,
 and documents are V6's extraction records in Memory's test database, so
@@ -20,7 +20,7 @@ sections, items, citations and paths. Until then ``SpecDeriver`` and
     See FEATURE-A#REQ-01.        a citation, resolved across documents
     Diagnostic: code warning m   a diagnostic about the entity
 
-Each entity is ``urn:aigang:artifact:<id>#<local identifier>``, with its
+Each entity is ``urn:vertair:artifact:<id>#<local identifier>``, with its
 type, title, local identifier, identity (``<document identifier>#<local>``),
 document, parent and line. ``bind`` writes a documented query's ``$entity``
 parameter; tracks 5 and 6 can use it to run the same files.
@@ -70,7 +70,7 @@ _DIAGNOSTIC = re.compile(r'^Diagnostic: (\S+) (error|warning) (.+)$')
 
 
 def entity_iri(artifact_id: str, local: str) -> NamedNode:
-    return NamedNode(f'urn:aigang:artifact:{artifact_id}#{local}')
+    return NamedNode(f'urn:vertair:artifact:{artifact_id}#{local}')
 
 
 class SpecDeriver:
@@ -80,7 +80,7 @@ class SpecDeriver:
         return {}
 
     def derive(self, document, loaded) -> Derivation:
-        doc = NamedNode(f'urn:aigang:artifact:{document.artifact_id}')
+        doc = NamedNode(f'urn:vertair:artifact:{document.artifact_id}')
         out = Derivation()
         paths = re.compile(loaded.recognition.repository_path_pattern)
 
@@ -172,11 +172,11 @@ class Response:
 
     @property
     def incomplete(self) -> bool:
-        return self.headers['AIGang-Incomplete'] == 'true'
+        return self.headers['Vertair-Incomplete'] == 'true'
 
     @property
     def record(self) -> int:
-        return int(self.headers['AIGang-Query-Record'])
+        return int(self.headers['Vertair-Query-Record'])
 
 
 def http(url, *, method='GET', body=None, content_type=None, timeout=60) -> Response:

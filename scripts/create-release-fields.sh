@@ -2,7 +2,7 @@
 # create-release-fields.sh
 #
 # Creates the Jira "Release" issue type and its dedicated fields, then
-# writes the field IDs to the platform .env (~/ai-gang/.env), where
+# writes the field IDs to the platform .env (~/vertair/.env), where
 # scripts/startup/derive-env.sh reads them. Sibling to create-jira-fields.sh,
 # same idempotent pattern.
 #
@@ -18,12 +18,12 @@
 # Usage:
 #   ./scripts/create-release-fields.sh
 #
-# Reads Jira credentials from ~/ai-gang/.env (JIRA_URL, JIRA_EMAIL, JIRA_TOKEN).
+# Reads Jira credentials from ~/vertair/.env (JIRA_URL, JIRA_EMAIL, JIRA_TOKEN).
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HQ_ENV="${HQ_ENV:-$HOME/ai-gang/.env}"
+HQ_ENV="${HQ_ENV:-$HOME/vertair/.env}"
 # canonical-delivery-state.md REQ-10, "The field ids reach `core`": the ids
 # are written into the platform .env that scripts/startup/derive-env.sh's
 # JIRA_FIELD_ID_VARS loop reads, not into services/scrummaster/.env, which
@@ -203,7 +203,7 @@ echo "  JIRA_BUILD_IDENTIFIER_FIELD_ID=$BUILD_IDENTIFIER_ID"
 echo "  JIRA_PREVIEW_URL_FIELD_ID=$PREVIEW_URL_ID"
 echo ""
 echo "Also add these field IDs to the JCasC environment (jenkins/docker-compose.yml)"
-echo "and to ~/ai-gang/.env — the release-candidate Jenkins job writes Candidate SHA,"
+echo "and to ~/vertair/.env — the release-candidate Jenkins job writes Candidate SHA,"
 echo "Build Identifier, and Preview URL directly onto the Release ticket."
 echo ""
 echo "Next: add the Release issue type to each target project (see note above),"

@@ -1,6 +1,6 @@
 #!/bin/sh
 # The PM Agents container's entrypoint (PM Agents REQ-02, REQ-23). Runs as
-# the container's user, the agent user `aigang` the compose file names.
+# the container's user, the agent user `vertair` the compose file names.
 #
 # 1. Installs each agent's library credential where only that agent's user
 #    can read it, and the harness's credential where the agents' sessions
@@ -14,9 +14,13 @@
 #        (pm-drafting,pm-adjudicating);
 #      - its own HOME and TMPDIR, since a subscriber assumes it alone writes
 #        its snapshot root and skills directory (setup/dispatch-snapshot.js);
-#      - AIGANG_SESSION_LAUNCHER, so it runs each session as the session's
+#      - VERTAIR_SESSION_LAUNCHER, so it runs each session as the session's
 #        agent's own user through `session` (setup/subscriber.js).
-# 3. Runs the container's command (`tail -f /dev/null`).
+# 3. Starts the chat process (chat/chat-process.js, Chat Panel REQ-03), under
+#    pm2, beside the subscribers, whether or not any project enables a PM
+#    Agent, with VERTAIR_CHAT_LAUNCHER, so it runs each chat session's tool
+#    as the chat user library-chat through the chat launcher (chat/launch).
+# 4. Runs the container's command (`tail -f /dev/null`).
 #
 # The project configuration is read once, here: a project enabled or
 # disabled later takes effect when this container restarts, as ScrumMaster
@@ -55,9 +59,13 @@ for project in $projects; do
   HOME="$dir/home" \
   TMPDIR="$dir/tmp" \
   AGENT_CHANNEL_SUFFIXES="$suffixes" \
-  AIGANG_SESSION_LAUNCHER="$lib/session" \
+  VERTAIR_SESSION_LAUNCHER="$lib/session" \
     pm2 start "$agent_docs/subscriber.js" --name "subscriber-$project"
   echo "[pm-agents] subscriber for $project consumes $suffixes, home $dir/home, temporary directory $dir/tmp"
 done
+
+VERTAIR_CHAT_LAUNCHER="$lib/chat/launch" \
+  pm2 start "$lib/chat/chat-process.js" --name chat
+echo "[pm-agents] chat process started; it runs each chat session as library-chat"
 
 exec "$@"

@@ -3,6 +3,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm install --omit=dev
 COPY . .
-ENV PORT=3000
-EXPOSE 3000
+# The Beta port contract: every project's app listens on 8080 inside its
+# container, the port the Beta VM's deploy scripts route to.
+ENV PORT=8080
+EXPOSE 8080
 CMD ["node", "server.js"]

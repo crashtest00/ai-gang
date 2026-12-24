@@ -39,9 +39,9 @@ from tests.test_semantics_specifications_support import FEATURE, fixture_text
 
 SECRET = 'relay-secret-for-the-suite'
 PERSON = 'alice'
-AIG = 'urn:aigang:ontology:'
+AIG = 'urn:vertair:ontology:'
 ASSERTION, PROMOTED_FACT, DERIVED_FACT = AIG + 'Assertion', AIG + 'PromotedFact', AIG + 'DerivedFact'
-WI = 'urn:aigang:work-item:'
+WI = 'urn:vertair:work-item:'
 _WORK_ITEM = re.compile(r'^/work-items/([0-9a-f-]{36})$')
 
 
@@ -138,7 +138,7 @@ def evidence(artifact, start, end=None) -> dict:
 
 
 def entity_iri(artifact, local) -> str:
-    return f'urn:aigang:artifact:{artifact}#{local}'
+    return f'urn:vertair:artifact:{artifact}#{local}'
 
 
 @pytest.fixture

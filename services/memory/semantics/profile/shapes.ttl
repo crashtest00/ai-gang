@@ -1,15 +1,15 @@
-# What AI Gang's derived statements should look like, as SHACL shapes
+# What Vertair's derived statements should look like, as SHACL shapes
 # (Ontology Profile REQ-05). A violation is a diagnostic on the statement,
 # never a rejection: the file stays stored, indexed and fully derived.
 # A shape's severity is its diagnostics' level.
 
-@prefix aig: <urn:aigang:ontology:> .
+@prefix aig: <urn:vertair:ontology:> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 
-<urn:aigang:ontology:shapes> a owl:Ontology ;
-    rdfs:label "The shapes of AI Gang's derived statements" .
+<urn:vertair:ontology:shapes> a owl:Ontology ;
+    rdfs:label "The shapes of Vertair's derived statements" .
 
 # A document declares each of its identifier, title and target version at
 # most once; a second declaration leaves which one holds unclear.

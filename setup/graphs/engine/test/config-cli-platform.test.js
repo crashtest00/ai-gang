@@ -1,7 +1,7 @@
 'use strict';
 
 // Drives the real cli.js --platform entrypoint as a subprocess — the one
-// the AI Gang container's entrypoint and scripts/startup/validate-config.sh
+// the Vertair container's entrypoint and scripts/startup/validate-config.sh
 // actually call — rather than the function behind it, so what a shell
 // reads back off stdout is what is asserted here.
 
@@ -14,15 +14,15 @@ const { spawnSync } = require('node:child_process');
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..', '..');
 const CLI = path.join(__dirname, '..', 'lib', 'config', 'cli.js');
-const TEMPLATE = path.join(REPO_ROOT, 'ai-gang.config.template.json');
+const TEMPLATE = path.join(REPO_ROOT, 'vertair.config.template.json');
 
 function run(args) {
   return spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', timeout: 15000 });
 }
 
 function writeConfig(content) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-platform-cli-'));
-  const file = path.join(dir, 'ai-gang.config.json');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-platform-cli-'));
+  const file = path.join(dir, 'vertair.config.json');
   fs.writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
   return file;
 }

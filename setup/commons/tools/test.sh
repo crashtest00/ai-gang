@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The container-side suite. Six test files:
+# The container-side suite. Eight test files:
 #
 #   request-artifact.test.js      the artifact helper, against real Redis
 #   streams.test.js               the Streams consumer's reclaim lease, against
@@ -9,6 +9,11 @@
 #   a2a-submit.test.js            the constructor an agent invokes (a2a-submit.js)
 #   ../../dispatch-snapshot.test.js  the per-dispatch commons snapshot
 #   ../../../services/pm-agents/code-access.test.js  the PM Agents code mirror
+#   ../../../services/pm-agents/chat/chat-process.test.js  the PM Agents
+#                                 container's chat process, against real Redis
+#                                 (Chat Panel REQ-03, REQ-06, REQ-07)
+#   ../../../services/pm-agents/chat/adapters/conformance.test.js  the chat
+#                                 adapter conformance test (Chat Panel REQ-04)
 #
 # The two a2a files run their tool as a real child process against the same
 # test Redis, because that is the path a producer invokes; each writes only to
@@ -27,6 +32,13 @@
 # mount could regress with every suite green. It needs git only (no Redis, no
 # npm package); it builds temporary repositories and runs the mirror script.
 #
+# The two chat files are run from here for the same reason: the chat process
+# is the PM Agents container's, and no other suite reaches it. The chat
+# process's test uses the fixed command stream and live-key names Core's side
+# defines, and deletes every live key as the process does on start, so it
+# must not run beside Core's suite against the same Redis either; the lock
+# below covers it.
+#
 # Runs every test that needs Redis against the real test Redis
 # (services/core/docker-compose.test.yml,
 # redis://localhost:16399 — start it first if it is not already up; never
@@ -34,7 +46,7 @@
 # services/core/run_tests.sh's caller does
 # (flock /tmp/v4-wis-suite.lock ./run_tests.sh -q) rather than relying on
 # the caller to remember it: this file's tests write to the real
-# aigang:librarian:requests/:responses stream names a live librarian
+# vertair:librarian:requests/:responses stream names a live librarian
 # consumer also reads, so it must never run concurrently with that suite
 # against the same shared test Redis container (V4 audit Pass 2 row 35).
 set -euo pipefail
@@ -114,9 +126,14 @@ const { isBuiltin } = require('node:module');
 // test files and the tools they run as child processes), plus the fifth test
 // file and its module, which live in setup/. Not all of setup/ — subscriber.js
 // is the container runtime's and nothing here loads it, so a dependency of its
-// own must not be able to refuse this suite.
+// own must not be able to refuse this suite. And the chat process's files and
+// its adapters', in services/pm-agents/chat/, which its two test files load.
+const chat = path.join('..', '..', '..', 'services', 'pm-agents', 'chat');
 const files = fs.readdirSync('.').filter((entry) => entry.endsWith('.js'))
-  .concat([path.join('..', '..', 'dispatch-snapshot.js'), path.join('..', '..', 'dispatch-snapshot.test.js')]);
+  .concat([path.join('..', '..', 'dispatch-snapshot.js'), path.join('..', '..', 'dispatch-snapshot.test.js')])
+  .concat(fs.readdirSync(chat).filter((entry) => entry.endsWith('.js')).map((entry) => path.join(chat, entry)))
+  .concat(fs.readdirSync(path.join(chat, 'adapters')).filter((entry) => entry.endsWith('.js'))
+    .map((entry) => path.join(chat, 'adapters', entry)));
 
 const names = new Set();
 for (const entry of files) {
@@ -162,4 +179,6 @@ flock "$LOCK_FILE" node --test \
   a2a-validate.test.js \
   a2a-submit.test.js \
   ../../dispatch-snapshot.test.js \
-  ../../../services/pm-agents/code-access.test.js
+  ../../../services/pm-agents/code-access.test.js \
+  ../../../services/pm-agents/chat/chat-process.test.js \
+  ../../../services/pm-agents/chat/adapters/conformance.test.js

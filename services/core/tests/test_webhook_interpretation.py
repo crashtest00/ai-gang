@@ -839,7 +839,7 @@ def test_a_comment_core_posted_keeps_its_author_on_the_round_trip(clean_db, monk
         })
 
     # The integration account's own comment: the prefix is the author.
-    handle_webhook_envelope(comment_envelope('AI Gang Bot', 'bot@example.com', '[backend-agent] Done.'))
+    handle_webhook_envelope(comment_envelope('Vertair Bot', 'bot@example.com', '[backend-agent] Done.'))
     recorded = WorkItemComment.objects.get(work_item_id=item_id, body='Done.')
     assert recorded.author == 'backend-agent'
 

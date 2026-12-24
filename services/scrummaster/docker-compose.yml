@@ -1,12 +1,14 @@
+name: vertair-scrummaster
+
 services:
   scrummaster:
     build: .
     container_name: scrummaster
-    # Django/core is AI Gang's sole
+    # Django/core is Vertair's sole
     # external-facing surface; ScrumMaster MUST NOT expose any externally
     # reachable port or route. No `ports:` mapping at all — the container
     # still listens on 9000 for /health, reachable only from other
-    # containers on the `ai-gang` network (e.g. `docker exec ... curl
+    # containers on the `vertair` network (e.g. `docker exec ... curl
     # localhost:9000/health`), never published to the host or beyond.
     # Previously bound to 127.0.0.1:9000 for cloudflared's webhook
     # forwarding; that forwarding target moves to core:9100
@@ -16,17 +18,17 @@ services:
     # out of scope for this change.
     env_file: .env
     environment:
-      - REDIS_HOST=ai-gang-redis
+      - REDIS_HOST=vertair-redis
       - REDIS_PORT=6379
     volumes:
       # Read-only access to project workspaces for BLOCKED marker search.
-      # Defaults to the documented clone location (~/ai-gang — see
-      # docs/ClaudeInstructions.md's "cd ~/ai-gang/services/scrummaster" instructions)
-      # rather than assuming host user `aigang`; override AI_GANG_HOME (e.g.
+      # Defaults to the documented clone location (~/vertair — see
+      # docs/ClaudeInstructions.md's "cd ~/vertair/services/scrummaster" instructions)
+      # rather than assuming host user `vertair`; override VERTAIR_HOME (e.g.
       # in services/scrummaster/.env) if this repo was cloned somewhere else.
-      - ${AI_GANG_HOME:-$HOME/ai-gang}/projects:/projects:ro
+      - ${VERTAIR_HOME:-$HOME/vertair}/projects:/projects:ro
       # Read-only access to agent definitions (for path validation)
-      - ${AI_GANG_HOME:-$HOME/ai-gang}/setup:/agent-docs:ro
+      - ${VERTAIR_HOME:-$HOME/vertair}/setup:/agent-docs:ro
       # Live-mounted, not baked in via COPY like the rest of the image —
       # registering a project (init-project.sh writing config/projects.json)
       # previously required a full image rebuild to take effect, since
@@ -35,7 +37,7 @@ services:
       # after a new project was registered, until manually rebuilt.
       - ./config:/app/config:ro
     networks:
-      - ai-gang
+      - vertair
     restart: unless-stopped
     depends_on:
       - redis-check
@@ -44,10 +46,10 @@ services:
   redis-check:
     image: redis:7-alpine
     networks:
-      - ai-gang
-    command: redis-cli -h ai-gang-redis ping
+      - vertair
+    command: redis-cli -h vertair-redis ping
     restart: "no"
 
 networks:
-  ai-gang:
+  vertair:
     external: true
