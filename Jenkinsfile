@@ -208,10 +208,11 @@ pipeline {
         // Jenkins' own test gate is the only gate -- no tracker transition is
         // needed to reach this point.
         //
-        // --auto, not a direct merge: this build's final commit status is
-        // what dev's required check waits on, so merging synchronously here
-        // is circular. --auto asks GitHub to merge the moment that status
-        // lands; the push it makes to dev then triggers the dev build above.
+        // dev has no required check, so --auto merges at once, and the Test
+        // stage above is what holds back a failing change. If dev is ever
+        // given a required check, --auto waits for this build's final status
+        // instead, which a direct merge could not do. The push the merge
+        // makes to dev then triggers the dev build above.
         //
         // Jenkins checks PR builds out as a detached-HEAD merge commit, so
         // gh can't infer the PR from a branch -- pass CHANGE_ID explicitly.
