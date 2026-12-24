@@ -167,6 +167,10 @@ not → register → link the step item to the document → set the status → c
    - The template is the file the row's `template` names, in the library. If no such file
      resolves to exactly one file in the library, stop: create no file. Post a `comment`
      naming the template's path, then report `input-required`.
+   - When the produced type is `Feature Specification`, find the PRD that governs it, from
+     the work item or the governing documents. If neither shows which PRD governs it, stop:
+     create no file. Post a `comment` saying so, then report `input-required`. Link that PRD
+     in the file's `Governing PRD` row.
 3. **Create the file** from the template, in the folder the work item names: in the git
    portion's working tree, `/var/lib/vertair/library-work/<repo>/<folder>/<file>`, when the
    folder is in a library repository; otherwise under
@@ -185,6 +189,16 @@ not → register → link the step item to the document → set the status → c
      `{"repo": "<repo>", "documentTypes": {"<path in repo>": "<produced type>"}, "sessionId": "<session id>"}`.
      The response's `registered` (or, when the file already had a record, `announced`)
      gives the file's artifact `id`.
+   - When the produced type is `Feature Specification`, Core refuses the type without the
+     governing PRD, the document you link in the file's `Governing PRD` row. The merge also
+     carries `"governingPrds": {"<path in repo>": "<the PRD's path in repo, or its artifact id>"}`,
+     and the registration below also carries `"governingPrd": "<the PRD's artifact id>"`.
+     Send neither key for any other type.
+   - When another caller's merge has already added the file, its record has no type, and
+     your merge does not set one. Set it with one metadata call on that record:
+     `POST http://core:9100/artifacts/<id>/metadata` with
+     `{"type": "<produced type>", "sessionId": "<session id>"}`, and for a
+     `Feature Specification` `"governingPrd": "<the PRD's artifact id>"` in the same call.
    - A file under `_incoming/`: `POST http://core:9100/artifacts/register` with
      `{"incomingPath": "_incoming/pm-drafting-agent/<file>", "originalFilename": "<file>", "sessionId": "<session id>", "documentType": "<produced type>"}`.
      The response's `id` is the artifact id.

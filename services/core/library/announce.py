@@ -10,7 +10,8 @@ back together (the outbox, ``artifacts.events.record_upload``).
 - ``register_git_file``: a file a merge (or the import) added to ``main``
   becomes a record whose ``path`` is ``git/<repo>/<path>``, ``source``
   ``git``, ``latest_commit`` the commit, ``uploaded_by`` the actor, with the
-  document type when one is given; event ``created``.
+  document type when one is given and, for a Feature Specification, its
+  governing PRD (Governing PRD Link REQ-03); event ``created``.
 - ``announce_change``: a registered document changed (a merge, a save
   outside the git portion, or a commit the reconcile pass found):
   ``updated_at`` is now, ``latest_commit`` the commit when there is one;
@@ -35,16 +36,22 @@ import uuid
 from django.utils import timezone
 
 from artifacts import audited, events, in_progress
-from artifacts.models import SOURCE_GIT, Artifact, DocumentType
+from artifacts.models import SOURCE_GIT, Artifact, DocumentType, record_governing_prd
 
 
-def register_git_file(record_path: str, *, commit: str, actor: str, document_type: str | None = None) -> Artifact:
+def register_git_file(record_path: str, *, commit: str, actor: str, document_type: str | None = None,
+                      governing_prd: Artifact | None = None) -> Artifact:
+    """The new record. ``governing_prd`` is one the caller has checked and
+    holds locked (``artifacts.models.require_prd``)."""
     now = timezone.now()
     type_row = DocumentType.objects.get(pk=document_type) if document_type is not None else None
     artifact = Artifact.objects.create(
         id=uuid.uuid4(), file=record_path, original_filename=os.path.basename(record_path), uploaded_by=actor,
         created_at=now, updated_at=now, document_type=type_row, source=SOURCE_GIT, latest_commit=commit,
+        governing_prd=governing_prd,
     )
+    if governing_prd is not None:
+        record_governing_prd(artifact, previous=None, new=governing_prd, actor=actor, changed_at=now)
     events.record_upload(artifact, created=True)
     in_progress.trigger(artifact)
     return artifact

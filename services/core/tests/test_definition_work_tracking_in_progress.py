@@ -27,7 +27,7 @@ from artifacts.definition_steps import STEP_NAMESPACE, step_items
 from artifacts.models import Artifact, ArtifactSupersession
 from library.management.commands import library_reconcile
 from tests.artifacts_support import admin_client
-from tests.test_library_access_support import AGENT, issue, record, register, status_call, write_incoming
+from tests.test_library_access_support import AGENT, issue, record, register, status_call, typed_as, write_incoming
 from tests.test_library_app_support import csrf, import_folder, lib, merge, person, record_for  # noqa: F401
 from workitems import store
 
@@ -49,7 +49,7 @@ def world(lib):  # noqa: F811
     admin = admin_client('typist')
     docs = {name: record_for(f'strategy/{name}') for name in ('brief.md', 'a.md', 'b.md', 'prd.md', 'plain.md')}
     for name, type_name in (('brief.md', BRIEF), ('a.md', FEATURE), ('b.md', FEATURE), ('prd.md', PRD)):
-        assert status_call(docs[name].id, {'type': type_name}, client=admin).status_code == 200
+        assert status_call(docs[name].id, typed_as(type_name), client=admin).status_code == 200
     lib.docs = docs
     return lib
 

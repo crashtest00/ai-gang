@@ -25,7 +25,7 @@ from django.test import Client
 from artifacts.models import Artifact, LibraryCredential
 from library import announce, gitrepo
 from tests.artifacts_support import read_events
-from tests.test_library_access_support import read_bytes, record
+from tests.test_library_access_support import new_prd, read_bytes, record
 from tests.test_library_app_support import (
     AGENT, bearer, committed_lib, csrf, git, git_ref, head, import_folder, issue, lib, merge, outbox_events,
     person, read, reconcile, record_for, save,
@@ -233,7 +233,8 @@ def test_a_merge_types_an_added_file_and_refuses_an_invalid_type_before_committi
         assert head(lib) == main_before and record_for('strategy/new.md') is None
     assert git(lib.tree, 'diff', '--cached', '--name-only') == ''
 
-    body = _merge_as(client, {'documentTypes': {'strategy/new.md': 'Feature Specification'}}).json()
+    body = _merge_as(client, {'documentTypes': {'strategy/new.md': 'Feature Specification'},
+                              'governingPrds': {'strategy/new.md': new_prd()}}).json()
     assert body['result'] == 'merged'
     assert record_for('strategy/new.md').document_type_id == 'Feature Specification'
 

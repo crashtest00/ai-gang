@@ -22,7 +22,11 @@ One merge, under ``gitrepo.git_lock``:
    non-file (git mode other than ``100644``/``100755``), or a directory on
    ``main`` it would replace with one, is refused with 400 (REQ-17,
    REQ-18; §4 Security): ``main`` takes no link where a document was, as
-   REQ-17 registers no added link.
+   REQ-17 registers no added link. A Feature Specification this call types
+   names its governing PRD in ``governingPrds``, by path or artifact id; the
+   four refusals are ``_governing_prds``'s (Governing PRD Link REQ-03). They
+   are decided from the call alone, so an added file the call gives no type
+   holds nobody's merge up (REQ-09).
 4. **Commit.** One commit on ``main`` with the merged tree and ``main`` as
    its only parent (a squash), the actor in its ``Actor:`` trailer;
    ``main``'s checkout fast-forwards to it.
@@ -32,7 +36,8 @@ One merge, under ``gitrepo.git_lock``:
    snapshot.
 6. **Core learns it** (REQ-17, REQ-18), in one transaction after the
    commit: each added file is registered with the merge's actor (a path
-   that already has a record keeps it and is announced instead), and each
+   that already has a record keeps it, its type and its governing PRD, and is
+   announced instead), the added PRDs before the documents they govern, and each
    changed registered document is announced with the commit. If that
    transaction fails the merge stands, the response says ``coreNotified``
    ``no``, and the next reconcile pass makes the announcements (REQ-19).
@@ -48,10 +53,13 @@ import contextlib
 import logging
 import os
 import stat
+import uuid
 
 from django.db import transaction
+from django.db.models import Q
 
-from artifacts.models import DocumentType
+from artifacts.models import (FEATURE_TYPE, PRD_NO_RECORD, PRD_ONLY_FOR_FEATURE, PRD_REQUIRED, PRD_TYPE, PRD_WRONG_TYPE,
+                              Artifact, DocumentType, MetadataRefused, lock_records, require_prd)
 
 from . import announce, collaboration, gitrepo
 
@@ -79,6 +87,12 @@ def _merge_tree(repo: gitrepo.Repo, ours: str, theirs: str) -> tuple[str, list[s
     fields = [f for f in result.stdout.decode('utf-8').split('\x00') if f]
     return fields[0], sorted(set(fields[1:])) if result.returncode == 1 else []
 
+
+# Governing PRD Link REQ-03: why an added path that already had a record is in
+# ``failed`` when the call typed it otherwise. The caller may not have the
+# right to set metadata, so the merge never applies them.
+KEPT_RECORD = ('the document already had a record: the type and the governing PRD were not applied; '
+               'the metadata call sets them')
 
 REGULAR_FILE_MODES = ('100644', '100755')
 
@@ -145,16 +159,33 @@ def _unregistrable(repo: gitrepo.Repo, relative: str) -> str | None:
 
 
 def _notify_core(repo: gitrepo.Repo, *, commit: str, actor: str, added: list[str], changed: list[str],
-                 document_types: dict[str, str]) -> dict:
+                 document_types: dict[str, str], prds: dict[str, uuid.UUID | str]) -> dict:
     """REQ-17's registration and REQ-18's announcement, in one transaction.
-    Never raises: a failure is ``coreNotified`` ``no``."""
+    Never raises: a failure is ``coreNotified`` ``no``. ``prds`` is what
+    ``_governing_prds`` returned: each added specification's PRD, by id, or by
+    path when this merge registers it."""
     registered, announced, failed = [], [], []
     try:
         with transaction.atomic():
+            # The PRDs' rows stay locked until the records are written, so a PRD
+            # cannot be retyped in between (REQ-03). They and the documents this
+            # merge announces are locked together, in ``lock_records``'s order.
             existing = announce.records_by_path(repo.record_path(p) for p in added + changed)
-            for relative in added:
+            prd_ids = [prd for prd in prds.values() if isinstance(prd, uuid.UUID)]
+            locked = lock_records([*(record.pk for record in existing.values()), *prd_ids]) if prd_ids else {}
+            existing = {path: locked.get(record.pk, record) for path, record in existing.items()}
+            # A PRD this merge adds is registered before the documents it governs.
+            new_prds: dict[str, Artifact] = {}
+            for relative in sorted(added, key=lambda path: document_types.get(path) != PRD_TYPE):
                 record = existing.get(repo.record_path(relative))
+                document_type, prd = document_types.get(relative), None
+                if document_type == FEATURE_TYPE:
+                    named = prds[relative]
+                    prd = locked.get(named) if isinstance(named, uuid.UUID) else new_prds.get(named)
                 if record is not None:
+                    if document_type == FEATURE_TYPE and (
+                            record.document_type_id != FEATURE_TYPE or prd is None or record.governing_prd_id != prd.pk):
+                        failed.append({'path': relative, 'reason': KEPT_RECORD})
                     announce.announce_change(record, commit=commit)
                     announced.append({'path': relative, 'id': str(record.id)})
                     continue
@@ -162,8 +193,17 @@ def _notify_core(repo: gitrepo.Repo, *, commit: str, actor: str, added: list[str
                 if reason is not None:
                     failed.append({'path': relative, 'reason': f'not registered: the file {reason}'})
                     continue
+                if document_type == FEATURE_TYPE:
+                    try:
+                        require_prd(prd)
+                    except MetadataRefused as err:
+                        failed.append({'path': relative, 'reason': f'registered with no type and no governing PRD: '
+                                                                   f'{err}. Set both with the metadata call'})
+                        document_type = prd = None
                 artifact = announce.register_git_file(repo.record_path(relative), commit=commit, actor=actor,
-                                                      document_type=document_types.get(relative))
+                                                      document_type=document_type, governing_prd=prd)
+                if document_type == PRD_TYPE:
+                    new_prds[relative] = artifact
                 registered.append({'path': relative, 'id': str(artifact.id)})
             for relative in changed:
                 record = existing.get(repo.record_path(relative))
@@ -190,8 +230,61 @@ def validate_document_types(document_types) -> dict[str, str]:
     return document_types
 
 
+def validate_governing_prds(governing_prds) -> dict[str, str]:
+    """``{path: PRD}``, each PRD a path or an artifact id (Governing PRD Link
+    REQ-03). What each names is checked against the merge
+    (``_governing_prds``)."""
+    if governing_prds is None:
+        return {}
+    if not isinstance(governing_prds, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in governing_prds.items()):
+        raise MergeRefused(400, {'error': "governingPrds must map a path to the PRD's path or artifact id"})
+    return governing_prds
+
+
+def _governing_prds(repo: gitrepo.Repo, *, added: list[str], document_types: dict[str, str],
+                    governing_prds: dict[str, str]) -> dict[str, uuid.UUID | str]:
+    """The PRD of each Feature Specification the call types, or REQ-03's
+    refusal with every path it concerns. A PRD with a record is its id; one
+    this merge adds, and types as a PRD in the same call, is its path."""
+    def refuse(error: str, paths: list[str]):
+        if paths:
+            raise MergeRefused(400, {'error': error, 'paths': sorted(paths)})
+
+    specifications = {path for path, name in document_types.items() if name == FEATURE_TYPE}
+    refuse(f'{PRD_REQUIRED} in governingPrds', list(specifications - set(governing_prds)))
+    refuse(PRD_ONLY_FOR_FEATURE, list(set(governing_prds) - specifications))
+
+    ids = {}
+    for named in governing_prds.values():
+        with contextlib.suppress(ValueError):
+            ids[named] = uuid.UUID(named)
+    rows = Artifact.objects.filter(
+        Q(file__in=[repo.record_path(named) for named in governing_prds.values()]) | Q(pk__in=ids.values()),
+    ).only('id', 'file', 'document_type')
+    by_path, by_id = {row.path: row for row in rows}, {row.pk: row for row in rows}
+
+    prds, unknown, wrong = {}, [], []
+    for path, named in governing_prds.items():
+        record = by_path.get(repo.record_path(named)) or by_id.get(ids.get(named))
+        if record is not None:
+            prds[path] = record.pk
+            is_prd = record.document_type_id == PRD_TYPE
+        elif named in added:
+            prds[path] = named
+            is_prd = document_types.get(named) == PRD_TYPE
+        else:
+            unknown.append(path)
+            continue
+        if not is_prd:
+            wrong.append(path)
+    refuse(PRD_NO_RECORD, unknown)
+    refuse(PRD_WRONG_TYPE, wrong)
+    return prds
+
+
 def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str],
-          on_behalf_of: str | None = None) -> dict:
+          governing_prds: dict[str, str] | None = None, on_behalf_of: str | None = None) -> dict:
     """Squash-merge the working tree into ``main``. Returns the response
     body; raises ``MergeRefused`` when nothing was committed for a reason
     the caller answers. ``on_behalf_of``, given only for a chat session's
@@ -232,6 +325,8 @@ def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str],
                         'error': f'a record path git/{repo.name}/<path> is at most {gitrepo.MAX_RECORD_PATH} '
                                  'characters; rename these files',
                         'paths': too_long})
+                prds = _governing_prds(repo, added=added, document_types=document_types,
+                                       governing_prds=governing_prds or {})
         except BaseException:
             # The index goes back to work's commit; the files are untouched.
             with contextlib.suppress(gitrepo.WorkTreeRefused):
@@ -248,6 +343,6 @@ def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str],
         work_equals_main = _catch_up(repo, work_before=work_before, snapshot=snapshot, target=commit)
         body = {'result': 'merged', 'commit': commit, 'actor': actor, 'workEqualsMain': work_equals_main}
         body.update(_notify_core(repo, commit=commit, actor=actor, added=added, changed=changed,
-                                 document_types=document_types))
+                                 document_types=document_types, prds=prds))
         collaboration.after_merge(repo, commit=commit, added=added, changed=changed)
         return body

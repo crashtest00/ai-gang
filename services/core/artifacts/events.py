@@ -127,8 +127,9 @@ def _envelope(payload: dict[str, Any], at: datetime) -> dict[str, Any]:
 
 def record_metadata_change(artifact, *, changed: list[str], actor: str, changed_at: datetime,
                            added: list[str]) -> str:
-    """Announce a change to an artifact's type, status or supersession links.
-    ``changed`` names what changed (``type``, ``status``, ``supersedes``);
+    """Announce a change to an artifact's type, status, supersession links or
+    governing PRD. ``changed`` names what changed (``type``, ``status``,
+    ``supersedes``, ``governingPrd``);
     the payload carries the artifact's type and status as they now stand and
     the ids of the links added. A consumer reads the record for the rest.
     Written to the outbox in the caller's transaction."""
