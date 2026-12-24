@@ -15,6 +15,8 @@ Django's CSRF token.
   GET  /api/semantics/assertions/<id>      ``GET /assertions/<id>``
   GET  /api/semantics/assertion-calls?assertion=
                                            ``GET /assertion-calls?assertion=``
+  GET  /api/semantics/lifecycle            memory-api's ``GET /lifecycle``
+                                           (Workflow View REQ-01)
 
 ``relay`` is the one helper every route here uses (and the lifecycle relay
 that follows in this module): it sends one request to one fixed Memory path,
@@ -121,3 +123,9 @@ def assertion_calls(request, caller):
     """REQ-03: ``GET /assertion-calls?assertion=<id>``."""
     return relay(base_url=settings.MEMORY_SEMANTICS_URL, path='/assertion-calls', method='GET',
                  query=_one_parameter(request, 'assertion'))
+
+
+@library_view(['GET'])
+def lifecycle(request, caller):
+    """Workflow View REQ-01: the definition lifecycle, relayed to memory-api's ``GET /lifecycle``."""
+    return relay(base_url=settings.MEMORY_API_URL, path='/lifecycle', method='GET')

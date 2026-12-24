@@ -322,7 +322,7 @@ def test_a_semantics_path_the_relay_does_not_name_is_404_and_reaches_no_memory(d
 def test_every_semantics_route_is_listed_in_the_modules_docstring_and_the_views_docstring():
     from library import urls, views
     served = [str(p.pattern) for p in urls.urlpatterns if str(p.pattern).startswith('api/semantics/')]
-    assert len(served) == 5
+    assert len(served) == 6  # the lifecycle relay (Workflow View REQ-01) is the sixth
     for route in served:
         listed = '/' + route.replace('<int:assertion_id>', '<id>')
         assert listed in semantics.__doc__, route
