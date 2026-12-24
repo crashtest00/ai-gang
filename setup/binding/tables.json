@@ -10,7 +10,12 @@
     "search-web": ["WebSearch"],
     "a2a-submit": [],
     "request-artifact": [],
-    "thread-state": []
+    "thread-state": [],
+    "qe-report": [],
+    "tweet": [],
+    "xarticle": [],
+    "html2md": [],
+    "alphaxiv": []
   },
   "models": {
     "standard": "claude-opus-5-5"

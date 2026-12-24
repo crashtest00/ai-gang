@@ -783,14 +783,16 @@ test('a stray file one level inside commons/ is caught, and does move the versio
   assert.notStrictEqual(orphaned.version, clean.version);
 });
 
-test('the handbooks are regular files, and nothing in the snapshotted modules is executable', () => {
+test('the handbooks are regular files, and only a shebang file in a module\'s tools/ is executable in the snapshotted modules', () => {
   // The scope decision for `modules/` and the two handbooks, asserted rather
   // than assumed. A handbook is a regular file and has no inside to reach.
   // `modules/` is a tree, but what makes `commons/` need its full-depth
   // classification above is that a file in it can become a command an agent
-  // runs by name: `markExecutables` runs over `commons/` only, and only
-  // `commons/tools/` is on the session PATH. So no file under `modules/` may
-  // be executable in the snapshot, which this fails on.
+  // runs by name. Two places hold commands: `commons/tools/` and each module's
+  // `tools/` (Quality Engineer REQ-05, Archivist REQ-04), and both are on the
+  // session PATH. So no file under `modules/` outside a module's `tools/` may
+  // be executable in the snapshot, and inside one only a file that opens with a
+  // shebang is, which this fails on.
   const snapshot = createSnapshot({ source: __dirname, root: makeRoot() });
 
   for (const rel of ['DESKTOP_HANDBOOK_v1.md', 'DEVOPS_HANDBOOK_v1.md']) {
@@ -799,7 +801,62 @@ test('the handbooks are regular files, and nothing in the snapshotted modules is
   const modulesDir = path.join(snapshot.dispatchDir, 'modules');
   const files = treeOf(modulesDir).files;
   assert.ok(files.length > 0, 'the snapshot carries the modules');
-  assert.deepStrictEqual(files.filter(rel => fs.statSync(path.join(modulesDir, rel)).mode & 0o111), []);
+  const executable = files.filter(rel => fs.statSync(path.join(modulesDir, rel)).mode & 0o111);
+  const inTools = rel => /^[^/]+\/tools\//.test(rel);
+  assert.deepStrictEqual(executable.filter(rel => !inTools(rel)), []);
+  for (const rel of files.filter(inTools)) {
+    const shebang = fs.readFileSync(path.join(modulesDir, rel)).subarray(0, 2).toString() === '#!';
+    assert.strictEqual(executable.includes(rel), shebang, `${rel}: executable exactly when it opens with a shebang`);
+  }
+});
+
+test('each module\'s tools/ directory follows the commons tools on PATH, in module-name order, before the inherited PATH', () => {
+  const source = makeMount({
+    'modules/archivist/package.json': '{"name": "archivist"}\n',
+    'modules/archivist/tools/tweet': '#!/bin/sh\nexec python3 -I "$(dirname "$0")/tweet.py" "$@"\n',
+    'modules/archivist/tools/tweet.py': 'print("tweet")\n',
+    'modules/quality-engineer/package.json': '{"name": "quality-engineer"}\n',
+    'modules/quality-engineer/tools/qe-report': '#!/usr/bin/env node\nconsole.log("report");\n',
+    // A module with no tools/ directory adds no PATH entry, and a tools/ directory
+    // under a directory that is not a module (no package.json) is not on PATH.
+    'modules/not-a-module/tools/stray': '#!/bin/sh\n',
+  });
+  const snapshot = createSnapshot({ source, root: makeRoot() });
+  const modulesDir = path.join(snapshot.dispatchDir, 'modules');
+
+  assert.deepStrictEqual(snapshot.moduleToolsDirs, [
+    path.join(modulesDir, 'archivist', 'tools'),
+    path.join(modulesDir, 'quality-engineer', 'tools'),
+  ]);
+  const env = sessionEnv(snapshot, '/usr/local/bin:/usr/bin');
+  assert.strictEqual(env.PATH, [snapshot.toolsDir, ...snapshot.moduleToolsDirs, '/usr/local/bin:/usr/bin'].join(':'));
+  assert.strictEqual(sessionEnv(snapshot, '').PATH, [snapshot.toolsDir, ...snapshot.moduleToolsDirs].join(':'));
+  assert.deepStrictEqual(Object.keys(env).sort(), ['PATH', 'VERTAIR_COMMONS_DIR', 'VERTAIR_COMMONS_VERSION']);
+
+  // Executable as the commons tools are: by shebang alone.
+  const mode = rel => fs.statSync(path.join(modulesDir, rel)).mode & 0o111;
+  assert.ok(mode('archivist/tools/tweet'), 'a wrapper with a shebang is executable');
+  assert.ok(mode('quality-engineer/tools/qe-report'));
+  assert.strictEqual(mode('archivist/tools/tweet.py'), 0, 'a script with no shebang stays as copied');
+  assert.strictEqual(mode('not-a-module/tools/stray'), 0, 'a directory with no manifest is not a module');
+  assert.deepStrictEqual(snapshot.executables, [
+    'tools/gateway-publish.js',
+    'modules/archivist/tools/tweet',
+    'modules/quality-engineer/tools/qe-report',
+  ]);
+});
+
+test('a tool a module adds is in the version stamp, and a session with no module tools gets the old PATH', () => {
+  const base = createSnapshot({ source: makeMount(), root: makeRoot() });
+  assert.deepStrictEqual(base.moduleToolsDirs, []);
+  assert.strictEqual(sessionEnv(base, '/usr/bin').PATH, `${base.toolsDir}:/usr/bin`);
+
+  const withTool = createSnapshot({
+    source: makeMount({ 'modules/core/tools/thread': '#!/bin/sh\n' }),
+    root: makeRoot(),
+  });
+  assert.notStrictEqual(withTool.version, base.version, 'the hash covers what the session runs');
+  assert.deepStrictEqual(withTool.moduleToolsDirs, [path.join(withTool.dispatchDir, 'modules', 'core', 'tools')]);
 });
 
 test('no snapshotted markdown in the real setup/ tree still names a snapshotted entry under /agent-docs', () => {
