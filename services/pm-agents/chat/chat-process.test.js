@@ -288,6 +288,20 @@ test('a restart sweep that fails once is tried again, and the chat process becom
 
 // ------------------------------------------------- the flow (REQ-04, REQ-07)
 
+test('the session environment holds Core\'s URL and the merge route (v9.3 REQ-03)', async (t) => {
+  const ws = workspace(t);
+  await chatProcess(t, ws);
+  const session = await startSession({ live: 30 });
+  t.after(() => cleanup([session.id]));
+  await until(async () => (await (await client()).exists(liveKey(session.id))) === 1, 5000, 'the live key');
+
+  await message(ws, session.id, 'hello');
+  const ran = await probe(ws, session.id);
+
+  assert.equal(ran.env.VERTAIR_CORE_URL, 'http://core:9100');
+  assert.equal(ran.env.VERTAIR_MERGE_ROUTE, '/api/merge');
+});
+
 test('the stub adapter, selected by configuration, runs the whole flow: start, send, stream, interrupt, stop', async (t) => {
   const redisClient = await client();
   const ws = workspace(t);

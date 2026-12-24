@@ -45,7 +45,8 @@
 // The session's tool runs through an adapter (adapters/, REQ-04), which the
 // configuration selects (VERTAIR_CHAT_ADAPTER, REQ-07), as library-chat,
 // through the chat launcher (VERTAIR_CHAT_LAUNCHER) by sudo (runner.js).
-// The session's environment holds its token and its ids; nothing else of
+// The session's environment holds its token, its ids, Core's URL
+// (VERTAIR_CORE_URL) and the merge route (VERTAIR_MERGE_ROUTE); nothing else of
 // this process's environment reaches it, except the PM_AGENTS_* paths a test
 // sets. The working tree of repository <repo> is LIBRARY_WORK_ROOT/<repo>
 // (default /var/lib/vertair/library-work, the container's mount).
@@ -61,6 +62,10 @@ const COMMANDS = 'vertair:chat:commands';
 const eventsKey = (id) => `vertair:chat:events:${id}`;
 const attachedKey = (id) => `vertair:chat:attached:${id}`;
 const liveKey = (id) => `vertair:chat:live:${id}`;
+
+// Where every agent reaches Core, and the library's merge route.
+const CORE_URL = 'http://core:9100';
+const MERGE_ROUTE = '/api/merge';
 
 const START_MAX_AGE_MS = 30 * 1000;
 const SWEEP_ATTEMPTS = 3;
@@ -92,6 +97,8 @@ function sessionEnvironment(id, repo, token) {
     VERTAIR_CHAT_SESSION_ID: id,
     VERTAIR_CHAT_REPO: repo,
     VERTAIR_LIBRARY_TOKEN: token,
+    VERTAIR_CORE_URL: CORE_URL,
+    VERTAIR_MERGE_ROUTE: MERGE_ROUTE,
   };
 }
 

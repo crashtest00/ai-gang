@@ -51,13 +51,17 @@ token is revoked, a stop is sent and the record is deleted.
 
 **Dead records.** The list and the count skip an answered record whose live
 key is gone, and delete it with its event stream, as a stop does. A record
-whose start Core has not yet answered is counted, and is neither skipped
-nor deleted.
+whose start Core has not yet answered is counted while it is within
+``START_WAIT_SECONDS`` of its ``startedAt``; once it is older, it is dead
+too (its start can no longer be answered, as when Core's worker died during
+the start), and is skipped and deleted as an answered record whose live key
+is gone is.
 """
 
 from __future__ import annotations
 
 import json
+from datetime import datetime
 import logging
 import re
 import time
@@ -177,8 +181,21 @@ def _delete(client: redis.Redis, record: dict) -> None:
 
 
 def _is_dead(client: redis.Redis, record: dict) -> bool:
-    """An answered record whose live key is gone."""
-    return record.get('answered') == '1' and not client.exists(live_key(record['sessionId']))
+    """An answered record whose live key is gone, or a record Core has not
+    answered whose ``startedAt`` is more than ``START_WAIT_SECONDS`` ago."""
+    if record.get('answered') == '1':
+        return not client.exists(live_key(record['sessionId']))
+    return _older_than_start_wait(record.get('startedAt'))
+
+
+def _older_than_start_wait(started_at) -> bool:
+    try:
+        started = datetime.fromisoformat(started_at)
+    except (TypeError, ValueError):
+        return False
+    if started.tzinfo is None:
+        return False
+    return (timezone.now() - started).total_seconds() > START_WAIT_SECONDS
 
 
 def _person_records(client: redis.Redis, username: str) -> list[dict]:
