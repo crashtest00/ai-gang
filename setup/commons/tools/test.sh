@@ -8,9 +8,8 @@
 #                                 file/stdin entry point (gateway-publish.js)
 #   a2a-submit.test.js            the constructor an agent invokes (a2a-submit.js)
 #   ../../dispatch-snapshot.test.js  the per-dispatch commons snapshot
-#   ../../subscriber.test.js      the subscriber's suffixes from the module
-#                                 manifests, and the binding's launch through a
-#                                 real dispatch, against real Redis
+#   ../../channel-suffixes.test.js  the streams the runtime consumes, from the
+#                                 module manifests
 #   ../../binding/tables.test.js  the binding's tool and model tables
 #   ../../../services/pm-agents/code-access.test.js  the PM Agents code mirror
 #
@@ -116,12 +115,11 @@ const { isBuiltin } = require('node:module');
 
 // Exactly the files this suite loads: every .js in this directory (the four
 // test files and the tools they run as child processes), plus the test files
-// and modules that live in setup/: the snapshot, the subscriber (which
-// subscriber.test.js runs as a process), its suffix module, and the binding's
-// tables test.
+// and modules that live in setup/: the snapshot, the suffix module and its
+// test, and the binding's tables test.
 const files = fs.readdirSync('.').filter((entry) => entry.endsWith('.js'))
-  .concat(['dispatch-snapshot.js', 'dispatch-snapshot.test.js', 'subscriber.js', 'subscriber.test.js',
-    'channel-suffixes.js', path.join('binding', 'tables.test.js')].map((file) => path.join('..', '..', file)));
+  .concat(['dispatch-snapshot.js', 'dispatch-snapshot.test.js', 'channel-suffixes.js', 'channel-suffixes.test.js',
+     path.join('binding', 'tables.test.js')].map((file) => path.join('..', '..', file)));
 
 const names = new Set();
 for (const entry of files) {
@@ -167,6 +165,6 @@ flock "$LOCK_FILE" node --test \
   a2a-validate.test.js \
   a2a-submit.test.js \
   ../../dispatch-snapshot.test.js \
-  ../../subscriber.test.js \
+  ../../channel-suffixes.test.js \
   ../../binding/tables.test.js \
   ../../../services/pm-agents/code-access.test.js

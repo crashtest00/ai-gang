@@ -37,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     openssh-client \
     ripgrep \
+    tini \
     libwebkit2gtk-4.1-dev \
     libxdo-dev \
     libssl-dev \
@@ -86,7 +87,7 @@ RUN mkdir -p /home/vertair/.claude/projects
 # Always (re)start the pm2-managed Redis subscriber as part of the
 # container's actual startup — see Docker Templates/Dockerfile-node.template
 # for the full rationale (also applies verbatim here).
-ENTRYPOINT ["sh", "-c", "pm2 kill >/dev/null 2>&1; pm2 start /agent-docs/subscriber.js --name subscriber; exec \"$@\"", "sh"]
+ENTRYPOINT ["sh", "-c", "pm2 kill >/dev/null 2>&1; pm2 start tini --name subscriber --interpreter none -- -s -- node /agent-docs/runtime/main.ts; exec \"$@\"", "sh"]
 
 # Container stays running for interactive development
 CMD ["bash"]

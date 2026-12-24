@@ -6,16 +6,19 @@
 #    can read it, and the harness's credential where the agents' sessions
 #    read it (install-credentials, run as root through sudo: the one command
 #    this user may run as root, /etc/sudoers.d/pm-agents).
-# 2. Starts one subscriber, under pm2 as a project container does, for each
+# 2. Starts one runtime (setup/runtime/main.ts, under `tini -s`, under pm2 as
+#    a project container does it), for each
 #    project whose `agents` list in ScrumMaster's project configuration names
 #    a PM Agent (enabled-projects.js), each with:
 #      - PROJECT_NAME, the project;
 #      - AGENT_CHANNEL_SUFFIXES, every suffix in the agents list
 #        (pm-drafting,pm-adjudicating);
-#      - its own HOME and TMPDIR, since a subscriber assumes it alone writes
+#      - its own HOME and TMPDIR, since a runtime assumes it alone writes
 #        its snapshot root and skills directory (setup/dispatch-snapshot.js);
 #      - VERTAIR_SESSION_LAUNCHER, so it runs each session as the session's
-#        agent's own user through `session` (setup/subscriber.js).
+#        agent's own user through `session` (setup/runtime/turn.ts).
+#    A runtime reads its project's token for Core's API from
+#    /run/secrets/core/<project>, which install-credentials copied.
 # 3. Runs the container's command (`tail -f /dev/null`).
 #
 # The project configuration is read once, here: a project enabled or
@@ -39,12 +42,12 @@ suffixes="$(awk '!/^#/ && NF { print $2 }' "$lib/agents" | paste -sd, -)"
 export PM2_HOME="$state/pm2"
 pm2 kill >/dev/null 2>&1 || true
 
-# What a subscriber creates is its own and its group's: the agents' sessions
+# What a runtime creates is its own and its group's: the agents' sessions
 # share the group, and read a dispatch's snapshot through it.
 umask 027
 
 if [ -z "$projects" ]; then
-  echo "[pm-agents] no project's agents list in $projects_config names a PM Agent; no subscriber started" >&2
+  echo "[pm-agents] no project's agents list in $projects_config names a PM Agent; no runtime started" >&2
 fi
 for project in $projects; do
   dir="$state/subscribers/$project"
@@ -56,8 +59,8 @@ for project in $projects; do
   TMPDIR="$dir/tmp" \
   AGENT_CHANNEL_SUFFIXES="$suffixes" \
   VERTAIR_SESSION_LAUNCHER="$lib/session" \
-    pm2 start "$agent_docs/subscriber.js" --name "subscriber-$project"
-  echo "[pm-agents] subscriber for $project consumes $suffixes, home $dir/home, temporary directory $dir/tmp"
+    pm2 start tini --name "subscriber-$project" --interpreter none -- -s -- node "$agent_docs/runtime/main.ts"
+  echo "[pm-agents] runtime for $project consumes $suffixes, home $dir/home, temporary directory $dir/tmp"
 done
 
 exec "$@"
