@@ -2009,9 +2009,424 @@ def get_a2a_task(task_id: str, *, actor: Optional[str] = None) -> Optional[dict]
     from .readstore import log_access
 
     record = a2a_task_record(task_id)
+    if record is None and RuntimeThread.objects.filter(id=task_id).exists():
+        # Agent Runtime REQ-03: a thread whose steps are recorded before the
+        # archive group has stored its first message.
+        record = {'id': task_id, 'recorded': False, 'contextId': None, 'project': thread_project(task_id),
+                  'workItemId': None, 'associationError': None, 'createdFromMessageId': None, 'createdAt': None,
+                  'state': None, 'stateHistory': [], 'messages': [], 'artifacts': [], 'unarchivedVerdicts': [],
+                  'conflicts': []}
     work_item_id = record['workItemId'] if record else None
     log_access('getA2ATask', project=record['project'] if record else None, work_item_id=work_item_id, actor=actor)
+    if record is not None:
+        # Agent Runtime REQ-03: the thread's steps, in order, with the archive's messages.
+        record = {**record, 'steps': thread_steps(task_id)}
     return record
+
+
+# ---------------------------------------------------------------------------
+# v10.1 — the Agent Runtime's threads (agent-runtime.md REQ-03, REQ-05,
+# REQ-09, REQ-11, REQ-12, REQ-13)
+# ---------------------------------------------------------------------------
+#
+# Every function here takes the caller's project, which the view derived from
+# the per-project token (``library.auth.authenticate_project``), and refuses a
+# thread of another project with ``ThreadRefused`` (403) before it reads or
+# writes anything of it.
+
+from datetime import timedelta  # noqa: E402 - the thread section's own imports, kept beside it
+
+from .models import (  # noqa: E402
+    THREAD_STEP_OUTCOMES, CheckoutLock, RuntimeThread, ThreadLease, ThreadStep, ThreadValue,
+)
+
+# REQ-05: the runtime renews every 30 seconds, so a lease it stops renewing is
+# free again after three missed renewals. A caller may ask for its own length.
+THREAD_LEASE_DEFAULT_SECONDS = 90
+THREAD_LEASE_MAX_SECONDS = 900
+THREAD_VALUE_KEY_MAX = 512
+
+
+class ThreadRefused(Exception):
+    """A thread call refused, with its HTTP status, a stable code and any
+    detail the answer carries. Nothing was written."""
+
+    def __init__(self, http_status: int, code: str, message: str, **detail):
+        super().__init__(message)
+        self.http_status = http_status
+        self.code = code
+        self.detail = detail
+
+
+def _other_project(thread_id: str) -> ThreadRefused:
+    return ThreadRefused(403, 'other-project', f'thread {thread_id} belongs to another project')
+
+
+def _work_item_of(task_id: str) -> Optional[WorkItem]:
+    try:
+        work_item_id = uuid.UUID(str(task_id))
+    except ValueError:
+        return None
+    return WorkItem.objects.filter(id=work_item_id).first()
+
+
+def thread_project(task_id: str) -> Optional[str]:
+    """The project a thread or task belongs to: its thread record's, its work
+    item's, or its A2A Task record's; None when Core holds none of them."""
+    thread = RuntimeThread.objects.filter(id=task_id).first()
+    if thread is not None:
+        return thread.project
+    item = _work_item_of(task_id)
+    if item is not None:
+        return item.project
+    task = A2ATask.objects.filter(id=task_id).first()
+    return task.project if task is not None else None
+
+
+def _thread_for(task_id: str, project: str, *, create: bool = True, lock: bool = False) -> Optional[RuntimeThread]:
+    """The caller's thread ``task_id``. A work item's thread record is
+    created at its first write (``create``); with ``create`` false, a work
+    item with no thread record yet reads as None. ``lock`` takes the thread
+    row's lock until the caller's transaction ends. Refuses a thread or work
+    item of another project (403) and an id Core holds neither for (404)."""
+    rows = RuntimeThread.objects.select_for_update() if lock else RuntimeThread.objects
+    thread = rows.filter(id=task_id).first()
+    if thread is not None:
+        if thread.project != project:
+            raise _other_project(task_id)
+        return thread
+    item = _work_item_of(task_id)
+    if item is None:
+        raise ThreadRefused(404, 'unknown-thread', f'no work item or thread {task_id}')
+    if item.project != project:
+        raise _other_project(task_id)
+    if not create:
+        return None
+    try:
+        with transaction.atomic():
+            RuntimeThread.objects.create(id=task_id, project=item.project, work_item_id=item.id)
+    except IntegrityError:
+        pass  # another call created it first
+    return rows.get(id=task_id)
+
+
+def _list_field(body: dict, name: str):
+    value = body.get(name, [])
+    if not isinstance(value, list):
+        raise ThreadRefused(400, 'invalid', f'{name} must be a list')
+    return value
+
+
+def _optional_text(body: dict, name: str) -> Optional[str]:
+    value = body.get(name)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (str, int)) or str(value) == '':
+        raise ThreadRefused(400, 'invalid', f'{name} must be a non-empty string')
+    return str(value)
+
+
+def thread_step_view(step: ThreadStep) -> dict:
+    return {
+        'id': str(step.id), 'threadId': step.thread_id, 'seq': step.seq, 'session': step.session,
+        'messageId': step.message_id, 'startedAt': step.started_at.isoformat(),
+        'endedAt': step.ended_at.isoformat() if step.ended_at else None,
+        'outcome': step.outcome, 'stop': step.stop, 'messages': step.messages, 'toolCalls': step.tool_calls,
+        'toolResults': step.tool_results, 'context': step.context, 'detail': step.detail,
+    }
+
+
+def thread_steps(thread_id: str) -> list[dict]:
+    return [thread_step_view(s) for s in ThreadStep.objects.filter(thread_id=thread_id).order_by('seq')]
+
+
+def start_thread_step(task_id: str, project: str, body: dict) -> dict:
+    """REQ-03: record a step's start, before its turn is launched. Body:
+    ``messageId`` (the inbound envelope's, optional), ``session``,
+    ``messages``, ``toolCalls``, ``toolResults``, ``context`` and ``detail``,
+    each optional. A ``messageId`` the thread already has a step for is
+    refused 409 ``duplicate-message`` with that step, so a redelivered entry
+    starts no second step (REQ-04) and a restarted runtime finds the step a
+    crash left unended (REQ-13)."""
+    message_id = _optional_text(body, 'messageId')
+    fields = {
+        'session': _optional_text(body, 'session'), 'message_id': message_id,
+        'messages': _list_field(body, 'messages'), 'tool_calls': _list_field(body, 'toolCalls'),
+        'tool_results': _list_field(body, 'toolResults'), 'context': body.get('context'),
+        'detail': body.get('detail'),
+    }
+    with transaction.atomic():
+        thread = _thread_for(task_id, project, lock=True)
+        if message_id is not None:
+            existing = ThreadStep.objects.filter(thread=thread, message_id=message_id).first()
+            if existing is not None:
+                raise ThreadRefused(409, 'duplicate-message',
+                                    f'thread {task_id} already has step {existing.id} for message {message_id}',
+                                    step=thread_step_view(existing))
+        last = ThreadStep.objects.filter(thread=thread).order_by('-seq').values_list('seq', flat=True).first()
+        step = ThreadStep.objects.create(thread=thread, seq=(last or 0) + 1, started_at=timezone.now(), **fields)
+    return thread_step_view(step)
+
+
+def end_thread_step(task_id: str, step_id, project: str, body: dict) -> dict:
+    """REQ-03: record a step's end. Body: ``outcome`` (``completed``,
+    ``failed`` or ``cancelled``), and optionally ``stop`` (the stop rule that
+    ended the session, such as a turn cap), ``messages``, ``toolCalls``,
+    ``toolResults``, ``context`` and ``detail``, each replacing the start's.
+    A step whose end is recorded is refused 409 ``step-ended`` and is not
+    changed (REQ-13: a cancelled attempt's late result is rejected); the
+    database's ``thread_step_end_final`` trigger refuses it too."""
+    outcome = body.get('outcome')
+    if outcome not in THREAD_STEP_OUTCOMES:
+        raise ThreadRefused(400, 'invalid', f'outcome must be one of {", ".join(THREAD_STEP_OUTCOMES)}')
+    updates = {'outcome': outcome, 'stop': _optional_text(body, 'stop')}
+    for name, column in (('messages', 'messages'), ('toolCalls', 'tool_calls'), ('toolResults', 'tool_results')):
+        if name in body:
+            updates[column] = _list_field(body, name)
+    for name in ('context', 'detail'):
+        if name in body:
+            updates[name] = body[name]
+    with transaction.atomic():
+        thread = _thread_for(task_id, project, create=False)
+        step = ThreadStep.objects.select_for_update().filter(id=step_id, thread_id=task_id).first() \
+            if thread is not None else None
+        if step is None:
+            raise ThreadRefused(404, 'unknown-step', f'thread {task_id} has no step {step_id}')
+        if step.ended_at is not None:
+            raise ThreadRefused(409, 'step-ended', f'step {step_id} has ended; its record does not change',
+                                step=thread_step_view(step))
+        for column, value in updates.items():
+            setattr(step, column, value)
+        step.ended_at = timezone.now()
+        step.save()
+    return thread_step_view(step)
+
+
+def _thread_status(thread: Optional[RuntimeThread], task_id: str) -> dict:
+    """REQ-13: the work item's ``status`` and its ``baseline``, so a custom
+    status whose baseline is ``cancelled`` reads as a cancel. A child thread
+    has no work item, so both are null."""
+    item = _work_item_of(thread.work_item_id if thread is not None else task_id)
+    if item is None:
+        return {'status': None, 'baseline': None}
+    return {'status': item.status, 'baseline': work_item_baseline(item)}
+
+
+def work_item_baseline(item: WorkItem) -> Optional[str]:
+    return status_vocabulary.baseline_of(item.status, project_config.get_custom_statuses(item.project))
+
+
+def _lease_seconds(body: dict) -> int:
+    seconds = body.get('ttlSeconds', THREAD_LEASE_DEFAULT_SECONDS)
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= THREAD_LEASE_MAX_SECONDS:
+        raise ThreadRefused(400, 'invalid', f'ttlSeconds must be an integer from 1 to {THREAD_LEASE_MAX_SECONDS}')
+    return seconds
+
+
+def _lease_view(lease: ThreadLease, thread: RuntimeThread) -> dict:
+    return {
+        'threadId': lease.thread_id, 'leaseId': str(lease.lease_id), 'holder': lease.holder,
+        'takenAt': lease.taken_at.isoformat(), 'expiresAt': lease.expires_at.isoformat(),
+        **_thread_status(thread, thread.id),
+    }
+
+
+def _lease_id(body: dict) -> uuid.UUID:
+    try:
+        return uuid.UUID(str(body.get('leaseId')))
+    except ValueError:
+        raise ThreadRefused(400, 'invalid', 'leaseId must be the id the lease was taken with') from None
+
+
+def take_thread_lease(task_id: str, project: str, body: dict) -> dict:
+    """REQ-05: take the thread's lease for one flow. Body: ``holder`` (who
+    takes it) and optionally ``ttlSeconds``. Taken when the thread has no
+    lease or its lease has expired; refused 409 ``lease-held`` with the
+    holder otherwise. Answers the lease with the work item's ``status`` and
+    ``baseline`` (REQ-13)."""
+    holder = _optional_text(body, 'holder')
+    if holder is None:
+        raise ThreadRefused(400, 'invalid', 'holder is required')
+    seconds = _lease_seconds(body)
+    with transaction.atomic():
+        thread = _thread_for(task_id, project, lock=True)
+        now = timezone.now()
+        lease = ThreadLease.objects.filter(thread=thread).first()
+        if lease is not None and lease.expires_at > now:
+            raise ThreadRefused(409, 'lease-held', f'thread {task_id} is leased by {lease.holder}',
+                                holder=lease.holder, expiresAt=lease.expires_at.isoformat())
+        if lease is not None:
+            lease.delete()
+        lease = ThreadLease.objects.create(thread=thread, lease_id=uuid.uuid4(), holder=holder, taken_at=now,
+                                           renewed_at=now, expires_at=now + timedelta(seconds=seconds))
+    return _lease_view(lease, thread)
+
+
+def renew_thread_lease(task_id: str, project: str, body: dict) -> dict:
+    """REQ-05, REQ-13: renew the lease ``leaseId`` names. Refused 409
+    ``lease-lost`` when the thread's lease is no longer that one, or has
+    expired. Answers as the take does, with the work item's current
+    ``status`` and ``baseline``: this read is how the runtime learns of a
+    cancel."""
+    lease_id = _lease_id(body)
+    seconds = _lease_seconds(body)
+    with transaction.atomic():
+        thread = _thread_for(task_id, project, lock=True)
+        now = timezone.now()
+        lease = ThreadLease.objects.filter(thread=thread, lease_id=lease_id, expires_at__gt=now).first()
+        if lease is None:
+            raise ThreadRefused(409, 'lease-lost', f'thread {task_id} is not leased under {lease_id}')
+        lease.renewed_at = now
+        lease.expires_at = now + timedelta(seconds=seconds)
+        lease.save(update_fields=['renewed_at', 'expires_at'])
+    return _lease_view(lease, thread)
+
+
+def release_thread_lease(task_id: str, project: str, body: dict) -> dict:
+    """REQ-05: release the lease ``leaseId`` names. Refused 409
+    ``lease-lost`` when the thread's lease is not that one."""
+    lease_id = _lease_id(body)
+    with transaction.atomic():
+        thread = _thread_for(task_id, project, lock=True)
+        deleted, _ = ThreadLease.objects.filter(thread=thread, lease_id=lease_id).delete()
+        if not deleted:
+            raise ThreadRefused(409, 'lease-lost', f'thread {task_id} is not leased under {lease_id}')
+    return {'threadId': task_id, 'released': True}
+
+
+def _value_key(key: str) -> str:
+    if not isinstance(key, str) or not key or len(key) > THREAD_VALUE_KEY_MAX:
+        raise ThreadRefused(400, 'invalid', f'a key is 1 to {THREAD_VALUE_KEY_MAX} characters')
+    return key
+
+
+def get_thread_value(task_id: str, project: str, key: str):
+    """REQ-11: the value, or None for an unset key (CP-29)."""
+    key = _value_key(key)
+    thread = _thread_for(task_id, project, create=False)
+    if thread is None:
+        return None
+    row = ThreadValue.objects.filter(thread=thread, key=key).first()
+    return row.value if row is not None else None
+
+
+def set_thread_value(task_id: str, project: str, key: str, value):
+    """REQ-11: store a JSON value under the thread's own key (CP-25, CP-26,
+    CP-28); a null value deletes the key (CP-30). Returns the stored value."""
+    key = _value_key(key)
+    if value is None:
+        return delete_thread_value(task_id, project, key)
+    with transaction.atomic():
+        thread = _thread_for(task_id, project, lock=True)
+        ThreadValue.objects.update_or_create(thread=thread, key=key,
+                                             defaults={'value': value, 'updated_at': timezone.now()})
+    return value
+
+
+def delete_thread_value(task_id: str, project: str, key: str):
+    """REQ-11: delete the key (CP-30). Returns None."""
+    key = _value_key(key)
+    thread = _thread_for(task_id, project, create=False)
+    if thread is not None:
+        ThreadValue.objects.filter(thread=thread, key=key).delete()
+    return None
+
+
+def thread_values(thread_id: str) -> dict:
+    return {row.key: row.value for row in ThreadValue.objects.filter(thread_id=thread_id).order_by('key')}
+
+
+def create_child_thread(task_id: str, project: str, body: dict) -> dict:
+    """REQ-09 (CP-15, CP-16, CP-20): a child thread of ``task_id`` for the
+    relationship ``as``, with its initial ``arguments`` persisted. The child
+    has no work item; its project is its parent's, and its parent link is
+    ``task_id``. Nothing of the parent's values is copied (CP-31)."""
+    relationship = _optional_text(body, 'as')
+    if relationship is None:
+        raise ThreadRefused(400, 'invalid', 'as, the relationship name, is required')
+    with transaction.atomic():
+        parent = _thread_for(task_id, project, lock=True)
+        child = RuntimeThread.objects.create(id=str(uuid.uuid4()), project=parent.project, parent=parent,
+                                             relationship=relationship, initial_arguments=body.get('arguments'))
+    return {'id': child.id, 'parentId': parent.id, 'as': child.relationship, 'project': child.project,
+            'arguments': child.initial_arguments, 'createdAt': child.created_at.isoformat()}
+
+
+def get_thread(thread_id: str, project: str) -> dict:
+    """REQ-09 (CP-17): a thread with its steps, its archived A2A messages,
+    its parent link, its children by relationship name, and its values."""
+    thread = _thread_for(thread_id, project, create=False)
+    record = a2a_task_record(thread_id)
+    item = _work_item_of(thread_id) if thread is None else None
+    children = [{'id': c.id, 'as': c.relationship, 'createdAt': c.created_at.isoformat()}
+                for c in RuntimeThread.objects.filter(parent_id=thread_id).order_by('created_at', 'id')]
+    return {
+        'id': thread_id,
+        'project': project,
+        'workItemId': str(thread.work_item_id) if thread is not None and thread.work_item_id
+        else (str(item.id) if item is not None else None),
+        'parentId': thread.parent_id if thread is not None else None,
+        'as': thread.relationship if thread is not None else None,
+        'arguments': thread.initial_arguments if thread is not None else None,
+        'createdAt': thread.created_at.isoformat() if thread is not None else None,
+        'children': children,
+        'steps': thread_steps(thread_id),
+        'messages': record['messages'] if record else [],
+        'values': thread_values(thread_id),
+    }
+
+
+def _checkout_lock_view(lock: CheckoutLock, *, held: bool) -> dict:
+    view = {'held': held, 'project': lock.project, 'threadId': lock.thread_id, 'holder': lock.holder,
+            'acquiredAt': lock.acquired_at.isoformat()}
+    if held:
+        view['lockId'] = str(lock.lock_id)
+    return view
+
+
+def take_checkout_lock(project: str, body: dict) -> dict:
+    """REQ-12: take the project's checkout lock for a writer's thread.
+    Body: ``threadId`` (a thread of the caller's project) and optionally
+    ``holder``. Refused 409 with ``held`` false and the holder's thread while
+    any thread holds it, the same thread included: the lock never expires and
+    is released only by its ``lockId`` or by an operator in Core's admin
+    (REQ-13)."""
+    thread_id = _optional_text(body, 'threadId')
+    if thread_id is None:
+        raise ThreadRefused(400, 'invalid', 'threadId is required')
+    holder = _optional_text(body, 'holder')
+    with transaction.atomic():
+        thread = _thread_for(thread_id, project)
+        existing = CheckoutLock.objects.select_for_update().filter(project=project).first()
+        if existing is None:
+            try:
+                with transaction.atomic():
+                    lock = CheckoutLock.objects.create(project=project, lock_id=uuid.uuid4(), thread=thread,
+                                                       holder=holder, acquired_at=timezone.now())
+                return _checkout_lock_view(lock, held=True)
+            except IntegrityError:
+                existing = CheckoutLock.objects.get(project=project)
+    raise ThreadRefused(409, 'checkout-locked', f'the checkout of {project} is held by thread {existing.thread_id}',
+                        **_checkout_lock_view(existing, held=False))
+
+
+def release_checkout_lock(project: str, body: dict) -> dict:
+    """REQ-12, REQ-13: release the project's checkout lock by its
+    ``lockId``. Refused 409 when the project's lock is not that one, and 404
+    when the project holds no lock."""
+    try:
+        lock_id = uuid.UUID(str(body.get('lockId')))
+    except ValueError:
+        raise ThreadRefused(400, 'invalid', 'lockId must be the id the lock was taken with') from None
+    with transaction.atomic():
+        lock = CheckoutLock.objects.select_for_update().filter(project=project).first()
+        if lock is None:
+            raise ThreadRefused(404, 'not-locked', f'the checkout of {project} is not locked')
+        if lock.lock_id != lock_id:
+            raise ThreadRefused(409, 'not-holder', f'the checkout of {project} is held under another lock id',
+                                **_checkout_lock_view(lock, held=False))
+        lock.delete()
+    return {'project': project, 'released': True}
 
 
 def _a2a_snapshot_xmin() -> int:

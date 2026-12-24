@@ -26,6 +26,7 @@ from django.views.decorators.http import require_http_methods
 
 from artifacts import credentials
 from artifacts.models import SCOPE_STATUS
+from library import auth
 
 from . import authorship, jira_client, pass_records, project_config, readstore, registry, relay, store, write_gate
 from .models import ProjectConfig
@@ -252,14 +253,17 @@ def get_work_item(request, work_item_id):
         result = readstore.get_work_item_full(work_item_id, actor=actor)
         if not result:
             return JsonResponse({'error': 'not found'}, status=404)
-        return JsonResponse(serialize_work_item_full(result))
+        # Agent Runtime REQ-13: the status's baseline, so a custom status
+        # whose baseline is `cancelled` reads as a cancel.
+        return JsonResponse({**serialize_work_item_full(result), 'baseline': store.work_item_baseline(result['item'])})
 
     item = readstore.get_work_item(work_item_id, actor=actor)
     if not item:
         return JsonResponse({'error': 'not found'}, status=404)
     specification_link = readstore.get_specification_link(work_item_id, actor=actor)
     artifact_links = readstore.list_artifact_links(work_item_id, actor=actor)
-    return JsonResponse(serialize_work_item_with_references(item, specification_link, artifact_links))
+    return JsonResponse({**serialize_work_item_with_references(item, specification_link, artifact_links),
+                         'baseline': store.work_item_baseline(item)})
 
 
 @require_http_methods(['GET'])
@@ -270,6 +274,16 @@ def get_a2a_task(request, task_id: str):
     and the current ``state`` derived at this read. A direct read, recorded
     in ``access_log``."""
     actor = request.headers.get('X-Actor', 'http-client')
+    if 'Authorization' in request.headers:
+        # Agent Runtime REQ-03: a runtime reads with its project's token, and
+        # a task of another project is refused before it is read.
+        project, refusal = auth.authenticate_project(request)
+        if refusal is not None:
+            return refusal
+        owner = store.thread_project(task_id)
+        if owner is not None and owner != project:
+            return JsonResponse({'error': 'other-project', 'message': f'task {task_id} belongs to another project'},
+                                status=403)
     record = store.get_a2a_task(task_id, actor=actor)
     if record is None:
         return JsonResponse({'error': 'not found'}, status=404)
@@ -612,3 +626,125 @@ def document_authors(request, artifact_id):
     except gitrepo.GitError:
         return JsonResponse({'error': 'unknown-commit', 'message': f'{up_to or "main"} does not resolve'}, status=400)
     return JsonResponse({'artifactId': str(artifact.id), 'upTo': up_to, 'authors': rows})
+
+
+# ---------------------------------------------------------------------------
+# Agent Runtime (v10.1): the runtime's thread routes (agent-runtime.md REQ-03,
+# REQ-05, REQ-09, REQ-11, REQ-12, REQ-13)
+# ---------------------------------------------------------------------------
+#
+# Each takes the project's token as a bearer token (``auth.authenticate_project``,
+# 401 without a live one). Core derives the project from it, never from the
+# request, and refuses a thread of another project with 403
+# (``store.ThreadRefused``) before reading or writing anything of it.
+
+def _thread_body(request) -> dict:
+    try:
+        body = json.loads(request.body or b'{}')
+    except ValueError:
+        raise store.ThreadRefused(400, 'invalid', 'the body is not JSON') from None
+    if not isinstance(body, dict):
+        raise store.ThreadRefused(400, 'invalid', 'the body must be a JSON object')
+    return body
+
+
+def _thread_call(request, call, *, status: int = 200):
+    """Authenticate the project token, run ``call(project)`` and answer its
+    result, or the refusal."""
+    project, refusal = auth.authenticate_project(request)
+    if refusal is not None:
+        return refusal
+    try:
+        result = call(project)
+    except store.ThreadRefused as err:
+        return JsonResponse({'error': err.code, 'message': str(err), **err.detail}, status=err.http_status)
+    return JsonResponse(result, status=status, safe=False)
+
+
+@csrf_exempt
+@require_http_methods(['POST'])
+def thread_steps(request, task_id: str):
+    """``POST /a2a/tasks/<task>/steps`` (REQ-03): record a step's start,
+    before its turn is launched. Answers 201 with the step, whose ``id`` the
+    end is recorded under; 409 ``duplicate-message`` with the existing step
+    for an inbound ``messageId`` the thread already has a step for."""
+    return _thread_call(request, lambda project: store.start_thread_step(task_id, project, _thread_body(request)),
+                        status=201)
+
+
+@csrf_exempt
+@require_http_methods(['PATCH'])
+def thread_step(request, task_id: str, step_id):
+    """``PATCH /a2a/tasks/<task>/steps/<step>`` (REQ-03, REQ-13): record the
+    step's end and answer the stored record; 409 ``step-ended`` for a step
+    whose end is already recorded, which is not changed."""
+    return _thread_call(request, lambda project: store.end_thread_step(task_id, step_id, project,
+                                                                       _thread_body(request)))
+
+
+@csrf_exempt
+@require_http_methods(['POST', 'PUT', 'DELETE'])
+def thread_lease(request, task_id: str):
+    """``POST``, ``PUT``, ``DELETE /a2a/tasks/<task>/lease`` (REQ-05): take,
+    renew or release the thread's lease. Take and renew answer the lease
+    with the work item's ``status`` and ``baseline`` (REQ-13)."""
+    if request.method == 'POST':
+        return _thread_call(request, lambda project: store.take_thread_lease(task_id, project, _thread_body(request)),
+                            status=201)
+    if request.method == 'PUT':
+        return _thread_call(request, lambda project: store.renew_thread_lease(task_id, project, _thread_body(request)))
+    return _thread_call(request, lambda project: store.release_thread_lease(
+        task_id, project, {'leaseId': request.GET.get('leaseId'), **_thread_body(request)}))
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'PUT', 'DELETE'])
+def thread_value(request, task_id: str, key: str):
+    """``GET``, ``PUT``, ``DELETE /a2a/tasks/<task>/values/<key>`` (REQ-11):
+    the body and the answer are the JSON value itself, or ``null`` for an
+    unset key. A ``PUT`` of ``null`` deletes the key."""
+    if request.method == 'GET':
+        return _thread_call(request, lambda project: store.get_thread_value(task_id, project, key))
+    if request.method == 'DELETE':
+        return _thread_call(request, lambda project: store.delete_thread_value(task_id, project, key))
+
+    def put(project):
+        try:
+            value = json.loads(request.body)
+        except ValueError:
+            raise store.ThreadRefused(400, 'invalid', 'the body must be a JSON value') from None
+        return store.set_thread_value(task_id, project, key, value)
+    return _thread_call(request, put)
+
+
+@csrf_exempt
+@require_http_methods(['POST'])
+def thread_children(request, task_id: str):
+    """``POST /a2a/tasks/<task>/children`` (REQ-09): create a child thread
+    for the relationship ``as`` with its initial ``arguments``. Answers 201
+    with the child's ``id``; its parent and project come from the parent and
+    the token."""
+    return _thread_call(request, lambda project: store.create_child_thread(task_id, project, _thread_body(request)),
+                        status=201)
+
+
+@require_http_methods(['GET'])
+def get_thread(request, thread_id: str):
+    """``GET /a2a/threads/<thread>`` (REQ-09): a thread with its steps,
+    messages, parent link, children by relationship name, and values."""
+    return _thread_call(request, lambda project: store.get_thread(thread_id, project))
+
+
+@csrf_exempt
+@require_http_methods(['POST', 'DELETE'])
+def checkout_lock(request):
+    """``POST``, ``DELETE /projects/checkout-lock`` (REQ-12, REQ-13): take or
+    release the token's project's checkout lock. A take answers 201 with
+    ``held`` true and the ``lockId``, or 409 with ``held`` false and the
+    holder's ``threadId``. The lock never expires; an operator removes a
+    lock its writer cannot release in Core's admin."""
+    if request.method == 'POST':
+        return _thread_call(request, lambda project: store.take_checkout_lock(project, _thread_body(request)),
+                            status=201)
+    return _thread_call(request, lambda project: store.release_checkout_lock(
+        project, {'lockId': request.GET.get('lockId'), **_thread_body(request)}))
