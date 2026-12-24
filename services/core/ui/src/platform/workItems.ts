@@ -11,6 +11,15 @@ export interface WorkItem {
   assignee_user: string | null;
   priority: number;
   project: string;
+  /** The specification and PRD that govern the item (Work Item Modal REQ-06); each is null or the document's id and label. */
+  feature?: GoverningDocument | null;
+  prd?: GoverningDocument | null;
+}
+
+/** A governing document as the work-item reads name it: the artifact's id and its label. */
+export interface GoverningDocument {
+  id: string;
+  name: string;
 }
 
 export interface WorkItemQuery {

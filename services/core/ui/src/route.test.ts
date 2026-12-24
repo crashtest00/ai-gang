@@ -1,4 +1,4 @@
-import { formatRoute, parseHash } from './route';
+import { formatRoute, itemHref, parseHash } from './route';
 
 test('a fragment that names no view opens the overview', () => {
   expect(parseHash('')).toEqual({ view: 'overview' });
@@ -47,4 +47,49 @@ test('the prototype view keeps its project in the fragment', () => {
   expect(parseHash('#/prototypes')).toEqual({ view: 'prototypes', project: undefined });
   expect(formatRoute({ view: 'prototypes', project: 'alpha' })).toBe('#/prototypes?project=alpha');
   expect(formatRoute({ view: 'prototypes' })).toBe('#/prototypes');
+});
+
+test('every view accepts item, which stands beside its own parameters and changes none of them', () => {
+  expect(parseHash('#/tasks?project=alpha&type=story&item=w1')).toEqual({ view: 'tasks', project: 'alpha', type: 'story', mine: false, status: undefined, item: 'w1' });
+  expect(parseHash('#/overview?item=w1')).toEqual({ view: 'overview', item: 'w1' });
+  expect(parseHash('#/documents?ref=git%2Fa&item=w1')).toEqual({ view: 'documents', ref: 'git/a', item: 'w1' });
+  expect(parseHash('#/graph?node=n&item=w1')).toEqual({ view: 'graph', node: 'n', class: undefined, item: 'w1' });
+  expect(parseHash('#/workflow?tab=lifecycle&item=w1')).toEqual({ view: 'workflow', project: undefined, tab: 'lifecycle', item: 'w1' });
+  expect(parseHash('#/prototypes?project=p&item=w1')).toEqual({ view: 'prototypes', project: 'p', item: 'w1' });
+  expect(parseHash('#/decisions?item=w1')).toEqual({ view: 'decisions', project: undefined, mine: true, closed: false, item: 'w1' });
+  expect(formatRoute({ view: 'tasks', project: 'alpha', mine: false, item: 'w1' })).toBe('#/tasks?project=alpha&item=w1');
+  expect(formatRoute({ view: 'overview', item: 'w1' })).toBe('#/overview?item=w1');
+  expect(formatRoute({ view: 'documents', ref: 'a', item: 'w1' })).toBe('#/documents?ref=a&item=w1');
+});
+
+test('an empty item counts as absent', () => {
+  expect(parseHash('#/tasks?item=')).toEqual({ view: 'tasks', project: undefined, type: undefined, mine: false, status: undefined });
+  expect('item' in parseHash('#/tasks?item=')).toBe(false);
+  expect(formatRoute({ view: 'tasks', mine: false, item: '' })).toBe('#/tasks');
+});
+
+test('the decisions view keeps project, mine and closed; "Assigned to me" is on unless mine=0', () => {
+  expect(parseHash('#/decisions')).toEqual({ view: 'decisions', project: undefined, mine: true, closed: false });
+  expect(parseHash('#/decisions?project=alpha&mine=0&closed=1')).toEqual({ view: 'decisions', project: 'alpha', mine: false, closed: true });
+  expect(parseHash('#/decisions?mine=1&closed=0')).toEqual({ view: 'decisions', project: undefined, mine: true, closed: false });
+  expect(formatRoute({ view: 'decisions', mine: true, closed: false })).toBe('#/decisions');
+  expect(formatRoute({ view: 'decisions', project: 'alpha', mine: false, closed: true })).toBe('#/decisions?project=alpha&mine=0&closed=1');
+  for (const r of [{ view: 'decisions' as const, project: 'a b', mine: false, closed: true }, { view: 'decisions' as const, mine: true, closed: false, item: 'x' }]) {
+    expect(parseHash(formatRoute(r))).toEqual(r);
+  }
+});
+
+test('the tasks fragment carries prd and feature, a document id or none, and an empty value is "All"', () => {
+  expect(parseHash('#/tasks?project=alpha&prd=p1&feature=none')).toEqual({ view: 'tasks', project: 'alpha', type: undefined, mine: false, status: undefined, prd: 'p1', feature: 'none' });
+  expect(parseHash('#/tasks?prd=&feature=')).toEqual({ view: 'tasks', project: undefined, type: undefined, mine: false, status: undefined });
+  expect(formatRoute({ view: 'tasks', project: 'alpha', mine: true, prd: 'p1', feature: 'f1', item: 'w' })).toBe('#/tasks?project=alpha&mine=1&prd=p1&feature=f1&item=w');
+  const r = { view: 'tasks' as const, project: 'p', type: 't', mine: false, status: ['ready'], prd: 'none', feature: 'f', item: 'w' };
+  expect(parseHash(formatRoute(r))).toEqual(r);
+});
+
+test('itemHref is the current fragment with item set', () => {
+  window.location.hash = '#/tasks?project=alpha&type=story&mine=1';
+  expect(itemHref('w1')).toBe('#/tasks?project=alpha&type=story&mine=1&item=w1');
+  window.location.hash = '#/tasks?project=alpha&item=w0';
+  expect(itemHref('w1')).toBe('#/tasks?project=alpha&item=w1');
 });

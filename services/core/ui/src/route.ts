@@ -2,7 +2,8 @@
 // A reload or a shared link opens the same view, and no view adds a path.
 import { useCallback, useEffect, useState } from 'react';
 
-export type Route =
+/** The views' own routes. */
+type ViewRoute =
   | { view: 'overview' }
   | {
       view: 'tasks';
@@ -12,6 +13,10 @@ export type Route =
       mine: boolean;
       /** The statuses whose columns show; undefined shows every column. */
       status?: string[];
+      /** The PRD filter (Work Item Modal REQ-07): a document's id, or `none` for "No PRD"; undefined is "All". */
+      prd?: string;
+      /** The Feature filter: a document's id, or `none` for "No feature"; undefined is "All". */
+      feature?: string;
     }
   | { view: 'documents'; ref?: string }
   /** The ontology view (Ontology View REQ-04): the node it starts from, and the class its search is limited to (REQ-06). */
@@ -19,12 +24,24 @@ export type Route =
   /** The workflow view (Workflow View REQ-04): a project's statuses, or the lifecycle. */
   | { view: 'workflow'; project?: string; tab?: 'statuses' | 'lifecycle' }
   /** The prototype view (Prototype View REQ-02): a project's recorded beta and preview URLs. */
-  | { view: 'prototypes'; project?: string };
+  | { view: 'prototypes'; project?: string }
+  /** The decisions view (Decision Card REQ-03): "Assigned to me" is on unless `mine=0`; `closed` adds closed decisions. */
+  | { view: 'decisions'; project?: string; mine: boolean; closed: boolean };
+
+/** Every view's fragment accepts `item`, the id of the work item whose modal shows over the view (Work Item Modal REQ-01). */
+export type Route = ViewRoute & { item?: string };
 
 export type ViewName = Route['view'];
 
 /** The route a fragment names; a fragment that names no view opens the overview (REQ-03). */
 export function parseHash(hash: string): Route {
+  const route = parseView(hash);
+  const params = new URLSearchParams(hash.replace(/^#/, '').split('?').slice(1).join('?'));
+  const item = params.get('item');
+  return item === null || item === '' ? route : { ...route, item };
+}
+
+function parseView(hash: string): ViewRoute {
   const body = hash.replace(/^#/, '');
   const q = body.indexOf('?');
   const path = (q < 0 ? body : body.slice(0, q)).replace(/^\/+|\/+$/g, '');
@@ -35,12 +52,13 @@ export function parseHash(hash: string): Route {
   };
   if (path === 'tasks') {
     const status = params.has('status') ? params.getAll('status').filter((s) => s !== '') : undefined;
-    return { view: 'tasks', project: one('project'), type: one('type'), mine: params.get('mine') === '1', status };
+    return { view: 'tasks', project: one('project'), type: one('type'), mine: params.get('mine') === '1', status, prd: one('prd'), feature: one('feature') };
   }
   if (path === 'documents') return { view: 'documents', ref: one('ref') };
   if (path === 'graph') return { view: 'graph', node: one('node'), class: one('class') };
   if (path === 'workflow') return { view: 'workflow', project: one('project'), tab: one('tab') === 'lifecycle' ? 'lifecycle' : one('tab') === 'statuses' ? 'statuses' : undefined };
   if (path === 'prototypes') return { view: 'prototypes', project: one('project') };
+  if (path === 'decisions') return { view: 'decisions', project: one('project'), mine: params.get('mine') !== '0', closed: params.get('closed') === '1' };
   return { view: 'overview' };
 }
 
@@ -51,6 +69,8 @@ export function formatRoute(route: Route): string {
     if (route.project !== undefined) params.set('project', route.project);
     if (route.type !== undefined) params.set('type', route.type);
     if (route.mine) params.set('mine', '1');
+    if (route.prd !== undefined) params.set('prd', route.prd);
+    if (route.feature !== undefined) params.set('feature', route.feature);
     if (route.status !== undefined) {
       if (route.status.length === 0) params.append('status', '');
       for (const s of route.status) params.append('status', s);
@@ -65,9 +85,19 @@ export function formatRoute(route: Route): string {
   } else if (route.view === 'workflow') {
     if (route.project !== undefined) params.set('project', route.project);
     if (route.tab !== undefined) params.set('tab', route.tab);
+  } else if (route.view === 'decisions') {
+    if (route.project !== undefined) params.set('project', route.project);
+    if (!route.mine) params.set('mine', '0');
+    if (route.closed) params.set('closed', '1');
   }
+  if (route.item !== undefined && route.item !== '') params.set('item', route.item);
   const search = params.toString();
   return `#/${route.view}${search === '' ? '' : `?${search}`}`;
+}
+
+/** The fragment that opens work item `id` over the current view: the current fragment with `item` set (Work Item Modal REQ-01). */
+export function itemHref(id: string): string {
+  return formatRoute({ ...parseHash(window.location.hash), item: id });
 }
 
 /** The current route, following the fragment; `go` changes it. */
