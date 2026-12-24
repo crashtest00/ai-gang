@@ -23,7 +23,7 @@ from django.urls import get_resolver
 
 from artifacts.models import Artifact, ArtifactStatusChange, LibraryCredential, apply_metadata
 from tests.artifacts_support import MARKDOWN_BYTES, admin_client, change_url, post_upload, upload
-from tests.test_library_access_support import AGENT, issue, library_env, record, status_call  # noqa: F401
+from tests.test_library_access_support import AGENT, issue, library_env, record, status_call, typed_as  # noqa: F401
 from tests.test_library_app_support import (  # noqa: F401 - lib is a fixture
     csrf, git_ref, import_folder, lib, merge, person, read, reconcile, record_for, save,
 )
@@ -42,7 +42,7 @@ def new_doc(*, type_name=None, content=MARKDOWN_BYTES, filename='doc.md') -> Art
     admin = admin_client(f'uploader-{uuid.uuid4().hex[:8]}')
     artifact = upload(admin, content=content, filename=filename)
     if type_name is not None:
-        assert status_call(artifact.id, {'type': type_name}, client=admin).status_code == 200
+        assert status_call(artifact.id, typed_as(type_name), client=admin).status_code == 200
     return artifact
 
 
@@ -330,7 +330,7 @@ def test_registering_a_changed_file_moves_the_commit_and_nothing_else(lib):
 def test_a_commit_that_reached_main_without_the_merge_changes_no_status(lib):
     import_folder(lib, {'spec.md': A})
     spec = record_for('strategy/spec.md')
-    assert status_call(spec.id, {'type': FEATURE}, client=admin_client('typist')).status_code == 200
+    assert status_call(spec.id, typed_as(FEATURE), client=admin_client('typist')).status_code == 200
     assert library_set(person('alice'), spec, {'status': 'WIP'}).status_code == 200
     before = record(spec.id)
 

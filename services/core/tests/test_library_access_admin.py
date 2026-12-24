@@ -15,7 +15,7 @@ from django.utils import timezone
 from artifacts.models import Artifact
 from tests.artifacts_support import MARKDOWN_BYTES, admin_client, change_url, post_upload, read_events, upload
 from tests.test_library_access_support import (  # noqa: F401 - fixtures
-    committed_library_env, library_env, read_bytes, record,
+    committed_library_env, library_env, new_prd, read_bytes, record,
 )
 
 MAIN_BYTES = b'# Strategy\n\nAs merged to main.\n'
@@ -52,7 +52,8 @@ def test_a_git_record_still_takes_a_type_in_the_admin(library_env):
     client = admin_client()
 
     response = client.post(change_url(artifact.id), {'original_filename': 'roadmap.md',
-                                                     'document_type': 'Feature Specification'})
+                                                     'document_type': 'Feature Specification',
+                                                     'governing_prd': new_prd()})
 
     assert response.status_code == 302
     assert record(artifact.id)['documentType'] == 'Feature Specification'

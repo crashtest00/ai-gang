@@ -13,6 +13,7 @@ import importlib
 import io
 import json
 import os
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,7 @@ from django.apps import apps
 from django.core.management import call_command
 from django.test import Client
 
+from artifacts.models import Artifact
 from tests.artifacts_support import _build_env
 from tests.module_support import core_module_copy
 
@@ -93,6 +95,19 @@ def status_call(artifact_id, body: dict, *, token: str | None = None, client: Cl
 
 def record(artifact_id) -> dict:
     return json.loads(Client().get(f'/artifacts/{artifact_id}', {'record': 'true'}).content)
+
+
+def new_prd() -> str:
+    """The id of a new document of type ``Major-version PRD``: what a call that
+    types a Feature Specification names (Governing PRD Link REQ-06). Written
+    straight to the database, so that it announces nothing."""
+    path = f'prds/{uuid.uuid4().hex}/PRD.md'
+    return str(Artifact.objects.create(file=path, original_filename='PRD.md', document_type_id='Major-version PRD').pk)
+
+
+def typed_as(type_name: str) -> dict:
+    """The body of the status call that gives a document this type."""
+    return {'type': type_name, **({'governingPrd': new_prd()} if type_name == 'Feature Specification' else {})}
 
 
 def read_bytes(artifact_id) -> bytes:

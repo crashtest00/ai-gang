@@ -25,7 +25,7 @@ from library import chat
 from tests.chat_core_support import (
     URL, EventReader, StubChatProcess, events, interrupt, listed, send, start, stop,
 )
-from tests.test_library_access_support import AGENT, bearer, issue, write_incoming
+from tests.test_library_access_support import AGENT, bearer, issue, new_prd, write_incoming
 from tests.test_v82_audit_story_support import audit_env  # noqa: F401 - a fixture
 from tests.test_library_app_support import (  # noqa: F401 - lib and committed_lib are fixtures
     REPO, committed_lib, csrf, doc_url, git, git_ref, import_folder, lib, person, record_for,
@@ -341,7 +341,8 @@ def test_req05_a_status_set_with_the_token_records_the_chat_sessions_actor(env):
             f'/artifacts/{document.id}/metadata', data=json.dumps(body), content_type='application/json',
             headers=bearer(chat_token))
 
-    response = status_call({'type': 'Feature Specification', 'status': 'Draft', 'sessionId': 'not-mine'})
+    response = status_call({'type': 'Feature Specification', 'governingPrd': new_prd(),
+                            'status': 'Draft', 'sessionId': 'not-mine'})
     assert response.status_code == 200, response.content
     assert status_call({'status': 'WIP'}).status_code == 200
     assert status_call({'status': 'Ready for Audit', 'sessionId': 'other'}).status_code == 200
