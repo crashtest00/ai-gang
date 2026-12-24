@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from django.db import transaction
 
 from artifacts import storage
-from artifacts.models import SOURCE_GIT, Artifact
+from artifacts.models import FEATURE_TYPE, SOURCE_GIT, Artifact
 
 from . import announce, gitrepo
 

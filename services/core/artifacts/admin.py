@@ -90,6 +90,12 @@ class ArtifactAdminForm(forms.ModelForm):
             self._check_governing_prd(cleaned)
         return cleaned
 
+    def _get_validation_exclusions(self):
+        # The form's type and PRD are not a pair the record will hold: a retype
+        # posts the stored PRD, which it then clears. ``clean`` checks what
+        # will be written, so ck_artifact_governing_prd is not checked here.
+        return super()._get_validation_exclusions() | {'governing_prd'}
+
     def _check_governing_prd(self, cleaned):
         chosen = cleaned.get('governing_prd')
         with transaction.atomic():
