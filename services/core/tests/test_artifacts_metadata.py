@@ -24,11 +24,19 @@ from tests.artifacts_support import (  # noqa: F401 - artifact_env is a fixture
     MARKDOWN_BYTES, admin_client, artifact_env, change_url, give_second_factor, post_upload, retrieve_url, upload,
 )
 
-SIX_TYPES = [
+SEEDED_TYPES = [
     ('Build Brief', 'TEMPLATE-BUILD-BRIEF.md', False),
+    ('Decision Record', '', False),
+    ('Design System', '', False),
     ('Doc-vs-Code Audit', 'TEMPLATE-AUDIT.md', False),
     ('Feature Specification', 'TEMPLATE-FEATURE.md', True),
     ('Major-version PRD', 'TEMPLATE-PRD.md', True),
+    ('Parked Item', '', False),
+    ('Post-mortem', '', False),
+    ('Release Brief', '', False),
+    ('Release Notes', '', False),
+    ('Research', '', False),
+    ('Shovel Ready Audit', '', False),
     ('Squash list', 'TEMPLATE-BUGFIXES.md', False),
     ('Test Plan', 'TEMPLATE-E2E-TEST.md', False),
 ]
@@ -36,11 +44,11 @@ SIX_TYPES = [
 
 @pytest.fixture
 def types(db):
-    """The six seeded rows. A transactional test elsewhere in the suite
+    """The seeded rows. A transactional test elsewhere in the suite
     truncates every table on teardown, seed rows included, so run the seed
-    migration's own function against the live registry (idempotent)."""
-    migration = importlib.import_module('artifacts.migrations.0003_seed_document_types')
-    migration.seed(apps, None)
+    migrations' own functions against the live registry (idempotent)."""
+    for name in ('0003_seed_document_types', '0006_seed_more_document_types'):
+        importlib.import_module(f'artifacts.migrations.{name}').seed(apps, None)
 
 
 def metadata_url(artifact_id) -> str:
@@ -66,9 +74,15 @@ def env(artifact_env, types):
 
 # --------------------------------------------------------------------- REQ-08
 
-def test_the_valid_types_are_the_six_rows_of_the_table(env):
+def test_the_valid_types_are_the_seeded_rows_of_the_table(env):
     rows = sorted((t.name, t.template, t.is_specification) for t in DocumentType.objects.all())
-    assert rows == SIX_TYPES
+    assert rows == SEEDED_TYPES
+
+
+def test_seeding_again_keeps_a_template_a_deployment_named(env):
+    DocumentType.objects.filter(name='Research').update(template='TEMPLATE-RESEARCH.md')
+    importlib.import_module('artifacts.migrations.0006_seed_more_document_types').seed(apps, None)
+    assert DocumentType.objects.get(name='Research').template == 'TEMPLATE-RESEARCH.md'
 
 
 def test_the_valid_types_read_serves_the_whole_table_unauthenticated(env):
@@ -79,7 +93,7 @@ def test_the_valid_types_read_serves_the_whole_table_unauthenticated(env):
     assert response.status_code == 200
     served = json.loads(response.content)['documentTypes']
     assert [(t['name'], t['template'], t['specificationType']) for t in served] == sorted(
-        SIX_TYPES + [('Memo', 'TEMPLATE-MEMO.md', False)])
+        SEEDED_TYPES + [('Memo', 'TEMPLATE-MEMO.md', False)])
 
 
 def test_the_database_refuses_a_type_that_is_not_in_the_table(env):
@@ -118,7 +132,7 @@ def test_the_admin_offers_the_types_as_a_single_choice_and_sets_one(env):
     page = client.get(change_url(artifact.id))
     field = page.context['adminform'].form.fields['document_type']
     offered = [str(value) for value, _label in field.choices if value]
-    assert sorted(offered) == sorted(name for name, _t, _s in SIX_TYPES)
+    assert sorted(offered) == sorted(name for name, _t, _s in SEEDED_TYPES)
 
     response = client.post(change_url(artifact.id), {'original_filename': 'spec.md', 'document_type': 'Test Plan'})
     assert response.status_code == 302
