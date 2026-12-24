@@ -244,7 +244,8 @@ async function recordedOpenDecision(full) {
     status: decision.status,
     assigneeUser: decision.assignee_user || null,
     description: decision.description || '',
-    comments: (decision.comments || []).map(c => ({ author: c.author, body: c.body, timestamp: c.created_at })),
+    // relayedBy names the session that relayed an answer (Decision Card REQ-11). The author stays the owner.
+    comments: (decision.comments || []).map(c => ({ author: c.author, body: c.body, timestamp: c.created_at, relayedBy: c.relayed_by || null })),
   };
 }
 
