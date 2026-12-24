@@ -234,10 +234,51 @@ function cloneIntoSrc(root, projectsDir, remote) {
   return src;
 }
 
+function remoteRefs(remote) {
+  return Object.fromEntries(execFileSync('git', ['ls-remote', '--heads', remote], { encoding: 'utf8' })
+    .trim().split('\n').filter(Boolean).map((line) => line.split('\t').reverse()));
+}
+
+function headOf(src) {
+  return execFileSync('git', ['-C', src, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+}
+
+// The dev/beta/prod step runs only for a github.com URL. Git rewrites this one
+// to the local bare repository, and a stand-in `gh` answers the protection
+// calls, so nothing reaches GitHub. With failLookup, every `git ls-remote`
+// fails the way a rejected credential does.
+const GITHUB_URL = 'https://github.com/an-org/a-repo.git';
+function githubStandIn(root, remote, env, { failLookup = false } = {}) {
+  const bin = stubGit(root);
+  const argvLog = path.join(root, 'git-argv.log');
+  fs.writeFileSync(argvLog, '');
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(path.join(bin, 'gh'), 0o755);
+  if (failLookup) {
+    const stub = path.join(bin, 'git');
+    fs.writeFileSync(stub, fs.readFileSync(stub, 'utf8').replace(
+      /^exec /m, 'for arg in "$@"; do [[ "$arg" == "ls-remote" ]] && exit 128; done\nexec ',
+    ));
+  }
+  return {
+    argvLog,
+    env: {
+      ...env,
+      PATH: `${bin}${path.delimiter}${env.PATH}`,
+      VERTAIR_TEST_GIT_ARGV: argvLog,
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `url.${remote}.insteadOf`,
+      GIT_CONFIG_VALUE_0: GITHUB_URL,
+    },
+  };
+}
+
 test('an existing repository with no main or master is pushed from its checked-out branch', () => {
   const { root, projectsDir, projectsConfigPath, env } = makeIsolatedEnv({ hqEnvLines: 'GH_TOKEN=github_pat_test_not_a_real_token\n' });
   const remote = makeBareRepo(root);
-  cloneIntoSrc(root, projectsDir, remote);
+  const src = cloneIntoSrc(root, projectsDir, remote);
+  const before = remoteRefs(remote);
+  fs.writeFileSync(path.join(src, 'new.txt'), 'a change to push\n');
   const configFile = writeConfig(root, { ...BASE_CONFIG, repository: { url: remote } });
 
   const result = runWithNoTerminal(['--config', configFile], env);
@@ -245,9 +286,8 @@ test('an existing repository with no main or master is pushed from its checked-o
   assert.match(result.stdout, /Git repository already exists — skipping init\./);
   assert.match(result.stdout, /Pushing 'dev' to GitHub/);
 
-  const branches = execFileSync('git', ['ls-remote', '--heads', remote], { encoding: 'utf8' })
-    .trim().split('\n').map((line) => line.split('\t')[1]).sort();
-  assert.deepEqual(branches, ['refs/heads/beta', 'refs/heads/dev', 'refs/heads/prod']);
+  assert.notEqual(headOf(src), before['refs/heads/dev'], 'the run must have committed the new file');
+  assert.deepEqual(remoteRefs(remote), { ...before, 'refs/heads/dev': headOf(src) });
   const { projects } = JSON.parse(fs.readFileSync(projectsConfigPath, 'utf8'));
   assert.ok(projects.some((p) => p.name === 'acceptance-project'), 'the project must be registered');
 });
@@ -272,16 +312,97 @@ test('a refused push stops the run and shows what git said', () => {
 });
 
 test('a detached HEAD is refused before anything is pushed', () => {
-  const { root, projectsDir, env } = makeIsolatedEnv({ hqEnvLines: 'GH_TOKEN=github_pat_test_not_a_real_token\n' });
+  const { root, projectsDir, projectsConfigPath, env } = makeIsolatedEnv({ hqEnvLines: 'GH_TOKEN=github_pat_test_not_a_real_token\n' });
   const remote = makeBareRepo(root);
   const src = cloneIntoSrc(root, projectsDir, remote);
   execFileSync('git', ['-C', src, 'checkout', '-q', '--detach']);
+  fs.writeFileSync(path.join(src, 'new.txt'), 'must not be stranded in a commit\n');
+  const refsBefore = remoteRefs(remote);
+  const headBefore = headOf(src);
   const configFile = writeConfig(root, { ...BASE_CONFIG, repository: { url: remote } });
 
   const result = runWithNoTerminal(['--config', configFile], env);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /no branch checked out/);
-  assert.equal(result.stdout.includes('Pushed to GitHub.'), false);
+  assert.deepEqual(remoteRefs(remote), refsBefore);
+  assert.equal(headOf(src), headBefore, 'nothing may be committed onto a detached HEAD');
+  assert.deepEqual(JSON.parse(fs.readFileSync(projectsConfigPath, 'utf8')).projects, []);
+});
+
+test('existing beta and prod stay where they are, and the lookup authenticates', () => {
+  const secret = 'github_pat_test_not_a_real_token';
+  const { root, projectsDir, env } = makeIsolatedEnv({ hqEnvLines: `GH_TOKEN=${secret}\n` });
+  const remote = makeBareRepo(root);
+  const src = cloneIntoSrc(root, projectsDir, remote);
+  const before = remoteRefs(remote);
+  fs.writeFileSync(path.join(src, 'new.txt'), 'a change to push\n');
+  const standIn = githubStandIn(root, remote, env);
+  const configFile = writeConfig(root, { ...BASE_CONFIG, repository: { url: GITHUB_URL } });
+
+  const result = runWithNoTerminal(['--config', configFile], standIn.env);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.deepEqual(remoteRefs(remote), { ...before, 'refs/heads/dev': headOf(src) });
+
+  const argvText = fs.readFileSync(standIn.argvLog, 'utf8');
+  const lookups = argvText.split('---\n').filter((call) => call.split('\n').includes('ls-remote'));
+  assert.equal(lookups.length, 3);
+  for (const call of lookups) assert.match(call, /credential\.helper=/);
+  assert.equal(argvText.includes(secret), false, 'the PAT must never be a git argument');
+});
+
+test('a missing branch is created even when another branch ends in its name', () => {
+  const { root, projectsDir, env } = makeIsolatedEnv({ hqEnvLines: 'GH_TOKEN=github_pat_test_not_a_real_token\n' });
+  const remote = makeBareRepo(root);
+  const src = cloneIntoSrc(root, projectsDir, remote);
+  execFileSync('git', ['-C', src, 'push', '-q', 'origin', 'dev:feat/beta', ':beta']);
+  const standIn = githubStandIn(root, remote, env);
+  const configFile = writeConfig(root, { ...BASE_CONFIG, repository: { url: GITHUB_URL } });
+
+  const result = runWithNoTerminal(['--config', configFile], standIn.env);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /Created branch 'beta'\./);
+  assert.equal(remoteRefs(remote)['refs/heads/beta'], headOf(src));
+});
+
+test('a failed branch lookup is not read as a missing branch', () => {
+  const { root, projectsDir, env } = makeIsolatedEnv({ hqEnvLines: 'GH_TOKEN=github_pat_test_not_a_real_token\n' });
+  const remote = makeBareRepo(root);
+  const src = cloneIntoSrc(root, projectsDir, remote);
+  const before = remoteRefs(remote);
+  fs.writeFileSync(path.join(src, 'new.txt'), 'a change to push\n');
+  const standIn = githubStandIn(root, remote, env, { failLookup: true });
+  const configFile = writeConfig(root, { ...BASE_CONFIG, repository: { url: GITHUB_URL } });
+
+  const result = runWithNoTerminal(['--config', configFile], standIn.env);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /could not check whether branch 'beta' exists/);
+  assert.deepEqual(remoteRefs(remote), { ...before, 'refs/heads/dev': headOf(src) });
+});
+
+test('without a token, the manual push instruction names the checked-out branch', () => {
+  const { root, projectsDir, env } = makeIsolatedEnv();
+  const remote = makeBareRepo(root);
+  const src = cloneIntoSrc(root, projectsDir, remote);
+  const configFile = writeConfig(root, { ...BASE_CONFIG, repository: { url: remote } });
+
+  const result = runWithNoTerminal(['--config', configFile], env);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.ok(result.stdout.includes(`git -C ${src} push -u origin dev`), result.stdout);
+});
+
+test('without a repository URL, the closing instruction names the checked-out branch, and a detached HEAD does not stop the run', () => {
+  const { root, projectsDir, env } = makeIsolatedEnv();
+  const src = cloneIntoSrc(root, projectsDir, makeBareRepo(root));
+  const configFile = writeConfig(root, BASE_CONFIG);
+
+  const onBranch = runWithNoTerminal(['--config', configFile], env);
+  assert.equal(onBranch.status, 0, `${onBranch.stdout}\n${onBranch.stderr}`);
+  assert.ok(onBranch.stdout.includes(`git -C ${src} push -u origin dev`), onBranch.stdout);
+
+  execFileSync('git', ['-C', src, 'checkout', '-q', '--detach']);
+  const detached = runWithNoTerminal(['--config', configFile], env);
+  assert.equal(detached.status, 0, `${detached.stdout}\n${detached.stderr}`);
+  assert.ok(detached.stdout.includes(`git -C ${src} push -u origin <branch>`), detached.stdout);
 });
 
 test('no configured URL and no terminal skips the remote rather than blocking', () => {
