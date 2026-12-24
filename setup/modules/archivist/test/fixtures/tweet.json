@@ -1,0 +1,10 @@
+{
+ "tweet": {
+  "text": "First line of the fixture post.\n\nSecond paragraph, with a café and an emoji 😀 and a \"quote\".  Two spaces kept.",
+  "created_at": "Tue Dec 01 10:00:00 +0000 2026",
+  "author": {
+   "name": "Ada Fixture",
+   "screen_name": "adafixture"
+  }
+ }
+}

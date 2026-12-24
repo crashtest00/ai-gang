@@ -35,6 +35,7 @@ RUN apk add --no-cache \
     openssh-client \
     ripgrep \
     github-cli \
+    python3 \
     tini
 
 # Set working directory
