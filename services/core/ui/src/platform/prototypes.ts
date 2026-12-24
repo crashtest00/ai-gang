@@ -14,7 +14,8 @@ export interface BetaEntry {
 /** One release candidate's preview, as GET /api/prototypes returns it. */
 export interface PreviewEntry {
   url: string;
-  candidateSha: string;
+  /** Null until the Release item's candidate is cut (Core's `candidate_sha` is nullable). */
+  candidateSha: string | null;
   id: string;
   display_name: string;
   status: string;

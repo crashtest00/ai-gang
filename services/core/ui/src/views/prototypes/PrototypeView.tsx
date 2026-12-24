@@ -21,7 +21,8 @@ function RecordedUrl({ value, label }: { value: string; label?: string }) {
   );
 }
 
-const short = (sha: string) => (sha === '' ? '—' : sha.slice(0, 7));
+/** A commit shortened to seven characters; an empty or missing commit (a candidate not yet cut) shows as "—" (REQ-02). */
+const short = (sha: string | null) => (sha === null || sha === '' ? '—' : sha.slice(0, 7));
 
 function Empty() {
   return <p className="text-muted-foreground">This project has recorded none.</p>;

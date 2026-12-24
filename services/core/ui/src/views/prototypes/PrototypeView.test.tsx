@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { mockApi, renderApp } from '../../testing/mockApi';
 import { mockPrototypes } from './mockPrototypes';
+import type { Prototypes } from '../../platform/prototypes';
 
 /** Prototype View REQ-02 and REQ-03, through the whole page against a stand-in for Core's route (mockPrototypes). */
 
@@ -18,7 +19,7 @@ const ALPHA = {
   ],
 };
 
-async function setup(hash: string, data = { alpha: ALPHA }) {
+async function setup(hash: string, data: Record<string, Prototypes> = { alpha: ALPHA }) {
   const api = mockApi({ workItems: ITEMS });
   mockPrototypes(api, data);
   const user = renderApp(hash);
@@ -46,6 +47,19 @@ describe('the prototype view (REQ-02)', () => {
     expect(b2.querySelector('[data-field="commit"]')).toHaveTextContent('—');
     expect(b1.querySelector('[data-field="time"]')).toHaveTextContent('2026-12-22T10:00:00Z');
     expect(entries('preview')[0].querySelector('[data-field="commit"]')).toHaveTextContent('1234567');
+  });
+
+  test('a preview whose candidate is not yet cut (candidateSha null) shows "—" and the page still draws', async () => {
+    const data = {
+      alpha: {
+        beta: [],
+        previews: [{ url: 'https://rc-c.example.test/', candidateSha: null, id: 'r3', display_name: 'Release 3', status: 'in-progress', updatedAt: '2026-12-23T12:00:00Z' }],
+      },
+    };
+    await setup('#/prototypes?project=alpha', data);
+    await waitFor(() => expect(entries('preview')).toHaveLength(1));
+    expect(entries('preview')[0].querySelector('[data-field="commit"]')).toHaveTextContent('—');
+    expect(entries('preview')[0].querySelector('[data-field="url"]')).toHaveTextContent('https://rc-c.example.test/');
   });
 
   test('a preview shows the Release item name and status, linked to its admin page; a beta with a buildUrl links to the build', async () => {
