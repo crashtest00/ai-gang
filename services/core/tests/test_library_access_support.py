@@ -29,10 +29,11 @@ REGISTER_URL = '/artifacts/register'
 
 
 def seed_document_types():
-    """The six seeded rows. A transactional test elsewhere truncates every
-    table, seed rows included, so the seed migration's own function is run
+    """The seeded rows. A transactional test elsewhere truncates every
+    table, seed rows included, so the seed migrations' own functions are run
     against the live registry (idempotent)."""
-    importlib.import_module('artifacts.migrations.0003_seed_document_types').seed(apps, None)
+    for name in ('0003_seed_document_types', '0006_seed_more_document_types'):
+        importlib.import_module(f'artifacts.migrations.{name}').seed(apps, None)
 
 
 @pytest.fixture
