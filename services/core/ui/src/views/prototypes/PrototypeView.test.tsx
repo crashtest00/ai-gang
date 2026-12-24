@@ -73,6 +73,23 @@ describe('the prototype view (REQ-02)', () => {
     expect(b2.querySelector('[data-field="build"]')).toBeNull();
   });
 
+  test('a beta with no build URL (null from Core) shows no build field and no "null" text, and the rest of the entry still draws', async () => {
+    const data = {
+      alpha: {
+        beta: [{ url: 'https://beta-3.example.test/', deployedSha: 'fedcba9876543210', buildIdentifier: '43', buildUrl: null, recordedAt: '2026-12-23T10:00:00Z' }],
+        previews: [],
+      },
+    };
+    await setup('#/prototypes?project=alpha', data);
+    await waitFor(() => expect(entries('beta')).toHaveLength(1));
+    const b = entries('beta')[0];
+    expect(b.querySelector('[data-field="build"]')).toBeNull();
+    expect(b.textContent).not.toContain('null');
+    expect(b.querySelector('[data-field="url"]')).toHaveAttribute('href', 'https://beta-3.example.test/');
+    expect(b.querySelector('[data-field="commit"]')).not.toBeNull();
+    expect(b.querySelector('[data-field="time"]')).toHaveTextContent('2026-12-23T10:00:00Z');
+  });
+
   test('every recorded URL opens in a new tab with rel="noopener noreferrer"', async () => {
     await setup('#/prototypes?project=alpha');
     await waitFor(() => expect(entries('beta')).toHaveLength(2));

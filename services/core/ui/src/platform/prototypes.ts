@@ -7,7 +7,8 @@ export interface BetaEntry {
   url: string;
   deployedSha: string;
   buildIdentifier: string;
-  buildUrl: string;
+  /** Null when Core recorded no build URL (Core's `build_url` is nullable). */
+  buildUrl: string | null;
   recordedAt: string;
 }
 
