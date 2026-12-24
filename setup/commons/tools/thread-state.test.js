@@ -47,7 +47,16 @@ test('set then get in a later turn of the same thread prints the value', async (
   assert.equal(set.stdout, '');
   const get = await run(['get', 'k']);
   assert.equal(get.code, 0);
-  assert.equal(JSON.parse(get.stdout), 'v');
+  assert.equal(get.stdout, 'v\n');
+});
+
+// Agent Runtime REQ-11's Acceptance: `thread-state set k v`, then `thread-state get k` prints `v`.
+test('a bare word is stored as a string and read back as it is', async () => {
+  const set = await run(['set', 'colour', 'green']);
+  assert.equal(set.code, 0, set.stderr);
+  assert.equal(core.thread('T-1').values.get('colour'), 'green');
+  assert.equal((await run(['get', 'colour'])).stdout, 'green\n');
+  assert.equal((await run(['get', 'colour'], { thread: 'T-2' })).stdout.trim(), 'null');
 });
 
 test('get from another thread of the project prints null', async () => {
@@ -85,14 +94,11 @@ test('a missing token or thread id is refused before any request', async () => {
   assert.equal(core.events.length, before);
 });
 
-test('a usage error exits 64 and a non-JSON value is refused', async () => {
+test('a usage error exits 64', async () => {
   assert.equal((await run([])).code, 64);
   assert.equal((await run(['get'])).code, 64);
   assert.equal((await run(['set', 'k'])).code, 64);
   assert.equal((await run(['get', 'k', 'extra'])).code, 64);
-  const bad = await run(['set', 'k', 'not json']);
-  assert.equal(bad.code, 64);
-  assert.match(bad.stderr, /not JSON/);
 });
 
 test('an unreachable Core exits 1 with the reason', async () => {

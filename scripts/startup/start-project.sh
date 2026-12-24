@@ -91,8 +91,11 @@ log "the core service is consuming commands for '$PROJECT_NAME'"
 # for each project whose agents list names a PM Agent, so it must start after
 # step 7 registered the project and after the reload above. Recreated, so a
 # run that finds it already up still reads the current project list.
+# --no-deps: step 3 started its dependency, the core service, with the published
+# address's override file; letting this command recreate that service would
+# drop the override, so only pm-agents is touched here.
 log "starting the PM Agents container, after the reload of ScrumMaster and the core service"
-compose_in services/core up -d --build --force-recreate pm-agents \
+compose_in services/core up -d --build --force-recreate --no-deps pm-agents \
   || die "the PM Agents container did not start"
 
 pm_agents_running() {
