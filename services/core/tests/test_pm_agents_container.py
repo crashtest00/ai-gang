@@ -701,14 +701,16 @@ class Runtime:
             ['node', '-r', str(preload), str(SETUP / 'runtime' / 'main.ts')], env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, preexec_fn=lambda: os.umask(0o027))
         self.output: list[str] = []
+        self.partial = b''
         self._wait_for(lambda: sum('Consuming' in line for line in self.output) == 2, 60)
 
     def _read(self, timeout: float) -> None:
         ready, _, _ = select.select([self.proc.stdout], [], [], timeout)
         if ready:
-            line = self.proc.stdout.readline()
-            if line:
-                self.output.append(line)
+            # Unbuffered: select sees only the pipe, so a line that readline
+            # had already taken into its buffer would go unnoticed.
+            *lines, self.partial = (self.partial + os.read(self.proc.stdout.fileno(), 65536)).split(b'\n')
+            self.output.extend(line.decode() + '\n' for line in lines)
 
     def _wait_for(self, condition, timeout: float) -> None:
         deadline = time.monotonic() + timeout
