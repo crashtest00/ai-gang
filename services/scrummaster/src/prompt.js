@@ -252,7 +252,7 @@ function withDispatchHeader(issue, prompt) {
 // ---------------------------------------------------------------------------
 
 function renderComments(comments) {
-  return comments.map(c => `[${c.timestamp}] ${c.author}: ${c.body}`);
+  return comments.map(c => `[${c.timestamp}${c.relayedBy ? `, relayed by ${c.relayedBy}` : ''}] ${c.author}: ${c.body}`);
 }
 
 function buildPmSections(issue, { withDescription }) {
