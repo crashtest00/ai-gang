@@ -260,6 +260,81 @@ async function reportNotDispatched(full, refusalKey, reason) {
   });
 }
 
+// The Quality Engineer's dispatch (Quality Engineer REQ-02). Its work item is a
+// story whose summary names what to verify, in one of two forms, and the form
+// gives the `Pin` the runtime builds its verifier snapshot at:
+//
+//   Verify pull request: https://github.com/<owner>/<repo>/pull/<number>
+//     -> refs/pull/<number>/head, for the project's own repository only
+//   Verify story: <work item id>
+//     -> dev, for a work item of the project
+//
+// Returns undefined for any other agent (no `Pin`: Agent Runtime REQ-12),
+// null when the work item is refused (the comment saying why is posted,
+// keyed by `refusalKey`, so a redelivery posts no second comment), or the
+// `Pin`. No empty-criteria check is made here: Core refuses to move a story
+// out of `proposed` while its acceptance criteria field is empty.
+const fs = require('fs');
+const path = require('path');
+
+const QUALITY_ENGINEER_ID = 'quality-engineer-agent';
+const VERIFY_PULL_REQUEST = /^Verify pull request: (\S+)$/;
+const VERIFY_STORY = /^Verify story: (\S+)$/;
+const PULL_REQUEST_URL = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)$/;
+const EXPECTED_FORMS = 'the summary must be `Verify pull request: https://github.com/<owner>/<repo>/pull/<number>`, '
+  + 'for a pull request of this project\'s repository, or `Verify story: <work item id>`';
+
+async function prepareQualityEngineerDispatch(full, refusalKey) {
+  if (full.assignee_agent_id !== QUALITY_ENGINEER_ID) return undefined;
+  if (full.type !== 'story') {
+    await reportNotDispatched(full, refusalKey, `the Quality Engineer verifies a story, which carries the acceptance criteria to judge; this work item is a \`${full.type}\`.`);
+    return null;
+  }
+  const summary = String(full.display_name || '').trim();
+
+  const story = VERIFY_STORY.exec(summary);
+  if (story) {
+    const target = await canonicalWorkItems.getWorkItem(story[1]);
+    if (!target || target.project !== full.project) {
+      await reportNotDispatched(full, refusalKey, `\`${story[1]}\` is not a work item of project ${full.project}.`);
+      return null;
+    }
+    return 'dev';
+  }
+
+  const pull = VERIFY_PULL_REQUEST.exec(summary);
+  const url = pull && PULL_REQUEST_URL.exec(pull[1]);
+  const own = url && projectRepository(full.project);
+  if (url && own && url[1].toLowerCase() === own.owner && url[2].toLowerCase() === own.repo) {
+    return `refs/pull/${url[3]}/head`;
+  }
+  const unknown = url && !own ? ` (this project's repository is unknown: its checkout under ${projectsBasePath()} has no origin to compare)` : '';
+  await reportNotDispatched(full, refusalKey, `${EXPECTED_FORMS}${unknown}.`);
+  return null;
+}
+
+function projectsBasePath() {
+  return process.env.PROJECTS_BASE_PATH || '/projects';
+}
+
+// The project's own repository, as `{ owner, repo }` in lower case: the
+// `origin` remote of the project's checkout, which ScrumMaster reads through
+// its read-only projects mount (the one findBlockedMarker searches). Only the
+// owner and repository are taken from the url; nothing else in it is kept or
+// logged. Null when the checkout or its origin cannot be read.
+function projectRepository(projectName) {
+  let config;
+  try {
+    config = fs.readFileSync(path.join(projectsBasePath(), projectName, 'src', '.git', 'config'), 'utf8');
+  } catch {
+    return null;
+  }
+  const section = /^\s*\[remote "origin"\]\s*$([\s\S]*?)(?=^\s*\[|(?![\s\S]))/m.exec(config);
+  const line = section && /^\s*url\s*=\s*(\S+)\s*$/m.exec(section[1]);
+  const match = line && /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(line[1]);
+  return match ? { owner: match[1].toLowerCase(), repo: match[2].toLowerCase() } : null;
+}
+
 // Returns undefined for a work item that is not a PM Agent's (dispatch goes
 // on exactly as before), null when the task must not be dispatched (the
 // comment saying why is already posted), or what the prompt carries for it.
@@ -383,6 +458,9 @@ async function prepareDispatch(full, refusalKey) {
     return null;
   }
 
+  const pin = await prepareQualityEngineerDispatch(full, refusalKey);
+  if (pin === null) return null;
+
   const pm = await preparePmDispatch(full, refusalKey);
   if (pm === null) return null;
 
@@ -396,6 +474,8 @@ async function prepareDispatch(full, refusalKey) {
     await reportNotDispatched(full, refusalKey, `${resolution.refusal}.`);
     return null;
   }
+
+  if (pin !== undefined) resolution.dispatch.pin = pin;
 
   await reportVersionChanges(full, resolution.effectiveConfiguration, refusalKey);
   return { agent, pm, dispatch: resolution.dispatch, effectiveConfiguration: resolution.effectiveConfiguration };

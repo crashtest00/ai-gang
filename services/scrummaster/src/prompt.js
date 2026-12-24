@@ -216,7 +216,11 @@ function buildRetryPrompt(issue, agent, evidence, task, message, retrieved) {
 //              the agent's maxSessionTurns, from its defineAgent or, for a
 //              non-standard agent, its manifest entry, only when it sets one;
 //              the runtime caps a session's turns at it (Agent Runtime
-//              REQ-08). v10.2 adds `Pin` (REQ-12)
+//              REQ-08)
+//   Pin        the ref the runtime builds a verifier's snapshot at (Agent
+//              Runtime REQ-12), only where a specification says so: the
+//              Quality Engineer's `refs/pull/<number>/head` or `dev`
+//              (Quality Engineer REQ-02)
 //
 // `issue.dispatch` is dispatchResolver.resolveDispatch's `dispatch`, which
 // dispatchConsumer.prepareDispatch sets on every one of the four dispatch
@@ -237,6 +241,7 @@ function withDispatchHeader(issue, prompt) {
   ];
   if (dispatch.maxSteps !== undefined) header.push(`Max steps: ${dispatch.maxSteps}`);
   if (dispatch.maxSessionTurns !== undefined) header.push(`Max session turns: ${dispatch.maxSessionTurns}`);
+  if (dispatch.pin !== undefined) header.push(`Pin: ${dispatch.pin}`);
   return `${header.join('\n')}\n\n${prompt}`;
 }
 
