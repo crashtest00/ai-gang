@@ -332,10 +332,10 @@ test('REQ-16: step 9 starts the PM Agents container after the reload and the con
   const starts = all.filter((line) => line.includes('pm-agents'));
   assert.deepEqual(
     starts.filter((line) => line.includes('compose')),
-    ['services/core: compose up -d --build --force-recreate pm-agents'],
+    ['services/core: compose up -d --build --force-recreate --no-deps pm-agents'],
     'one start, recreated so that a later run reads the current project list'
   );
-  const start = all.indexOf('services/core: compose up -d --build --force-recreate pm-agents');
+  const start = all.indexOf('services/core: compose up -d --build --force-recreate --no-deps pm-agents');
   const scrummasterRestart = all.indexOf('services/scrummaster: compose restart scrummaster');
   const coreRestart = all.indexOf('services/core: compose restart api consumers');
   const consumerCheck = all.findIndex((line) => line.includes('XINFO GROUPS'));
