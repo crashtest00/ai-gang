@@ -244,7 +244,14 @@ async function recordedOpenDecision(full) {
     status: decision.status,
     assigneeUser: decision.assignee_user || null,
     description: decision.description || '',
-    comments: (decision.comments || []).map(c => ({ author: c.author, body: c.body, timestamp: c.created_at })),
+    comments: (decision.comments || []).map(c => ({
+      author: c.author,
+      body: c.body,
+      // A relayed answer (Decision Card REQ-10) names the session that relayed it
+      // beside the comment's time; the author stays the owner. prompt.js, which
+      // renders the line, is not this track's file, so the mark rides in `timestamp`.
+      timestamp: c.relayed_by ? `${c.created_at}, relayed by ${c.relayed_by}` : c.created_at,
+    })),
   };
 }
 
