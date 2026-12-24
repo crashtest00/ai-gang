@@ -484,7 +484,7 @@ function runValidateEnvWithDocker(root) {
 
 test('REQ-05: with none of the three set, or all three valid, startup goes on', () => {
   for (const overrides of [{}, PROXY_SETTINGS, { ...PROXY_SETTINGS, CORE_TRUSTED_PROXIES: 'host' },
-    { CORE_PUBLIC_ORIGINS: 'https://vertair.example.com:8443, https://[2001:db8::1]', CORE_TRUSTED_PROXIES: '192.0.2.0/28,2001:db8::/64,host',
+    { CORE_PUBLIC_ORIGINS: 'https://vertair.example.com:8443, https://[2001:db8::1]', CORE_TRUSTED_PROXIES: '192.0.2.0/28,2001:db8::/64,host,::ffff:192.0.2.10,::ffff:192.0.2.0/120',
       CORE_PUBLISH_ADDRESS: '2001:db8::20' }]) {
     const result = runValidateEnv(makeRoot(overrides));
     assert.equal(result.status, 0, `${JSON.stringify(overrides)}: ${result.stderr}`);
@@ -507,7 +507,8 @@ const PROXY_FAULTS = [
   },
   {
     fault: 'a trusted proxy that is neither an address, a range nor host',
-    cases: ['proxy.example.com', '192.0.2.10/33', '192.0.2.300', '192.0.2.10:443', 'fe80::1%eth0', 'HOST', '192.0.2.0/24/8'],
+    cases: ['proxy.example.com', '192.0.2.10/33', '192.0.2.300', '192.0.2.10:443', 'fe80::1%eth0', 'HOST', '192.0.2.0/24/8',
+      '::ffff:192.0.2.0/90'],
     env: (value) => ({ ...PROXY_SETTINGS, CORE_TRUSTED_PROXIES: `192.0.2.10,${value}` }),
     message: (value) => `CORE_TRUSTED_PROXIES: '${value}' is neither an address, a range nor host`,
   },
@@ -650,6 +651,23 @@ for (const address of ['192.0.2.20', '2001:db8::20']) {
     assert.equal(fs.existsSync(overridePath), false, `${overridePath} was left behind`);
   });
 }
+
+test('REQ-05: start-core.sh publishes on the bare address when CORE_PUBLISH_ADDRESS has surrounding spaces or a carriage return', () => {
+  for (const padded of [' 192.0.2.20', '192.0.2.20 ', '\t192.0.2.20\r', '"  2001:db8::20 "']) {
+    const { result, overrides } = runStartCore(`PGUSER=workitem\nCORE_PUBLISH_ADDRESS=${padded}\n`);
+    assert.equal(result.status, 0, `${JSON.stringify(padded)}: ${result.stderr}`);
+    assert.equal(overrides.length, 1, JSON.stringify(padded));
+    const bare = padded.replace(/["\s]/g, '');
+    assert.match(overrides[0], new RegExp(`^ {8}host_ip: "${bare.replace(/\./g, '\\.')}"$`, 'm'), JSON.stringify(padded));
+    assert.deepEqual(mergedApiPorts(overrides[0]), [`${bare}|9100|9101|tcp`, '127.0.0.1|9100|9101|tcp'].sort());
+  }
+});
+
+test('REQ-05: a CORE_PUBLISH_ADDRESS of whitespace alone writes no override', () => {
+  const { result, overrides } = runStartCore('PGUSER=workitem\nCORE_PUBLISH_ADDRESS=  \r\n');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(overrides, []);
+});
 
 test('REQ-07: the internal port is never mapped to the host; the published container port is', () => {
   const compose = read(CORE_COMPOSE);
