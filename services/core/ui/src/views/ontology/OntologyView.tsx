@@ -44,10 +44,13 @@ export function OntologyView({ route, go }: { route: GraphRoute; go: (next: Rout
     setGraph(graphRef.current);
   }, []);
 
-  /** Sends one query; the answer's incompleteness signal is the view's. A refusal is shown and answers null. */
-  const run = useCallback(async (sparql: string): Promise<QueryAnswer | null> => {
+  /**
+   * Sends one query; the answer's incompleteness signal is the view's. A refusal is shown and answers null. A query
+   * may be passed as its builder, so that a builder's refusal (a malformed IRI from the fragment) is shown the same way.
+   */
+  const run = useCallback(async (sparql: string | (() => string)): Promise<QueryAnswer | null> => {
     try {
-      const answer = await query(sparql);
+      const answer = await query(typeof sparql === 'string' ? sparql : sparql());
       setSignal({ incomplete: answer.incomplete, reasons: answer.reasons });
       return answer;
     } catch (e) {
@@ -111,7 +114,7 @@ export function OntologyView({ route, go }: { route: GraphRoute; go: (next: Rout
     setError(null);
     if (start === undefined) return;
     void (async () => {
-      const own = await run(nodeQuery(start));
+      const own = await run(() => nodeQuery(start));
       if (own === null || mine !== generation.current) return;
       graphRef.current = startGraph(start, own.rows);
       setGraph(graphRef.current);
@@ -128,7 +131,7 @@ export function OntologyView({ route, go }: { route: GraphRoute; go: (next: Rout
 
   const search = async () => {
     setMatches(null);
-    const answer = await run(searchQuery(term.trim(), route.class));
+    const answer = await run(() => searchQuery(term.trim(), route.class));
     if (answer === null) return;
     const seen = new Set<string>();
     const out: Match[] = [];

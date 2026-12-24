@@ -141,6 +141,20 @@ describe('the graph view (REQ-04)', () => {
     expect(screen.queryByTestId('graph')).toBeNull();
   });
 
+  it('shows a message when the fragment names a malformed node IRI, and sends no query', async () => {
+    const { sem } = await setup('#/graph?node=a%20b');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not an IRI: a b');
+    expect(sem.queries).toHaveLength(0);
+  });
+
+  it('shows a message when Search runs with a malformed class IRI in the fragment, and sends no query', async () => {
+    const { sem, user } = await setup('#/graph?class=a%20b');
+    await user.type(screen.getByRole('searchbox', { name: 'Title or identifier' }), 'ontology');
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not an IRI: a b');
+    expect(sem.queries).toHaveLength(0);
+  });
+
   it('sends only bounded queries, each one the view builds, and nothing outside its routes', async () => {
     const { api, sem, user } = await setup(open(SPEC), { statements: statements(30) });
     await drawn();
