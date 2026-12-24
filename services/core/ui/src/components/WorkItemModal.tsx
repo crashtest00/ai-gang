@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
 import { ApiError, GateError } from '../platform/api';
 import { refusalText } from '../platform/library';
 import { postComment, readWorkItem, type WorkItemComment, type WorkItemDetail } from '../platform/workItems';
@@ -57,7 +57,7 @@ function Details({ item }: { item: WorkItemDetail }) {
         </Field>
       </p>
       {item.decision === null && (
-        <section aria-label="Description" className="flex flex-col overflow-x-auto [&_.cm-content]:!px-0 [&_.cm-content]:!pb-2 [&_.cm-content]:!pt-0">
+        <section aria-label="Description" className="flex shrink-0 flex-col overflow-x-auto [&_.cm-content]:!px-0 [&_.cm-content]:!pb-2 [&_.cm-content]:!pt-0">
           {item.description.trim() === '' ? <p className="m-0 text-muted-foreground">No description.</p> : <MarkdownView text={item.description} />}
         </section>
       )}
@@ -170,13 +170,19 @@ export function WorkItemModal({ itemId, onClose, card: Card = DecisionCardSlot }
   }, [load]);
 
   // Focus moves in when the modal opens, and back to the link that opened it, if the page still has it, when it closes.
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+  // A browser refuses focus inside an inert view. App changes `inert` in a layout effect, so the opener is read in an earlier one and gets focus in a later, passive cleanup.
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
     dialog.current?.focus();
-    return () => {
-      if (opener?.isConnected) opener.focus();
-    };
   }, []);
+  useEffect(
+    () => () => {
+      if (opener.current?.isConnected) opener.current.focus();
+    },
+    [],
+  );
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {

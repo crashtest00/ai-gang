@@ -169,6 +169,26 @@ describe('REQ-01: the open work item is part of the fragment', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.querySelector('[inert]')).toBeNull();
   });
+
+  it('returns focus to the card that opened it, in a browser that refuses focus inside an inert view', async () => {
+    // jsdom lets an element inside an inert tree take focus; a browser does not.
+    const focus = HTMLElement.prototype.focus;
+    const spy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+      if (!this.closest('[inert]')) focus.call(this, options);
+    });
+    try {
+      const { user } = setup(TASKS);
+      const card = await screen.findByRole('link', { name: 'Alpha story' });
+      card.focus();
+      await user.keyboard('{Enter}');
+      expect(await dialog()).toHaveFocus();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(card).toHaveFocus());
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('REQ-02: the three links open the modal and nothing asks for an admin path', () => {

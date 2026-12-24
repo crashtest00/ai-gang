@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { GateError, onGate, type Gate } from './platform/api';
 import { readMe, refusalText } from './platform/library';
 import { formatRoute, parseHash, useRoute, type ViewName } from './route';
@@ -84,7 +84,7 @@ export default function App() {
   // The view behind the work item modal is out of reach of keyboard and pointer while the modal is open (Work Item Modal REQ-01).
   const shell = useRef<HTMLDivElement>(null);
   const modalOpen = route.item !== undefined && username !== null && gate === null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     shell.current?.toggleAttribute('inert', modalOpen);
   }, [modalOpen]);
   const { item: openItem } = route;
