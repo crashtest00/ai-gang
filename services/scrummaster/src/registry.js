@@ -90,6 +90,7 @@ function loadDefinitionFile(file, cache) {
       version: crypto.createHash('sha256').update(bytes).digest('hex'),
       agents: exported.agents,
       prompts: exported.prompts || {},
+      handlers: exported.handlers || {},
     };
   } catch (err) {
     result = { error: err.message };
@@ -98,12 +99,22 @@ function loadDefinitionFile(file, cache) {
   return result;
 }
 
-// The working side of a definition: the side that names a prompt.
+// The working side of a definition: the side that carries `prompt` (a
+// prompt-backed side) or `handler` (a handler side).
 function workingSideOf(definition) {
   for (const side of [definition.sideA, definition.sideB]) {
-    if (side && typeof side === 'object' && typeof side.prompt === 'string') return side;
+    if (side && typeof side === 'object' && (typeof side.prompt === 'string' || typeof side.handler === 'string')) return side;
   }
   return null;
+}
+
+// The prompt a working side runs. A prompt-backed side names it; a handler
+// side names none, so the agent's manifest entry names it in `prompt`
+// (Agent Runtime REQ-06, coordinator decision C11). Null when neither does.
+function workingPromptOf(side, entry) {
+  if (!side) return null;
+  if (typeof side.prompt === 'string') return side.prompt;
+  return isNonEmptyString(entry.prompt) ? entry.prompt : null;
 }
 
 // A module-relative path: where this process reads it (`file`), the label a
@@ -164,14 +175,18 @@ function indexStandard(id, entry, mod, indexed, at, definitionCache) {
     at(`its definition ${entry.definition} exports no agent under "${id}" in its named export "agents"`);
     return;
   }
+  if (entry.prompt !== undefined && !isNonEmptyString(entry.prompt)) at('"prompt" must be a prompt name when present');
   const side = workingSideOf(definition);
-  if (isNonEmptyString(entry.profile) && !(side && side.prompt.endsWith(`.${entry.profile}`))) {
-    at(`"profile" ${entry.profile} is not a profile of its definition (its working side names prompt ${side ? side.prompt : 'none'})`);
+  const promptName = workingPromptOf(side, entry);
+  if (isNonEmptyString(entry.profile) && !(promptName && promptName.endsWith(`.${entry.profile}`))) {
+    at(`"profile" ${entry.profile} is not a profile of its definition (its working side runs prompt ${promptName || 'none'})`);
   }
-  const prompt = side ? loaded.prompts[side.prompt] : null;
+  const prompt = promptName ? loaded.prompts[promptName] : null;
   indexed.definitionFile = { rel: definitionFile.rel, version: loaded.version };
   indexed.agentDefinition = definition;
+  indexed.workingPrompt = promptName;
   indexed.prompts = loaded.prompts;
+  indexed.handlers = loaded.handlers;
   indexed.instructionFiles = prompt && Array.isArray(prompt.instructions)
     ? prompt.instructions.map(relPath => moduleFile(mod, relPath)) : [];
 }

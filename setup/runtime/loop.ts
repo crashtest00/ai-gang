@@ -20,9 +20,9 @@ import { extractPrompt, readToolTable, sessionLaunch } from './launch.ts';
 import type { Launch } from './launch.ts';
 import { takeThreadLease } from './lease.ts';
 import type { LeaseTimings } from './lease.ts';
-import { runTurn } from './turn.ts';
 import type { TurnResult } from './turn.ts';
-import { threadDir } from './thread-dir.ts';
+import { dispatchSide } from './subagents.ts';
+import type { RuntimeEnv } from './subagents.ts';
 
 export interface LoopTimings extends LeaseTimings {
   turnWallMs: number;
@@ -69,32 +69,46 @@ export function createLoop(options: LoopOptions) {
   const sessions = new Map<string, Session>();
 
   // ---------------------------------------------------------------------
-  // Side selection (REQ-06). The one place a dispatch's side is chosen.
-  // Every dispatch today runs its agent's prompt as one harness turn through
-  // the binding's launch, the handler side `harness_turn`.
+  // Side selection (REQ-06). The one place a dispatch's side is chosen: the
+  // working side of the agent the dispatch's block names, from the installed
+  // modules (setup/runtime/subagents.ts). A handler side runs its own
+  // module's handler, which runs the agent's prompt as one harness turn
+  // through the binding's launch (`harness_turn`); a prompt-backed side is
+  // run by the runtime; a non-standard agent runs one harness turn. The side
+  // is resolved when the session's first turn runs, and its kind and name
+  // are then the ones the step records.
   // ---------------------------------------------------------------------
   function selectSide(launch: Launch, envelope: any): Side {
-    return {
-      kind: 'handler',
-      name: 'harness_turn',
-      run(input, step, onStart) {
-        const turn = runTurn({
-          launch,
-          prompt: input.prompt,
-          project,
-          redisHost: options.redisHost,
-          threadId: envelope.taskId,
-          contextId: envelope.contextId,
-          lastMessageId: input.lastMessageId,
-          token: options.token,
-          outputFile: `${threadDir(envelope.taskId).steps}/${step.id}.log`,
-          wallMs: timings.turnWallMs,
-          graceMs: timings.cancelGraceMs,
-        });
-        onStart(turn);
-        return turn.result;
+    const env: RuntimeEnv = {
+      core, project, redisHost: options.redisHost, token: options.token, holder: options.holder, timings,
+      inject(threadId, message) {
+        const state = sessions.get(threadId);
+        if (!state) return false;
+        state.inbox.push(message);
+        return true;
       },
     };
+    let resolved: Promise<Side> | null = null;
+    const side: Side = {
+      kind: 'unresolved',
+      name: launch.agentId,
+      async run(input, step, onStart) {
+        resolved ||= dispatchSide(env, {
+          launch, threadId: envelope.taskId, contextId: envelope.contextId, session: envelope.messageId,
+          drain: () => sessions.get(envelope.taskId)?.inbox.splice(0) ?? [],
+        });
+        let chosen: Side;
+        try {
+          chosen = await resolved;
+        } catch (err: any) {
+          return { outcome: 'failed', reason: 'modules_unreadable', diagnostic: err.message, output: '' };
+        }
+        side.kind = chosen.kind;
+        side.name = chosen.name;
+        return chosen.run(input, step, onStart);
+      },
+    };
+    return side;
   }
   // ---------------------------------------------------------------------
 

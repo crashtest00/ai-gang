@@ -355,3 +355,47 @@ test('an assignableByRefinement marker that is not true or false fails validatio
   const err = loadError(root, writeProjects(tempRoot(), [{ name: 'p', agents: [] }]));
   assert.match(err.message, /module marker: agent "x-agent": "assignableByRefinement" must be true or false when present/);
 });
+
+// --- Handler working sides (Agent Runtime REQ-06, coordinator decision C11, SR-3-01) ---
+
+// A fixture manifest whose agent's working side is a handler side: its
+// manifest entry's `prompt` names the prompt it runs, as T6 writes the core
+// module's in a later wave.
+function handlerModule(root, { profile = 'backend', promptName = `test-engineer.${profile}`, entryPrompt = promptName } = {}) {
+  const agent = standardAgent('h-agent', { profile, entry: { prompt: entryPrompt } });
+  agent.prompt.name = promptName;
+  agent.prompt.instructions = ['./instructions/h-agent.md', './instructions/shared.md'];
+  agent.definition.sideA = { handler: 'harness_turn' };
+  const dir = writeModule(root, 'handlers', { agents: [agent] });
+  fs.writeFileSync(path.join(dir, 'instructions', 'shared.md'), '# shared\n');
+  fs.appendFileSync(path.join(dir, 'definitions.js'),
+    'exports.handlers = { harness_turn: { description: "One harness turn.", execute: async () => {} } };\n');
+  return dir;
+}
+
+test("a handler working side's agent passes discovery: the profile check and the instruction files read the manifest entry's prompt", () => {
+  const root = tempRoot();
+  handlerModule(root);
+  const { registry } = loadRegistry(root, writeProjects(tempRoot(), [{ name: 'p', agents: ['h-agent'] }]));
+  const agent = registry.getAgent('h-agent');
+  assert.equal(agent.profile, 'backend');
+  assert.equal(agent.workingPrompt, 'test-engineer.backend');
+  assert.deepEqual(agent.instructionPaths, [
+    '/agent-docs/modules/handlers/instructions/h-agent.md', '/agent-docs/modules/handlers/instructions/shared.md',
+  ]);
+  assert.deepEqual(Object.keys(agent.handlers), ['harness_turn']);
+});
+
+test("a handler working side whose manifest prompt's profile is not the entry's profile fails validation, naming the prompt", () => {
+  const root = tempRoot();
+  handlerModule(root, { profile: 'backend', promptName: 'test-engineer.frontend' });
+  const err = loadError(root, writeProjects(tempRoot(), [{ name: 'p', agents: [] }]));
+  assert.match(err.message, /module handlers: agent "h-agent": .*test-engineer\.frontend/);
+});
+
+test('a manifest entry whose prompt is not a non-empty string fails validation, naming the agent', () => {
+  const root = tempRoot();
+  handlerModule(root, { entryPrompt: '' });
+  const err = loadError(root, writeProjects(tempRoot(), [{ name: 'p', agents: [] }]));
+  assert.match(err.message, /module handlers: agent "h-agent": .*prompt/);
+});

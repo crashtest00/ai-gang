@@ -39,8 +39,9 @@ function declaredProperties(interfaceName) {
 
 // REQ-09's list of accepted properties, as the specification states it.
 const SPEC_ACCEPTED = {
-  AgentDefinition: ['name', 'title', 'description', 'sideA', 'sideB', 'hooks'],
-  PromptSide: ['prompt', 'label', 'stopOnResponse', 'maxSteps'],
+  AgentDefinition: ['name', 'title', 'description', 'sideA', 'sideB', 'hooks', 'maxSessionTurns'],
+  PromptSide: ['prompt', 'label', 'stopOnResponse', 'maxSteps', 'subagents'],
+  HandlerSide: ['handler', 'label', 'subagents'],
   HumanSide: ['human', 'label'],
   PromptDefinition: ['name', 'toolDescription', 'prompt', 'model', 'tools', 'hooks', 'instructions', 'skills'],
 };
@@ -66,6 +67,50 @@ const propertyAgents = [
   ...unaccepted.prompt.map(p => ({ term: p, agent: standardAgent(`prompt-${p.toLowerCase()}-agent`, { prompt: { [p]: DUMMY[p] } }) })),
 ];
 
+// Agent Runtime (v10.1) REQ-06 and REQ-08: handler working sides, subagent
+// relationships, a session's turn cap, and the tools an installed module
+// declares. A handler side names no prompt; its manifest entry names the
+// prompt it runs (coordinator decision C11).
+function handlerAgent(id, { handler = 'harness_turn', side = {}, entry = {}, ...options } = {}) {
+  const a = standardAgent(id, { ...options, entry: { prompt: options.profile ? `test-engineer.${options.profile}` : id, ...entry } });
+  a.definition.sideA = { handler, ...side };
+  return a;
+}
+const relationship = (over = {}) => ({ agent: 'child-agent', maxInstances: 1, ...over });
+function runtimeAgents() {
+  // The prompt plain-agent's working side names, run here by a handler side.
+  const migrated = handlerAgent('handler-agent', { profile: 'p1' });
+  delete migrated.prompt;
+  const noPrompt = handlerAgent('noprompt-agent');
+  delete noPrompt.entry.prompt;
+  return [
+    migrated,
+    handlerAgent('turns-handler-agent', { agent: { maxSessionTurns: 1 } }),
+    noPrompt,
+    handlerAgent('badprompt-agent', { entry: { prompt: 'not-exported' } }),
+    handlerAgent('ghosthandler-agent', { handler: 'ghost_turn' }),
+    handlerAgent('foreignhandler-agent', { handler: 'other_turn' }),
+    handlerAgent('handlerstop-agent', { side: { stopOnResponse: true } }),
+    handlerAgent('handlersteps-agent', { side: { maxSteps: 3 } }),
+    handlerAgent('handlerstoptool-agent', { side: { stopTool: 'done' } }),
+    handlerAgent('handlerfn-agent', { prompt: { tools: ['read-file', 'add-numbers'] } }),
+    handlerAgent('handlersub-agent', { side: { subagents: [relationship()] } }),
+    standardAgent('turns-agent', { agent: { maxSessionTurns: 2 } }),
+    standardAgent('zeroturns-agent', { agent: { maxSessionTurns: 0 } }),
+    nonStandardAgent('nsturns-agent', { maxSessionTurns: 1 }),
+    standardAgent('child-agent'),
+    standardAgent('handoff-target-agent', { profile: 'handoff', agent: { exposeAsTool: true } }),
+    standardAgent('promptsub-agent', { side: { subagents: [relationship()] }, prompt: { tools: ['read-file', 'add-numbers'] } }),
+    standardAgent('prompttool-agent', { prompt: { tools: ['read-file', 'child-agent'] } }),
+    standardAgent('handofftool-agent', { prompt: { tools: ['read-file', 'handoff-target-agent'] } }),
+    standardAgent('hiddensub-agent', { side: { subagents: [relationship({ hidden: true })] } }),
+    standardAgent('explicitsub-agent', { side: { subagents: [relationship({ parentCommunication: 'explicit' })] } }),
+    standardAgent('hookedsub-agent', { side: { subagents: [relationship({ hooks: ['on-child'] })] } }),
+    standardAgent('blockingsub-agent', { side: { subagents: [relationship({ blocking: true })] } }),
+    standardAgent('ghostsub-agent', { side: { subagents: [relationship({ agent: 'ghost-agent' })] } }),
+  ];
+}
+
 const AGENTS = [
   standardAgent('plain-agent', { profile: 'p1', prompt: { tools: ['read-file', 'a2a-submit', 'run-shell'], skills: ['a2a-submit', 'plainskill'] } }),
   standardAgent('twice-agent', { prompt: { skills: ['a2a-submit', 'plainskill', 'a2a-submit'] } }),
@@ -89,6 +134,7 @@ const AGENTS = [
   standardAgent('neither-agent', { prompt: { tools: ['read-file'], skills: [] } }),
   nonStandardAgent('ns-agent'),
   ...propertyAgents.map(p => p.agent),
+  ...runtimeAgents(),
 ];
 const AGENT_IDS = [...AGENTS.map(a => a.id), 'ghost-agent'];
 
@@ -105,6 +151,18 @@ writeModule(MODULES, 'testmod', {
 // A directory under a module's skills/ with no SKILL.md is not a skill, and a
 // directory under modules/ with no package.json is not a module, so neither
 // adds to the approved set: the subscriber's snapshot applies the same rules.
+// The test module's handlers record and its one function tool (REQ-06,
+// REQ-07). No defineTool exists in the core module, so the test module
+// declares its own tool object; a handler is a defineHandler object.
+fs.appendFileSync(path.join(MODULES, 'testmod', 'definitions.js'), [
+  'exports.handlers = { harness_turn: { description: "One harness turn.", execute: async () => {} } };',
+  'exports.tools = { "add-numbers": { description: "Adds two numbers.", execute: async (_state, args) => ({ status: "success", result: args.a + args.b }) } };',
+  '',
+].join('\n'));
+// Another module, which alone defines the handler `other_turn`.
+writeModule(MODULES, 'othermod', { agents: [standardAgent('other-agent')] });
+fs.appendFileSync(path.join(MODULES, 'othermod', 'definitions.js'),
+  'exports.handlers = { other_turn: { description: "Another module\'s handler.", execute: async () => {} } };\n');
 fs.mkdirSync(path.join(MODULES, 'testmod', 'skills', 'bareskill'), { recursive: true });
 fs.writeFileSync(path.join(MODULES, 'testmod', 'skills', 'bareskill', 'notes.md'), 'Not a skill: no SKILL.md.\n');
 fs.mkdirSync(path.join(MODULES, 'loose', 'skills', 'looseskill'), { recursive: true });
@@ -450,6 +508,8 @@ test('REQ-09: the block ScrumMaster sends is read by the subscriber\'s launch in
     ['plain-agent', {}],
     ['steps-agent', {}],
     ['neither-agent', { project: 'nothing' }],
+    ['turns-agent', {}],
+    ['handler-agent', {}],
   ];
   for (const [agentId, options] of cases) {
     const out = await dispatchOne(t, agentId, options);
@@ -464,6 +524,7 @@ test('REQ-09: the block ScrumMaster sends is read by the subscriber\'s launch in
     assert.deepEqual(ok.tools, resolved.tools.granted);
     assert.deepEqual(ok.skills, resolved.skills);
     assert.equal(ok.maxSteps, resolved.stopRules.maxSteps === undefined ? null : resolved.stopRules.maxSteps);
+    assert.equal(ok.maxSessionTurns, resolved.stopRules.maxSessionTurns === undefined ? null : resolved.stopRules.maxSessionTurns);
     assert.equal(ok.prompt, sent.slice(sent.indexOf('\n\n') + 2), `${agentId}: the session gets the prompt without the block`);
   }
 });
@@ -555,6 +616,7 @@ test('REQ-09: the list of accepted properties beside the 0.2.0 types in the core
   assert.deepEqual(structuredClone(ACCEPTED_PROPERTIES), {
     agent: SPEC_ACCEPTED.AgentDefinition,
     workingSide: SPEC_ACCEPTED.PromptSide,
+    handlerSide: SPEC_ACCEPTED.HandlerSide,
     humanSide: SPEC_ACCEPTED.HumanSide,
     prompt: SPEC_ACCEPTED.PromptDefinition,
   });
@@ -620,7 +682,7 @@ test('REQ-09: a binding/tables.json holding no tools and models tables refuses e
 
 test('REQ-10: every property the 0.2.0 types declare and REQ-09 does not accept is refused', async (t) => {
   assert.ok(propertyAgents.length >= 22, `define.ts yielded only ${propertyAgents.length} unaccepted properties`);
-  for (const p of ['maxSessionTurns', 'parentHooks', 'icon', 'primary', 'exposeAsTool', 'toolDescription', 'env',
+  for (const p of ['parentHooks', 'icon', 'primary', 'exposeAsTool', 'toolDescription', 'env',
     'handler', 'subagents', 'stopTool', 'stopToolResponseProperty', 'sessionStop', 'sessionFail', 'sessionStatus',
     'includeChat', 'includePastTools', 'parallelToolCalls', 'toolChoice', 'requiredSchema', 'variables', 'reasoning',
     'recentImageThreshold']) {
@@ -706,4 +768,109 @@ test('Discovery REQ-07: the rework, cleared-block and pipeline-retry paths refus
     [`${ABSENT}wi-3`, 'env-unblock:pm-not-dispatched'],
     [`${ABSENT}wi-4`, 'pipeline-retry:wi-4:9:pm-not-dispatched'],
   ], 'delivering the same retry again adds none');
+});
+
+// ---------------------------------------------------------------------------
+// Agent Runtime (v10.1) REQ-06 — handler sides and the manifest's `prompt`
+// (coordinator decision C11)
+// ---------------------------------------------------------------------------
+
+test("Runtime REQ-06: a handler working side runs the prompt its manifest entry names: the block's Model, Tools and Skills equal the prompt-backed side's", async (t) => {
+  const handler = await dispatchOne(t, 'handler-agent');
+  const plain = await dispatchOne(t, 'plain-agent');
+  assert.equal(handler.dispatched.length, 1);
+  const a = fields(handler.dispatched[0].prompt);
+  const b = fields(plain.dispatched[0].prompt);
+  assert.equal(a['Agent id'], 'handler-agent');
+  for (const field of ['Model', 'Tools', 'Skills']) assert.equal(a[field], b[field], field);
+  assert.deepEqual(Object.keys(a), ['Agent id', 'Model', 'Tools', 'Skills'], 'a handler side carries no Max steps');
+  // Its ## ROLE section names the instruction files the prompt names.
+  assert.match(handler.dispatched[0].prompt, /\n\n## ROLE\nYou are the Test handler-agent\. Read your full agent definition before taking any action:\n\/agent-docs\/modules\/testmod\/instructions\/plain-agent\.md\n\n/);
+  // Its effective configuration names the definition, profile and versions
+  // the prompt-backed side's names.
+  const ra = handler.dispatched[0].metadata.effectiveConfiguration;
+  const rb = plain.dispatched[0].metadata.effectiveConfiguration;
+  assert.equal(ra.definition, 'test-engineer');
+  assert.equal(ra.profile, 'p1');
+  assert.deepEqual(ra.model, rb.model);
+  assert.deepEqual(ra.tools, rb.tools);
+  assert.deepEqual(ra.skills, rb.skills);
+  assert.deepEqual(ra.versions, rb.versions);
+  assert.deepEqual(ra.stopRules, {}, 'a handler side has no stopOnResponse or maxSteps');
+});
+
+test('Runtime REQ-06: a handler side whose manifest entry names no prompt, or one its definition file does not export, is refused, naming the agent', async (t) => {
+  for (const agentId of ['noprompt-agent', 'badprompt-agent']) {
+    await assertRefused(t, agentId, [agentId, 'manifest entry names no prompt its definition file exports']);
+  }
+});
+
+test("Runtime REQ-06: a handler name its own module's handlers record lacks is refused, naming it, even when another module defines it", async (t) => {
+  await assertRefused(t, 'ghosthandler-agent', ['"ghost_turn"', "its own module's handlers record does not define"]);
+  await assertRefused(t, 'foreignhandler-agent', ['"other_turn"', "its own module's handlers record does not define"]);
+  // The name resolves in its own module: harness_turn dispatches.
+  assert.equal((await dispatchOne(t, 'handler-agent')).dispatched.length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// Agent Runtime (v10.1) REQ-08 — the dispatch's terms and refusals
+// ---------------------------------------------------------------------------
+
+test('Runtime REQ-08: maxSessionTurns on defineAgent is written as Max session turns and recorded as a stop rule', async (t) => {
+  const out = await dispatchOne(t, 'turns-agent');
+  assert.equal(fields(out.dispatched[0].prompt)['Max session turns'], '2');
+  assert.deepEqual(out.dispatched[0].metadata.effectiveConfiguration.stopRules, { stopOnResponse: true, maxSessionTurns: 2 });
+  const handler = await dispatchOne(t, 'turns-handler-agent');
+  assert.equal(fields(handler.dispatched[0].prompt)['Max session turns'], '1');
+  assert.deepEqual(handler.dispatched[0].metadata.effectiveConfiguration.stopRules, { maxSessionTurns: 1 });
+});
+
+test("Runtime REQ-08: a non-standard agent's maxSessionTurns comes from its manifest entry; an agent with none carries no field", async (t) => {
+  const out = await dispatchOne(t, 'nsturns-agent');
+  assert.equal(fields(out.dispatched[0].prompt)['Max session turns'], '1');
+  assert.deepEqual(out.dispatched[0].metadata.effectiveConfiguration.stopRules, { maxSessionTurns: 1 });
+  const plain = await dispatchOne(t, 'ns-agent');
+  assert.equal(fields(plain.dispatched[0].prompt)['Max session turns'], undefined);
+});
+
+test('Runtime REQ-08: a maxSessionTurns that is not a positive whole number is refused, naming it', async (t) => {
+  await assertRefused(t, 'zeroturns-agent', ['`maxSessionTurns: 0`']);
+});
+
+const RUNTIME_REFUSALS = [
+  ['handlerstop-agent', ['`stopOnResponse`', 'handler side']],
+  ['handlersteps-agent', ['`maxSteps`', 'handler side']],
+  ['handlerstoptool-agent', ['`stopTool`']],
+  ['handlerfn-agent', ['"add-numbers"', 'function tool', 'handler side']],
+  ['hiddensub-agent', ['`hidden`', '"child-agent"']],
+  ['explicitsub-agent', ['`parentCommunication: "explicit"`']],
+  ['hookedsub-agent', ['hooks', '"child-agent"', 'on-child']],
+  ['blockingsub-agent', ['`blocking`']],
+  ['ghostsub-agent', ['"ghost-agent"', 'no installed module offers']],
+];
+for (const [agentId, named] of RUNTIME_REFUSALS) {
+  test(`Runtime REQ-08: ${agentId} is refused at dispatch, its comment naming the term`, async (t) => {
+    await assertRefused(t, agentId, named);
+  });
+}
+
+test('Runtime REQ-08: a prompt-backed side with a subagent relationship and a defineTool function tool is dispatched, the tool in its grant', async (t) => {
+  const out = await dispatchOne(t, 'promptsub-agent');
+  assert.equal(out.dispatched.length, 1);
+  assert.equal(fields(out.dispatched[0].prompt).Tools, 'read-file,add-numbers');
+  assert.deepEqual(out.dispatched[0].metadata.effectiveConfiguration.tools.granted, ['read-file', 'add-numbers']);
+  // A handler side may declare a relationship too; only its lifecycle tools are a prompt-backed side's.
+  assert.equal((await dispatchOne(t, 'handlersub-agent')).dispatched.length, 1);
+});
+
+test('Runtime REQ-08: a prompt tool entry and a handoff tool entry are each dispatched', async (t) => {
+  for (const [agentId, tool] of [['prompttool-agent', 'child-agent'], ['handofftool-agent', 'handoff-target-agent']]) {
+    const out = await dispatchOne(t, agentId);
+    assert.equal(out.dispatched.length, 1, agentId);
+    assert.equal(fields(out.dispatched[0].prompt).Tools, `read-file,${tool}`);
+  }
+});
+
+test('Runtime REQ-08: a tool name no table row and no installed module declares is still refused', async (t) => {
+  await assertRefused(t, 'teleport-agent', ['"teleport"', "no row in the binding's tool table"]);
 });

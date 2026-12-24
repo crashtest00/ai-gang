@@ -212,6 +212,11 @@ function buildRetryPrompt(issue, agent, evidence, task, message, retrieved) {
 //   Skills     the effective skills, comma-separated, in order (REQ-06);
 //              always present, and empty (`Skills: `) when there are none
 //   Max steps  the working side's maxSteps, only when it sets one
+//   Max session turns
+//              the agent's maxSessionTurns, from its defineAgent or, for a
+//              non-standard agent, its manifest entry, only when it sets one;
+//              the runtime caps a session's turns at it (Agent Runtime
+//              REQ-08). v10.2 adds `Pin` (REQ-12)
 //
 // `issue.dispatch` is dispatchResolver.resolveDispatch's `dispatch`, which
 // dispatchConsumer.prepareDispatch sets on every one of the four dispatch
@@ -231,6 +236,7 @@ function withDispatchHeader(issue, prompt) {
     `Skills: ${dispatch.skills.join(',')}`,
   ];
   if (dispatch.maxSteps !== undefined) header.push(`Max steps: ${dispatch.maxSteps}`);
+  if (dispatch.maxSessionTurns !== undefined) header.push(`Max session turns: ${dispatch.maxSessionTurns}`);
   return `${header.join('\n')}\n\n${prompt}`;
 }
 
