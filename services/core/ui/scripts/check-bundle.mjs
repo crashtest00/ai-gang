@@ -47,7 +47,7 @@ if (!existsSync(join(out, 'ui.js')) || !existsSync(join(out, 'ui.css'))) {
   const bundle = files.map((f) => readFileSync(f, 'utf8')).join('\n');
 
   // The framework, an SSH client, and the dropped files' own words.
-  const FORBIDDEN = [...FRAMEWORK, '@tauri-apps', '__TAURI', 'tauri', 'ssh://', 'sftp', 'russh', 'Connect to Server', 'About Gonq', 'gonq.recent'];
+  const FORBIDDEN = [...FRAMEWORK, '@tauri-apps', '__TAURI', 'tauri', 'ssh://', 'sftp', 'russh', 'Connect to Server', 'About Gonq', 'gonq.recent', 'django-admin/workitems'];
   for (const word of FORBIDDEN) if (bundle.toLowerCase().includes(word.toLowerCase())) fail(`the bundle holds "${word}"`);
 
   // "gonq" only where the thread protocol carries it (REQ-14): the guidance title and the bundled skill's text.

@@ -206,12 +206,12 @@ describe('the node and edge panels (REQ-05)', () => {
     expect(await screen.findByTestId('editor')).toBeInTheDocument();
   });
 
-  it("links a work item's node to the item's admin page", async () => {
+  it("links a work item's node to the item's modal", async () => {
     await setup(open(WORK_ITEM));
     await drawn();
     const nodePanel = within(panel()).getByRole('region', { name: 'Node' });
     const link = await within(nodePanel).findByRole('link', { name: 'Work item w-7' });
-    expect(link).toHaveAttribute('href', '/django-admin/workitems/workitem/w-7/change/');
+    expect(link).toHaveAttribute('href', `${window.location.hash}&item=w-7`);
     expect(field(nodePanel, 'class')).toHaveTextContent('work item (aig:WorkItem)');
   });
 });

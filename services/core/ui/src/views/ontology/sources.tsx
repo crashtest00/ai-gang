@@ -3,7 +3,7 @@
 // item's record opens the item's admin page, as the task view's cards do. Any other reference is text.
 import type { Listing, TreeEntry } from '../../platform/library';
 import type { Evidence, Row } from '../../platform/semantics';
-import { formatRoute } from '../../route';
+import { formatRoute, itemHref } from '../../route';
 
 export type SourceRef =
   | { kind: 'library'; artifactId: string; lineStart?: number; lineEnd?: number }
@@ -52,8 +52,6 @@ export function sourceOfEvidence(e: Evidence): SourceRef {
     : { kind: 'record', owner: e.owner, recordClass: e.recordClass, recordId: e.recordId, recordField: e.recordField };
 }
 
-const adminItemHref = (id: string) => `/django-admin/workitems/workitem/${encodeURIComponent(id)}/change/`;
-
 function lines(ref: { lineStart?: number; lineEnd?: number }): string | null {
   if (ref.lineStart === undefined) return null;
   return ref.lineEnd === undefined || ref.lineEnd === ref.lineStart ? `line ${ref.lineStart}` : `lines ${ref.lineStart}–${ref.lineEnd}`;
@@ -79,7 +77,7 @@ function SourceLink({ source, documents }: { source: SourceRef; documents: Liste
   if (source.kind === 'record' && source.owner === 'core' && source.recordClass === 'work_item') {
     return (
       <span data-source="work-item">
-        <a href={adminItemHref(source.recordId)} className="text-primary">
+        <a href={itemHref(source.recordId)} className="text-primary">
           Work item {source.recordId}
         </a>
         {source.recordField !== undefined && <span className="text-muted-foreground">, {source.recordField}</span>}

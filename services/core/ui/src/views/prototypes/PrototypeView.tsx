@@ -3,13 +3,10 @@ import { GateError } from '../../platform/api';
 import { refusalText } from '../../platform/library';
 import { isWebUrl, readPrototypes, type Prototypes } from '../../platform/prototypes';
 import { readWorkItems } from '../../platform/workItems';
-import type { Route } from '../../route';
+import { itemHref, type Route } from '../../route';
 import { projectsOf } from '../counts';
 
 type PrototypesRoute = Extract<Route, { view: 'prototypes' }>;
-
-/** A work item's page in Django's admin. */
-const adminItemHref = (id: string) => `/django-admin/workitems/workitem/${encodeURIComponent(id)}/change/`;
 
 /** A recorded URL: a link that opens in a new tab when it is a web URL, plain text otherwise (REQ-02, REQ-03). */
 function RecordedUrl({ value, label }: { value: string; label?: string }) {
@@ -121,7 +118,7 @@ export function PrototypeView({ route, go }: { route: PrototypesRoute; go: (next
                   <li key={`${p.id}-${p.url}`} data-entry="preview" className="rounded-control border border-border bg-surface p-2">
                     <RecordedUrl value={p.url} />
                     <span className="mt-1 flex flex-wrap gap-x-3 text-[12px] text-muted-foreground">
-                      <a href={adminItemHref(p.id)} data-field="item" className="text-primary">
+                      <a href={itemHref(p.id)} data-field="item" className="text-primary">
                         {p.display_name}
                       </a>
                       <span>
