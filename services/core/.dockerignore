@@ -9,3 +9,8 @@ __pycache__
 # Local virtualenv and collected static files: built inside the image, never copied in.
 .venv/
 staticfiles/
+
+# The UI's local dependencies and build output: the image's ui stage installs
+# and builds them itself, so a local copy never enters the image.
+ui/node_modules/
+library/static/library/ui/

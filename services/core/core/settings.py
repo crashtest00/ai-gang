@@ -27,8 +27,10 @@ DEBUG = os.environ.get('DJANGO_DEBUG', 'false').lower() in ('1', 'true', 'yes')
 # Three settings from the platform .env, which scripts/startup/derive-env.sh
 # copies into this service's .env when set; scripts/startup/validate-env.sh
 # refuses a bad value before any container exists, and access/proxy_settings.py
-# refuses it again here. The third, CORE_PUBLISH_ADDRESS, is a port mapping
-# only: scripts/startup/start-core.sh applies it, and nothing here reads it.
+# refuses a malformed origin or proxy entry again here (not CORE_PUBLIC_ORIGINS
+# set with CORE_TRUSTED_PROXIES empty, which only startup refuses). The third,
+# CORE_PUBLISH_ADDRESS, is a port mapping only: scripts/startup/start-core.sh
+# applies it, and nothing here reads it.
 #
 # CORE_PUBLIC_ORIGINS: the HTTPS origins people use. Each is trusted for
 # posted forms, and its host name is accepted.
@@ -82,7 +84,8 @@ MIDDLEWARE = [
     'access.published_port.PublishedPortMiddleware',
     # REQ-06: forwarded headers count only from a trusted proxy and are
     # removed from every other request before anything reads them; then
-    # REQ-05's host names. Outside T1's rules below, ahead of static files.
+    # REQ-05's host names. Ahead of static files and of the login-count
+    # and second-factor middleware below.
     'access.forwarded.ForwardedHeadersMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
@@ -247,6 +250,18 @@ CACHES = {
 RELAY_POLL_INTERVAL_MS = int(os.environ.get('RELAY_POLL_INTERVAL_MS', '1000'))
 RELAY_BATCH_SIZE = int(os.environ.get('RELAY_BATCH_SIZE', '20'))
 RELAY_ROW_DELAY_MS = int(os.environ.get('RELAY_ROW_DELAY_MS', '0'))  # test-only knob, see workitems/relay.py
+
+
+# --- Chat Panel (REQ-06) ------------------------------------------------
+# A chat session ends when no browser has held its events stream open for
+# LIBRARY_CHAT_IDLE_SECONDS (its attached key's expiry); the chat process's
+# live key expires LIBRARY_CHAT_LIVE_SECONDS after its last refresh, a value
+# Core hands the chat process in each start command; a person has at most
+# LIBRARY_CHAT_MAX_SESSIONS live sessions. All three are provisional, and
+# whole seconds (Redis expiries).
+LIBRARY_CHAT_IDLE_SECONDS = 900
+LIBRARY_CHAT_LIVE_SECONDS = 30
+LIBRARY_CHAT_MAX_SESSIONS = 2
 
 
 # --- Artifact ingress ----------------------------------------------------

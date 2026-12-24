@@ -190,10 +190,13 @@ def validate_document_types(document_types) -> dict[str, str]:
     return document_types
 
 
-def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str]) -> dict:
+def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str],
+          on_behalf_of: str | None = None) -> dict:
     """Squash-merge the working tree into ``main``. Returns the response
     body; raises ``MergeRefused`` when nothing was committed for a reason
-    the caller answers."""
+    the caller answers. ``on_behalf_of``, given only for a chat session's
+    merge, is the person both commits name in an ``On-behalf-of:`` trailer
+    (Chat Panel REQ-05)."""
     with gitrepo.git_lock():
         if not repo.exists() or not repo.has_work_tree():
             raise MergeRefused(404, {'error': f'no library repository {repo.name!r} with a working tree'})
@@ -206,7 +209,7 @@ def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str]) -> 
                 snapshot = work_before
             else:
                 snapshot = repo.out('commit-tree', tree, '-p', work_before, '-m',
-                                    gitrepo.commit_message(SNAPSHOT_SUBJECT, actor))
+                                    gitrepo.commit_message(SNAPSHOT_SUBJECT, actor, on_behalf_of=on_behalf_of))
             merged_tree, conflicts = _merge_tree(repo, main_before, snapshot)
             if conflicts:
                 raise MergeRefused(409, {'error': 'the working tree conflicts with main', 'paths': conflicts})
@@ -240,7 +243,7 @@ def merge(repo: gitrepo.Repo, *, actor: str, document_types: dict[str, str]) -> 
             return {'result': 'nothing to merge'}
 
         commit = repo.out('commit-tree', merged_tree, '-p', main_before, '-m',
-                          gitrepo.commit_message(MERGE_SUBJECT, actor))
+                          gitrepo.commit_message(MERGE_SUBJECT, actor, on_behalf_of=on_behalf_of))
         repo.git('merge', '--quiet', '--ff-only', commit)
         work_equals_main = _catch_up(repo, work_before=work_before, snapshot=snapshot, target=commit)
         body = {'result': 'merged', 'commit': commit, 'actor': actor, 'workEqualsMain': work_equals_main}

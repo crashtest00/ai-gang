@@ -149,6 +149,13 @@ def test_the_harness_credential_never_enters_the_image_or_the_repository():
     assert '*' in ignore and '!.gitignore' in ignore
 
 
+def test_the_image_installs_python3_for_the_audits_mechanical_checks():
+    # Shovel Ready Audit Story REQ-04: the check tools are Python 3 scripts.
+    dockerfile = (PM_AGENTS / 'Dockerfile').read_text()
+    install = re.search(r'apk add --no-cache((?: \\\n    \S+)+)', dockerfile)
+    assert install and 'python3' in install.group(1).split()
+
+
 # ------------------------------------------------------------ the sudo rules
 
 def _sudoers_rules() -> list[str]:
@@ -156,21 +163,25 @@ def _sudoers_rules() -> list[str]:
     agents list (the printf lines are taken from the Dockerfile verbatim)."""
     dockerfile = (PM_AGENTS / 'Dockerfile').read_text()
     (root_rule,) = re.findall(r"printf ('vertair ALL=\(root\)[^']*') ", dockerfile)
-    (agent_rule,) = re.findall(r"printf ('Defaults>[^']*') ", dockerfile)
+    (agent_rule,) = re.findall(r"printf ('Defaults>%s[^']*') ", dockerfile)
     # v8.2 Shovel Ready Audit Story REQ-05's precondition: each agent's user
     # may run the code mirrors' fetch as root.
     (fetch_rule,) = re.findall(r"printf ('%s ALL=\(root\)[^']*') ", dockerfile)
     (kill_rule,) = re.findall(r"printf ('vertair ALL=\(%s\) NOPASSWD: /bin/kill[^']*') ", dockerfile)
+    # v9.2 Chat Panel REQ-03: the container's user may run the chat launcher
+    # as library-chat, written after the agents' loop.
+    (chat_rule,) = re.findall(r"printf ('Defaults>library-chat[^']*') ", dockerfile)
     script = (f'lib=/usr/local/lib/pm-agents\nprintf {root_rule} "$lib"\n'
               f'while read -r agent suffix; do case "$agent" in \'\' | \'#\'*) continue ;; esac; '
               f'printf {agent_rule} "$agent" "$agent" "$lib"; '
-              f'printf {fetch_rule} "$agent" "$lib"; printf {kill_rule} "$agent"; done < "$1"\n')
+              f'printf {fetch_rule} "$agent" "$lib"; printf {kill_rule} "$agent"; done < "$1"\n'
+              f'printf {chat_rule} "$lib"\n')
     out = subprocess.run(['sh', '-c', script, 'sh', str(PM_AGENTS / 'agents')],
                          capture_output=True, text=True, timeout=30, check=True).stdout
     return out.splitlines()
 
 
-def test_the_agent_user_may_run_only_the_install_as_root_and_only_the_launcher_as_each_agent():
+def test_the_agent_user_may_run_only_the_install_as_root_and_only_the_launchers_as_each_agent_and_the_chat_user():
     # Each agent's user may run one command as root, with no argument: the
     # code mirrors' fetch (v8.2 Shovel Ready Audit Story REQ-05's
     # precondition).
@@ -184,6 +195,11 @@ def test_the_agent_user_may_run_only_the_install_as_root_and_only_the_launcher_a
         'vertair ALL=(pm-adjudicating-agent) NOPASSWD: /usr/local/lib/pm-agents/session',
         'pm-adjudicating-agent ALL=(root) NOPASSWD: /usr/local/lib/pm-agents/fetch-code ""',
         'vertair ALL=(pm-adjudicating-agent) NOPASSWD: /bin/kill',
+        # v9.2 Chat Panel REQ-03: the chat launcher, as library-chat, keeping
+        # the environment the chat process gives it. library-chat itself may
+        # run nothing, so it has no fetch-code rule (REQ-08).
+        'Defaults>library-chat !env_reset',
+        'vertair ALL=(library-chat) NOPASSWD: /usr/local/lib/pm-agents/chat/launch',
     ]
 
 
@@ -193,6 +209,138 @@ def test_the_sudo_rules_parse(tmp_path):
     rules.write_text('\n'.join(_sudoers_rules()) + '\n')
     result = subprocess.run(['visudo', '-c', '-f', str(rules)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# ---------------------------------------- the chat user (v9.2 Chat Panel)
+
+CHAT_USER = 'library-chat'
+
+
+def _agents_loop(dockerfile: str) -> str:
+    start = dockerfile.index('while read -r agent suffix; do')
+    return dockerfile[start:dockerfile.index('done < "$lib/agents"', start)]
+
+
+def test_the_chat_user_is_created_apart_from_the_agents_list_in_the_agents_group():
+    """Chat Panel REQ-03, REQ-08: library-chat is created after the agents'
+    loop, so it is no PM Agent and gets neither a fetch-code rule nor a
+    library credential; it is in the agent user's group, which writes the
+    library and reads /run/secrets/harness; and it has a directory only it
+    can enter, for its sessions' homes."""
+    dockerfile = (PM_AGENTS / 'Dockerfile').read_text()
+    create = 'adduser -S -D -H -G "$group" -s /sbin/nologin library-chat'
+    assert dockerfile.count(create) == 1
+    loop = _agents_loop(dockerfile)
+    assert CHAT_USER not in loop
+    assert dockerfile.index(create) > dockerfile.index('done < "$lib/agents"')
+    assert ('mkdir "$state/chat-sessions" && chown library-chat "$state/chat-sessions" '
+            '&& chmod 0700 "$state/chat-sessions"') in dockerfile
+    # The launcher's default is that directory, and the harness's credential
+    # directory the one install-credentials fills for the agents' group.
+    launch = (PM_AGENTS / 'chat' / 'launch').read_text()
+    assert 'chat_root="${PM_AGENTS_CHAT_ROOT:-/var/lib/pm-agents/chat-sessions}"' in launch
+    assert 'harness_dir="${PM_AGENTS_HARNESS_DIR:-/run/secrets/harness}"' in launch
+    # The chat process and its launcher are in the image, the launcher
+    # executable.
+    assert re.search(r'^COPY chat /usr/local/lib/pm-agents/chat/$', dockerfile, re.M)
+    assert 'chmod 0755 "$lib/chat/launch"' in dockerfile
+    # The rule the chat user gets is only the one the container's user holds
+    # for it (the full rule list is asserted above); library-chat itself runs
+    # nothing through sudo.
+    assert not [rule for rule in _sudoers_rules() if rule.startswith(f'{CHAT_USER} ')]
+
+
+def test_the_chat_user_is_in_no_agents_list_catalog_or_project():
+    """Chat Panel REQ-08: library-chat is never a dispatch target."""
+    listed = [line.split()[0] for line in (PM_AGENTS / 'agents').read_text().splitlines()
+              if line.strip() and not line.startswith('#')]
+    assert CHAT_USER not in listed
+    configs = [SOURCE_ROOT / 'services' / 'scrummaster' / 'config',
+               SOURCE_ROOT / 'services' / 'scrummaster' / 'test' / 'fixtures']
+    for config in configs:
+        catalog = json.loads((config / 'agents.json').read_text())
+        assert CHAT_USER not in [entry['id'] for entry in catalog['agents']]
+        projects = json.loads((config / 'projects.json').read_text())['projects']
+        assert not [project['name'] for project in projects if CHAT_USER in project.get('agents', [])]
+
+
+def test_the_chat_launcher_gives_each_session_its_own_home_umask_and_the_harness_credential(tmp_path):
+    """Chat Panel REQ-03, run directly (the chat process's own tests run it
+    through the runner and sudo): umask 002, a home and temporary directory
+    named for the session under the chat user's directory, the harness's
+    credential exported, the working tree as the working directory, and a
+    session id that is not one refused."""
+    chat_root, harness, worktree = tmp_path / 'chat-sessions', tmp_path / 'harness', tmp_path / 'library'
+    for directory in (chat_root, harness, worktree):
+        directory.mkdir()
+    (harness / 'HARNESS_CREDENTIAL').write_text('harness-value\n')
+    (harness / 'not-a-name').write_text('skipped\n')
+    record = tmp_path / 'record.json'
+    tool = _executable(tmp_path / 'tool', '#!/usr/bin/env bash\nprompt="$(cat)"\n'
+                       'node -e \'require("fs").writeFileSync(process.argv[1], JSON.stringify({argv: '
+                       'process.argv.slice(2), env: process.env, cwd: process.cwd(), '
+                       'umask: process.umask().toString(8)}))\' "$TEST_RECORD" "$prompt" "$@"\n')
+    session_id = str(uuid.uuid4())
+    env = {'PATH': os.environ['PATH'], 'PM_AGENTS_CHAT_ROOT': str(chat_root), 'PM_AGENTS_HARNESS_DIR': str(harness),
+           'VERTAIR_CHAT_SESSION_ID': session_id, 'VERTAIR_CHAT_WORKDIR': str(worktree),
+           'TEST_RECORD': str(record)}
+    result = subprocess.run([str(PM_AGENTS / 'chat' / 'launch'), str(tool), 'an argument'], input='the prompt',
+                            env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    ran = json.loads(record.read_text())
+    assert ran['argv'] == ['the prompt', 'an argument']
+    assert ran['cwd'] == str(worktree)
+    assert ran['umask'] == '2'
+    assert ran['env']['HOME'] == str(chat_root / session_id / 'home')
+    assert ran['env']['TMPDIR'] == str(chat_root / session_id / 'tmp')
+    assert stat.S_IMODE(os.stat(chat_root / session_id).st_mode) == 0o700
+    assert ran['env']['HARNESS_CREDENTIAL'] == 'harness-value'
+    assert 'not-a-name' not in ran['env']
+
+    refused = subprocess.run([str(PM_AGENTS / 'chat' / 'launch'), str(tool)],
+                             env={**env, 'VERTAIR_CHAT_SESSION_ID': '../escape'},
+                             capture_output=True, text=True, timeout=60)
+    assert refused.returncode == 64
+    assert 'is not a session id' in refused.stderr
+
+
+def test_an_assignment_to_the_chat_user_is_refused_on_the_internal_port(clean_db):
+    """Chat Panel REQ-08: POST /admin/work-items assigning a configured
+    project's item to library-chat answers 400 ASSIGNMENT_REJECTED naming
+    UNKNOWN_AGENT, as any agent id outside the catalog is."""
+    from django.test import Client
+
+    from workitems.models import WorkItem
+
+    item_id = uuid.uuid4()
+    response = Client().post('/admin/work-items', data=json.dumps({
+        'id': str(item_id), 'project': 'test-project', 'type': 'task', 'displayName': 'For the chat user',
+        'assigneeAgentId': CHAT_USER,
+    }), content_type='application/json')
+    assert response.status_code == 400
+    body = response.json()
+    assert body['error'] == 'ASSIGNMENT_REJECTED'
+    assert 'UNKNOWN_AGENT' in body['message'] and f'"{CHAT_USER}"' in body['message']
+    assert not WorkItem.objects.filter(id=item_id).exists()
+
+
+def test_the_admin_work_item_form_refuses_an_assignment_to_the_chat_user(clean_db):
+    """Chat Panel REQ-08: the admin's work-item form refuses the same
+    assignment, and the item keeps no assignee."""
+    from tests.test_admin import _admin_client, _work_item_form
+    from workitems import store
+    from workitems.models import WorkItem
+
+    client = _admin_client(clean_db)
+    item_id = uuid.uuid4()
+    store.create_work_item({'id': item_id, 'project': 'test-project', 'type': 'task', 'displayName': 'X'})
+    response = client.post(f'/django-admin/workitems/workitem/{item_id}/change/',
+                           data=_work_item_form(item_id, {'assignee_agent_id': CHAT_USER}))
+    assert response.status_code in (200, 302)
+    page = client.get(response.headers['Location']).content.decode() if response.status_code == 302 \
+        else response.content.decode()
+    assert 'UNKNOWN_AGENT' in page
+    assert WorkItem.objects.get(id=item_id).assignee_agent_id in (None, '')
 
 
 def test_each_agent_has_a_user_and_a_directory_only_it_can_enter():
@@ -247,10 +395,13 @@ def test_the_entrypoint_starts_one_runtime_per_project_enabling_a_pm_agent(tmp_p
     assert calls[0]['argv'] == ['-n', '/usr/local/lib/pm-agents/install-credentials']
 
     starts = [call for call in calls if call['cmd'] == 'pm2' and call['argv'][:1] == ['start']]
+    # v9.2 Chat Panel REQ-03: the chat process starts beside the subscribers.
     assert [call['argv'] for call in starts] == [
         RUNTIME_START + ['--name', 'subscriber-alpha'] + RUNTIME_COMMAND,
         RUNTIME_START + ['--name', 'subscriber-gamma'] + RUNTIME_COMMAND,
+        ['start', str(PM_AGENTS / 'chat' / 'chat-process.js'), '--name', 'chat'],
     ]
+    _assert_the_chat_process_start(starts[-1], state)
     homes, tmps = set(), set()
     for call, project in zip(starts, ['alpha', 'gamma']):
         env = call['env']
@@ -268,10 +419,24 @@ def test_the_entrypoint_starts_one_runtime_per_project_enabling_a_pm_agent(tmp_p
     assert len(homes) == 2 and len(tmps) == 2
 
 
-def test_the_entrypoint_starts_none_when_no_project_enables_a_pm_agent(tmp_path):
-    result, calls, _ = _run_entrypoint(tmp_path, [{'name': 'beta', 'agents': ['backend-agent']}])
+def _assert_the_chat_process_start(call, state):
+    """v9.2 Chat Panel REQ-03: the chat process runs each session through
+    the chat launcher, with pm2's home, and no subscriber's variables."""
+    env = call['env']
+    assert env['VERTAIR_CHAT_LAUNCHER'] == str(PM_AGENTS / 'chat' / 'launch')
+    assert env['PM2_HOME'] == str(state / 'pm2')
+    for name in ('PROJECT_NAME', 'AGENT_CHANNEL_SUFFIXES', 'VERTAIR_SESSION_LAUNCHER'):
+        assert name not in env
+
+
+def test_the_entrypoint_starts_no_subscriber_and_only_the_chat_process_when_no_project_enables_a_pm_agent(tmp_path):
+    result, calls, state = _run_entrypoint(tmp_path, [{'name': 'beta', 'agents': ['backend-agent']}])
     assert result.returncode == 0, result.stderr
-    assert not [call for call in calls if call['cmd'] == 'pm2' and call['argv'][:1] == ['start']]
+    starts = [call for call in calls if call['cmd'] == 'pm2' and call['argv'][:1] == ['start']]
+    # v9.2 Chat Panel REQ-03: the chat process starts even then.
+    assert [call['argv'] for call in starts] == [
+        ['start', str(PM_AGENTS / 'chat' / 'chat-process.js'), '--name', 'chat']]
+    _assert_the_chat_process_start(starts[0], state)
     assert 'no runtime started' in result.stderr
     assert result.stdout.rstrip().endswith('the container command ran')
 

@@ -28,8 +28,13 @@ require_command docker
   || die "services/core/.env is missing — scripts/startup/derive-env.sh has not run"
 
 CORE_COMPOSE_FILES=(-f docker-compose.yml)
-if publish_address="$(env_file_get "$VERTAIR_ROOT/services/core/.env" CORE_PUBLISH_ADDRESS)" \
-    && [[ -n "$publish_address" ]]; then
+publish_address="$(env_file_get "$VERTAIR_ROOT/services/core/.env" CORE_PUBLISH_ADDRESS || true)"
+# Leading and trailing whitespace, a carriage return included, is removed, as
+# validate-env.sh removes it before checking the address; Docker would refuse
+# the padded value.
+publish_address="${publish_address#"${publish_address%%[![:space:]]*}"}"
+publish_address="${publish_address%"${publish_address##*[![:space:]]}"}"
+if [[ -n "$publish_address" ]]; then
   PUBLISH_OVERRIDE="$(mktemp "${TMPDIR:-/tmp}/core-publish-address.XXXXXX")"
   trap 'rm -f "$PUBLISH_OVERRIDE"' EXIT
   # The published container port, core/settings.py's PUBLISHED_CONTAINER_PORT,

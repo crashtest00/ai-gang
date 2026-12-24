@@ -518,6 +518,43 @@ test('BF-053: two events for one arrival dispatch once; a later arrival at ready
   assert.equal(sent[1].taskId, 'wi-arrive');
 });
 
+test('BF-053: a read racing the dispatch\'s own move to in-progress does not dispatch again', async (t) => {
+  // Core's full read takes the item and its history in separate queries. The
+  // second event's read can show status 'ready' while the history already
+  // ends ready -> in-progress (the first dispatch's transition, committed
+  // between the two queries). It is the same arrival, so it must not dispatch.
+  const rows = [
+    { id: 'h-1', field: 'status', old_value: null, new_value: 'proposed' },
+    { id: 'h-2', field: 'status', old_value: 'proposed', new_value: 'ready' },
+  ];
+  let reads = 0;
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => {
+    reads += 1;
+    const history = reads === 1 ? rows
+      : [...rows, { id: 'h-3', field: 'status', old_value: 'ready', new_value: 'in-progress' }];
+    return {
+      id: 'wi-race', project: PROJECT, type: 'task', status: 'ready',
+      assignee_agent_id: 'backend-agent', external_key: null, parent_id: null,
+      display_name: 'X', description: '', comments: [], history: JSON.parse(JSON.stringify(history)),
+    };
+  });
+  t.mock.method(canonicalWorkItems, 'getMode', async () => ({ mode: 'local', jiraProjectKey: null }));
+  const published = [];
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (_p, payload) => { published.push(payload); });
+  const dispatched = [];
+  t.mock.method(handlers, 'dispatchTask', async (issue) => { dispatched.push(issue.key); });
+  const event = (messageId, eventType) => ({
+    messageId, payload: { eventType, workItemId: 'wi-race', data: { id: 'wi-race' } },
+  });
+
+  await handleWorkItemEventEnvelope(event('ev-created', 'work_item.created'), PROJECT);
+  await handleWorkItemEventEnvelope(event('ev-changed', 'work_item.status_changed'), PROJECT);
+
+  assert.deepEqual(dispatched, ['wi-race'], 'one arrival at ready, one dispatch');
+  assert.equal(published.filter(p => p.status === 'in-progress').length, 1, 'one move to in-progress');
+  assert.deepEqual([...fakeRedis.keys.keys()], ['vertair:dispatch:arrival:ready:wi-race:h-2']);
+});
+
 test('BF-053: an event that loses the arrival claim neither touches the Task nor publishes the transition', async (t) => {
   t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
     id: 'wi-lost', project: PROJECT, type: 'task', status: 'ready', assignee_agent_id: 'backend-agent',

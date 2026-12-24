@@ -1,0 +1,140 @@
+/* Vertair's brand tokens (The Score): the values only, copied from the brand's token set. Its own font files are not shipped here. */
+:root, [data-theme="light"] {
+  --bone: #eeece5;
+  --bone-raised: #f8f7f3;
+  --bone-sunken: #e3e1d9;
+  --aluminium: #cbccc8;
+  --steel: #80858b;
+  --graphite: #22262b;
+  --graphite-soft: #565b61;
+  --border: #757a80;
+  --cobalt: #1f4fb4;
+  --carmine: #9b1e3e;
+  --brass: #7a5b14;
+  --focus: var(--cobalt);
+  --positive: #2e6b4f;
+  --caution: var(--brass);
+  --critical: var(--carmine);
+  --inverse: #22262b;
+  --on-inverse: #eeece5;
+  --on-inverse-soft: #cbccc8;
+  --cobalt-light: #8eaef0;
+  --carmine-light: #e8809a;
+  --brass-light: #c9a45a;
+}
+[data-theme="dark"] {
+  --bone: #1b1e22;
+  --bone-raised: #24282d;
+  --bone-sunken: #15181b;
+  --aluminium: #3a3f45;
+  --steel: #6b7076;
+  --graphite: #eceae3;
+  --graphite-soft: #a9adb2;
+  --border: #7c8187;
+  --cobalt: #8eaef0;
+  --carmine: #e8809a;
+  --brass: #c9a45a;
+  --focus: var(--cobalt);
+  --positive: #72b892;
+  --caution: var(--brass);
+  --critical: var(--carmine);
+  --inverse: #101215;
+  --on-inverse: #eceae3;
+  --on-inverse-soft: #a9adb2;
+  --cobalt-light: #8eaef0;
+  --carmine-light: #e8809a;
+  --brass-light: #c9a45a;
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 40px;
+  --space-6: 64px;
+  --radius-none: 0;
+  --radius-sm: 2px;
+  --font-score-sans: "Libre Franklin", "Franklin Gothic Medium", system-ui, sans-serif;
+  --font-score-serif: "Newsreader 14pt", "Newsreader", "Iowan Old Style", Georgia, serif;
+  --font-newsreader-14pt: 'Newsreader 14pt', sans-serif;
+  --text-score-display: 500 52px/56px var(--font-score-sans);
+  --text-score-title: 600 32px/38px var(--font-score-sans);
+  --text-score-heading: 600 24px/30px var(--font-score-sans);
+  --text-score-subheading: 600 18px/26px var(--font-score-sans);
+  --text-score-ui: 500 14px/20px var(--font-score-sans);
+  --text-score-label: 600 12px/16px var(--font-score-sans);
+  --text-score-lead: 400 21px/30px var(--font-newsreader-14pt);
+  --text-score-body: 400 17px/26px var(--font-score-serif);
+  --text-score-caption: 400 14px/20px var(--font-score-serif);
+  --text-score-running-head: 500 13px/16px var(--font-score-serif);
+}
+.score-display {
+  font-family: var(--font-score-sans);
+  font-size: 52px;
+  line-height: 56px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.score-title {
+  font-family: var(--font-score-sans);
+  font-size: 32px;
+  line-height: 38px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+.score-heading {
+  font-family: var(--font-score-sans);
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.score-subheading {
+  font-family: var(--font-score-sans);
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.score-ui {
+  font-family: var(--font-score-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.score-label {
+  font-family: var(--font-score-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+.score-lead {
+  font-family: var(--font-newsreader-14pt);
+  font-size: 21px;
+  line-height: 30px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.score-body {
+  font-family: var(--font-score-serif);
+  font-size: 17px;
+  line-height: 26px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.score-caption {
+  font-family: var(--font-score-serif);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.score-running-head {
+  font-family: var(--font-score-serif);
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+}

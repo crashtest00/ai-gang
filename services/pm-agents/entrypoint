@@ -19,7 +19,11 @@
 #        agent's own user through `session` (setup/runtime/turn.ts).
 #    A runtime reads its project's token for Core's API from
 #    /run/secrets/core/<project>, which install-credentials copied.
-# 3. Runs the container's command (`tail -f /dev/null`).
+# 3. Starts the chat process (chat/chat-process.js, Chat Panel REQ-03), under
+#    pm2, beside the runtimes, whether or not any project enables a PM
+#    Agent, with VERTAIR_CHAT_LAUNCHER, so it runs each chat session's tool
+#    as the chat user library-chat through the chat launcher (chat/launch).
+# 4. Runs the container's command (`tail -f /dev/null`).
 #
 # The project configuration is read once, here: a project enabled or
 # disabled later takes effect when this container restarts, as ScrumMaster
@@ -62,5 +66,9 @@ for project in $projects; do
     pm2 start tini --name "subscriber-$project" --interpreter none -- -s -- node "$agent_docs/runtime/main.ts"
   echo "[pm-agents] runtime for $project consumes $suffixes, home $dir/home, temporary directory $dir/tmp"
 done
+
+VERTAIR_CHAT_LAUNCHER="$lib/chat/launch" \
+  pm2 start "$lib/chat/chat-process.js" --name chat
+echo "[pm-agents] chat process started; it runs each chat session as library-chat"
 
 exec "$@"

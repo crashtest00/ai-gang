@@ -9,7 +9,7 @@
 // project is found from a checkout under a projects root, the payload goes
 // through the real commons validator, and the publish tool is a stand-in for
 // the Redis write only. What needs a Jenkins instance (the listener firing on a
-// real compile failure) is the live check named in the squash list.
+// real compile failure) is checked only on a running Jenkins.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

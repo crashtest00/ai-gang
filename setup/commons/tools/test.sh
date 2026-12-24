@@ -12,6 +12,11 @@
 #                                 module manifests
 #   ../../binding/tables.test.js  the binding's tool and model tables
 #   ../../../services/pm-agents/code-access.test.js  the PM Agents code mirror
+#   ../../../services/pm-agents/chat/chat-process.test.js  the PM Agents
+#                                 container's chat process, against real Redis
+#                                 (Chat Panel REQ-03, REQ-06, REQ-07)
+#   ../../../services/pm-agents/chat/adapters/conformance.test.js  the chat
+#                                 adapter conformance test (Chat Panel REQ-04)
 #
 # The two a2a files run their tool as a real child process against the same
 # test Redis, because that is the path a producer invokes; each writes only to
@@ -29,6 +34,13 @@
 # edit to mirror-repositories, fetch-code, the Dockerfile rule or the compose
 # mount could regress with every suite green. It needs git only (no Redis, no
 # npm package); it builds temporary repositories and runs the mirror script.
+#
+# The two chat files are run from here for the same reason: the chat process
+# is the PM Agents container's, and no other suite reaches it. The chat
+# process's test uses the fixed command stream and live-key names Core's side
+# defines, and deletes every live key as the process does on start, so it
+# must not run beside Core's suite against the same Redis either; the lock
+# below covers it.
 #
 # Runs every test that needs Redis against the real test Redis
 # (services/core/docker-compose.test.yml,
@@ -116,10 +128,15 @@ const { isBuiltin } = require('node:module');
 // Exactly the files this suite loads: every .js in this directory (the four
 // test files and the tools they run as child processes), plus the test files
 // and modules that live in setup/: the snapshot, the suffix module and its
-// test, and the binding's tables test.
+// test, and the binding's tables test. And the chat process's files and its
+// adapters', in services/pm-agents/chat/, which its two test files load.
+const chat = path.join('..', '..', '..', 'services', 'pm-agents', 'chat');
 const files = fs.readdirSync('.').filter((entry) => entry.endsWith('.js'))
   .concat(['dispatch-snapshot.js', 'dispatch-snapshot.test.js', 'channel-suffixes.js', 'channel-suffixes.test.js',
-     path.join('binding', 'tables.test.js')].map((file) => path.join('..', '..', file)));
+     path.join('binding', 'tables.test.js')].map((file) => path.join('..', '..', file)))
+  .concat(fs.readdirSync(chat).filter((entry) => entry.endsWith('.js')).map((entry) => path.join(chat, entry)))
+  .concat(fs.readdirSync(path.join(chat, 'adapters')).filter((entry) => entry.endsWith('.js'))
+    .map((entry) => path.join(chat, 'adapters', entry)));
 
 const names = new Set();
 for (const entry of files) {
@@ -167,4 +184,6 @@ flock "$LOCK_FILE" node --test \
   ../../dispatch-snapshot.test.js \
   ../../channel-suffixes.test.js \
   ../../binding/tables.test.js \
-  ../../../services/pm-agents/code-access.test.js
+  ../../../services/pm-agents/code-access.test.js \
+  ../../../services/pm-agents/chat/chat-process.test.js \
+  ../../../services/pm-agents/chat/adapters/conformance.test.js

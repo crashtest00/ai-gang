@@ -16,6 +16,16 @@ The agent ids are read from the installed modules' manifests
 ``workitems.registry.module_agent_ids``, not from ``workitems.registry``'s
 index, which caches the roster for the life of the process. An id removed
 with its module is refused at its credential's next call.
+
+**A chat session's credential** (class ``chat``, Chat Panel REQ-05, REQ-06)
+is issued by Core when a person starts a chat session (``library.chat``),
+not by an operator, and is not checked against the installed modules. It is
+accepted only while its session's live key exists in Redis: a call with one
+whose live key or session record is gone is refused, and the credential is
+revoked then. When Redis cannot be read, it is refused and not revoked, as
+an agent's is when the manifests cannot be read. An accepted one carries its
+session's record as ``credential.chat_session``, from which the callers take
+the actor's session id and the merge's ``On-behalf-of`` person.
 """
 
 from __future__ import annotations
@@ -30,7 +40,7 @@ from django.utils import timezone
 
 from workitems import registry
 
-from .models import CLASS_SCOPES, CREDENTIAL_CLASS_AGENT, LibraryCredential
+from .models import CLASS_SCOPES, CREDENTIAL_CLASS_AGENT, CREDENTIAL_CLASS_CHAT, LibraryCredential
 
 logger = logging.getLogger(__name__)
 
@@ -97,9 +107,11 @@ def authenticate(request) -> Optional[LibraryCredential]:
     """The live credential a request's bearer token names, or None.
 
     None when the request carries no bearer token, when the token matches no
-    credential, when the credential is revoked, and when an agent
+    credential, when the credential is revoked, when an agent
     credential's name is no longer an agent id an installed module offers (or
-    the manifests cannot be read: the check fails closed)."""
+    the manifests cannot be read: the check fails closed), and when a chat
+    credential's session is no longer live (it is then revoked) or Redis
+    cannot be read."""
     token = bearer_token(request)
     if token is None:
         return None
@@ -114,4 +126,16 @@ def authenticate(request) -> Optional[LibraryCredential]:
             return None
         if credential.name not in known:
             return None
+    if credential.credential_class == CREDENTIAL_CLASS_CHAT:
+        from library import chat  # the library app imports this module; import at use
+
+        try:
+            session = chat.session_for_credential(credential.id)
+        except chat.ChatUnavailable as err:
+            logger.error('chat credential %s refused: cannot read Redis: %s', credential.id, err)
+            return None
+        if session is None:
+            revoke(credential.id)
+            return None
+        credential.chat_session = session
     return credential

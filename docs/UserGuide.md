@@ -297,16 +297,16 @@ Startup refuses these faults:
 
 - a public origin that is not `https://` followed by a host and an optional port;
 - `CORE_PUBLIC_ORIGINS` set while `CORE_TRUSTED_PROXIES` is empty, because every person would then share one login limit;
-- a trusted proxy that is neither an address, a range nor `host`;
-- `CORE_PUBLISH_ADDRESS` set to a loopback or all-interfaces address.
+- a trusted proxy that is neither an address, a range nor `host` (an IPv4-mapped entry such as `::ffff:192.0.2.10` is read as its IPv4 address, and an IPv4-mapped range shorter than `/96` is refused);
+- `CORE_PUBLISH_ADDRESS` set to something that is not an IP address, or to a loopback or all-interfaces address.
 
 Core answers 400 for any host name other than `localhost`, `127.0.0.1`,
 `[::1]`, `core`, `core-api` and the host of each public origin. The
-published port serves only the login, the admin, the library API, static
-files, `/health` and a person's assertion calls. Every other path answers
-404 there; the machine routes that services and agents call are on Core's
-internal port, `core:9100` inside the Docker network, which is never
-published.
+published port serves only the UI's page at `/`, the login, the admin, the
+library API, static files, `/health` and a person's assertion calls. Every
+other path answers 404 there; the machine routes that services and agents
+call are on Core's internal port, `core:9100` inside the Docker network,
+which is never published.
 
 The `CORE_PUBLISH_ADDRESS` mapping is added by platform startup. If you run
 `docker compose up` by hand in `services/core`, you get only the loopback

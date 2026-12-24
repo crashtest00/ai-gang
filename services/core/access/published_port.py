@@ -23,10 +23,10 @@ from django.urls import Resolver404, get_resolver
 
 from assertion_relay import views as assertion_views
 
-# REQ-07's table. `/` serves REQ-01's redirect, `/accounts/` REQ-01's paths
-# (access/urls.py lists them; Django's routing answers 404 for the rest),
-# `/django-admin/` Django's admin, `/api` the library API, `/health` the
-# health check, and `/static/` static files.
+# REQ-07's table. `/` serves the UI's page (UI Core Views REQ-01),
+# `/accounts/` REQ-01's paths (access/urls.py lists them; Django's routing
+# answers 404 for the rest), `/django-admin/` Django's admin, `/api` the
+# library API, `/health` the health check, and `/static/` static files.
 SERVED_PATHS = frozenset({'/', '/api', '/health'})
 SERVED_PREFIXES = ('/accounts/', '/django-admin/', '/api/')
 

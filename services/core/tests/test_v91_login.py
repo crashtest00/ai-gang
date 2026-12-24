@@ -231,9 +231,48 @@ def test_req01_the_served_account_paths_answer(db):
         assert Client().get('/accounts/' + path).status_code != 404, path
 
 
-def test_req01_root_redirects_to_the_admin(db):
+def test_req01_cores_account_routes_are_exactly_req01s_table():
+    """Every route Core lists under /accounts/ is in REQ-01's table, and every
+    path in the table is listed, whatever allauth's settings enable."""
+    import access.urls
+    routes = [str(entry.pattern) for entry in access.urls.urlpatterns]
+    assert len(routes) == len(set(routes))
+    assert set(routes) == set(SERVED_ACCOUNT_PATHS)
+    assert len(SERVED_ACCOUNT_PATHS) == 13
+
+
+# The pages of REQ-01's table no other test fetches as a logged-in person.
+# allauth asks for the password again before a sensitive change, even straight
+# after a login (only a confirmation on its reauthenticate/ page counts): the
+# deactivate page first redirects there, then renders, and the confirmation
+# then also covers the generate page, which renders at once.
+RENDERED_AT_ONCE = ['inactive/', '2fa/reauthenticate/']
+
+
+def test_req01_the_remaining_served_pages_render_for_an_enrolled_logged_in_person(db, clock):
+    secret = give_second_factor(make_user())
+    client = client_at('10.1.0.7')
+    response = post_password(client)
+    assert response.status_code == 302 and response['Location'].startswith(AUTHENTICATE), response
+    assert post_code(client, totp(secret, clock.now)).status_code == 302
+    assert logged_in(client)
+    for path in RENDERED_AT_ONCE:
+        assert client.get('/accounts/' + path).status_code == 200, path
+    path = '2fa/totp/deactivate/'
+    page = client.get('/accounts/' + path)
+    assert page.status_code == 302, page
+    assert urlsplit(page['Location']).path == REAUTHENTICATE, page['Location']
+    confirmed = client.post(page['Location'], {'password': PASSWORD})
+    assert confirmed.status_code == 302 and confirmed['Location'] == '/accounts/' + path, confirmed
+    assert client.get('/accounts/' + path).status_code == 200
+    assert client.get('/accounts/2fa/recovery-codes/generate/').status_code == 200
+
+
+def test_req01_root_serves_the_uis_page_not_a_redirect(db):
+    # UI Core Views REQ-01 replaces the redirect to the admin with the UI's
+    # page; logged out, that page is the one link to log in (REQ-02 there).
     response = Client().get('/')
-    assert response.status_code == 302 and response['Location'] == '/django-admin/'
+    assert response.status_code == 200 and b'href="/accounts/login/?next=%2F"' in response.content
 
 
 # --------------------------------------------------------------------------- REQ-02
@@ -422,6 +461,45 @@ def test_req03_clear_login_limit_lets_that_client_log_in_at_once(db, failing, cl
     assert response.status_code == 302
 
 
+def _login_failed_lock_key(address: str) -> str:
+    """The key of the lock allauth takes around ``address``'s failed-login
+    count, derived through allauth's own ``get_cache_key``."""
+    from django.http import HttpRequest
+    from allauth.core.internal import ratelimit as allauth_ratelimit
+    request = HttpRequest()
+    request.method = 'POST'
+    request.META['REMOTE_ADDR'] = address
+    (rate,) = allauth_ratelimit.get_rates(app='allauth.account', action='login_failed')
+    cache_key = allauth_ratelimit.get_cache_key(request, app='allauth.account', action='login_failed', rate=rate)
+    return f'{cache_key}:lock'
+
+
+def test_req03_clear_login_limit_fails_while_the_counts_lock_is_held_and_clears_once_it_is_free(db):
+    make_user()
+    address = '10.3.0.11'
+    client = client_at(address)
+    _fail_five_times(client)
+    assert_refused_as_limited(post_password(client))
+    lock = _login_failed_lock_key(address)
+    assert cache.add(lock, True, timeout=60)
+    try:
+        result = _manage('clear_login_limit', address)
+        assert result.returncode != 0, result.stdout
+        assert address in result.stderr and 'run the command again' in result.stderr, result.stderr
+        assert 'cleared the failed-login count' not in result.stdout
+        with pytest.raises(CommandError, match=address):
+            call_command('clear_login_limit', address)
+    finally:
+        cache.delete(lock)
+    # The count stands.
+    assert_refused_as_limited(post_password(client))
+
+    result = _manage('clear_login_limit', address)
+    assert result.returncode == 0, result.stderr
+    assert f'cleared the failed-login count of {address}' in result.stdout
+    assert post_password(client).status_code == 302
+
+
 def test_req03_the_host_commands_restore_an_administrators_login_with_no_wait(db, clock, monkeypatch):
     """REQ-03's third check, in-process: an enrolled administrator, a client
     at its limit, and only the host commands."""
@@ -502,20 +580,30 @@ def test_req04_a_right_code_clears_that_clients_count(db, clock):
     assert response.status_code == 302 and response['Location'].startswith(AUTHENTICATE)
 
 
-def test_req04_clearing_djangos_cache_leaves_cores_streams_in_place(db, redis_client):
+def test_req04_clearing_djangos_cache_leaves_cores_streams_in_place(db):
+    """The stream is written and read through Core's own Redis client
+    (``workitems.redis_client``, on ``settings.REDIS_URL``), so this fails if
+    the login counts and Core's streams ever share a logical database."""
     from django.conf import settings
-    stream = 'vertair:v91-login-test:events'
-    redis_client.xadd(stream, {'k': 'v'})
-    cache.set('v91-probe', 'x')
-    assert cache.get('v91-probe') == 'x'
-    location = settings.CACHES['default']['LOCATION']
-    assert urlsplit(location).path == f'/{settings.LOGIN_COUNTS_REDIS_DB}'
-    assert redis_client.connection_pool.connection_kwargs.get('db', 0) != settings.LOGIN_COUNTS_REDIS_DB
+    from workitems import redis_client as core_redis
+    streams = core_redis.new_client()
+    stream = f'vertair:v91-login-test:events:{os.getpid()}'
+    streams.delete(stream)
+    try:
+        streams.xadd(stream, {'k': 'v'})
+        cache.set('v91-probe', 'x')
+        assert cache.get('v91-probe') == 'x'
+        location = settings.CACHES['default']['LOCATION']
+        assert urlsplit(location).path == f'/{settings.LOGIN_COUNTS_REDIS_DB}'
+        assert streams.connection_pool.connection_kwargs.get('db', 0) != settings.LOGIN_COUNTS_REDIS_DB
 
-    cache.clear()
+        cache.clear()
 
-    assert cache.get('v91-probe') is None
-    assert redis_client.xlen(stream) == 1
+        assert cache.get('v91-probe') is None
+        assert streams.xlen(stream) == 1
+    finally:
+        streams.delete(stream)
+        streams.close()
 
 
 def _closed_port() -> int:
