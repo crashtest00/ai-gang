@@ -114,6 +114,10 @@ describe('only web URLs are links (REQ-03)', () => {
     const b = entries('beta')[0];
     expect(b.querySelector('[data-field="url"]')).toHaveTextContent('javascript:alert(1)');
     expect(b.querySelector('a')).toBeNull();
+    const build = b.querySelector('[data-field="build"]');
+    expect(build).not.toBeNull();
+    expect(build!.tagName).toBe('SPAN');
+    expect(build).toHaveTextContent('javascript:alert(2)');
     expect(document.querySelector('a[href^="javascript:"], a[href^="data:"]')).toBeNull();
     expect(entries('preview')[0].querySelector('[data-field="url"]')!.tagName).toBe('SPAN');
   });

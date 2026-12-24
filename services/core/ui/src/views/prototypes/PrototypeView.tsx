@@ -95,11 +95,16 @@ export function PrototypeView({ route, go }: { route: PrototypesRoute; go: (next
                       <span>
                         Time: <time data-field="time">{b.recordedAt}</time>
                       </span>
-                      {b.buildUrl !== '' && isWebUrl(b.buildUrl) && (
-                        <a href={b.buildUrl} target="_blank" rel="noopener noreferrer" data-field="build" className="text-primary">
-                          Build {b.buildIdentifier}
-                        </a>
-                      )}
+                      {b.buildUrl !== '' &&
+                        (isWebUrl(b.buildUrl) ? (
+                          <a href={b.buildUrl} target="_blank" rel="noopener noreferrer" data-field="build" className="text-primary">
+                            Build {b.buildIdentifier}
+                          </a>
+                        ) : (
+                          <span data-field="build">
+                            Build {b.buildIdentifier}: {b.buildUrl}
+                          </span>
+                        ))}
                     </span>
                   </li>
                 ))}
