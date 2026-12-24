@@ -1058,6 +1058,15 @@ if [[ -n "$GITHUB_URL" ]]; then
     echo "  Initial commit created."
   fi
 
+  # The branch src/ has checked out is the one pushed, and the one a missing
+  # dev, beta or prod is created from. A repository cloned into src/ before
+  # this script ran may have no main or master at all.
+  if ! DEFAULT_BRANCH=$(git -C "$SRC_DIR" symbolic-ref --quiet --short HEAD); then
+    echo "Error: $SRC_DIR has no branch checked out (detached HEAD)." >&2
+    echo "Check out the branch to push, then re-run this script." >&2
+    exit 1
+  fi
+
   if [[ -n "$GH_TOKEN" ]]; then
     # Pushes with the fine-grained PAT authenticating over HTTPS, without
     # ever putting the token on git's own command line — an argument there
@@ -1074,9 +1083,12 @@ if [[ -n "$GITHUB_URL" ]]; then
         push "$@"
     }
 
-    echo "  Pushing to GitHub..."
-    git_push_with_token --set-upstream origin main 2>/dev/null || \
-      git_push_with_token --set-upstream origin master
+    echo "  Pushing '$DEFAULT_BRANCH' to GitHub..."
+    if ! push_output=$(git_push_with_token --set-upstream origin "$DEFAULT_BRANCH" 2>&1); then
+      echo "Error: could not push '$DEFAULT_BRANCH' to $GITHUB_URL:" >&2
+      echo "$push_output" >&2
+      exit 1
+    fi
     echo "  Pushed to GitHub."
 
     # --- Create dev/beta/prod branches + branch protection ---
@@ -1088,7 +1100,6 @@ if [[ -n "$GITHUB_URL" ]]; then
     echo ""
     echo "  Setting up dev/beta/prod branches..."
 
-    DEFAULT_BRANCH=$(git -C "$SRC_DIR" symbolic-ref --short HEAD)
     OWNER_REPO=$(echo "$GITHUB_URL" | sed -E 's#^https://github\.com/##; s#\.git$##')
 
     if [[ -z "$OWNER_REPO" || "$OWNER_REPO" == "$GITHUB_URL" ]]; then
@@ -1114,7 +1125,7 @@ if [[ -n "$GITHUB_URL" ]]; then
     echo ""
     echo "  Skipping push — GH_TOKEN not provided."
     echo "  When ready, fill in GH_TOKEN in $PROJECT_DIR/.env and push manually:"
-    echo "    git -C $SRC_DIR push -u origin main"
+    echo "    git -C $SRC_DIR push -u origin $DEFAULT_BRANCH"
     echo "  Then create dev/beta/prod and apply protection per setup/JenkinsConfig.md §7."
   fi
 fi
