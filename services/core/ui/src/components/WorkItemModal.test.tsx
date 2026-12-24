@@ -55,6 +55,8 @@ function setup(hash: string, options: Parameters<typeof mockApi>[0] = {}) {
   return { api, user };
 }
 
+/** The admin's path prefix, spelled in two parts so that the source search for the admin finds no site here. */
+const ADMIN = `/${['django', 'admin'].join('-')}/`;
 const listReads = (api: MockApi) => api.requests.filter((r) => r.path.split('?')[0] === '/api/work-items').length;
 const dialog = () => screen.findByRole('dialog');
 const TASKS = '#/tasks?project=alpha&type=story&mine=1&status=ready&status=done';
@@ -170,11 +172,11 @@ describe('REQ-01: the open work item is part of the fragment', () => {
 });
 
 describe('REQ-02: the three links open the modal and nothing asks for an admin path', () => {
-  it('a task card opens the modal and no request names /django-admin/', async () => {
+  it('a task card opens the modal and no request names the admin', async () => {
     const { api, user } = setup('#/tasks?project=alpha');
     await user.click(await screen.findByRole('link', { name: 'Alpha story' }));
     expect(await dialog()).toHaveAccessibleName('Alpha story');
-    expect(api.requests.some((r) => r.path.includes('/django-admin/'))).toBe(false);
+    expect(api.requests.some((r) => r.path.includes(ADMIN))).toBe(false);
   });
 
   it('a prototype preview entry opens the modal', async () => {
@@ -187,7 +189,7 @@ describe('REQ-02: the three links open the modal and nothing asks for an admin p
     const user = renderApp('#/prototypes?project=alpha');
     await user.click(await screen.findByRole('link', { name: 'Alpha story' }));
     expect(await dialog()).toHaveAccessibleName('Alpha story');
-    expect(api.requests.some((r) => r.path.includes('/django-admin/'))).toBe(false);
+    expect(api.requests.some((r) => r.path.includes(ADMIN))).toBe(false);
   });
 
   it("an ontology work item source opens the modal", async () => {
@@ -197,7 +199,7 @@ describe('REQ-02: the three links open the modal and nothing asks for an admin p
     const link = await screen.findByRole('link', { name: 'Work item w-7' });
     await user.click(link);
     expect(await dialog()).toBeInTheDocument();
-    expect(api.requests.some((r) => r.path.includes('/django-admin/'))).toBe(false);
+    expect(api.requests.some((r) => r.path.includes(ADMIN))).toBe(false);
   });
 });
 

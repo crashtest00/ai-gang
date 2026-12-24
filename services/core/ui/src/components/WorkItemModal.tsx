@@ -57,7 +57,7 @@ function Details({ item }: { item: WorkItemDetail }) {
         </Field>
       </p>
       {item.decision === null && (
-        <section aria-label="Description" className="flex flex-col">
+        <section aria-label="Description" className="flex flex-col overflow-x-auto [&_.cm-content]:!px-0 [&_.cm-content]:!pb-2 [&_.cm-content]:!pt-0">
           {item.description.trim() === '' ? <p className="m-0 text-muted-foreground">No description.</p> : <MarkdownView text={item.description} />}
         </section>
       )}
