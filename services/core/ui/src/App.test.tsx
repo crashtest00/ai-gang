@@ -42,6 +42,15 @@ test('each view opens in one click from any other, and the current one is marked
   await user.click(screen.getByRole('link', { name: 'Documents' }));
   expect(await screen.findByRole('navigation', { name: 'Documents' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Documents' })).toHaveAttribute('aria-current', 'page');
+  await user.click(screen.getByRole('link', { name: 'Ontology' }));
+  expect(await screen.findByRole('heading', { name: 'Ontology' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Ontology' })).toHaveAttribute('aria-current', 'page');
+  await user.click(screen.getByRole('link', { name: 'Workflow' }));
+  expect(await screen.findByRole('heading', { name: 'Workflow' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Workflow' })).toHaveAttribute('aria-current', 'page');
+  await user.click(screen.getByRole('link', { name: 'Prototypes' }));
+  expect(await screen.findByRole('heading', { name: 'Prototypes' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Prototypes' })).toHaveAttribute('aria-current', 'page');
   await user.click(screen.getByRole('link', { name: 'Overview' }));
   expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
 });
@@ -90,7 +99,7 @@ test('a gate answered by a later call replaces the view', async () => {
   expect(screen.queryByRole('heading', { name: 'Tasks' })).toBeNull();
 });
 
-test('every view calls only the library API', async () => {
+test('the overview, tasks and documents views call only the library API', async () => {
   const api = mockApi({ workItems: WORK, files: { 'git/library/strategy/a.md': 'Hi ![p](p.png)\n', 'git/library/strategy/p.png': 'x' } });
   const user = renderApp('#/overview');
   await screen.findByRole('heading', { name: 'Overview' });

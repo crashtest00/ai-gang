@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt } = require('./prompt');
 
-const AGENT = { displayName: 'Backend Agent', definitionPath: '/agent-docs/agents/backend-agent.md' };
+const AGENT = { displayName: 'Backend Agent', instructionPaths: ['/agent-docs/modules/core/instructions/backend-agent.md'] };
 const TASK = { id: 'task-1', contextId: 'ctx-1' };
 const MESSAGE = { messageId: 'msg-1' };
 const ISSUE = { key: 'WI-1', summary: 'Do the thing', description: 'd', projectName: 'hello-world', parent: null, comments: [] };

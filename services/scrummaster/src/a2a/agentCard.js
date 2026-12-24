@@ -2,8 +2,8 @@
 
 const schema = require('./schema');
 
-// Derive a machine-readable AgentCard from a catalog entry's nested
-// `agentCard` block. Routing metadata (id, definitionPath,
+// Derive a machine-readable AgentCard from a manifest entry's nested
+// `agentCard` block. Routing metadata (id, definition, profile,
 // routing.channelSuffix) is a separate concern and is not part of the card.
 //
 // The catalog contract requires only `agentCard.{name,description}` — a

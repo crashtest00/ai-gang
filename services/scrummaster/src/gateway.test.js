@@ -8,7 +8,7 @@ const os = require('node:os');
 const { execFile } = require('node:child_process');
 const { createClient: createRedisClient } = require('redis');
 
-process.env.AGENTS_CATALOG_PATH = path.join(__dirname, '../config/agents.json');
+require('../test/support/agentDocs').useAgentDocs();
 process.env.PROJECTS_CONFIG_PATH = path.join(__dirname, '../config/projects.json');
 process.env.MEMORY_API_URL = '';
 
@@ -17,6 +17,9 @@ const registry = require('./registry');
 const streams = require('./streams');
 const idempotency = require('./idempotency');
 const canonicalWorkItems = require('./canonicalWorkItems');
+// Core's A2A archive holds no earlier record for any Task here, so no dispatch
+// compares versions (Agent Definitions REQ-07); a test that needs one mocks it.
+canonicalWorkItems.getA2ATask = async () => null;
 const handlers = require('./handlers');
 const taskStore = require('./a2a/taskStore');
 const { newMessageId, newArtifactId } = require('./a2a/ids');
@@ -1039,12 +1042,19 @@ test("core's pipeline_retry for a person's task dispatches nobody and logs one p
   assert.match(lines[0], /"pat"/);
 });
 
-test("core's pipeline_retry naming an agent the registry does not know dispatches nobody", async (t) => {
+// Agent Discovery REQ-07: the retry is refused through the not-dispatched
+// report, keyed by the retry, instead of only logged.
+test("core's pipeline_retry naming an agent no installed module offers dispatches nobody and is refused, naming it", async (t) => {
   t.mock.method(redis, 'getClient', () => ({}));
   t.mock.method(redis, 'acquireOnce', async () => true);
   t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
     id: WORK_ITEM_ID, project: PROJECT_NAME, status: 'in-review', assignee_agent_id: 'ghost-agent',
   }));
+  const comments = [];
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload) => {
+    if (payload.command === 'appendComment') comments.push(payload);
+    return { deduped: false };
+  });
   let dispatched = false;
   t.mock.method(handlers, 'dispatchTask', async () => { dispatched = true; });
   const errors = [];
@@ -1055,6 +1065,9 @@ test("core's pipeline_retry naming an agent the registry does not know dispatche
 
   assert.equal(dispatched, false);
   assert.match(errors[0], /ghost-agent/);
+  assert.equal(comments.length, 1);
+  assert.match(comments[0].body, /^\[system\] Not dispatched to ghost-agent: no installed module offers agent `ghost-agent`/);
+  assert.equal(comments[0].sourceMessageId, `pipeline-retry:${WORK_ITEM_ID}:17:pm-not-dispatched`);
 });
 
 // beta_deployed — REQ-01's canonical deployment event. ScrumMaster relays it

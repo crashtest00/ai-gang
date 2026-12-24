@@ -26,7 +26,6 @@ services:
       # Mount shared agent definitions (read-only)
       # All containers can see these best practices
       - ../../setup:/agent-docs:ro
-      - ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro
 
       # The agent harness's session folder, and nothing else of its
       # configuration: this project's subdirectory of the shared harness
@@ -55,7 +54,7 @@ services:
     # Optional: Expose ports for web services
     # Uncomment and customize as needed
     # ports:
-    #   - "3000:3000"  # Node.js apps
+    #   - "8080:8080"  # Node.js apps (the port contract: 8080 inside the container)
     #   - "8000:8000"  # Python/FastAPI apps
     #   - "5173:5173"  # Vite dev server
     

@@ -96,8 +96,9 @@ function waitForExit(child, timeoutMs = 10000) {
 }
 
 // Spawns the real production entry point against the real test Redis,
-// using the shipped config (the same AGENTS_CATALOG_PATH/PROJECTS_CONFIG_PATH
-// every other integration test in this directory points at). Returns once
+// using the shipped project config and the core module's manifest (the same
+// PROJECTS_CONFIG_PATH and VERTAIR_MODULES_PATH every other integration test
+// in this directory points at). Returns once
 // main() has reached app.listen(), i.e. registry.load(), connect(),
 // bootstrapStreams(), startGatewaySubscriber(), startDispatchConsumers()
 // and the first scheduleRetention() pass have all been reached.
@@ -108,7 +109,7 @@ async function spawnScrummaster(extraEnv = {}) {
       ...process.env,
       REDIS_HOST,
       REDIS_PORT,
-      AGENTS_CATALOG_PATH: path.join(CONFIG_DIR, 'agents.json'),
+      VERTAIR_MODULES_PATH: path.join(__dirname, '..', '..', '..', 'setup', 'modules'),
       PROJECTS_CONFIG_PATH: path.join(CONFIG_DIR, 'projects.json'),
       PORT: String(port),
       ...extraEnv,

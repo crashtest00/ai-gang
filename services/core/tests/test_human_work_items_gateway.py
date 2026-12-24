@@ -72,7 +72,7 @@ def test_req12_create_subtask_with_an_invalid_agent_leaves_one_rejection_comment
 
     [body] = rejection_comments(parent_id)
     assert body.startswith('[system] materializeDecomposition rejected: ')
-    assert '"ghost-agent" is not a registered agent' in body
+    assert '"ghost-agent" is not an agent provided by any installed module' in body
     assert 'Permitted agents for this project: refinement-agent, backend-agent' in body
     assert any(line.startswith('Recovery: ') for line in body.split('\n'))
     assert not WorkItem.objects.filter(parent_id=parent_id).exists(), 'no subtask was created'

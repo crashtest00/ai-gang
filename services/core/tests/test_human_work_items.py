@@ -569,7 +569,7 @@ def test_req13_a_rejected_decomposition_lists_the_subtasks_with_reason_permitted
     lines = body.split('\n')
     assert any(line.startswith('Rejected subtasks: ') and ghost in line and unavailable in line for line in lines)
     reason = next(line for line in lines if line.startswith('Reason: '))
-    assert ghost in reason and '"ghost-agent" is not a registered agent' in reason
+    assert ghost in reason and '"ghost-agent" is not an agent provided by any installed module' in reason
     assert unavailable in reason and '"frontend-agent" is a registered agent but is not enabled' in reason
     assert 'Permitted agents for this project: refinement-agent, backend-agent' in lines
     assert any(line.startswith('Recovery: ') for line in lines)

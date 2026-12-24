@@ -2,8 +2,9 @@
 # Step 9 — build and start the project container, reload the services
 # that read the project list at startup, then start Memory's indexer and semantic layer.
 #
-# The container's own entrypoint starts the Redis subscriber under pm2 on
-# every start, so there is no post-start command for anyone to run.
+# The container's own entrypoint starts the agent runtime (setup/runtime/
+# main.ts, under tini, named `subscriber` in pm2) on every start, so there
+# is no post-start command for anyone to run.
 #
 # The reload at the end is the rest of this step. Two services read
 # services/scrummaster/config/projects.json once, when they start, and
@@ -84,6 +85,25 @@ wait_until 30 workitem_commands_consumed "$PROJECT_NAME" \
   || die "the core service is not consuming '$PROJECT_NAME' after the reload — no '$WORKITEM_COMMAND_GROUP' consumer group on $(workitem_command_stream "$PROJECT_NAME")"
 
 log "the core service is consuming commands for '$PROJECT_NAME'"
+
+# The PM Agents container starts here, not at step 3 (Agent Runtime REQ-16):
+# its entrypoint reads the project list once, at start, and starts a runtime
+# for each project whose agents list names a PM Agent, so it must start after
+# step 7 registered the project and after the reload above. Recreated, so a
+# run that finds it already up still reads the current project list.
+# --no-deps: step 3 started its dependency, the core service, with the published
+# address's override file; letting this command recreate that service would
+# drop the override, so only pm-agents is touched here.
+log "starting the PM Agents container, after the reload of ScrumMaster and the core service"
+compose_in services/core up -d --build --force-recreate --no-deps pm-agents \
+  || die "the PM Agents container did not start"
+
+pm_agents_running() {
+  [[ "$(docker inspect -f '{{.State.Running}}' pm-agents 2>/dev/null)" == "true" ]]
+}
+wait_until 45 pm_agents_running \
+  || { status service pm-agents unhealthy; die "the PM Agents container is not running after it was started"; }
+log "the PM Agents container is running"
 
 log "starting Memory's indexer, held back since step 6 so it would not compete with the project container's build"
 compose_in services/memory up -d memory-indexer || die "Memory's indexer did not start"

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 
-process.env.AGENTS_CATALOG_PATH = path.join(__dirname, '../config/agents.json');
+require('../test/support/agentDocs').useAgentDocs();
 process.env.PROJECTS_CONFIG_PATH = path.join(__dirname, '../config/projects.json');
 
 const redis = require('./redis');
@@ -222,11 +222,12 @@ test('handleReleaseAbandoned tears down the preview container', async (t) => {
 });
 
 // REQ-07 — `findBlockedMarker` greps for `BLOCKED <work item id>`, keyed on the
-// canonical id, and the agent role documents are where an agent learns to write
+// canonical id, and the agent instruction files (the core module's, Agent
+// Migration REQ-08) are where an agent learns to write
 // that marker. The two have to agree or a resumed dispatch silently finds
 // nothing, so the documents are read here rather than trusted.
 test('every agent role document teaches the marker format findBlockedMarker searches for', () => {
-  const rolesDir = path.join(__dirname, '..', '..', '..', 'setup', 'agents');
+  const rolesDir = path.join(__dirname, '..', '..', '..', 'setup', 'modules', 'core', 'instructions');
   for (const name of ['backend-agent.md', 'frontend-agent.md', 'devops-agent.md']) {
     const doc = fs.readFileSync(path.join(rolesDir, name), 'utf8');
     assert.match(doc, /BLOCKED <work item id>/,

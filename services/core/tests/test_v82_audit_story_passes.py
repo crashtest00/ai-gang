@@ -470,7 +470,7 @@ def test_req14_a_pass_task_that_fails_with_its_record_open_abandons_it(audit_env
 
 
 def test_req14_a_project_without_pm_drafting_agent_gets_no_next_pass_task_on_any_path(audit_env, monkeypatch):
-    # v8.2 Build Decision 2: where responsible_agent_for returns None, Core
+    # Rule: where responsible_agent_for returns None, Core
     # creates no next pass task after Fail, Refused or Abandoned; each
     # outcome itself is still recorded.
     story = audit_story(audit_env)

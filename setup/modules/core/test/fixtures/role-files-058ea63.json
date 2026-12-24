@@ -1,0 +1,17 @@
+{
+  "replacedSentence": [
+    "(`services/scrummaster/config/agents",
+    ".json`)"
+  ],
+  "sha256": {
+    "backend-agent.md": "ee11bc589f10b03a9c4f5ec12f83e60549d52d4a4fd88f204e78202074fdb277",
+    "devops-agent.md": "2a1ef131e59e2663696b54ecdf2668ef0ec7770eebf8294ead7aa93bddbbf561",
+    "frontend-agent.md": "a4c5f1b008eb0bc0e64163f9555c51686471572bd8330298755f4e5f7b787048",
+    "pm-adjudicating-agent.md": "82ef25a2357bbb49265ca0bac4ebe1b5c22246915e35cbb6ae807581e3767394",
+    "pm-drafting-agent.md": "dab5d0a90a52b302b1815599d6f81ce16686014aca6244829a0d7dbba60af3f6",
+    "refinement-agent.md": "562af1a25bbebc0596c528e6655e501b1a0dce507cc8c00c2322c91482891ed7"
+  },
+  "carried": {
+    "pm-drafting-agent.md": "release/v9.3 e497d36 (v8.2 #184, the agent link resolution) changed this role file after 058ea63; the merge into release/v10.1 carried it here, so its hash is release/v9.3's file"
+  }
+}

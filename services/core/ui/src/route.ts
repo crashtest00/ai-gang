@@ -13,7 +13,13 @@ export type Route =
       /** The statuses whose columns show; undefined shows every column. */
       status?: string[];
     }
-  | { view: 'documents'; ref?: string };
+  | { view: 'documents'; ref?: string }
+  /** The ontology view (Ontology View REQ-04): the node it starts from, and the class its search is limited to (REQ-06). */
+  | { view: 'graph'; node?: string; class?: string }
+  /** The workflow view (Workflow View REQ-04): a project's statuses, or the lifecycle. */
+  | { view: 'workflow'; project?: string; tab?: 'statuses' | 'lifecycle' }
+  /** The prototype view (Prototype View REQ-02): a project's recorded beta and preview URLs. */
+  | { view: 'prototypes'; project?: string };
 
 export type ViewName = Route['view'];
 
@@ -32,6 +38,9 @@ export function parseHash(hash: string): Route {
     return { view: 'tasks', project: one('project'), type: one('type'), mine: params.get('mine') === '1', status };
   }
   if (path === 'documents') return { view: 'documents', ref: one('ref') };
+  if (path === 'graph') return { view: 'graph', node: one('node'), class: one('class') };
+  if (path === 'workflow') return { view: 'workflow', project: one('project'), tab: one('tab') === 'lifecycle' ? 'lifecycle' : one('tab') === 'statuses' ? 'statuses' : undefined };
+  if (path === 'prototypes') return { view: 'prototypes', project: one('project') };
   return { view: 'overview' };
 }
 
@@ -48,6 +57,14 @@ export function formatRoute(route: Route): string {
     }
   } else if (route.view === 'documents' && route.ref !== undefined) {
     params.set('ref', route.ref);
+  } else if (route.view === 'graph') {
+    if (route.node !== undefined) params.set('node', route.node);
+    if (route.class !== undefined) params.set('class', route.class);
+  } else if (route.view === 'prototypes') {
+    if (route.project !== undefined) params.set('project', route.project);
+  } else if (route.view === 'workflow') {
+    if (route.project !== undefined) params.set('project', route.project);
+    if (route.tab !== undefined) params.set('tab', route.tab);
   }
   const search = params.toString();
   return `#/${route.view}${search === '' ? '' : `?${search}`}`;

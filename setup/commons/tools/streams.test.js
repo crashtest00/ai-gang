@@ -5,7 +5,7 @@
  * (services/core/docker-compose.test.yml, redis://localhost:16399 — start it
  * first if it is not already up; never `down` it).
  *
- * Every test drives createConsumer — the consumer setup/subscriber.js runs —
+ * Every test drives createConsumer — the consumer setup/runtime/main.ts runs —
  * through real XREADGROUP/XPENDING/XCLAIM traffic, with millisecond overrides
  * of leaseMs, retryDelayMs and reclaimIntervalMs in place of the 35-minute
  * and 10-minute defaults. The killed consumer is a real child process
@@ -293,7 +293,7 @@ test('an entry queued behind a slow handler in its batch is not reclaimed, and e
 });
 
 test("an entry waiting on another consumer's handler on one serial chain is not reclaimed", async () => {
-  // The field shape: setup/subscriber.js gives a container one consumer per
+  // The field shape: setup/runtime/main.ts gives a container one consumer per
   // stream, all with one name, and runs their handlers on one serial chain.
   const x = names();
   const y = names();

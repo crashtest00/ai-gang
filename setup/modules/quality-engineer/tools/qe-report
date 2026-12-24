@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+// qe-report — the Quality Engineer's one way to submit a verdict.
+//
+// Usage: qe-report '<report JSON>'   (or the JSON on standard input)
+//
+// The report is a JSON list with one entry per acceptance criterion:
+//   { "criterion": "<text>", "verdict": "pass|fail|ambiguous|unverifiable",
+//     "proof": "<file:line, test name or command output>" }      for pass, fail, unverifiable
+//   { "criterion": "<text>", "verdict": "ambiguous", "readings": ["<one>", "<another>"] }
+//
+// The tool reads the criteria itself, from its own work item's acceptance
+// criteria field through Core's work item read (`GET /work-items/<id>?full=true`,
+// which needs no token), by the thread id in the turn's environment: a thread's
+// id is its work item's id. Each non-empty line of the field is one criterion,
+// with a leading `-`, `*` or `<number>.` list marker removed.
+//
+// It refuses, publishing nothing and naming what to fix, a report with a
+// verdict outside the four, an entry with no proof or readings, a criterion
+// not in the field, or a criterion of the field left out. A report it accepts
+// it posts as one comment on the work item through the gateway's `comment`
+// operation (commons `a2a-submit.js`), with the derived overall verdict on its
+// first line, then records that verdict on the thread as `qe-verdict`
+// (commons `thread-state.js`), which the agent's `qe_turn` handler checks. The
+// overall verdict is derived, never read from the report: `fail` if any
+// criterion fails, otherwise `pass`.
+//
+// This file has no extension and so takes its module type from the nearest
+// package.json, which differs between the source tree and a dispatch snapshot.
+// It therefore uses no top-level import, require or await: every module is
+// loaded by a dynamic import, which works under either type.
+
+const TOOL = 'qe-report';
+const VERDICTS = ['pass', 'fail', 'ambiguous', 'unverifiable'];
+const DEFAULT_CORE_URL = 'http://core:9100';
+const VERDICT_KEY = 'qe-verdict';
+const LIST_MARKER = /^(?:[-*]|\d+\.)(?:\s+|$)/;
+
+function refuse(lines, code = 1) {
+  process.stderr.write(`${[`${TOOL}: the report was refused.`, ...lines, 'Nothing was published.'].join('\n')}\n`);
+  process.exit(code);
+}
+
+function normalize(text) {
+  return String(text).trim().replace(LIST_MARKER, '').trim();
+}
+
+function criteriaOf(field) {
+  return String(field || '').split(/\r?\n/).map(normalize).filter(Boolean);
+}
+
+async function readInput(argv) {
+  if (argv.length > 1) refuse([`usage: ${TOOL} '<report JSON>' (or the JSON on standard input); give the report as one argument.`], 64);
+  if (argv.length === 1) return argv[0];
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readCriteria(env) {
+  const threadId = env.VERTAIR_THREAD_ID;
+  if (!threadId) refuse(['This session has no thread: VERTAIR_THREAD_ID is not set. This tool runs inside an agent session.']);
+  const base = (env.VERTAIR_CORE_URL || DEFAULT_CORE_URL).replace(/\/+$/, '');
+  const url = `${base}/work-items/${encodeURIComponent(threadId)}?full=true`;
+  let res;
+  try {
+    res = await fetch(url);
+  } catch (err) {
+    refuse([`Core is unreachable at ${base}: ${err.message}`]);
+  }
+  if (!res.ok) refuse([`Core answered ${res.status} for work item ${threadId}.`]);
+  const item = await res.json();
+  const field = item && item.storyDetail ? item.storyDetail.acceptance_criteria : '';
+  const criteria = criteriaOf(field);
+  if (criteria.length === 0) refuse([`Work item ${threadId} has no acceptance criteria to judge.`]);
+  return criteria;
+}
+
+function nonEmptyString(value) {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+// Every problem the report has, each naming what to fix.
+function problemsOf(report, criteria) {
+  if (!Array.isArray(report)) return ['The report must be a JSON list with one entry per criterion.'];
+  const problems = [];
+  const seen = new Set();
+  report.forEach((entry, index) => {
+    const at = `Entry ${index + 1}`;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      problems.push(`${at} is not an object with criterion, verdict and proof or readings.`);
+      return;
+    }
+    const criterion = nonEmptyString(entry.criterion) ? normalize(entry.criterion) : '';
+    if (!criterion) {
+      problems.push(`${at} has no criterion: copy the criterion's text from the acceptance criteria.`);
+    } else if (!criteria.includes(criterion)) {
+      problems.push(`${at}'s criterion "${criterion}" is not in the work item's acceptance criteria: copy one of them exactly.`);
+    } else if (seen.has(criterion)) {
+      problems.push(`${at} judges "${criterion}" again: give each criterion exactly one entry.`);
+    } else {
+      seen.add(criterion);
+    }
+    if (!VERDICTS.includes(entry.verdict)) {
+      problems.push(`${at}'s verdict ${JSON.stringify(entry.verdict)} is not one of ${VERDICTS.join(', ')}.`);
+    } else if (entry.verdict === 'ambiguous') {
+      const readings = Array.isArray(entry.readings) ? entry.readings.filter(nonEmptyString) : [];
+      if (readings.length < 2) problems.push(`${at} is ambiguous but does not give its readings: list each reading, at least two, in "readings".`);
+    } else if (!nonEmptyString(entry.proof)) {
+      const what = entry.verdict === 'unverifiable' ? 'what you would need to check it' : 'a file:line, a test name or command output';
+      problems.push(`${at} is ${entry.verdict} but has no proof: give ${what} in "proof".`);
+    }
+  });
+  for (const criterion of criteria) {
+    if (!seen.has(criterion)) {
+      problems.push(`The criterion "${criterion}" has no entry: give it a verdict.`);
+    }
+  }
+  return problems;
+}
+
+function commentBody(report, criteria) {
+  const byCriterion = new Map(report.map(entry => [normalize(entry.criterion), entry]));
+  const overall = report.some(entry => entry.verdict === 'fail') ? 'fail' : 'pass';
+  const lines = [overall];
+  const unsettled = criteria.filter(c => ['ambiguous', 'unverifiable'].includes(byCriterion.get(c).verdict));
+  if (unsettled.length) {
+    lines.push('', 'Not counted as a pass:');
+    for (const c of unsettled) lines.push(`- ${byCriterion.get(c).verdict}: ${c}`);
+  }
+  lines.push('', 'Criteria:');
+  criteria.forEach((c, index) => {
+    const entry = byCriterion.get(c);
+    lines.push(`${index + 1}. ${entry.verdict}: ${c}`);
+    if (entry.verdict === 'ambiguous') {
+      for (const reading of entry.readings.filter(nonEmptyString)) lines.push(`   - Reading: ${reading.trim()}`);
+    } else {
+      lines.push(`   ${entry.verdict === 'unverifiable' ? 'Needs' : 'Proof'}: ${entry.proof.trim()}`);
+    }
+  });
+  return { overall, body: lines.join('\n') };
+}
+
+async function main() {
+  const { spawnSync } = await import('node:child_process');
+  const path = await import('node:path');
+  const env = process.env;
+
+  const raw = await readInput(process.argv.slice(2));
+  let report;
+  try {
+    report = JSON.parse(raw);
+  } catch (err) {
+    refuse([`The report is not JSON: ${err.message}`], 64);
+  }
+  const criteria = await readCriteria(env);
+  const problems = problemsOf(report, criteria);
+  if (problems.length) refuse(problems.map(p => `  - ${p}`));
+
+  const { overall, body } = commentBody(report, criteria);
+  if (!env.VERTAIR_COMMONS_DIR) refuse(['This session has no commons directory: VERTAIR_COMMONS_DIR is not set.']);
+  const commonsTool = name => path.join(env.VERTAIR_COMMONS_DIR, 'tools', name);
+
+  const posted = spawnSync(process.execPath, [commonsTool('a2a-submit.js'), 'comment', '--text', body], { env, encoding: 'utf8' });
+  if (posted.status !== 0) {
+    process.stderr.write(posted.stderr || '');
+    process.stderr.write(`${TOOL}: posting the report failed; the verdict was not recorded.\n`);
+    process.exit(posted.status || 1);
+  }
+  process.stdout.write(posted.stdout || '');
+
+  const recorded = spawnSync(process.execPath, [commonsTool('thread-state.js'), 'set', VERDICT_KEY, JSON.stringify(overall)], { env, encoding: 'utf8' });
+  if (recorded.status !== 0) {
+    process.stderr.write(recorded.stderr || '');
+    process.stderr.write(`${TOOL}: the report was posted, but recording the verdict on the thread failed.\n`);
+    process.exit(recorded.status || 1);
+  }
+  process.stdout.write(`${TOOL}: accepted; the overall verdict is ${overall}.\n`);
+}
+
+main().catch(err => {
+  process.stderr.write(`${TOOL}: ${err.stack || err.message}\n`);
+  process.exit(1);
+});

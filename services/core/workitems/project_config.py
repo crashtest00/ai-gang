@@ -112,3 +112,10 @@ def declare_custom_status(project: str, status: str, baseline_status: str, jira_
         project=project, status=status,
         defaults={'baseline_status': baseline_status, 'jira_status_name': jira_status_name},
     )
+
+
+def remove_custom_status(project: str, status: str) -> bool:
+    """Deletes a project's declared custom status; returns whether a row existed.
+    The caller checks that no work item still carries it."""
+    deleted, _ = ProjectStatusConfig.objects.filter(project=project, status=status).delete()
+    return deleted > 0

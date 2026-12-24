@@ -53,7 +53,11 @@ OVERRIDE
   log "publishing the core service's port 9100 on $publish_address as well as on 127.0.0.1"
 fi
 
+# Every service in services/core/docker-compose.yml except pm-agents, which
+# step 9 starts after the project registry is reloaded (Agent Runtime
+# REQ-16): its entrypoint reads the project list once, at start.
 compose_in services/core "${CORE_COMPOSE_FILES[@]}" up -d --build \
+  core-postgres migrate api relay consumers librarian library-reconcile \
   || die "the core service stack did not start"
 
 for _ in $(seq 1 60); do

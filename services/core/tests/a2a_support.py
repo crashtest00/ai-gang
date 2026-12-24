@@ -148,15 +148,15 @@ def core(redis_client, redis_factory):
 # ---------------------------------------------------------------------------
 
 class ScrumMaster:
-    def __init__(self, *, catalog_path: str | None = None, projects_path: str | None = None):
+    def __init__(self, *, modules_path: str | None = None, projects_path: str | None = None):
         from django.conf import settings
         host, port = redis_host_port()
         env = {
             **os.environ,
             'REDIS_HOST': host,
             'REDIS_PORT': port,
-            # The catalog core's registry reads, so both sides see one topology.
-            'AGENTS_CATALOG_PATH': catalog_path or settings.AGENTS_CATALOG_PATH or os.environ['AGENTS_CATALOG_PATH'],
+            # The modules core's registry reads, so both sides see one topology.
+            'VERTAIR_MODULES_PATH': modules_path or settings.VERTAIR_MODULES_PATH or os.environ['VERTAIR_MODULES_PATH'],
             'PROJECTS_CONFIG_PATH': projects_path or settings.PROJECTS_CONFIG_PATH or os.environ['PROJECTS_CONFIG_PATH'],
             # No core HTTP API runs in these tests: the gateway's one read
             # (a work item's status, for a log line) degrades to "not known".

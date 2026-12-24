@@ -107,7 +107,7 @@ what the container builds the agent's own instructions from.
 | 6 | `scripts/startup/start-memory.sh` | Create the shared harness volume, then build and start Memory without its indexer or semantic layer |
 | 7 | `scripts/startup/initialize-project.sh` | Initialize the configured project from the configuration |
 | 8 | `scripts/startup/install-project-dockerfile.sh` | Install the project container's Dockerfile from its stack's template |
-| 9 | `scripts/startup/start-project.sh` | Build and start the project container, reload the services that read the project list at startup, then start Memory's indexer and semantic layer |
+| 9 | `scripts/startup/start-project.sh` | Build and start the project container, reload the services that read the project list at startup, start the PM Agents container, then start Memory's indexer and semantic layer |
 | 10 | `scripts/startup/confirm-health.sh` | Confirm every service is healthy and record the admin address |
 
 Before the first of them, the entrypoint has already run
@@ -187,7 +187,7 @@ Included, performed by the steps above: **2.1** (Redis), **2.2**
 setup), **3.3** (the project map stub `init-project.sh` writes — filling
 it in is still the operator's), **3.4** (Claude Code and git access in the
 project container, exercised by the end-to-end test below) and **3.5**
-(the Redis subscriber, which the project container's own entrypoint
+(the agent runtime, which the project container's own entrypoint
 starts on every start).
 
 Not included, and left exactly as they are for an operator to add
@@ -231,8 +231,8 @@ Before any setup begins, gather enough information to determine the container to
 
 A project is one repository, worked by one container.
 
-- **One container consumes every agent role's stream.** With no suffix set, the container reads the streams of every agent in `services/scrummaster/config/agents.json` except those marked `assignableByRefinement: false` (refinement, backend, frontend, devops and desktop).
-- **A suffix narrows that.** `AGENT_CHANNEL_SUFFIX` (one role) or `AGENT_CHANNEL_SUFFIXES` (a comma-separated list) scopes a container to those roles. Every suffix must be a `routing.channelSuffix` entry in `agents.json`, the canonical agent catalog: `refinement`, `backend`, `frontend`, `devops`, `desktop`, `pm-drafting` or `pm-adjudicating`. A container whose suffix is not one of them exits at start with an error naming it. `init-project.sh` sets neither, so a generated project's container consumes every role.
+- **One container consumes every agent role's stream.** With no suffix set, the container reads the streams of every agent in the installed modules' manifests (`setup/modules/<module>/package.json`) except the two PM Agents, which carry `exception`: archivist, backend, devops, frontend, quality and refinement.
+- **A suffix narrows that.** `AGENT_CHANNEL_SUFFIX` (one role) or `AGENT_CHANNEL_SUFFIXES` (a comma-separated list) scopes a container to those roles. Every suffix must be a `vertair.agents.<id>.routing.channelSuffix` entry in an installed module's manifest, the canonical agent roster: `refinement`, `backend`, `frontend`, `devops`, `pm-drafting` or `pm-adjudicating` with the core module alone. The last two are consumed only by the PM Agents container; a project container never lists them. A container whose suffix is not one of them exits at start with an error naming it. `init-project.sh` sets neither, so a generated project's container consumes every role.
 
 **Novel project types**: If the project doesn't fit a familiar pattern, reason from this principle and explain your reasoning to the human before proceeding — e.g. "This is a monorepo with three packages; since it is one repository, it gets one container." Get confirmation before continuing.
 
@@ -303,7 +303,7 @@ cd ~/vertair && ./scripts/create-jira-fields.sh && ./scripts/create-release-fiel
 ```
 
 This creates:
-- **Agent** (single-select: the seven agents of `services/scrummaster/config/agents.json`: `refinement-agent`, `frontend-agent`, `backend-agent`, `devops-agent`, `desktop-agent`, `pm-drafting-agent`, `pm-adjudicating-agent`)
+- **Agent** (single-select: the six agents of the core module's manifest, `setup/modules/core/package.json`: `refinement-agent`, `frontend-agent`, `backend-agent`, `devops-agent`, `pm-drafting-agent`, `pm-adjudicating-agent`)
 - **Blocked** (single-select: `Yes` / null)
 - 7 story schema fields (paragraph type): `Value Hypothesis`, `Test & Measurement`, `Behavior`, `Acceptance Criteria`, `Constraints`, `Edge Cases`, `Out of Scope`
 - The Release issue type's 5 fields (Target Project, Release Notes, Candidate SHA, Build Identifier, Preview URL) (Abandoned is a workflow status, created by `scripts/init-project.sh`, not by this script)
@@ -379,7 +379,7 @@ engine itself is unavailable, and note that deviation in the run's log:
 
 ```bash
 cd ~/vertair/services/redis && docker compose up -d
-docker compose exec vertair-redis redis-cli ping  # should return PONG
+docker compose exec redis redis-cli ping  # should return PONG
 ```
 
 ### 2.2 ScrumMaster
@@ -770,7 +770,7 @@ target reaches that graph's remediation node (or this script's own
 equivalent guidance) rather than an empty, unexplained repository.
 
 Creates:
-- `projects/<name>/docker-compose.yml` — network, env file, build args (`VERTAIR_UID`, `VERTAIR_GID`), agent-docs mount, the `agents.json` mount at `/agent-config/agents.json`, and the harness mount: the project's subdirectory of `vertair-harness` at `/home/vertair/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
+- `projects/<name>/docker-compose.yml` — network, env file, build args (`VERTAIR_UID`, `VERTAIR_GID`), agent-docs mount (which carries the module manifests at `/agent-docs/modules`), and the harness mount: the project's subdirectory of `vertair-harness` at `/home/vertair/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
 - `vertair-harness:/<name>/` — the project's subdirectory of the shared harness volume, owned by the harness user; created on every run, so a re-created volume gets it back
 - `projects/<name>/.env` — `PROJECT_NAME`, `REDIS_HOST`, the Claude credential (`ANTHROPIC_API_KEY` for `authMethod` `api-key`, `CLAUDE_CODE_OAUTH_TOKEN` for `oauth-token`), `GITHUB_URL`, `GH_TOKEN`
 - `projects/<name>/src/CLAUDE.md` — project map stub
@@ -815,7 +815,7 @@ docker ps  # verify running
 - `AGENT_CHANNEL_SUFFIX=<role>` — optional; omit it and the container consumes every role's stream. Set it (e.g. `backend`) only to narrow the container to that role
 - `GH_TOKEN` — fine-grained PAT scoped to this repo only, needing Contents/Pull requests/Metadata read-write plus **Administration: Read and write** (the last one is only needed at Phase 3.1's branch-protection step, above — a token missing it still works for everything else)
 
-The container needs two mounts in `docker-compose.yml`: `- ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro`, which the subscriber reads to resolve its roles, and the `../../setup:/agent-docs:ro` mount — the whole-directory mount, not a per-file selection: `subscriber.js` requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the subscriber at all.
+The container needs the `../../setup:/agent-docs:ro` mount, from which the runtime reads the module manifests under `/agent-docs/modules` to resolve its roles — the whole-directory mount, not a per-file selection: the runtime requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the runtime at all.
 
 ### 3.3 Project Map (CLAUDE.md)
 
@@ -838,10 +838,10 @@ docker compose exec dev claude --print "say hello" --dangerously-skip-permission
 docker compose exec dev gh auth status
 ```
 
-### 3.5 Start the Redis Subscriber
+### 3.5 Start the Agent Runtime
 
 ```bash
-docker compose exec dev pm2 start /agent-docs/subscriber.js --name subscriber
+docker compose exec dev pm2 start tini --name subscriber --interpreter none -- -s -- node /agent-docs/runtime/main.ts
 docker compose exec dev pm2 list  # verify running
 ```
 
@@ -885,7 +885,7 @@ sufficient on its own, GitHub is available but never required.
 
 ## Phase 4: End-to-End Test
 
-*Write this test based on the topology from Phase 0. The scenario below is a template — adapt it to the actual repos and agent roles in the project.*
+*Write this test based on the topology from Phase 0. The scenario below is a template — adapt it to the project's repository and agent roles in the project.*
 
 ### Create the test story
 
@@ -905,7 +905,7 @@ Adapt the story to match what the project's actual agents can implement.
 
 **`core` leg** (ScrumMaster is not a Jira client and receives no Jira
 webhook — `canonical-delivery-state.md` REQ-09):
-- Verify `core` receives the webhook: `docker compose logs core`
+- Verify `core` receives the webhook: `cd ~/vertair/services/core && docker compose logs api consumers`
 - Verify Agent field on the story is set to `refinement-agent`, by `core`'s
   outbound writer
 - Verify a comment appears: "Ticket received. Assigned to Refinement Agent for decomposition." — posted by the writer, through `core`'s one comment path
@@ -1028,11 +1028,11 @@ cd ~/vertair/services/core && docker compose restart api consumers
 **Project container leg** — the agent ran:
 
 ```bash
-docker exec <project>-dev pm2 list             # subscriber: online
+docker exec <project>-dev pm2 list             # subscriber (the runtime's pm2 name): online
 docker exec <project>-dev pm2 logs subscriber --lines 50 --nostream
 ```
 
-The subscriber's log shows the task being received and Claude Code being
+The runtime's log shows the task being received and Claude Code being
 invoked. This is also the first proof that the container's Claude Code and
 its `gh` credentials work — Phase 3.4's verification, done for real rather
 than as a separate hello-world call.
@@ -1073,7 +1073,7 @@ cd ~/vertair/projects/<name> && docker compose restart
 
 ### Updating agent definitions
 
-Agent definitions in `~/vertair/setup/agents/` are mounted as live volumes into all running containers. A `git pull` on `~/vertair` is sufficient — no container restart required.
+Agent definitions in `~/vertair/setup/modules/` are mounted as live volumes into all running containers. A `git pull` on `~/vertair` is sufficient — no container restart required.
 
 ```bash
 cd ~/vertair && git pull
@@ -1099,7 +1099,7 @@ docker compose up -d --build
 # ScrumMaster activity
 cd ~/vertair/services/scrummaster && docker compose logs -f
 
-# Redis subscriber (inside a project container)
+# Agent runtime (inside a project container; its pm2 name is subscriber)
 docker compose exec dev pm2 logs subscriber
 
 # Jenkins build history

@@ -24,7 +24,9 @@ function createApp() {
   return app;
 }
 
-function start(port = process.env.PORT || 3000) {
+// 8080 is the Beta port contract: the Beta VM's deploy scripts route every
+// project's traffic to that port inside its container.
+function start(port = process.env.PORT || 8080) {
   const app = createApp();
   return app.listen(port, () => {
     // eslint-disable-next-line no-console

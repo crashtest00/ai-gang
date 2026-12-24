@@ -416,7 +416,7 @@ The script will prompt for:
 
 It creates:
 
-- `projects/hello-world/docker-compose.yml` — pre-configured with the `vertair` network, env file, agent-docs mount, the `agents.json` mount (`/agent-config/agents.json`, which the subscriber reads to resolve its roles), and the harness mount (the project's subdirectory of Memory's shared `vertair-harness` volume at `/home/vertair/.claude/projects`, so agent sessions survive a recreate); container startup runs `gh auth setup-git` using `GH_TOKEN`
+- `projects/hello-world/docker-compose.yml` — pre-configured with the `vertair` network, env file, agent-docs mount (the runtime reads the module manifests under `/agent-docs/modules` to resolve its roles), and the harness mount (the project's subdirectory of Memory's shared `vertair-harness` volume at `/home/vertair/.claude/projects`, so agent sessions survive a recreate); container startup runs `gh auth setup-git` using `GH_TOKEN`
 - `projects/hello-world/.env` — with `PROJECT_NAME`, `REDIS_HOST`, the Claude credential for the platform's `authMethod` (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`), `GITHUB_URL`, and `GH_TOKEN`
 - `projects/hello-world/src/CLAUDE.md` — project map stub; fill in before the first agent run
 - The Jira project (company-managed Kanban) with all custom fields applied to every screen
@@ -462,21 +462,21 @@ docker ps  # verify it's running
 
 ```bash
 docker compose exec dev claude --version
-docker compose exec dev ls /agent-docs  # should show agents/, commons/ and the platform files (subscriber.js, SCRUMMASTER_SPEC_v1.md, ...)
+docker compose exec dev ls /agent-docs  # should show binding/, commons/, modules/ and the platform files (runtime/, SCRUMMASTER_SPEC_v1.md, ...)
 ```
 
-### Step 4: Start the Redis subscriber
+### Step 4: Start the agent runtime
 
-The subscriber listens for work from ScrumMaster and invokes Claude Code for each task. Use PM2 so it restarts reliably after crashes or dependency changes:
+The runtime listens for work from ScrumMaster and invokes Claude Code for each task. Use PM2 so it restarts reliably after crashes or dependency changes:
 
 ```bash
-docker compose exec dev pm2 start /agent-docs/subscriber.js --name subscriber
+docker compose exec dev pm2 start tini --name subscriber --interpreter none -- -s -- node /agent-docs/runtime/main.ts
 ```
 
 For quick debugging you can also run it directly:
 
 ```bash
-docker compose exec dev node /agent-docs/subscriber.js &
+docker compose exec dev tini -s -- node /agent-docs/runtime/main.ts &
 ```
 
 ---
@@ -515,7 +515,7 @@ docker compose exec dev ls /agent-docs
 # - ../../setup:/agent-docs:ro
 ```
 
-With no `AGENT_CHANNEL_SUFFIX` set, the container consumes every agent in `agents.json` except those marked `assignableByRefinement: false` (refinement, backend, frontend, devops and desktop). It needs `- ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro` to know them, and a suffix no agent owns makes it exit at start with an error naming the suffix.
+With no `AGENT_CHANNEL_SUFFIX` set, the container consumes every agent in the installed modules' manifests except the two PM Agents, which carry `exception`: archivist, backend, devops, frontend, quality and refinement. It reads the manifests through the agent-docs mount, and a suffix no agent owns makes it exit at start with an error naming the suffix.
 
 **Claude Code not found inside container**
 
@@ -528,7 +528,7 @@ docker compose up -d
 **ScrumMaster not routing to this project**
 
 - Confirm `PROJECT_NAME` in `.env` matches the project name recorded on the work items in `core`
-- Confirm the Redis subscriber is running: `docker compose exec dev ps aux | grep subscriber`
+- Confirm the agent runtime is running: `docker compose exec dev ps aux | grep runtime/main.ts`
 - Check ScrumMaster logs: `cd ~/vertair/services/scrummaster && docker compose logs`
 
 ---

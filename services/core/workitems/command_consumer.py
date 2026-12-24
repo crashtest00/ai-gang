@@ -160,7 +160,7 @@ def handle_command(envelope: dict[str, Any]) -> Any:
 # human-work-items.md REQ-13 — the "Reason:" sentence a rejected assignment's
 # comment carries, chosen by its code and naming the requested value.
 _ASSIGNMENT_REASONS = {
-    assignment.UNKNOWN_AGENT: '"{0}" is not a registered agent id in the catalog',
+    assignment.UNKNOWN_AGENT: '"{0}" is not an agent provided by any installed module',
     assignment.AGENT_NOT_AVAILABLE: '"{0}" is a registered agent but is not enabled for this project',
     assignment.UNKNOWN_PROJECT: 'this project has no available-agent configuration, so "{0}" cannot be assigned',
     assignment.UNKNOWN_USER: 'no user account is named "{0}"',

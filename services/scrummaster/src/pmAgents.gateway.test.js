@@ -26,12 +26,15 @@ fs.writeFileSync(PROJECTS_PATH, JSON.stringify({
       'pm-drafting-agent', 'pm-adjudicating-agent'],
   }],
 }));
-process.env.AGENTS_CATALOG_PATH = path.join(__dirname, '../config/agents.json');
+require('../test/support/agentDocs').useAgentDocs();
 process.env.PROJECTS_CONFIG_PATH = PROJECTS_PATH;
 process.env.MEMORY_API_URL = '';
 
 const redis = require('./redis');
 const canonicalWorkItems = require('./canonicalWorkItems');
+// Core's A2A archive holds no earlier record for any Task here, so no dispatch
+// compares versions (Agent Definitions REQ-07); a test that needs one mocks it.
+canonicalWorkItems.getA2ATask = async () => null;
 const taskStore = require('./a2a/taskStore');
 const { newMessageId } = require('./a2a/ids');
 const { buildTextPart, buildDataPart, buildMessage, buildTask, buildArtifact } = require('./a2a/parts');

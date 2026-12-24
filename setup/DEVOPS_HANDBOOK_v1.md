@@ -108,14 +108,9 @@ Each project lives entirely on its own droplet. There is no shared CI/CD infrast
 
 The core constraint is that each project must be bootstrappable from a fresh droplet by cloning `vertair` and running the init scripts. A shared Jenkins would break that guarantee. Jenkins config lives in `vertair` at `jenkins/`, and `init-jenkins.sh` builds and runs it from there on each droplet — the codebase stays DRY but each deployment is independent.
 
-### Repo Count: Decide at Project Initiation
+### One Repository Per Project
 
-> **Architectural decision required before running `init-project.sh`.**
-
-A project may have one repo (`hello-world`) or multiple (`hello-world-fe`, `hello-world-be`, `hello-world-ext`). This decision affects how many times `init-repo.sh` must be run and how the Jenkinsfile is structured. It is difficult to change mid-project without rework.
-
-- **Single repo** — run `init-repo.sh` once after `init-project.sh`
-- **Multiple repos** — run `init-repo.sh` once per repo; each gets its own branches, branch protection, GitHub webhook, and Jenkinsfile
+A project is one repository, worked by one container. Run `init-project.sh`, then run `init-repo.sh` once for that repository. The repository gets its own branches, branch protection, GitHub webhook and Jenkinsfile.
 
 ---
 
@@ -142,7 +137,7 @@ Jenkins runs as its own persistent container on the project droplet, alongside t
 └── scripts/
     ├── init-jenkins.sh       # One-time: build and start the Jenkins master
     ├── init-project.sh       # Bootstrap: project folder and registration (Jira only with --connect-jira)
-    └── init-repo.sh          # Per-repo: branches, protection, webhook, Jenkinsfile
+    └── init-repo.sh          # Branches, protection, webhook, Jenkinsfile for the project's repository
 ```
 
 There is one Jenkins config, at `~/vertair/jenkins/`, and no per-project copy.
@@ -193,7 +188,7 @@ runs, not by anything project-specific.
 
 ### GitHub Webhook Configuration
 
-Registered automatically by `init-repo.sh` for each repo. For manual registration or verification:
+Registered automatically by `init-repo.sh` for the project's repository. For manual registration or verification:
 
 1. Go to repository → Settings → Webhooks
 2. Confirm a webhook exists pointing at `http://<droplet-ip>:8080/github-webhook/`
@@ -224,7 +219,7 @@ Jira plugin, no `jira-token` credential and no JCasC site block in
 ### Branch Naming Convention
 
 Branch names carry a work item's `<reference>` — its `External key` when the
-prompt shows one, its `Work item id` otherwise (`setup/agents/devops-agent.md`
+prompt shows one, its `Work item id` otherwise (`setup/modules/core/instructions/devops-agent.md`
 §Key Conventions) — not a Jira-key regex. Jenkins extracts no key from a
 branch name for any tracker purpose: both sites that used to do so are
 removed, not relocated (REQ-01).
@@ -283,7 +278,7 @@ see The Full Lifecycle and Production Promotion below for the full flow.
    - Durably dispatches to the agent's Redis Stream (vertair:agent:{project}:{suffix})
 
 4. SPECIALIST AGENTS WORK
-   - Container's Streams consumer (setup/subscriber.js) invokes Claude Code with prompt
+   - Container's Streams consumer (setup/runtime/main.ts) invokes Claude Code with prompt
    - Agent reads definition file from this dispatch's own snapshot of
      /agent-docs, not from the mount: every dispatch copies the definitions,
      the role handbooks and the agent commons into a snapshot of its own and
@@ -610,8 +605,8 @@ docker system prune -a
 | `plugins.txt` | `~/vertair/jenkins/` | Plugins baked into image at build time |
 | `init-jenkins.sh` | `~/vertair/scripts/` | One-time: build and start the Jenkins master from `~/vertair/jenkins/` |
 | `init-project.sh` | `~/vertair/scripts/` | Bootstrap: project folder and registration (Jira only with `--connect-jira`) |
-| `init-repo.sh` | `~/vertair/scripts/` | Per-repo: branches, protection, webhook, Jenkinsfile |
-| `Jenkinsfile` | Each repo root (generated) | Per-repo pipeline definition |
+| `init-repo.sh` | `~/vertair/scripts/` | Branches, protection, webhook, Jenkinsfile for the project's repository |
+| `Jenkinsfile` | The repository root (generated) | The project's pipeline definition |
 | This handbook | `~/vertair/setup/` | DevOps agent reference |
 
 ---

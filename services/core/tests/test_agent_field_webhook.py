@@ -112,7 +112,7 @@ def test_an_agent_outside_the_catalog_is_one_webhook_failure_and_the_assignee_is
 
 def test_an_agent_not_permitted_for_this_project_is_one_webhook_failure(
         clean_db, monkeypatch, permissive_jira):
-    """`frontend-agent` is a real catalog agent (scrummaster/test/fixtures/agents.json)
+    """`frontend-agent` is a real installed agent (the core module's manifest)
     but not one `test-project`'s own fixture permits — AGENT_NOT_AVAILABLE,
     not UNKNOWN_AGENT, and the same single-failure, not-applied outcome."""
     _set_agent_field_env(monkeypatch)

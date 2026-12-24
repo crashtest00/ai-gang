@@ -28,6 +28,8 @@ const { createClient } = require('redis');
 const { fromStreamFields } = require('./envelope');
 
 const REDIS_URL = process.env.REDIS_TEST_URL || 'redis://localhost:16399';
+// The child's port comes from the same URL, so a lane other than 1 works (v10.1 brief, Open item 2).
+const REDIS_PORT = String(new URL(REDIS_URL).port || 6379);
 const TOOL = path.join(__dirname, 'gateway-publish.js');
 const PROJECT = 'v5-validator-raw-test';
 const STREAM = `vertair:gateway:${PROJECT}`;
@@ -57,7 +59,7 @@ after(async () => {
 // Run the raw entry point on `payload`, either from a file or on stdin.
 // `redisHost`/`redisPort` default to the shared test Redis; one case points them
 // at a closed port instead.
-function publish(payload, { onStdin = false, redisHost = 'localhost', redisPort = '16399' } = {}) {
+function publish(payload, { onStdin = false, redisHost = 'localhost', redisPort = REDIS_PORT } = {}) {
   const json = JSON.stringify(payload);
   const args = [TOOL, PROJECT, onStdin ? '-' : path.join(workDir, `payload-${process.hrtime.bigint()}.json`)];
   if (!onStdin) fs.writeFileSync(args[2], json);
@@ -650,8 +652,8 @@ test('REQ-07: one checker, two entry points — both require the same validator 
   }
 
   const executables = files.filter(f => fs.readFileSync(path.join(__dirname, f), 'utf8').startsWith('#!'));
-  assert.deepEqual(executables.sort(), ['a2a-submit.js', 'gateway-publish.js', 'request-artifact.js'],
-    'no third gateway entry point exists');
+  assert.deepEqual(executables.sort(), ['a2a-submit.js', 'gateway-publish.js', 'request-artifact.js', 'thread-state.js'],
+    'no third gateway entry point exists: thread-state.js reaches Core, not the gateway (Agent Runtime REQ-11)');
 });
 
 // ---------------------------------------------------------------------------

@@ -31,7 +31,7 @@
  * `create_subtask` request must carry `description`, and it must carry
  * `agentFieldValue`. Source states both as required in every place an agent
  * can read them (setup/SCRUMMASTER_SPEC_v1.md's operations table,
- * setup/agents/refinement-agent.md); the handler's defaulting and its
+ * setup/modules/core/instructions/refinement-agent.md); the handler's defaulting and its
  * derive-from-the-summary recovery stay in place as the platform's backstop
  * for producers that do not use this tool.
  *

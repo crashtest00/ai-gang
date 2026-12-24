@@ -11,7 +11,7 @@ const path = require('node:path');
 
 // Point the singleton registry at the fixture catalog/project config before
 // requiring summaryAgent.js (which requires registry.js internally).
-process.env.AGENTS_CATALOG_PATH = path.join(__dirname, '..', 'test', 'fixtures', 'agents.json');
+require('../test/support/agentDocs').useAgentDocs();
 process.env.PROJECTS_CONFIG_PATH = path.join(__dirname, '..', 'test', 'fixtures', 'projects.json');
 delete require.cache[require.resolve('./registry')];
 delete require.cache[require.resolve('./summaryAgent')];
