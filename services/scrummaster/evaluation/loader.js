@@ -7,6 +7,8 @@
 //   documents          Core's admin upload form (artifacts/admin.py: an upload is
 //                      the admin's add view and nothing else), then
 //                      POST /artifacts/<id>/metadata with the manifest's type
+//                      and, for a Feature Specification, the id of the set's
+//                      one PRD (Core refuses one without it)
 //   work items         POST /admin/work-items (the external API's create), each
 //                      with its specification link, then its comments
 //                      (POST /admin/work-items/<id>/comments) and delivery
@@ -45,6 +47,9 @@ const POLL_SECONDS = 10;
 // hold.
 const WORK_ITEM_TYPE = 'story';
 const WORK_ITEM_STATUS = 'proposed';
+
+const PRD_TYPE = 'Major-version PRD';
+const FEATURE_TYPE = 'Feature Specification';
 
 const sleepReal = seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000));
 
@@ -120,7 +125,7 @@ class Loader {
     }
   }
 
-  async uploadDocument(doc) {
+  async uploadDocument(doc, governingPrd) {
     const before = await this.artifactIds();
     const form = new FormData();
     form.append('csrfmiddlewaretoken', this.csrf());
@@ -133,7 +138,7 @@ class Loader {
     if (added.length !== 1) throw new Error(`the upload of ${doc.key} added ${added.length} artifacts, expected one`);
     if (doc.document_type) {
       const typed = await this.admin(`/artifacts/${added[0]}/metadata`, {
-        body: JSON.stringify({ type: doc.document_type }), headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: doc.document_type, governingPrd }), headers: { 'Content-Type': 'application/json' },
       });
       if (typed.status !== 200) throw new Error(`Core refused type "${doc.document_type}" for ${doc.key}: HTTP ${typed.status} ${typed.text.slice(0, 200)}`);
     }
@@ -237,20 +242,34 @@ function recordEvidence(ids, set, ref) {
   };
 }
 
+// The PRD that governs the set's Feature Specifications: its only one. Null when
+// the set holds no Feature Specification, which is when none is needed.
+function governingPrd(documents) {
+  const loaded = documents.filter(d => d.scope !== 'platform');
+  if (!loaded.some(d => d.document_type === FEATURE_TYPE)) return null;
+  const prds = loaded.filter(d => d.document_type === PRD_TYPE);
+  if (prds.length !== 1) {
+    throw new Error(`the set holds Feature Specifications and ${prds.length} documents of type "${PRD_TYPE}", expected exactly one: it governs them`);
+  }
+  return prds[0];
+}
+
 async function loadSet(opts) {
   const digests = verifySet(opts.setDir); // a changed set is never loaded
   const set = readSet(opts.setDir);
+  const prd = governingPrd(set.documents);
   const loader = new Loader(opts);
   const log = loader.log;
   const ids = { documents: {}, records: {}, assertions: {}, platformDocuments: [] };
 
   await loader.login();
-  for (const doc of set.documents) {
+  // The PRD goes first: each Feature Specification is typed with its record's id.
+  for (const doc of prd ? [prd, ...set.documents.filter(d => d !== prd)] : set.documents) {
     if (doc.scope === 'platform') {
       ids.platformDocuments.push(doc.key);
       continue;
     }
-    ids.documents[doc.key] = await loader.uploadDocument(doc);
+    ids.documents[doc.key] = await loader.uploadDocument(doc, doc.document_type === FEATURE_TYPE ? ids.documents[prd.key] : undefined);
     log(`document ${doc.key} -> ${ids.documents[doc.key]}`);
   }
 
