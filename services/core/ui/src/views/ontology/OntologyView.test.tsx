@@ -145,6 +145,7 @@ describe('the graph view (REQ-04)', () => {
     const { sem } = await setup('#/graph?node=a%20b');
     expect(await screen.findByRole('alert')).toHaveTextContent('Not an IRI: a b');
     expect(sem.queries).toHaveLength(0);
+    expect(screen.queryByText('Loading…')).toBeNull();
   });
 
   it('shows a message when Search runs with a malformed class IRI in the fragment, and sends no query', async () => {

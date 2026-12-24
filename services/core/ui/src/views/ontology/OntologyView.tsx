@@ -208,7 +208,7 @@ export function OntologyView({ route, go }: { route: GraphRoute; go: (next: Rout
           <Legend />
           <div className="min-h-0 flex-1 rounded-container border border-border bg-surface">
             {graph === null ? (
-              <p className="m-4 text-muted-foreground">{route.node === undefined ? 'Search for a node to start from.' : 'Loading…'}</p>
+              <p className="m-4 text-muted-foreground">{route.node === undefined ? 'Search for a node to start from.' : error === null ? 'Loading…' : 'No graph to draw.'}</p>
             ) : (
               <GraphCanvas graph={graph} positions={positions} profile={profile} selection={selection} onSelect={setSelection} />
             )}
