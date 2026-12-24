@@ -250,7 +250,7 @@ on a re-upload) and never changes the file.
 
 | Item | Where | Notes |
 | --- | --- | --- |
-| Valid types | table `document_type` (admin: Document types) | Seeded by migration `0003` with six rows. A new type is a row. Primary key is the name; an artifact's `document_type` column references it, so the database refuses any other value and refuses removal of a row a document names. `is_specification` is fixed per row by `ck_document_type_specification_fixed` (true only for Major-version PRD and Feature Specification); the admin does not offer it. |
+| Valid types | table `document_type` (admin: Document types) | Seeded by migration `0003` with six rows, and by `0006` with eight more whose template is empty: Decision Record, Research, Parked Item, Shovel Ready Audit, Release Brief, Post-mortem, Release Notes and Design System. A new type is a row. Primary key is the name; an artifact's `document_type` column references it, so the database refuses any other value and refuses removal of a row a document names. `is_specification` is fixed per row by `ck_document_type_specification_fixed` (true only for Major-version PRD and Feature Specification); the admin does not offer it. |
 | Type | `artifact.document_type` | Set in the admin change view (a single choice) or by the call. |
 | Status | `artifact.status` | One of Draft, WIP, Ready for Audit, Audited, In Progress, Delivered (`ck_artifact_status`). Empty until set. Held only on a specification type: the call refuses it otherwise, and a retype to a non-specification type or no type clears it. Each change is a row in `artifact_status_change` (actor, time, previous value). |
 | Latest commit | `artifact.latest_commit` | Empty in v7.0: no component commits documents. Not settable by the call. |
