@@ -1,7 +1,7 @@
 // The runtime's test suite: node --test setup/runtime/test/index.js
 //
-// cancel.test.js comes first: it puts the init program's stand-in first on
-// PATH, which every turn of every file here runs under.
+// support.js, which each file imports, puts the init program's stand-in
+// first on PATH, which every turn of every file here runs under.
 import './cancel.test.js';
 import './launch.test.js';
 import './core-client.test.js';

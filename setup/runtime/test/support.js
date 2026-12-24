@@ -145,6 +145,19 @@ export function harnessHome() {
   };
 }
 
+// The init program every turn runs under, `tini -s` (Agent Runtime REQ-13).
+// This host has no `tini`, so fixtures/init/ holds a stand-in for it, and
+// importing this file puts that directory first on PATH. Every file that
+// starts a runtime imports this one, the runtime's suite and the conformance
+// suite alike, so each suite and each file stands alone; Core's PM Agents
+// test puts the same directory on its runtime's PATH. The stand-in takes `-s`
+// (and refuses to run without it), makes itself a child subreaper with
+// prctl(PR_SET_CHILD_SUBREAPER), runs the command, passes signals on to it,
+// reaps every child and exits with the command's status, as `tini -s` does.
+// The images' real `tini` is exercised on a test install.
+export const INIT_BIN = path.join(here, 'fixtures', 'init');
+if (!(process.env.PATH || '').startsWith(`${INIT_BIN}:`)) process.env.PATH = `${INIT_BIN}:${process.env.PATH}`;
+
 export const FAST_TIMINGS = {
   leaseRenewMs: 200,
   leaseTtlMs: 2000,

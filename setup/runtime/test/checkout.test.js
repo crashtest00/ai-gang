@@ -96,7 +96,7 @@ test('REQ-12: two writer steps in one project, in two runtimes sharing the check
   // The lock's record in Core: taken, released, taken, released, each take
   // by one thread and each refusal while the other held it.
   const events = lockEvents(ctx);
-  const held = events.filter(e => e.method === 'POST' && e.status === 200);
+  const held = events.filter(e => e.method === 'POST' && e.status === 201);
   const released = events.filter(e => e.method === 'DELETE' && e.status === 200);
   assert.equal(held.length, 2);
   assert.equal(released.length, 2);
@@ -181,7 +181,7 @@ test('REQ-12, REQ-13: after a crash during a writer\'s turn the checkout lock st
   const envelope = taskEnvelope(ctx.project, crashed, dispatchPrompt('DO write crash.txt\nDO hang', { tools: WRITER }));
   await addEntry(redis, ctx.project, envelope);
   const [start] = await waitFor(() => (home.of('start').length ? home.of('start') : null), 30000, 'the writer', runtime.log);
-  const [taken] = lockEvents(ctx).filter(e => e.method === 'POST' && e.status === 200);
+  const [taken] = lockEvents(ctx).filter(e => e.method === 'POST' && e.status === 201);
   // The container dies, and its processes with it.
   await runtime.kill();
   for (const pid of [start.pid, start.ppid]) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }

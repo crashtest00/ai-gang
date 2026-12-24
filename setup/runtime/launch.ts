@@ -1,7 +1,7 @@
 // The binding's launch, moved into the runtime (Agent Runtime REQ-06,
 // REQ-08, REQ-14): `sessionLaunch` and the `## DISPATCH` block's parser,
-// copied from setup/subscriber.js, which stays unchanged until the consumer
-// loop is removed. The block gains two optional fields, `Max session turns`
+// moved from setup/subscriber.js, which v10.1 removes with its consumer
+// loop. The block gains two optional fields, `Max session turns`
 // and `Pin`; each is accepted once, and a block that carries either twice is
 // refused as malformed, as every repeated field is.
 import fs from 'node:fs';

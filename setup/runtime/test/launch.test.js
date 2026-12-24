@@ -1,13 +1,12 @@
-// The runtime's launch (Agent Runtime REQ-06, REQ-08): a copy of the
-// subscriber's dispatch parser and session launch, with the block's two new
-// fields. The subscriber is unchanged, and every block it accepts launches
-// the same session here.
+// The runtime's launch (Agent Runtime REQ-06, REQ-08): the subscriber's
+// dispatch parser and session launch, moved into the runtime, with the
+// block's two new fields. The subscriber is removed (REQ-14), so what it
+// launched is recorded here: every block v10.0's subscriber accepted launches
+// the same session here, and every block it refused is refused with the same
+// message.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { extractPrompt, readToolTable, sessionCommand, sessionLaunch } from '../launch.ts';
-import { GLOBAL_MODULES, SETUP_DIR } from './support.js';
 
 const TABLE = readToolTable();
 const TOOLS = Object.keys(TABLE);
@@ -17,41 +16,47 @@ function block(extra = [], { tools = TOOLS, skills = ['a2a-submit'] } = {}) {
     `Skills: ${skills.join(', ')}`, ...extra, '', 'the prompt'].join('\n');
 }
 
-// The subscriber's own sessionLaunch, which reads PROJECT_NAME and Redis's
-// client at load, run in a child process.
-function subscriberLaunch(prompt) {
-  const script = `
-    const { sessionLaunch } = require(${JSON.stringify(path.join(SETUP_DIR, 'subscriber.js'))});
-    let result;
-    try { result = { ok: sessionLaunch(process.argv[1]) }; } catch (err) { result = { error: err.message }; }
-    process.stdout.write(JSON.stringify(result));
-  `;
-  const run = spawnSync(process.execPath, ['-e', script, prompt], {
-    env: { ...process.env, PROJECT_NAME: 'runtime-launch', NODE_PATH: GLOBAL_MODULES }, encoding: 'utf8', timeout: 30000,
-  });
-  assert.equal(run.status, 0, run.stderr);
-  return JSON.parse(run.stdout);
+// The harness tools the binding's table gives the named rows, in the table's
+// order: what a launch removes from the harness for the rows not granted.
+const harnessTools = rows => TOOLS.filter(row => rows.includes(row)).flatMap(row => TABLE[row]);
+
+// What setup/subscriber.js's sessionLaunch answered for each block, recorded
+// from the subscriber at v10.0's release (Source 9f9f5c7, unchanged through
+// the runtime's first form at 823fe9c) against this table, before v10.1
+// removed it.
+function subscriberLaunched(tools, skills, maxSteps) {
+  const removed = harnessTools(TOOLS.filter(row => !tools.includes(row)));
+  return {
+    prompt: 'the prompt',
+    args: ['--print', '--dangerously-skip-permissions', '--model', 'model-one',
+      ...(removed.length ? [`--disallowedTools=${removed.join(',')}`] : []),
+      ...(maxSteps ? ['--max-turns', String(maxSteps)] : []), '-'],
+    env: { VERTAIR_AGENT_ID: 'backend-agent' },
+    agentId: 'backend-agent', model: 'model-one', tools, skills, maxSteps,
+  };
 }
+const SUBSCRIBER = [
+  [block(), { ok: subscriberLaunched(TOOLS, ['a2a-submit'], null) }],
+  [block([], { tools: TOOLS.slice(0, 1) }), { ok: subscriberLaunched(TOOLS.slice(0, 1), ['a2a-submit'], null) }],
+  [block(['Max steps: 12']), { ok: subscriberLaunched(TOOLS, ['a2a-submit'], 12) }],
+  [block([], { skills: [] }), { ok: subscriberLaunched(TOOLS, [], null) }],
+  ['no block at all', { error: 'the prompt does not open with a ## DISPATCH block, so its session has no definition to run' }],
+  [block(['Model: model-two']), { error: 'malformed ## DISPATCH line: "Model: model-two"' }],
+  [block(['Max steps: 0']), { error: 'malformed ## DISPATCH value for "Max steps": "0"' }],
+  [block(['Unknown: x']), { error: 'malformed ## DISPATCH line: "Unknown: x"' }],
+  [['## DISPATCH', 'Agent id: backend-agent', 'Model: model-one', 'Tools: ', 'Skills: '].join('\n'),
+    { error: '## DISPATCH block is not followed by a prompt' }],
+];
 
 function runtimeLaunch(prompt) {
   try { return { ok: sessionLaunch(prompt, TABLE) }; } catch (err) { return { error: err.message }; }
 }
 
-test('REQ-06: every block the subscriber reads launches the same session here, and every block it refuses is refused with the same message', () => {
-  const prompts = [
-    block(),
-    block([], { tools: TOOLS.slice(0, 1) }),
-    block(['Max steps: 12']),
-    block([], { skills: [] }),
-    'no block at all',
-    block(['Model: model-two']),
-    block(['Max steps: 0']),
-    block(['Unknown: x']),
-    ['## DISPATCH', 'Agent id: backend-agent', 'Model: model-one', 'Tools: ', 'Skills: '].join('\n'),
-  ];
-  for (const prompt of prompts) {
+test('REQ-06: every block the subscriber read launches the same session here, and every block it refused is refused with the same message', () => {
+  // The recorded single-row grant removes every other row's harness tools.
+  assert.ok(harnessTools(TOOLS.slice(1)).length > 0, 'the table maps more than one row to harness tools');
+  for (const [prompt, theirs] of SUBSCRIBER) {
     const ours = runtimeLaunch(prompt);
-    const theirs = subscriberLaunch(prompt);
     if (theirs.error) {
       assert.deepEqual(ours, theirs, prompt);
       continue;
