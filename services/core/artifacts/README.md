@@ -189,6 +189,7 @@ rows are the event history, queryable after the stream is trimmed.
 | `artifact_access_log` | One row per retrieval of a single artifact (the `GET /artifacts` listing writes none), per `internal-work-item-service.md` REQ-04 |
 | `document_type` | Core's table of valid document types (`DocumentType`) |
 | `artifact_status_change` | One row per change of an artifact's status (`ArtifactStatusChange`) |
+| `artifact_governing_prd_change` | One row per change of a Feature Specification's governing PRD (`ArtifactGoverningPrdChange`) |
 | `artifact_supersession` | One row per supersession link between artifacts (`ArtifactSupersession`) |
 | `library_credential` | One row per library credential: id, class, name, scopes, the token's SHA-256, issue and revocation times (`LibraryCredential`) |
 
@@ -197,8 +198,9 @@ work-item side's "does this artifact id resolve" check is a local read
 (spec §4). `library_credential` is not in the admin: the operator's commands
 issue and revoke credentials. Four of them are registered in the Django Admin Panel
 (`admin.py`): `artifact`, `artifact_access_log`, `document_type` and
-`artifact_supersession`. `artifact_status_change` is not; the admin shows
-only an artifact's current status, on its change view.
+`artifact_supersession`. `artifact_status_change` and
+`artifact_governing_prd_change` are not; the admin shows only an artifact's
+current status and governing PRD, on its change view.
 
 `artifact_access_log` is this app's own rather than a row in `workitems`'
 `access_log`, whose subject column is `work_item_id` — an artifact id is
@@ -253,13 +255,14 @@ on a re-upload) and never changes the file.
 | Valid types | table `document_type` (admin: Document types) | Seeded by migration `0003` with six rows, and by `0006` with eight more whose template is empty: Decision Record, Research, Parked Item, Shovel Ready Audit, Release Brief, Post-mortem, Release Notes and Design System. A new type is a row. Primary key is the name; an artifact's `document_type` column references it, so the database refuses any other value and refuses removal of a row a document names. `is_specification` is fixed per row by `ck_document_type_specification_fixed` (true only for Major-version PRD and Feature Specification); the admin does not offer it. |
 | Type | `artifact.document_type` | Set in the admin change view (a single choice) or by the call. |
 | Status | `artifact.status` | One of Draft, WIP, Ready for Audit, Audited, In Progress, Delivered (`ck_artifact_status`). Empty until set. Held only on a specification type: the call refuses it otherwise, and a retype to a non-specification type or no type clears it. Each change is a row in `artifact_status_change` (actor, time, previous value). |
+| Governing PRD | `artifact.governing_prd` | The Major-version PRD a Feature Specification belongs to. `ck_artifact_governing_prd` refuses a link on any other record; the linked record's type is checked in code with its row locked. Required when a document becomes a Feature Specification, by a merge, a registration or a retype; changed but never emptied; cleared by a retype to another type. A PRD that governs a specification cannot be retyped (409). Set in the admin change view or by the call. A link is empty only on a specification typed before migration `0007`: `manage.py fill_governing_prds` sets those from each document's `Governing PRD` row and lists the ones it cannot. Each change is a row in `artifact_governing_prd_change` (actor, time, PRD before and after). |
 | Latest commit | `artifact.latest_commit` | Empty in v7.0: no component commits documents. Not settable by the call. |
 | Supersession | table `artifact_supersession` | One row per link (superseding, superseded, actor, time). Added through the call only; the admin lists links read-only. Removal, self-links and cycles are unspecified and not built. |
 
 ### The call
 
 `POST /artifacts/<id>/metadata`, JSON body, every key optional:
-`{"type": "<name>" | null, "status": "<Draft | WIP | Ready for Audit | Delivered>", "supersedes": ["<artifact id>", ...], "sessionId": "<id>", "taskId": "<work item id>", "basis": ["<artifact id>", ...], "actor": <ignored>}`.
+`{"type": "<name>" | null, "status": "<Draft | WIP | Ready for Audit | Delivered>", "supersedes": ["<artifact id>", ...], "governingPrd": "<artifact id>", "sessionId": "<id>", "taskId": "<work item id>", "basis": ["<artifact id>", ...], "actor": <ignored>}`.
 `taskId` and `basis` are read only when the status is Delivered (an agent's call; `artifacts.delivered`).
 It authenticates one of two ways (v8.0 Agent Document Access REQ-12):
 
@@ -292,6 +295,8 @@ specification type, or it has none).
 ### Reads
 
 - `GET /artifacts/<id>?record=true` adds `documentType`, `status`, `statusHistory`,
+  `governingPrd` (an artifact id or null), `governingPrdHistory` (PRD before and
+  after, actor and time, oldest first),
   `latestCommit`, `supersedes` and `supersededBy` (each link carries its link id,
   the other artifact's id, actor and time).
 - `GET /artifacts/document-types` returns the whole valid-types table.

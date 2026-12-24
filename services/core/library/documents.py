@@ -207,11 +207,21 @@ def _open_child_directory(parent_fd: int, name: str) -> int | None:
         raise
 
 
+def _governing_prd(record: Artifact) -> dict:
+    """The ``governingPrd`` key of a Feature Specification's entry, ``null``
+    when its link is empty; no key for any other document (Governing PRD Link
+    REQ-07). The id is the record's own column: no query is run for it."""
+    if record.document_type_id != FEATURE_TYPE:
+        return {}
+    return {'governingPrd': str(record.governing_prd_id) if record.governing_prd_id is not None else None}
+
+
 def _tree(directory_fd: int, relative: str, repo: gitrepo.Repo, records: dict[str, Artifact]) -> list[dict]:
     """The entries of the directory ``directory_fd`` holds. A file with a
     record carries its ``id``, ``documentType`` and ``status``, the values the
-    status read returns (REQ-05); a file with none carries ``id: null`` and
-    neither. The walk is by
+    status read returns (REQ-05), and a Feature Specification its
+    ``governingPrd``; a file with none carries ``id: null`` and
+    none of them. The walk is by
     descriptor: each subdirectory is opened from its parent's descriptor
     with ``O_NOFOLLOW`` and listed through that descriptor, so a
     subdirectory swapped for a link after it is seen as a directory is
@@ -239,6 +249,7 @@ def _tree(directory_fd: int, relative: str, repo: gitrepo.Repo, records: dict[st
                 if record is not None:
                     item['documentType'] = record.document_type_id
                     item['status'] = record.status
+                    item.update(_governing_prd(record))
                 entries.append(item)
     return entries
 
@@ -262,7 +273,8 @@ def listing() -> dict:
     """The git portion as a tree per repository, read from the working
     tree, with each repository's ``unmerged`` count (REQ-05), and the other
     artifacts by original filename."""
-    records = {a.path: a for a in Artifact.objects.filter(source=SOURCE_GIT).only('id', 'file', 'document_type', 'status')}
+    records = {a.path: a for a in Artifact.objects.filter(source=SOURCE_GIT).only(
+        'id', 'file', 'document_type', 'status', 'governing_prd')}
     repos = []
     for name in gitrepo.list_repos():
         repo = gitrepo.Repo(name)
@@ -279,7 +291,7 @@ def listing() -> dict:
                           'unmerged': _unmerged_count(repo)})
         finally:
             os.close(work_fd)
-    others = [{'id': str(a.id), 'originalFilename': a.original_filename, 'source': a.source}
+    others = [{'id': str(a.id), 'originalFilename': a.original_filename, 'source': a.source, **_governing_prd(a)}
               for a in Artifact.objects.exclude(source=SOURCE_GIT).order_by('original_filename', 'id')
-              .only('id', 'original_filename', 'source')]
+              .only('id', 'original_filename', 'source', 'document_type', 'governing_prd')]
     return {'git': repos, 'artifacts': others}

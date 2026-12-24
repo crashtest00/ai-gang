@@ -29,7 +29,9 @@ from . import storage
 # REQ-08: the only specification types. The CheckConstraint below
 # (ck_document_type_specification_fixed) makes the database refuse any row
 # whose flag disagrees with this list, so no row gains or loses the flag.
-SPECIFICATION_TYPE_NAMES = ('Major-version PRD', 'Feature Specification')
+PRD_TYPE = 'Major-version PRD'
+FEATURE_TYPE = 'Feature Specification'
+SPECIFICATION_TYPE_NAMES = (PRD_TYPE, FEATURE_TYPE)
 
 # REQ-05's six statuses, enforced by ck_artifact_status.
 STATUS_CHOICES = [
@@ -133,6 +135,14 @@ class Artifact(models.Model):
     # default (``db_default``) is what keeps an insert that names no source,
     # such as a row written before this column existed, an ``upload``.
     source = models.TextField(choices=SOURCE_CHOICES, default=SOURCE_UPLOAD, db_default=SOURCE_UPLOAD)
+    # Governing PRD Link REQ-01: the Major-version PRD a Feature Specification
+    # belongs to. ``ck_artifact_governing_prd`` refuses a link on any other
+    # record; a check constraint cannot read the linked row, so its type is
+    # checked in code with that row locked (``lock_records``, ``require_prd``).
+    governing_prd = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.PROTECT, related_name='governed_specifications',
+        verbose_name='governing PRD',
+    )
 
     class Meta:
         db_table = 'artifact'
@@ -144,6 +154,12 @@ class Artifact(models.Model):
                 check=Q(status__isnull=True) | Q(status__in=STATUS_VALUES), name='ck_artifact_status',
             ),
             models.CheckConstraint(check=Q(source__in=SOURCE_VALUES), name='ck_artifact_source'),
+            # The type is tested for NULL on its own: a check that evaluates to
+            # NULL passes, so an untyped record would otherwise hold a link.
+            models.CheckConstraint(
+                check=Q(governing_prd__isnull=True) | Q(document_type__isnull=False, document_type=FEATURE_TYPE),
+                name='ck_artifact_governing_prd',
+            ),
         ]
 
     @property
@@ -203,6 +219,27 @@ class ArtifactStatusChange(models.Model):
 
     def __str__(self) -> str:
         return f'{self.artifact_id}: {self.previous_status} -> {self.new_status}'
+
+
+class ArtifactGoverningPrdChange(models.Model):
+    """One change of a Feature Specification's governing PRD: who, when, and
+    the PRD before and after, either of them empty (Governing PRD Link
+    REQ-02). The first setting is a change from empty."""
+
+    id = models.BigAutoField(primary_key=True)
+    artifact = models.ForeignKey(Artifact, on_delete=models.PROTECT, related_name='governing_prd_changes')
+    previous_prd = models.ForeignKey(Artifact, null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    new_prd = models.ForeignKey(Artifact, null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    # A person's name, or an agent as ``<agentId>:<sessionId>``.
+    actor = models.TextField()
+    changed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'artifact_governing_prd_change'
+        ordering = ['id']
+
+    def __str__(self) -> str:
+        return f'{self.artifact_id}: {self.previous_prd_id} -> {self.new_prd_id}'
 
 
 class ArtifactSupersession(models.Model):
@@ -327,11 +364,84 @@ class MetadataRefused(ValueError):
 
 UNSET = object()
 
+# Governing PRD Link REQ-03 to REQ-06: the reasons a link is refused, in words.
+# ``error`` carries them as they are; they are not codes.
+PRD_REQUIRED = 'a Feature Specification must name its governing PRD'
+PRD_ONLY_FOR_FEATURE = 'only a Feature Specification has a governing PRD'
+PRD_NOT_EMPTIED = "a Feature Specification's governing PRD can be changed but not removed"
+PRD_NO_RECORD = 'the PRD named is not a document in the library'
+PRD_WRONG_TYPE = f'the document named is not a {PRD_TYPE}'
+
+
+def _uuid(value) -> uuid.UUID:
+    """A record id as the type ``lock_records`` keys its records by."""
+    return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+
+
+def lock_records(ids) -> dict:
+    """The records with these ids, by id, each row locked until the
+    transaction ends. One order, the id's, for every caller, so two calls that
+    each take a specification and a PRD wait for each other and never
+    deadlock. The lock leaves the key free (``no_key``): a history row that
+    names one of these records as its earlier PRD does not wait for it."""
+    rows = (Artifact.objects.select_for_update(of=('self',), no_key=True).select_related('document_type')
+            .filter(pk__in={i for i in ids if i is not None}).order_by('pk'))
+    return {row.pk: row for row in rows}
+
+
+def require_prd(prd: Artifact | None) -> Artifact:
+    """``prd``, when it is a record a specification may link; else the
+    refusal. The caller holds the row's lock (REQ-01)."""
+    if prd is None:
+        raise MetadataRefused(PRD_NO_RECORD)
+    if prd.document_type_id != PRD_TYPE:
+        raise MetadataRefused(PRD_WRONG_TYPE)
+    return prd
+
+
+def check_governing_prd(artifact: Artifact, new_type: str | None, governing_prd, records: dict) -> Artifact | None:
+    """The PRD ``artifact`` links once it has the type ``new_type`` (its
+    present one when it is not retyped), or the refusal (REQ-05, REQ-06).
+    ``governing_prd`` is the id the call names, ``None``, or ``UNSET``;
+    ``records`` is ``lock_records`` of the two. ``artifact`` still has the
+    type it had."""
+    retyped = new_type != artifact.document_type_id
+    if retyped and artifact.document_type_id == PRD_TYPE:
+        governed = Artifact.objects.filter(governing_prd_id=artifact.pk).count()
+        if governed:
+            raise MetadataRefused(
+                f'this PRD governs {governed} Feature Specification{"" if governed == 1 else "s"}; '
+                'change their governing PRD first', http_status=409)
+    if new_type != FEATURE_TYPE:
+        if governing_prd is not UNSET:
+            raise MetadataRefused(PRD_ONLY_FOR_FEATURE)
+        return None
+    if governing_prd is UNSET:
+        if retyped:
+            raise MetadataRefused(PRD_REQUIRED)
+        return artifact.governing_prd
+    if governing_prd is None:
+        raise MetadataRefused(PRD_NOT_EMPTIED)
+    if governing_prd == artifact.pk:
+        raise MetadataRefused(PRD_WRONG_TYPE)
+    return require_prd(records.get(governing_prd))
+
+
+def record_governing_prd(artifact: Artifact, *, previous: Artifact | None, new: Artifact | None, actor: str,
+                         changed_at) -> None:
+    """One history row for a change of the link (REQ-02), in the caller's
+    transaction."""
+    ArtifactGoverningPrdChange.objects.create(artifact=artifact, previous_prd=previous, new_prd=new, actor=actor,
+                                              changed_at=changed_at)
+
 
 def apply_metadata(artifact_id, *, actor: str, caller: str = CALLER_PERSON, document_type=UNSET, status=UNSET,
-                   supersedes=(), agent_id: str | None = None, task_id=None, basis=None) -> bool:
+                   supersedes=(), agent_id: str | None = None, task_id=None, basis=None,
+                   governing_prd=UNSET) -> bool:
     """Core's metadata write — the one path that sets a document's type,
-    status and supersession links (REQ-04, REQ-05, REQ-08). Both the
+    status, supersession links and governing PRD (REQ-04, REQ-05, REQ-08;
+    Governing PRD Link REQ-05). A record's creation is the one other place
+    that sets a type or a governing PRD. Both the
     authenticated HTTP call (``views.set_metadata``) and the admin's type
     choice go through it, and so does the library API's status set and Core's
     In Progress reconciler.
@@ -345,7 +455,8 @@ def apply_metadata(artifact_id, *, actor: str, caller: str = CALLER_PERSON, docu
 
     ``document_type`` is a type name or ``None`` (remove the type);
     ``status`` is one of the six values; ``supersedes`` is artifact ids this
-    artifact supersedes. An argument left at ``UNSET`` is not touched. The
+    artifact supersedes; ``governing_prd`` is the id of the PRD this
+    specification belongs to. An argument left at ``UNSET`` is not touched. The
     whole call is one transaction: it either commits every change with its
     history and its announcement, or raises ``MetadataRefused`` and writes
     nothing.
@@ -363,6 +474,11 @@ def apply_metadata(artifact_id, *, actor: str, caller: str = CALLER_PERSON, docu
       (``artifacts.delivered``). Both are read inside this transaction.
     - A retype to a type without a status, or removing the type, clears the
       status, with that change in the status history.
+    - The governing PRD follows ``check_governing_prd``: a retype into
+      Feature Specification names one, a retype out of it clears it, a PRD
+      that governs a specification keeps its type (409), and a specification
+      whose link is empty can still be given a status. Every change is in the
+      link's history.
     - ``updated_at`` is never touched.
 
     Returns whether anything changed (an unchanged call announces nothing).
@@ -372,22 +488,30 @@ def apply_metadata(artifact_id, *, actor: str, caller: str = CALLER_PERSON, docu
     if caller not in SETTABLE_BY_CALLER:
         raise ValueError(f'unknown caller class {caller!r}')
 
+    artifact_id = _uuid(artifact_id)
+    if governing_prd is not UNSET and governing_prd is not None:
+        governing_prd = _uuid(governing_prd)
     with transaction.atomic():
-        artifact = Artifact.objects.select_for_update(of=('self',)).select_related('document_type').filter(pk=artifact_id).first()
+        records = lock_records([artifact_id, None if governing_prd is UNSET else governing_prd])
+        artifact = records.get(artifact_id)
         if artifact is None:
             raise MetadataRefused(f'no artifact {artifact_id}')
         changed: list[str] = []
         now = timezone.now()
 
+        new_type = artifact.document_type
         if document_type is not UNSET:
             new_type = None
             if document_type is not None:
                 new_type = DocumentType.objects.filter(pk=document_type).first()
                 if new_type is None:
                     raise MetadataRefused(f'{document_type!r} is not a valid document type')
-            if (new_type.pk if new_type else None) != artifact.document_type_id:
-                artifact.document_type = new_type
-                changed.append('type')
+        new_type_name = new_type.pk if new_type else None
+        previous_prd = artifact.governing_prd
+        new_prd = check_governing_prd(artifact, new_type_name, governing_prd, records)
+        if new_type_name != artifact.document_type_id:
+            artifact.document_type = new_type
+            changed.append('type')
 
         has_status = artifact.document_type is not None and artifact.document_type.is_specification
         new_status = artifact.status
@@ -417,10 +541,14 @@ def apply_metadata(artifact_id, *, actor: str, caller: str = CALLER_PERSON, docu
             )
             artifact.status = new_status
             changed.append('status')
+        if new_prd != previous_prd:
+            record_governing_prd(artifact, previous=previous_prd, new=new_prd, actor=actor, changed_at=now)
+            artifact.governing_prd = new_prd
+            changed.append('governingPrd')
 
         if changed:
             # Only the metadata columns: never ``updated_at``.
-            artifact.save(update_fields=['document_type', 'status'])
+            artifact.save(update_fields=['document_type', 'status', 'governing_prd'])
 
         added = []
         for target_id in supersedes:
