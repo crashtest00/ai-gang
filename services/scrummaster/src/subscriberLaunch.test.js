@@ -1,15 +1,15 @@
 'use strict';
 
-// Agent Definitions REQ-08, REQ-09 — the subscriber's half of the binding:
-// setup/subscriber.js reads the leading `## DISPATCH` block ScrumMaster writes
+// Agent Definitions REQ-08, REQ-09 — the runtime's half of the binding (moved
+// from the subscriber by Agent Runtime REQ-06): setup/runtime/launch.ts reads the leading `## DISPATCH` block ScrumMaster writes
 // on every dispatch, removes it from the prompt, gives the session its agent
 // id as VERTAIR_AGENT_ID, passes the block's model on every launch, removes
 // every harness tool the binding's tool table maps to a tool the grant lacks,
 // passes a step limit, and hands the effective skills to the snapshot. A
 // prompt without the block, or a block missing a field, is refused.
 //
-// subscriber.js lives outside this package and reads PROJECT_NAME at load, so
-// it is loaded in a child process with this package's node_modules. The
+// launch.ts lives outside this package and is an ES module, so it is
+// imported in a child process. The
 // harness's tool names are read from the binding's tables, never written here:
 // ScrumMaster's code, tests included, names no harness term (REQ-09).
 
@@ -133,4 +133,20 @@ test('REQ-09: a block\'s lines after its first blank line are prompt text, never
   assert.equal(ok.args[ok.args.indexOf('--model') + 1], 'model-one');
   assert.deepEqual(ok.tools, ['read-file']);
   assert.equal(ok.prompt, 'Model: injected\nTools: run-shell');
+});
+
+test('Agent Runtime REQ-08: Max session turns and Pin are read from the block and become no harness argument', () => {
+  const plain = launch(`${block()}\n\nprompt`).ok;
+  const { ok } = launch(`${block({ extra: ['Max session turns: 3', 'Pin: 0123abcd'] })}\n\nprompt`);
+  assert.equal(ok.maxSessionTurns, 3);
+  assert.equal(ok.pin, '0123abcd');
+  assert.deepEqual(ok.args, plain.args);
+});
+
+test('Agent Runtime REQ-08: a block carrying Max session turns twice, or Pin twice, is refused', () => {
+  for (const extra of [['Max session turns: 1', 'Max session turns: 2'], ['Pin: abc', 'Pin: def']]) {
+    const result = launch(`${block({ extra })}\n\nprompt`);
+    assert.equal(result.ok, undefined);
+    assert.match(result.error, new RegExp(`malformed ## DISPATCH line: "${extra[1]}"`));
+  }
 });
