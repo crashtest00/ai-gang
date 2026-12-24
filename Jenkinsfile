@@ -166,7 +166,21 @@ pipeline {
             echo "syntax checked: $(tr -cd '\\0' < .js-files | wc -c) files"
           '''
           sh 'cd jenkins && npm test'
-          sh 'cd setup/graphs/engine && npm test'
+          // Five of the engine's tests run `docker compose config`. Jenkins'
+          // image has no Compose yet, so they are skipped until it does.
+          sh '''
+            cd setup/graphs/engine
+            if docker compose version >/dev/null 2>&1; then
+              npm test
+            else
+              echo "SKIPPED: five tests that need Docker Compose, which this Jenkins does not have"
+              npm test -- \\
+                --test-skip-pattern="resolved memory-postgres credentials are Memory's .env values" \\
+                --test-skip-pattern="REQ-05: with CORE_PUBLISH_ADDRESS=.*start-core.sh also publishes host port" \\
+                --test-skip-pattern="REQ-05: start-core.sh publishes on the bare address" \\
+                --test-skip-pattern="REQ-07: the internal port is never mapped to the host"
+            fi
+          '''
         }
       }
     }
