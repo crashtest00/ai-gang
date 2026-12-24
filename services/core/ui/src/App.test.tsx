@@ -99,7 +99,7 @@ test('a gate answered by a later call replaces the view', async () => {
   expect(screen.queryByRole('heading', { name: 'Tasks' })).toBeNull();
 });
 
-test('every view calls only the library API', async () => {
+test('the overview, tasks and documents views call only the library API', async () => {
   const api = mockApi({ workItems: WORK, files: { 'git/library/strategy/a.md': 'Hi ![p](p.png)\n', 'git/library/strategy/p.png': 'x' } });
   const user = renderApp('#/overview');
   await screen.findByRole('heading', { name: 'Overview' });

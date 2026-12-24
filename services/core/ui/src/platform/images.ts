@@ -1,5 +1,7 @@
 // Images in a document: read through Core's library API from beside the document, never from anywhere else
-// (UI Core Views REQ-01: the page requests nothing outside /api/, /static/ and /accounts/).
+// (UI Core Views REQ-01: the page requests nothing outside /api/, /static/ and /accounts/, beyond the three POST paths
+// of Core's assertion relay that Ontology View REQ-07 adds: /assertions, /assertions/<id>/promote and
+// /assertions/<id>/reject; see platform/api.ts).
 import { readDocument } from './library';
 
 const MIME: Record<string, string> = {
