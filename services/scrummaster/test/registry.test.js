@@ -57,7 +57,35 @@ test('the core module loads its six entry agents with their manifest fields and 
     assert.ok(agent.routing.channelSuffix);
     assert.ok(agent.agentCard.name);
   }
-  assert.deepEqual(registry.getModules().map(m => m.packageId), ['vertair-core-agents']);
+  // The installed modules: the core module and the two v10.2 modules, each in its own directory.
+  const modules = registry.getModules();
+  assert.deepEqual(modules.map(m => m.dirName), ['archivist', 'core', 'quality-engineer']);
+  assert.equal(modules.find(m => m.dirName === 'core').packageId, 'vertair-core-agents');
+  for (const m of modules) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(CORE_MODULES, m.dirName, 'package.json'), 'utf8'));
+    assert.equal(m.packageId, manifest.name, `${m.dirName}'s packageId is its manifest's name`);
+  }
+});
+
+test('the Quality Engineer and Archivist modules index their entry agents with their suffixes, kept out of the Refinement offer (v10.2)', () => {
+  const projectsFile = writeProjects(tempRoot(), [{
+    name: 'everything',
+    agents: ['refinement-agent', 'backend-agent', 'quality-engineer-agent', 'archivist-agent'],
+  }]);
+  const { registry } = loadRegistry(CORE_MODULES, projectsFile);
+  const expected = {
+    'quality-engineer-agent': { module: 'quality-engineer', displayName: 'Quality Engineer Agent', suffix: 'quality' },
+    'archivist-agent': { module: 'archivist', displayName: 'Archivist Agent', suffix: 'archivist' },
+  };
+  for (const [id, want] of Object.entries(expected)) {
+    const agent = registry.getAgent(id);
+    assert.ok(agent, `${id} is indexed`);
+    assert.equal(agent.displayName, want.displayName);
+    assert.equal(agent.routing.channelSuffix, want.suffix);
+    assert.equal(agent.assignableByRefinement, false, `${id} is kept out of the Refinement offer`);
+    assert.deepEqual(registry.getModules().find(m => m.entryAgents.includes(id)).dirName, want.module);
+  }
+  assert.deepEqual(registry.getRefinementAssignableAgents('everything').map(a => a.id), ['refinement-agent', 'backend-agent']);
 });
 
 // The catalog's entries at the base commit (ScrumMaster's catalog file at
@@ -163,10 +191,10 @@ const BASE_CATALOG = {
   }
 };
 
-test('with the core module as the only module, the index holds the base catalog\'s ids, display names, suffixes and cards, less the retired agent', () => {
+test('the core module\'s agents in the index are the base catalog\'s ids, display names, suffixes and cards, less the retired agent', () => {
   const { registry } = loadRegistry(CORE_MODULES, SHIPPED_PROJECTS);
   const { deriveAgentCard } = require('../src/a2a/agentCard');
-  const indexed = registry.getModules().flatMap(m => m.entryAgents).sort();
+  const indexed = registry.getModules().filter(m => m.dirName === 'core').flatMap(m => m.entryAgents).sort();
   assert.deepEqual(indexed, Object.keys(BASE_CATALOG).sort(), 'the index holds exactly the base catalog\'s ids, less the retired one');
   for (const [id, expected] of Object.entries(BASE_CATALOG)) {
     const agent = registry.getAgent(id);

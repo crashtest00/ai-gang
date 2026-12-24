@@ -108,6 +108,9 @@ def test_no_project_container_lists_a_pm_agent_suffix():
         capture_output=True, text=True, check=True).stdout
     defaults = json.loads(resolved)
     assert defaults and not [s for s in defaults if s.startswith('pm-')]
+    # C12: the Quality Engineer's and the Archivist's streams, whose agents are
+    # kept out of the Refinement offer, are consumed by a default container.
+    assert {'quality', 'archivist'} <= set(defaults)
     offenders = [str(p.relative_to(SOURCE_ROOT))
                  for p in [*(SOURCE_ROOT / 'Docker Templates').iterdir(),
                            SOURCE_ROOT / 'scripts' / 'init-project.sh',

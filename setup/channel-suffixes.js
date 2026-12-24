@@ -7,11 +7,14 @@
  * the modules directory is a package whose package.json carries a `vertair`
  * block, and `vertair.agents` maps each entry agent's id to its entry (Agent
  * Discovery REQ-01; Agent Migration REQ-07). A container that names no suffix
- * consumes the stream of every agent there except those marked
- * `"assignableByRefinement": false` (the two PM Agents, whose streams only the
- * PM Agents container consumes) — the same filter ScrumMaster applies in its
- * registry. A suffix a container names must be some agent's
- * `routing.channelSuffix`.
+ * consumes the stream of every agent there except one whose manifest entry
+ * carries `exception` (the two PM Agents, whose streams only the PM Agents
+ * container consumes, by naming its own suffixes). It does not filter on
+ * `"assignableByRefinement": false`: that marker keeps an agent out of
+ * ScrumMaster's Refinement offer, and the Quality Engineer and the Archivist
+ * carry it while a default project container must still consume their
+ * streams (coordinator decision C12). A suffix a container names must be some
+ * agent's `routing.channelSuffix`.
  *
  * This module loads nothing but `fs` and `path`, so a test can run it without
  * Redis.
@@ -73,7 +76,7 @@ function resolveSuffixes(env = process.env, dir) {
     return named;
   }
   return agents
-    .filter(a => a.assignableByRefinement !== false)
+    .filter(a => !a.exception)
     .map(a => a.routing && a.routing.channelSuffix)
     .filter(Boolean);
 }

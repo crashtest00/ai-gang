@@ -30,9 +30,10 @@ function tempDir(prefix) {
 // Suffix resolution, from the manifests
 // ---------------------------------------------------------------------------
 
-test('no suffix set lists the four project agents\' suffixes: no PM Agent suffix and no desktop suffix', () => {
-  assert.deepStrictEqual(resolveSuffixes({}, MODULES).sort(), ['backend', 'devops', 'frontend', 'refinement']);
-  assert.deepStrictEqual(resolveSuffixes({}).sort(), ['backend', 'devops', 'frontend', 'refinement'],
+test('no suffix set lists the project agents\' suffixes, the Archivist\'s and the Quality Engineer\'s among them: no PM Agent suffix and no desktop suffix (C12)', () => {
+  const expected = ['archivist', 'backend', 'devops', 'frontend', 'quality', 'refinement'];
+  assert.deepStrictEqual(resolveSuffixes({}, MODULES).sort(), expected);
+  assert.deepStrictEqual(resolveSuffixes({}).sort(), expected,
     'the default modules directory is the one beside the module');
 });
 
@@ -73,12 +74,15 @@ test('VERTAIR_MODULES_PATH selects the modules; every module\'s manifest counts,
     vertair: {
       agents: {
         x: { routing: { channelSuffix: 'only' } },
-        pm: { routing: { channelSuffix: 'pm' }, assignableByRefinement: false },
+        pm: { routing: { channelSuffix: 'pm' }, assignableByRefinement: false, exception: 'Work that cannot be defined in advance.' },
+        verifier: { routing: { channelSuffix: 'verify' }, assignableByRefinement: false },
       },
     },
   });
   write('not-a-module/notes.json', {});
-  assert.deepStrictEqual(resolveSuffixes({ VERTAIR_MODULES_PATH: dir }), ['only', 'second']);
+  // `pm` carries `exception`, so a container naming no suffix leaves it out; `verify` is
+  // only kept out of the Refinement offer, so the default container consumes it (C12).
+  assert.deepStrictEqual(resolveSuffixes({ VERTAIR_MODULES_PATH: dir }), ['only', 'verify', 'second']);
   assert.deepStrictEqual(resolveSuffixes({ VERTAIR_MODULES_PATH: dir, AGENT_CHANNEL_SUFFIX: 'pm' }), ['pm']);
 });
 

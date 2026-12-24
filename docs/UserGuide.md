@@ -515,7 +515,7 @@ docker compose exec dev ls /agent-docs
 # - ../../setup:/agent-docs:ro
 ```
 
-With no `AGENT_CHANNEL_SUFFIX` set, the container consumes every agent in the installed modules' manifests except those marked `assignableByRefinement: false` (refinement, backend, frontend and devops). It reads the manifests through the agent-docs mount, and a suffix no agent owns makes it exit at start with an error naming the suffix.
+With no `AGENT_CHANNEL_SUFFIX` set, the container consumes every agent in the installed modules' manifests except the two PM Agents, which carry `exception`: archivist, backend, devops, frontend, quality and refinement. It reads the manifests through the agent-docs mount, and a suffix no agent owns makes it exit at start with an error naming the suffix.
 
 **Claude Code not found inside container**
 

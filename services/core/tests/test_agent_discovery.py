@@ -116,6 +116,32 @@ def test_the_index_of_the_core_module_equals_the_roster_at_the_base_less_desktop
     assert 'desktop' not in [registry.get_agent(a)['routing']['channelSuffix'] for a in _indexed_ids()]
 
 
+def test_the_installed_modules_index_the_core_agents_and_the_two_v10_2_agents(settings, tmp_path):
+    """v10.2: with the modules directory the install ships, the registry's
+    index holds the core module's agents and each new module's entry agent,
+    with the display name and channel suffix its manifest names, and with
+    `assignableByRefinement` false, as Quality Engineer REQ-01 and Archivist
+    REQ-01 require."""
+    base = json.loads(ROSTER_AT_BASE.read_text())['agents']
+    shipped = SOURCE_ROOT / 'setup' / 'modules'
+    _point_at(settings, shipped, _projects(tmp_path, {'name': PROJECT, 'agents': []}))
+
+    expected = {
+        'quality-engineer-agent': ('Quality Engineer Agent', 'quality', 'quality-engineer'),
+        'archivist-agent': ('Archivist Agent', 'archivist', 'archivist'),
+    }
+    assert sorted(_indexed_ids()) == sorted([entry['id'] for entry in base] + list(expected))
+    for agent_id, (display_name, suffix, directory) in expected.items():
+        indexed = registry.get_agent(agent_id)
+        assert indexed['displayName'] == display_name
+        assert indexed['routing']['channelSuffix'] == suffix
+        assert indexed['assignableByRefinement'] is False
+        manifest = json.loads((shipped / directory / 'package.json').read_text())
+        assert indexed['packageId'] == manifest['name']
+    # No other module's package id is the core module's.
+    assert [registry.get_agent(entry['id'])['packageId'] for entry in base] == ['vertair-core-agents'] * len(base)
+
+
 def test_a_test_module_adds_its_agent_beside_the_core_module_without_editing_core(with_test_module):
     indexed = registry.get_agent(TEST_AGENT)
     assert indexed['id'] == TEST_AGENT and indexed['packageId'] == 'test-extra'

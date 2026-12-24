@@ -231,7 +231,7 @@ Before any setup begins, gather enough information to determine the container to
 
 A project is one repository, worked by one container.
 
-- **One container consumes every agent role's stream.** With no suffix set, the container reads the streams of every agent in the installed modules' manifests (`setup/modules/<module>/package.json`) except those marked `assignableByRefinement: false` (refinement, backend, frontend and devops).
+- **One container consumes every agent role's stream.** With no suffix set, the container reads the streams of every agent in the installed modules' manifests (`setup/modules/<module>/package.json`) except the two PM Agents, which carry `exception`: archivist, backend, devops, frontend, quality and refinement.
 - **A suffix narrows that.** `AGENT_CHANNEL_SUFFIX` (one role) or `AGENT_CHANNEL_SUFFIXES` (a comma-separated list) scopes a container to those roles. Every suffix must be a `vertair.agents.<id>.routing.channelSuffix` entry in an installed module's manifest, the canonical agent roster: `refinement`, `backend`, `frontend`, `devops`, `pm-drafting` or `pm-adjudicating` with the core module alone. The last two are consumed only by the PM Agents container; a project container never lists them. A container whose suffix is not one of them exits at start with an error naming it. `init-project.sh` sets neither, so a generated project's container consumes every role.
 
 **Novel project types**: If the project doesn't fit a familiar pattern, reason from this principle and explain your reasoning to the human before proceeding — e.g. "This is a monorepo with three packages; since it is one repository, it gets one container." Get confirmation before continuing.

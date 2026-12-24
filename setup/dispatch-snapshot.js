@@ -38,6 +38,7 @@
  *
  *   <root>/dispatch-XXXXXX/commons/               VERTAIR_COMMONS_DIR
  *   <root>/dispatch-XXXXXX/commons/tools/         first on the session's PATH
+ *   <root>/dispatch-XXXXXX/modules/<module>/tools/ then each module's, on PATH
  *   <root>/dispatch-XXXXXX/commons/skills/        the effective skills, installed
  *                                                 into the session's skills home
  *   <root>/dispatch-XXXXXX/modules/<module>/      the modules and their
@@ -209,8 +210,9 @@ function hashSnapshot(dir, entries) {
 // Mark every copied tool executable, so a tool on PATH is invoked by name and
 // its shebang runs it — no `node` and no path. A file that starts with `#!`
 // says it is meant to be executed; the shared modules a tool requires do not,
-// and are left alone. Only the commons holds executables: an instruction file
-// and a handbook are read, never run.
+// and are left alone. Only the commons' tools and each module's `tools/`
+// directory hold executables: an instruction file and a handbook are read,
+// never run.
 function markExecutables(dir) {
   const marked = [];
   for (const rel of listFiles(dir)) {
@@ -229,6 +231,22 @@ function markExecutables(dir) {
     }
   }
   return marked;
+}
+
+// Each snapshotted module's `tools/` directory, in module-name order: the
+// directories of the script tools a module declares (a module is a directory
+// holding a package.json). A module with no `tools/` directory adds none.
+function moduleToolsDirs(dispatchDir) {
+  const modulesDir = path.join(dispatchDir, 'modules');
+  if (!fs.existsSync(modulesDir)) return [];
+  return fs.readdirSync(modulesDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name)
+    .sort()
+    .map(name => path.join(modulesDir, name))
+    .filter(dir => fs.existsSync(path.join(dir, 'package.json')))
+    .map(dir => path.join(dir, 'tools'))
+    .filter(dir => fs.existsSync(dir) && fs.statSync(dir).isDirectory());
 }
 
 /**
@@ -368,10 +386,15 @@ function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries =
     if (skills) keepEffectiveSkills(dispatchDir, skills);
     fs.mkdirSync(stateDir, { recursive: true });
     const executables = markExecutables(commonsDir);
+    const moduleTools = moduleToolsDirs(dispatchDir);
+    for (const dir of moduleTools) {
+      for (const rel of markExecutables(dir)) executables.push(path.relative(dispatchDir, path.join(dir, rel)));
+    }
     const snapshot = {
       dispatchDir,
       commonsDir,
       toolsDir: path.join(commonsDir, 'tools'),
+      moduleToolsDirs: moduleTools,
       stateDir,
       entries: [...entries],
       executables,
@@ -404,7 +427,9 @@ function installSkills(snapshot, skillsHome = SKILLS_HOME) {
 
 /**
  * The commons half of the session's environment: the snapshot's tools first on
- * PATH, the snapshot directory, and the version stamp.
+ * PATH, then each module's `tools/` directory from the snapshot (a module's
+ * script tools, Quality Engineer REQ-05 and Archivist REQ-04), the snapshot
+ * directory, and the version stamp.
  *
  * Three values, and no fourth for the instruction files and handbooks: their paths
  * reach the session in its prompt and in the documents themselves, already
@@ -412,7 +437,7 @@ function installSkills(snapshot, skillsHome = SKILLS_HOME) {
  */
 function sessionEnv(snapshot, basePath = process.env.PATH) {
   return {
-    PATH: basePath ? `${snapshot.toolsDir}:${basePath}` : snapshot.toolsDir,
+    PATH: [snapshot.toolsDir, ...(snapshot.moduleToolsDirs || []), ...(basePath ? [basePath] : [])].join(':'),
     VERTAIR_COMMONS_DIR: snapshot.commonsDir,
     VERTAIR_COMMONS_VERSION: snapshot.version,
   };

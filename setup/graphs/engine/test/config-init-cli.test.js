@@ -785,6 +785,12 @@ test('with VERTAIR_MODULES_PATH unset, registration reads the checkout\'s setup/
   const expected = Object.entries(manifest.vertair.agents)
     .filter(([, entry]) => entry.assignableByRefinement !== false).map(([id]) => id);
   assert.deepEqual(registeredAgents(projectsConfigPath), expected);
+  // The Quality Engineer and the Archivist are installed modules, marked
+  // `assignableByRefinement: false`, so a project registered after they are
+  // added lists neither (Quality Engineer REQ-01; Archivist REQ-01).
+  for (const id of ['quality-engineer-agent', 'archivist-agent']) {
+    assert.ok(!registeredAgents(projectsConfigPath).includes(id), `${id} is not registered with a project`);
+  }
 });
 
 test('registration refuses, naming the directory, when VERTAIR_MODULES_PATH holds no manifest', () => {

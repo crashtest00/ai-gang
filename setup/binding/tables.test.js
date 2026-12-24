@@ -93,33 +93,69 @@ test('the run-shell row lists its harness tools once each, and no other row list
   }
 });
 
-test('the table\'s script-tool rows and tools.ts\'s declarations are the same three names (Coding-Agent Tool Suite REQ-03; Agent Runtime REQ-11)', async () => {
-  const { scriptTools } = await importModule(path.join(MODULES, 'core', 'tools.ts'));
-  const declared = scriptTools.map(tool => tool.name).sort();
+test('the table\'s script-tool rows and the union of every module\'s tools.ts declarations are the same names (Coding-Agent Tool Suite REQ-03; Agent Runtime REQ-11; Quality Engineer REQ-05; Archivist REQ-04)', async () => {
+  const declared = [];
+  for (const mod of modules()) {
+    const file = path.join(mod.dir, 'tools.ts');
+    if (!fs.existsSync(file)) continue;
+    const { scriptTools } = await importModule(file);
+    declared.push(...scriptTools.map(tool => tool.name));
+  }
+  assert.strictEqual(new Set(declared).size, declared.length, 'no two modules declare one script tool');
   const rows = Object.keys(TABLES.tools).filter(name => TABLES.tools[name].length === 0).sort();
-  assert.deepStrictEqual(rows, declared);
-  assert.deepStrictEqual(declared, ['a2a-submit', 'request-artifact', 'thread-state']);
+  assert.deepStrictEqual(rows, [...declared].sort());
+  assert.deepStrictEqual(
+    [...declared].sort(),
+    ['a2a-submit', 'alphaxiv', 'html2md', 'qe-report', 'request-artifact', 'thread-state', 'tweet', 'xarticle'],
+    'the core module\'s three, the Quality Engineer\'s one and the Archivist\'s four',
+  );
   assert.ok(!('gateway-publish' in TABLES.tools), 'the raw entry point is declared for no agent');
 });
 
-test('every entry agent requests exactly the table\'s tool names, and every model it names resolves (Agent Migration REQ-05; REQ-11)', async () => {
-  const names = Object.keys(TABLES.tools).sort();
+test('each core module entry agent requests every table name except the script tools another module declares, and every model it names resolves (Agent Migration REQ-05; REQ-11)', async () => {
+  const declaredBy = new Map();
   for (const mod of modules()) {
+    const file = path.join(mod.dir, 'tools.ts');
+    if (!fs.existsSync(file)) continue;
+    const { scriptTools } = await importModule(file);
+    for (const tool of scriptTools) declaredBy.set(tool.name, mod.name);
+  }
+  const others = new Set([...declaredBy].filter(([, owner]) => owner !== 'core').map(([name]) => name));
+  assert.ok(others.size > 0, 'another module declares script tools');
+  const names = Object.keys(TABLES.tools).filter(name => !others.has(name)).sort();
+  const core = modules().find(mod => mod.name === 'core');
+  const manifest = JSON.parse(fs.readFileSync(path.join(core.dir, 'package.json'), 'utf8'));
+  for (const [id, entry] of Object.entries(manifest.vertair.agents)) {
+    let prompt;
+    if (entry.exception) {
+      prompt = entry;
+    } else {
+      const definitions = await importModule(path.join(core.dir, entry.definition));
+      // A migrated agent's working side is a handler side; its manifest entry names the prompt (C11).
+      prompt = definitions.prompts[entry.prompt];
+    }
+    assert.deepStrictEqual([...prompt.tools].sort(), names, `core/${id} requests every name in the tool table that no other module declares`);
+    assert.ok(typeof TABLES.models[prompt.model] === 'string' && TABLES.models[prompt.model],
+      `${id}'s model reference "${prompt.model}" resolves to a harness model`);
+  }
+});
+
+test('every other module\'s entry agents request only names the table holds, and every model they name resolves (REQ-11)', async () => {
+  const names = new Set(Object.keys(TABLES.tools));
+  let checked = 0;
+  for (const mod of modules().filter(m => m.name !== 'core')) {
     const manifest = JSON.parse(fs.readFileSync(path.join(mod.dir, 'package.json'), 'utf8'));
     for (const [id, entry] of Object.entries(manifest.vertair.agents)) {
-      let prompt;
-      if (entry.exception) {
-        prompt = entry;
-      } else {
-        const definitions = await importModule(path.join(mod.dir, entry.definition));
-        // A migrated agent's working side is a handler side; its manifest entry names the prompt (C11).
-        prompt = definitions.prompts[entry.prompt];
-      }
-      assert.deepStrictEqual([...prompt.tools].sort(), names, `${mod.name}/${id} requests every name in the tool table`);
+      const definitions = await importModule(path.join(mod.dir, entry.definition));
+      const prompt = definitions.prompts[entry.prompt];
+      assert.ok(prompt, `${mod.name}/${id} names the exported prompt "${entry.prompt}"`);
+      for (const tool of prompt.tools) assert.ok(names.has(tool), `${mod.name}/${id} requests "${tool}", which the table has no row for`);
       assert.ok(typeof TABLES.models[prompt.model] === 'string' && TABLES.models[prompt.model],
         `${mod.name}/${id}'s model reference "${prompt.model}" resolves to a harness model`);
+      checked += 1;
     }
   }
+  assert.strictEqual(checked, 2, 'the Quality Engineer Agent and the Archivist Agent');
 });
 
 test('the model table maps the core module\'s one reference, standard, to a harness model', () => {
