@@ -250,16 +250,21 @@ def test_the_chat_user_is_created_apart_from_the_agents_list_in_the_agents_group
     assert not [rule for rule in _sudoers_rules() if rule.startswith(f'{CHAT_USER} ')]
 
 
-def test_the_chat_user_is_in_no_agents_list_catalog_or_project():
+def test_the_chat_user_is_in_no_agents_list_module_or_project():
     """Chat Panel REQ-08: library-chat is never a dispatch target."""
     listed = [line.split()[0] for line in (PM_AGENTS / 'agents').read_text().splitlines()
               if line.strip() and not line.startswith('#')]
     assert CHAT_USER not in listed
+    # The agents a dispatch can target are the ones the installed modules'
+    # manifests offer; the chat user is in none of them.
+    manifests = sorted((SOURCE_ROOT / 'setup' / 'modules').glob('*/package.json'))
+    assert manifests
+    for manifest in manifests:
+        agents = json.loads(manifest.read_text()).get('vertair', {}).get('agents', {})
+        assert CHAT_USER not in agents
     configs = [SOURCE_ROOT / 'services' / 'scrummaster' / 'config',
                SOURCE_ROOT / 'services' / 'scrummaster' / 'test' / 'fixtures']
     for config in configs:
-        catalog = json.loads((config / 'agents.json').read_text())
-        assert CHAT_USER not in [entry['id'] for entry in catalog['agents']]
         projects = json.loads((config / 'projects.json').read_text())['projects']
         assert not [project['name'] for project in projects if CHAT_USER in project.get('agents', [])]
 
