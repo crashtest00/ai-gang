@@ -1,6 +1,6 @@
 ---
 name: a2a-submit
-description: Report to ScrumMaster over the AI Gang gateway — post a comment or a progress note, ask a blocking question, hand the work item to another agent, request a subtask, or finish the task with or without a pull request. Use whenever a task calls for submitting, reporting, notifying, handing off, blocking on a question, or completing.
+description: Report to ScrumMaster over the Vertair gateway — post a comment or a progress note, ask a blocking question, hand the work item to another agent, request a subtask, or finish the task with or without a pull request. Use whenever a task calls for submitting, reporting, notifying, handing off, blocking on a question, or completing.
 ---
 
 # Submitting to the gateway

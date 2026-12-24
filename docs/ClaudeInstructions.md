@@ -1,13 +1,13 @@
-# AI Gang - Claude Instructions
+# Vertair - Claude Instructions
 
-**Purpose**: Guide for Claude to walk a human through setting up a new AI Gang project and providing ongoing support. This is an AI-facing document.
+**Purpose**: Guide for Claude to walk a human through setting up a new Vertair project and providing ongoing support. This is an AI-facing document.
 
 **Scope**: From first conversation through initial end-to-end test, plus continuing support for running projects.
 
 **Intended audience**: Claude Code. Steps marked `[HUMAN]` require manual action in a web UI and cannot be performed via script or API.
 
 **Two different repos, don't conflate them**: the **platform repo**
-(`ai-gang` — this codebase: ScrumMaster, Jenkins config, setup scripts, agent
+(`vertair` — this codebase: ScrumMaster, Jenkins config, setup scripts, agent
 definitions) is cloned once per Dev VM before Phase 0 begins. The **project
 repo** (e.g. `hello-desktop`) is a separate, brand-new repo created in Phase
 3.0 that holds the actual application being built — credentials and
@@ -23,54 +23,56 @@ which of the other two they want before cloning:
   specifically need an unreleased feature or fix.
 
 ```bash
-git clone -b prod https://github.com/crashtest00/ai-gang.git ~/ai-gang   # or: -b dev
+git clone -b prod https://github.com/crashtest00/ai-gang.git ~/vertair   # or: -b dev
 ```
 
 ---
 
 ## How to Use This Guide
 
-Read through Phase 0 first — it determines the project topology, which shapes every subsequent step. Phases 1 and 2 have skip conditions; always check them. Phase 3 repeats for each repo in the project. Phase 4 is written per-project based on Phase 0 output.
+Read through Phase 0 first — it determines the project topology, which shapes every subsequent step. Phases 1 and 2 have skip conditions; always check them. Phase 3 runs once, for the project's one repository. Phase 4 is written per-project based on Phase 0 output.
 
-**Before running any stretch of this unattended** (no human present to answer permission prompts): Claude Code's default (Manual) permission mode prompts on first use of each tool, which stalls with nobody there to approve it. Switch the session to an auto-approving permission mode first, or be prepared to approve prompts individually for the rest of the run. Which mode fits depends on how disposable the environment is — the per-repo container from Phase 3.2 is recreated per project, so `bypassPermissions` (`--dangerously-skip-permissions`) is a reasonable fit there; the Dev VM itself (Phase 2) is always-on and shared, not disposable, so prefer `auto` or `dontAsk` with a pre-approved allowlist (`--allowedTools`) instead. This is the operator's own call to make before starting — nothing in this guide or the graphs it links to generates, writes, or deletes any `.claude/settings*` file on your behalf.
+**Before running any stretch of this unattended** (no human present to answer permission prompts): Claude Code's default (Manual) permission mode prompts on first use of each tool, which stalls with nobody there to approve it. Switch the session to an auto-approving permission mode first, or be prepared to approve prompts individually for the rest of the run. Which mode fits depends on how disposable the environment is — the project container from Phase 3.2 is recreated per project, so `bypassPermissions` (`--dangerously-skip-permissions`) is a reasonable fit there; the Dev VM itself (Phase 2) is always-on and shared, not disposable, so prefer `auto` or `dontAsk` with a pre-approved allowlist (`--allowedTools`) instead. This is the operator's own call to make before starting — nothing in this guide or the graphs it links to generates, writes, or deletes any `.claude/settings*` file on your behalf.
 
 ---
 
 ## Platform Startup
 
-*This is how AI Gang itself is brought up on a machine. Everything after
-it — Phases 0 to 4 — is how a customer project is set up on a running AI
-Gang. Platform startup performs that project setup once, unattended, for
+*This is how Vertair itself is brought up on a machine. Everything after
+it — Phases 0 to 4 — is how a customer project is set up on a running
+Vertair. Platform startup performs that project setup once, unattended, for
 the one project its configuration names.*
 
-An operator with Docker installed, a Claude credential (an Anthropic API
+An operator with Docker and `jq` installed, a Claude credential (an Anthropic API
 key for `authMethod` `api-key`, or an OAuth token from `claude setup-token`
-for `oauth-token`), and an empty GitHub repository already created for the project reaches a running AI
-Gang in six steps and one command:
+for `oauth-token`), and an empty GitHub repository already created for the project reaches a running
+Vertair in six steps and one command:
 
-1. Clone AI Gang.
-2. `cp ai-gang.config.template.json ai-gang.config.json` and fill it in.
+1. Clone Vertair.
+2. `cp vertair.config.template.json vertair.config.json` and fill it in.
 3. `cp .env.template .env` and fill it in.
-4. `docker compose up --exit-code-from ai-gang` at the repository root, in
+4. `docker compose up --exit-code-from vertair` at the repository root, in
    the foreground.
 5. Wait. Initialization streams to the terminal until it finishes, and the
-   command's exit status is the AI Gang container's: 0 means AI Gang is up,
+   command's exit status is the Vertair container's: 0 means Vertair is up,
    anything else means a step failed and the log says which.
-6. Open Django admin at `http://127.0.0.1:9100/django-admin/` and write
-   stories.
+6. Open Django admin at `http://127.0.0.1:9100/django-admin/`, log in at
+   `/accounts/login/` (where it sends you) with the `VERTAIR_ADMIN_USER`
+   account's password, enrol an authenticator app at the first login
+   (a code from the app is part of every later login), and write stories.
 
 There is no command to run between steps 4 and 6.
 
 ### What step 4 starts
 
-`docker compose up --exit-code-from ai-gang` builds and starts exactly one
-container, the AI Gang container, and returns that container's exit status
+`docker compose up --exit-code-from vertair` builds and starts exactly one
+container, the Vertair container, and returns that container's exit status
 as its own (`--exit-code-from` is what makes Compose do that; without it
 Compose returns 0 whatever the container did). It is a client of the operator's own Docker daemon, not a host
 for a second one: the root `docker-compose.yml` gives it the daemon's
 socket and mounts the checkout at the checkout's own host path, with the
 working directory to match, so that the per-service compose files'
-relative bind mounts resolve on the host. Every other container AI Gang
+relative bind mounts resolve on the host. Every other container Vertair
 runs is created by this container's initialization, as a sibling on that
 same daemon.
 
@@ -85,7 +87,7 @@ does: it is told to run every step in the foreground and wait, because a
 step left running in the background is abandoned half-done the moment the
 turn ends. It is also run with no settings source loaded, so the
 `CLAUDE.md` and `.claude/settings.json` in the checkout — which are
-addressed to people and agents developing AI Gang, and ask for branches,
+addressed to people and agents developing Vertair, and ask for branches,
 pull requests and backgrounded commands — are not loaded into it. The
 prompt the entrypoint builds is the whole of what it is told.
 
@@ -97,7 +99,7 @@ what the container builds the agent's own instructions from.
 
 | # | Script | What it does |
 | --- | --- | --- |
-| 1 | `scripts/startup/create-network.sh` | Create the ai-gang Docker network if it does not already exist |
+| 1 | `scripts/startup/create-network.sh` | Create the vertair Docker network if it does not already exist |
 | 2 | `scripts/startup/start-redis.sh` | Start Redis |
 | 3 | `scripts/startup/start-core.sh` | Build and start the core service and apply its database migrations |
 | 4 | `scripts/startup/create-admin.sh` | Create the Django admin account from .env |
@@ -140,16 +142,17 @@ routine step is the script's job.
 Three things in the checkout, outside every container, and readable from
 a second shell while the run is in progress:
 
-- `.ai-gang/status.json` — the step in progress, every step's state, each
-  service's health, and, on completion, the Django admin address. No
+- `.vertair/status.json` — the step in progress, every step's state, each
+  service's health, and, on completion, the Django admin address (the
+  login at `/accounts/login/` follows it). No
   credential is ever written here.
-- `.ai-gang/startup.log` — each step's own progress lines, tailed live to
+- `.vertair/startup.log` — each step's own progress lines, tailed live to
   the container's stdout. It is not the whole of what the container
   prints there: two banner lines print before that tail starts and are
   gone by the time it does, and the Initialization Agent's own output —
-  its `claude --print` transcript — goes to `.ai-gang/agent.log` instead
+  its `claude --print` transcript — goes to `.vertair/agent.log` instead
   of here, apart from the bounded tail described next.
-- `.ai-gang/agent.log` — everything the Initialization Agent printed,
+- `.vertair/agent.log` — everything the Initialization Agent printed,
   stdout and stderr together, written as it streams to the container's
   stdout rather than instead of it. An agent that stops partway through a
   step exits 0 like one that finished, so this file is the only account
@@ -157,11 +160,11 @@ a second shell while the run is in progress:
   account left with the container. It is an unfiltered transcript, not
   lines a step chose to print, so it is written owner-readable only
   (0600). When a run ends with the record saying anything but complete,
-  the last 40 lines of it are copied into `.ai-gang/startup.log` after
+  the last 40 lines of it are copied into `.vertair/startup.log` after
   the line reporting that, so the step log on its own shows the agent's
   last words.
 
-`.ai-gang/config-identity.json` records the configuration this checkout
+`.vertair/config-identity.json` records the configuration this checkout
 was initialized with. Running the same command again against an
 already-initialized checkout verifies the existing services and
 reconnects, creating no second project, network, account or container. A
@@ -172,10 +175,10 @@ All four stay in the checkout after the container exits, and nothing in
 the flow deletes them — a failed run's record, log and agent transcript
 are still there afterwards, and are what a later reader diagnoses it
 from. Starting again does not overwrite them either: a new run moves the
-previous run's record, log and transcript to `.ai-gang/previous/` first.
-`.ai-gang/startup.log` is the step log that survives the container, not a
+previous run's record, log and transcript to `.vertair/previous/` first.
+`.vertair/startup.log` is the step log that survives the container, not a
 full copy of everything the container printed — see above for what it
-leaves out, and `.ai-gang/agent.log` for the part of it the agent wrote.
+leaves out, and `.vertair/agent.log` for the part of it the agent wrote.
 
 ### Which phases below this flow covers
 
@@ -194,7 +197,7 @@ pipeline) and **3.7** (release promotion).
 
 **Phase 3.0 is the operator's prerequisite, not a step of this flow.** The
 project's GitHub repository must already exist, empty, before step 2: its
-URL is what `repository.url` in `ai-gang.config.json` names.
+URL is what `repository.url` in `vertair.config.json` names.
 
 **Phase 4 is replaced, for this flow, by the Django-admin end-to-end test**
 at the end of this document. Phase 4 as written is a Jira scenario, and
@@ -209,12 +212,9 @@ Before any setup begins, gather enough information to determine the container to
 ### Questions to ask the human
 
 1. **Project name** — lowercase letters, numbers, and hyphens (e.g. `hello-world`, `my-app`)
-2. **How many repos does this project have?**
-   - One repo: monorepo, single fullstack app (e.g. Next.js), single service, or MCP suite
-   - Two or more repos: separate frontend + backend, separate mobile + API, etc.
-   - Let the human know: **they can start with one repo and add more later** — see Continuing Support
-3. **For each repo**: what is the tech stack? (Node/React, Python/FastAPI, React Native/Expo, plain HTML, etc.)
-4. **For each repo**: what is the deployment target?
+2. **What is the project's repository?** A project is one repository: a monorepo, a single fullstack app (e.g. Next.js), a single service, or an MCP suite.
+3. **What is the repository's tech stack?** (Node/React, Python/FastAPI, React Native/Expo, plain HTML, etc.)
+4. **What is the deployment target?**
    - Web: static hosting, SSR, or container PaaS
    - Mobile: Expo/EAS (cloud build + OTA updates)
    - Desktop app: web frontend plus a native shell
@@ -229,16 +229,12 @@ Before any setup begins, gather enough information to determine the container to
 
 ### Derive the container topology
 
-Apply the one-container-per-repo principle:
+A project is one repository, worked by one container.
 
-- **One repo → one container.** The container subscribes to all agent channels for the project.
-- **N repos → N containers.** Each container subscribes only to its own agent channel.
+- **One container consumes every agent role's stream.** With no suffix set, the container reads the streams of every agent in `services/scrummaster/config/agents.json` except those marked `assignableByRefinement: false` (refinement, backend, frontend, devops and desktop).
+- **A suffix narrows that.** `AGENT_CHANNEL_SUFFIX` (one role) or `AGENT_CHANNEL_SUFFIXES` (a comma-separated list) scopes a container to those roles. Every suffix must be a `routing.channelSuffix` entry in `agents.json`, the canonical agent catalog: `refinement`, `backend`, `frontend`, `devops`, `desktop`, `pm-drafting` or `pm-adjudicating`. The last two are consumed only by the PM Agents container; a project container never lists them. A container whose suffix is not one of them exits at start with an error naming it. `init-project.sh` sets neither, so a generated project's container consumes every role.
 
-Assign an `AGENT_CHANNEL_SUFFIX` to each container based on its role. Common values: `frontend`, `backend`, `mobile`, `api`, `web`. The suffix must match the agent's `routing.channelSuffix` entry in `agents.json` (the canonical agent catalog).
-
-Every container uses `AGENT_CHANNEL_SUFFIX` — there is no special handling for single-repo projects. A single-repo project sets one suffix (e.g. `AGENT_CHANNEL_SUFFIX=api`).
-
-**Novel project types**: If the project doesn't fit a familiar pattern, derive the topology from the principle. Explain your reasoning to the human before proceeding — e.g. "This is a monorepo with three packages; since it's one repo, it gets one container. The agent suffix will be `packages`." Get confirmation before continuing.
+**Novel project types**: If the project doesn't fit a familiar pattern, reason from this principle and explain your reasoning to the human before proceeding — e.g. "This is a monorepo with three packages; since it is one repository, it gets one container." Get confirmation before continuing.
 
 ### Record the topology
 
@@ -247,12 +243,10 @@ Write down before moving to Phase 1:
 ```
 Project name: <name>
 Jira key: <key>
-Repos:
-  - <repo-name>: <tech stack>, deploy target: <target>, suffix: <suffix>
-  - (repeat)
+Repository: <repo-name>: <tech stack>, deploy target: <target>
 ```
 
-This shapes Phase 3 (one pass per repo) and Phase 4 (E2E test scenario).
+This shapes Phase 3 and Phase 4 (E2E test scenario).
 
 ---
 
@@ -263,7 +257,7 @@ This shapes Phase 3 (one pass per repo) and Phase 4 (E2E test scenario).
 This phase has been converted to graph form —
 `setup/graphs/jira-instance-setup.graph.yaml` — covering, as an
 `escalation` node (a human's declared preference, not a check on observable
-state), whether this AI Gang deployment will connect any project to Jira at
+state), whether this Vertair deployment will connect any project to Jira at
 all before doing the instance-level setup below, per
 `setup/graphs/migration-status.md`. This is not the same decision as the
 per-project Jira-vs-local mode switch, which always defaults to local mode
@@ -277,16 +271,16 @@ unavailable, and note that deviation in the run's log:
 
 ### 1.0 Jira Service Account
 
-Create a dedicated Atlassian account for AI Gang. Jira API tokens inherit the full permissions of the account that created them — using a personal account means a departing team member can break the entire pipeline.
+Create a dedicated Atlassian account for Vertair. Jira API tokens inherit the full permissions of the account that created them — using a personal account means a departing team member can break the entire pipeline.
 
-- `[HUMAN]` Create a new Atlassian account — e.g. `ai-gang-bot@your-domain.com` (use a shared mailbox or email alias)
+- `[HUMAN]` Create a new Atlassian account — e.g. `vertair-bot@your-domain.com` (use a shared mailbox or email alias)
 - `[HUMAN]` Invite it to your Jira instance: **Jira Settings → User Management → Invite Users**
-- `[HUMAN]` Log in as the service account → **Manage Account → Security → Create and manage API tokens** → create a token named `ai-gang-hq`
-- `[HUMAN]` Add to `~/ai-gang/.env` (the platform `.env` `derive-env.sh` reads at
+- `[HUMAN]` Log in as the service account → **Manage Account → Security → Create and manage API tokens** → create a token named `vertair-hq`
+- `[HUMAN]` Add to `~/vertair/.env` (the platform `.env` `derive-env.sh` reads at
   startup, copying these into `services/core/.env` for Django/`core` — the
   platform's only Jira client, V5.1 REQ-01, REQ-06):
   ```
-  JIRA_EMAIL=ai-gang-bot@your-domain.com
+  JIRA_EMAIL=vertair-bot@your-domain.com
   JIRA_TOKEN=<token from above>
   JIRA_URL=https://your-org.atlassian.net
   ```
@@ -295,7 +289,7 @@ Create a dedicated Atlassian account for AI Gang. Jira API tokens inherit the fu
 
 Verify access:
 ```bash
-source ~/ai-gang/.env
+source ~/vertair/.env
 curl -u "$JIRA_EMAIL:$JIRA_TOKEN" "$JIRA_URL/rest/api/3/myself"
 # Should return the service account info as JSON
 ```
@@ -305,7 +299,7 @@ curl -u "$JIRA_EMAIL:$JIRA_TOKEN" "$JIRA_URL/rest/api/3/myself"
 Custom fields are Jira instance-level resources — create them once, their IDs are stable and reused by every project.
 
 ```bash
-cd ~/ai-gang && ./scripts/create-jira-fields.sh && ./scripts/create-release-fields.sh
+cd ~/vertair && ./scripts/create-jira-fields.sh && ./scripts/create-release-fields.sh
 ```
 
 This creates:
@@ -315,13 +309,13 @@ This creates:
 - The Release issue type's 5 fields (Target Project, Release Notes, Candidate SHA, Build Identifier, Preview URL) (Abandoned is a workflow status, created by `scripts/init-project.sh`, not by this script)
 
 Both scripts write the `JIRA_*_FIELD_ID` values they create directly into
-`~/ai-gang/.env`, the platform `.env` — not into `services/scrummaster/.env`,
+`~/vertair/.env`, the platform `.env` — not into `services/scrummaster/.env`,
 which nothing Jira-facing has read since v5.1 moved the Jira client into
 Django/core. `derive-env.sh` carries them from there into `services/core/.env`,
 the platform's only Jira client (`canonical-delivery-state.md` REQ-10).
 There is nothing to copy by hand.
 
-Verify: `grep -cE '^JIRA_[A-Z_]+_FIELD_ID=customfield_' ~/ai-gang/.env` should
+Verify: `grep -cE '^JIRA_[A-Z_]+_FIELD_ID=customfield_' ~/vertair/.env` should
 return `14`, the full set `derive-env.sh`'s `JIRA_FIELD_ID_VARS` loop reads.
 
 When adding a new project, apply existing fields via `init-project.sh` — do not recreate them.
@@ -337,12 +331,12 @@ When adding a new project, apply existing fields via `init-project.sh` — do no
 - `[HUMAN]` Cloudflare account with your domain added (free tier is fine)
 - `[HUMAN]` Cloudflare API token — go to Cloudflare dashboard → **Create Token** → use the **"Edit zone DNS"** template, scoped to your specific zone, plus **Account → Cloudflare Tunnel → Edit** (account resources) so the token can create the tunnel itself via the API (see 2.0 below — no browser login step needed). If you will also set `PREVIEW_SUBDOMAIN` or `BETA_DOMAIN` (enables Cloudflare Access), add the **Account → Access: Apps and Policies → Edit** permission to the same token — the DNS template alone does not cover it, and Access application creation fails without it.
 - `[HUMAN]` Zone ID and Account ID — both found on the Cloudflare dashboard overview for your domain (right sidebar)
-- `[HUMAN]` Add to `~/ai-gang/.env`:
+- `[HUMAN]` Add to `~/vertair/.env`:
   ```
   CF_API_KEY=<token from above>
   CF_ZONE_ID=<zone id>
   CF_ACCOUNT_ID=<account id>
-  HQ_SUBDOMAIN=aigang.yourdomain.com
+  HQ_SUBDOMAIN=vertair.yourdomain.com
   JENKINS_SUBDOMAIN=jenkins.yourdomain.com
   ```
 
@@ -371,27 +365,27 @@ not belong to this phase). Only fall back to them manually if the graph
 engine itself is unavailable, and note that deviation in the run's log:
 
 - Run `./scripts/setup-cloudflare-tunnel.sh`
-  - Creates a named tunnel (`ai-gang`) via Cloudflare's account-scoped
+  - Creates a named tunnel (`vertair`) via Cloudflare's account-scoped
     Tunnel REST API, authenticated by `CF_API_KEY`/`CF_ACCOUNT_ID` —
     **no interactive `cloudflared tunnel login` browser step** (superseded
     the previous manual step this section used to list here)
   - Adds DNS records for HQ and Jenkins subdomains via Cloudflare API
   - Writes `~/.cloudflared/config.yml`
   - Installs and starts `cloudflared` as a systemd service
-  - Updates `HQ_URL` and `JENKINS_URL` in `~/ai-gang/.env`
-- Verify: `curl https://aigang.yourdomain.com/health` → `{"status":"ok"}`
+  - Updates `HQ_URL` and `JENKINS_URL` in `~/vertair/.env`
+- Verify: `curl https://vertair.yourdomain.com/health` → `{"status":"ok"}`
 
 ### 2.1 Redis
 
 ```bash
-cd ~/ai-gang/services/redis && docker compose up -d
-docker compose exec ai-gang-redis redis-cli ping  # should return PONG
+cd ~/vertair/services/redis && docker compose up -d
+docker compose exec redis redis-cli ping  # should return PONG
 ```
 
 ### 2.2 ScrumMaster
 
 ```bash
-cp ~/ai-gang/services/scrummaster/.env.example ~/ai-gang/services/scrummaster/.env
+cp ~/vertair/services/scrummaster/.env.example ~/vertair/services/scrummaster/.env
 # .env.example declares no Jira variable, and ScrumMaster reads none: the Jira
 # credentials and the Phase 1.1 field ids both live in the platform .env, which
 # derive-env.sh carries to Django/core (see Phase 1.0 and 1.1). Do not fill in
@@ -400,7 +394,7 @@ cp ~/ai-gang/services/scrummaster/.env.example ~/ai-gang/services/scrummaster/.e
 # of the field ids, which the other provisioning scripts read — copy
 # .env.example over it only after preserving those lines.
 # WEBHOOK_SECRET is not one of this file's values — see 2.4 Security below
-cd ~/ai-gang/services/scrummaster && docker compose up -d
+cd ~/vertair/services/scrummaster && docker compose up -d
 # ScrumMaster publishes no port (see 2.4 Security and this service's
 # docker-compose.yml), so /health is reached from inside the container — the
 # same way scripts/startup/confirm-health.sh reaches it:
@@ -425,7 +419,7 @@ This builds and starts the Jenkins container, installs plugins, and applies JCas
 
 - **Credential type**: Use `usernamePassword` for the GitHub PAT credential that git operations use (`github-token`). The Git plugin cannot use a bare `string` secret for HTTPS authentication. For a GitHub PAT: `username: x-access-token`, `password: <PAT>`. The one exception is `github-api-token`, a deliberate `string` (Secret Text) credential holding the same PAT, because the classic github plugin's webhook/status-check management accepts only Secret Text. Both are already set correctly in `jenkins.yaml` — do not change them.
 
-- **JCasC live reload**: `POST /configuration-as-code/reload` works for most config changes but cannot change an existing credential's type. If you need to change a credential type, wipe the volume and restart clean: `docker volume rm jenkins_jenkins-data && docker compose up -d`.
+- **JCasC live reload**: `POST /configuration-as-code/reload` works for most config changes but cannot change an existing credential's type. If you need to change a credential type, wipe the volume and restart clean: `docker volume rm vertair-jenkins_jenkins-data && docker compose up -d`.
 
 - **Required plugins**: `github-branch-source` is required for multibranch pipeline jobs (PR discovery, automatic webhook registration). It is not included in `workflow-aggregator`. Confirm it is in `plugins.txt`.
 
@@ -434,7 +428,7 @@ This builds and starts the Jenkins container, installs plugins, and applies JCas
 After Jenkins is up:
 
 - `[HUMAN]` Verify UI: `curl http://localhost:8080`
-- Wire `JENKINS_URL` into ScrumMaster config so ScrumMaster can trigger builds: set `JENKINS_URL=http://ai-gang-jenkins:8080` in `services/scrummaster/.env`, then recreate ScrumMaster so it reads the file (`cd ~/ai-gang/services/scrummaster && docker compose up -d --force-recreate scrummaster`). The address is Jenkins' container name on the shared `ai-gang` network: inside ScrumMaster's container, `localhost` is ScrumMaster itself, and the root `.env`'s `JENKINS_URL` (written by `init-jenkins.sh`) is Jenkins' public address, the one GitHub's webhook calls, not the one ScrumMaster uses. Unset, ScrumMaster sends no release trigger at all and logs a warning for each one it skips.
+- Wire `JENKINS_URL` into ScrumMaster config so ScrumMaster can trigger builds: set `JENKINS_URL=http://vertair-jenkins:8080` in `services/scrummaster/.env`, then recreate ScrumMaster so it reads the file (`cd ~/vertair/services/scrummaster && docker compose up -d --force-recreate scrummaster`). The address is Jenkins' container name on the shared `vertair` network: inside ScrumMaster's container, `localhost` is ScrumMaster itself, and the root `.env`'s `JENKINS_URL` (written by `init-jenkins.sh`) is Jenkins' public address, the one GitHub's webhook calls, not the one ScrumMaster uses. Unset, ScrumMaster sends no release trigger at all and logs a warning for each one it skips.
 
 **Release flow jobs**: `release-candidate`, `production-promote`, and `release-preview-teardown` exist in Jenkins and are ready to receive triggers — ScrumMaster calls them directly (see `setup/JenkinsConfig.md` §6). There is no Jira webhook to configure for any of this: dev → beta deploys automatically on merge (no Jira involvement at all), and the two Release-ticket jobs are called by ScrumMaster's `handleReleaseRequested`/`handleDone`/`handleReleaseAbandoned`, not by a Jira automation rule.
 
@@ -443,7 +437,7 @@ After Jenkins is up:
 ### 2.4 Security
 
 **Webhook secret validation**:
-- `WEBHOOK_SECRET` is a value you invent yourself (`openssl rand -hex 24`) and set in the platform `~/ai-gang/.env` — nothing generates it for you. `scripts/startup/derive-env.sh` carries it from there into `services/core/.env`, the same way it carries the `JIRA_*_FIELD_ID` values; it is not a `services/scrummaster/.env` value at all.
+- `WEBHOOK_SECRET` is a value you invent yourself (`openssl rand -hex 24`) and set in the platform `~/vertair/.env` — nothing generates it for you. `scripts/startup/derive-env.sh` carries it from there into `services/core/.env`, the same way it carries the `JIRA_*_FIELD_ID` values; it is not a `services/scrummaster/.env` value at all.
 - Embedded in the Jira webhook URL as `?secret=<value>`, by `manage.py ensure_jira_webhook` (`scripts/init-project.sh`)
 - The core service, not ScrumMaster, validates `request.GET['secret']` on every `/webhooks/jira` request (`workitems/views.py`'s `jira_webhook` view — returns 401 on mismatch). Left unset in the platform `.env`, it accepts every webhook request unauthenticated.
 
@@ -469,7 +463,7 @@ The rest of this phase assumes the own-VM path; the steps below are that path's,
 
 - `[HUMAN]` The Beta VM provisioned, reachable from the Dev VM over LAN/VPC (see Phase 2.0's `BETA_VM_HOST`)
 - `[HUMAN]` SSH access to the Beta VM as an existing sudo-capable user — the script below reuses this once, to install a scoped deploy key and generate its own restricted SSH credential; the sudo-capable access itself never needs to persist afterward
-- `[HUMAN]` Add to `~/ai-gang/.env`:
+- `[HUMAN]` Add to `~/vertair/.env`:
   ```
   BETA_VM_ADMIN_USER=<your existing sudo-capable SSH user on the Beta VM>
   ```
@@ -482,8 +476,8 @@ The rest of this phase assumes the own-VM path; the steps below are that path's,
 This creates the unprivileged `beta-deploy` account with rootless Docker, generates a dedicated Jenkins→beta-deploy SSH keypair and installs it in `authorized_keys` with the `command=` forced-command restriction (never an unrestricted shell), creates the `beta` Docker network Traefik's compose file expects to already exist, copies `beta-vm/deploy/*` and `beta-vm/traefik/` to the VM, writes `/opt/beta-deploy/env`, adds a firewall rule scoping Traefik's port to the Dev VM's IP, and starts Traefik.
 
 **Not covered by this script** (still separate steps):
-- The read-only GitHub deploy key for `beta-deploy` — per-project, done during Phase 3 for each repo, not part of this one-time bootstrap
-- Registering the generated private key (`~/.ssh/beta-deploy-jenkins` by default) as a Jenkins SSH credential — see `setup/JenkinsConfig.md`'s deploy-credentials TODO
+- The read-only GitHub deploy key for `beta-deploy` — per-project, done once during Phase 3, not part of this one-time bootstrap
+- Registering the generated private key (`~/.ssh/beta-deploy-jenkins` by default) as a Jenkins SSH credential — `scripts/setup-beta-vm.sh` does it; see `setup/JenkinsConfig.md`'s "How the deploy key reaches Jenkins"
 - A Prod equivalent — Prod's deploy path isn't fully specified yet. Once it is, Prod's topology choice will be three-way rather than Beta's two: its own dedicated VM, a container on the Dev VM, or — only reachable if Beta above was provisioned as its own VM — a container on the Beta VM. Until any of those paths has a script, repeat the manual `beta-vm/README.md` steps with `prod-deploy`/`PROD_VM_HOST` against whichever host you've chosen
 
 Verify: `curl http://$BETA_VM_HOST:$BETA_VM_TRAEFIK_PORT` reaches Traefik (a 404 is expected — no routes exist until the first `deploy.sh`/`preview-deploy.sh` runs).
@@ -493,13 +487,13 @@ Verify: `curl http://$BETA_VM_HOST:$BETA_VM_TRAEFIK_PORT` reaches Traefik (a 404
 Memory keeps every agent session's record — what the agent read, reasoned,
 tried and produced, as its harness wrote it — after the project container
 that ran it is gone. Each project container mounts its own subdirectory of
-one shared Docker volume, `aigang-harness`, at the agent harness's
+one shared Docker volume, `vertair-harness`, at the agent harness's
 `~/.claude/projects` directory; Memory's copier reads every project's
 sessions from that volume into Memory's own archive. Platform startup does
 this as its `start-memory` step. By hand, for an install that does not use
 platform startup:
 
-1. In the platform `.env` (`~/ai-gang/.env`), set `MEMORY_PGPASSWORD` and
+1. In the platform `.env` (`~/vertair/.env`), set `MEMORY_PGPASSWORD` and
    `MEMORY_DJANGO_SECRET_KEY` (`openssl rand -hex 24` each). Memory never
    uses the core service's database or key. Also set `ASSERTION_RELAY_SECRET`
    (`openssl rand -hex 24`): the secret Core sends with each assertion call it
@@ -511,8 +505,8 @@ platform startup:
    must be set too.
 3. Create the shared volume and start Memory:
    ```bash
-   docker volume create aigang-harness
-   cd ~/ai-gang/services/memory && docker compose up -d --build
+   docker volume create vertair-harness
+   cd ~/vertair/services/memory && docker compose up -d --build
    ```
 
 The volume must exist before any project is initialised: `init-project.sh`
@@ -523,7 +517,7 @@ Memory runs 9 containers: `memory-postgres` (its own database),
 `migrate` (one-shot), `memory-copier` (copies sessions, as root, because the
 harness writes transcripts readable only by its own user), `memory-api`
 (reads sessions, notes and counts, and answers questions against the corpus
-index with `/retrieve`, on port 9200 inside the `ai-gang` network; it reads
+index with `/retrieve`, on port 9200 inside the `vertair` network; it reads
 the core service, Redis and the semantic query interface (`semantics:9300`,
 below) at query time and sends nothing outside the deployment),
 `memory-extraction` (extracts the text of artifact-library files:
@@ -538,7 +532,9 @@ mounted read-only; it reads HEAD when `memory-indexer` starts and on a
 rebuild or platform retry, not on every new commit), `memory-proposer` (the
 proposal model: a local text-generation runtime, llama.cpp's HTTP server,
 serving one open-weights model on CPU, with the model's license text beside
-it, all built into its own image, so nothing is downloaded at runtime; it is
+it, all built into its own image, so nothing is downloaded at runtime;
+platform startup pulls that image from `ghcr.io` when one is published for
+this checkout's `services/memory/proposer/`, and builds it otherwise; it is
 on an internal network that only `memory-semantics` also joins, holds no
 credential, publishes no port and can reach nothing outside the deployment;
 at start it compares the memory available to it, the lesser of the host's
@@ -574,7 +570,7 @@ the profile; to rebuild it by hand, stop it and run
 
 **The semantic query interface.** `memory-semantics` also answers read-only
 SPARQL 1.1 queries about the project's typed documents, on port 9300 inside
-the `ai-gang` network, as `semantics` (`http://semantics:9300/sparql`; not
+the `vertair` network, as `semantics` (`http://semantics:9300/sparql`; not
 published on the host), beside `memory-api`'s `memory`:9200:
 
 - `GET /sparql?query=…`, or `POST /sparql` with an
@@ -587,13 +583,13 @@ published on the host), beside `memory-api`'s `memory`:9200:
 - A query is stopped at 10 seconds or 10,000 rows (or triples), and then
   gets 422 naming the bound, with no partial result.
 - Every response to a `GET` or `POST` to `/sparql` carries
-  `AIGang-Incomplete`: `true` while the semantic layer is still deriving (the
-  reasons in `AIGang-Incomplete-Reasons`), `false` otherwise. Every such
+  `Vertair-Incomplete`: `true` while the semantic layer is still deriving (the
+  reasons in `Vertair-Incomplete-Reasons`), `false` otherwise. Every such
   request, refusals included, is recorded with its full response and carries
-  `AIGang-Query-Record: <id>`, which `GET /sparql/queries/<id>` returns.
+  `Vertair-Query-Record: <id>`, which `GET /sparql/queries/<id>` returns.
   These are not recorded and carry no record id: 405 to `PUT`, `DELETE` or
   `PATCH`, and 501 to any other method (`HEAD`, `OPTIONS` …), neither of which
-  carries `AIGang-Incomplete` either; 503 when the record could not be
+  carries `Vertair-Incomplete` either; 503 when the record could not be
   written, whose result is then withheld; and a request whose
   `Content-Length` is not an integer, which gets no response at all (the
   connection is closed).
@@ -710,23 +706,21 @@ harness still keeps — and falls back to its 30-minute reconciling pass for
 any directory it cannot watch, so a low limit costs promptness, never data
 (the copier logs `could not watch …`). Check the limit with
 `sysctl fs.inotify.max_user_watches`, and raise it above the number of
-directories under the volume (`sudo find /var/lib/docker/volumes/aigang-harness/_data -type d | wc -l`),
+directories under the volume (`sudo find /var/lib/docker/volumes/vertair-harness/_data -type d | wc -l`),
 with room for growth:
 
 ```bash
-echo 'fs.inotify.max_user_watches=524288' | sudo tee /etc/sysctl.d/90-aigang-inotify.conf
+echo 'fs.inotify.max_user_watches=524288' | sudo tee /etc/sysctl.d/90-vertair-inotify.conf
 sudo sysctl --system
 ```
 
 ---
 
-## Phase 3: Per-Repo Container Setup
-
-*Repeat this phase for each repo identified in Phase 0.*
+## Phase 3: Project Container Setup
 
 ### 3.0 Create Project Repo
 
-This is a **different repo from the `aigang` platform repo** cloned in Phase
+This is a **different repo from the `vertair` platform repo** cloned in Phase
 0's prerequisites — a brand-new, empty repo that will hold the actual
 application being built. `init-project.sh` (3.1 below) only pushes into an
 existing repo, it never creates one.
@@ -742,7 +736,7 @@ The supported way to initialize a project whose name, deployment target,
 and stack are already decided is `--config`, pointing at a JSON file:
 
 ```bash
-cd ~/ai-gang && ./scripts/init-project.sh --config <file>
+cd ~/vertair && ./scripts/init-project.sh --config <file>
 ```
 
 Those three decisions come from that file's `project.name`, `project.type`,
@@ -753,14 +747,14 @@ the file has validated. A runnable example is
 values are published in `setup/graphs/engine/lib/config/catalog.js`.
 `GitHub HTTPS URL` and `GH_TOKEN` are still prompted for either way.
 
-**Before running this**: Memory's shared harness volume, `aigang-harness`,
+**Before running this**: Memory's shared harness volume, `vertair-harness`,
 must exist — see 2.6 Memory. The script checks for it before asking
 anything, and refuses, naming Memory, without it.
 
 Without `--config`, the alternative is the fully interactive flow:
 
 ```bash
-cd ~/ai-gang && ./scripts/init-project.sh
+cd ~/vertair && ./scripts/init-project.sh
 ```
 
 This prompts for: project name, GitHub HTTPS URL, `GH_TOKEN`, and
@@ -770,25 +764,25 @@ project key is asked for and no Jira API call is made. Deployment-target
 boilerplate selection (currently `web` or `desktop`) is also represented
 as a graph node — `setup/graphs/deployment-target-boilerplate.graph.yaml`
 — which resolves the target from the project's
-`.aigang-config-identity.json` file's `type` field when the project was
+`.vertair-config-identity.json` file's `type` field when the project was
 initialized with `--config`, rather than asking again; an unsupported
 target reaches that graph's remediation node (or this script's own
 equivalent guidance) rather than an empty, unexplained repository.
 
 Creates:
-- `projects/<name>/docker-compose.yml` — network, env file, build args (`AIGANG_UID`, `AIGANG_GID`), agent-docs mount, and the harness mount: the project's subdirectory of `aigang-harness` at `/home/aigang/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
-- `aigang-harness:/<name>/` — the project's subdirectory of the shared harness volume, owned by the harness user; created on every run, so a re-created volume gets it back
+- `projects/<name>/docker-compose.yml` — network, env file, build args (`VERTAIR_UID`, `VERTAIR_GID`), agent-docs mount, the `agents.json` mount at `/agent-config/agents.json`, and the harness mount: the project's subdirectory of `vertair-harness` at `/home/vertair/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
+- `vertair-harness:/<name>/` — the project's subdirectory of the shared harness volume, owned by the harness user; created on every run, so a re-created volume gets it back
 - `projects/<name>/.env` — `PROJECT_NAME`, `REDIS_HOST`, the Claude credential (`ANTHROPIC_API_KEY` for `authMethod` `api-key`, `CLAUDE_CODE_OAUTH_TOKEN` for `oauth-token`), `GITHUB_URL`, `GH_TOKEN`
 - `projects/<name>/src/CLAUDE.md` — project map stub
 - GitHub branches `dev`, `beta`, `prod` with branch protection rules
 
 Pass `--connect-jira` to additionally prompt for a Jira project key and
 perform one-time Jira-instance bootstrapping for this project (creates the
-Jira project, the AI Gang Kanban workflow, and applies custom fields to its
+Jira project, the Vertair Kanban workflow, and applies custom fields to its
 screens) — this is always an explicit, separate opt-in, never offered by
 the default flow above.
 
-**Before running this**: `JENKINS_GITHUB_USER` must be set in `~/ai-gang/.env` (the platform `.env`, not the project's) — see `.env.template`. Without it, `dev` branch protection is still applied but `beta`/`prod` protection is skipped with a warning. Also, applying branch protection at all requires the `GH_TOKEN` you provide here to include **Administration: Read and write** on top of its Contents/Pull requests/Metadata scopes (see 3.2 below) — without it, the branch-creation step still succeeds but each protection call gets a `403` and prints a warning to configure it manually per `setup/JenkinsConfig.md` §7.
+**Before running this**: `JENKINS_GITHUB_USER` must be set in `~/vertair/.env` (the platform `.env`, not the project's) — see `.env.template`. Without it, `dev` branch protection is still applied but `beta`/`prod` protection is skipped with a warning. Also, applying branch protection at all requires the `GH_TOKEN` you provide here to include **Administration: Read and write** on top of its Contents/Pull requests/Metadata scopes (see 3.2 below) — without it, the branch-creation step still succeeds but each protection call gets a `403` and prints a warning to configure it manually per `setup/JenkinsConfig.md` §7.
 
 **Manual step after init, only if `--connect-jira` was used**:
 - `[HUMAN]` In Jira: **Project Settings → People → Add Member** — add the service account with role Member
@@ -797,8 +791,8 @@ the default flow above.
 ### 3.2 Container Setup
 
 ```bash
-cd ~/ai-gang/projects/<name>
-cp ~/ai-gang/Docker\ Templates/Dockerfile-node.template ./Dockerfile   # or python/tauri template
+cd ~/vertair/projects/<name>
+cp ~/vertair/Docker\ Templates/Dockerfile-node.template ./Dockerfile   # or python/tauri template
 ```
 
 Which user-management syntax the chosen template needs (Alpine's
@@ -817,11 +811,11 @@ docker ps  # verify running
 **Each container's `.env` must have**:
 - `ANTHROPIC_API_KEY` — Claude Code auth when the platform's `authMethod` is `api-key`; `CLAUDE_CODE_OAUTH_TOKEN` instead when it is `oauth-token` (mint it once with `claude setup-token` and paste it into `.env`)
 - `PROJECT_NAME` — must match the project name used at 3.1 (and the Jira project name, if `--connect-jira` was used)
-- `REDIS_HOST=ai-gang-redis`
-- `AGENT_CHANNEL_SUFFIX=<role>` — e.g. `backend`, `frontend`, `mobile`, `api`
+- `REDIS_HOST=vertair-redis`
+- `AGENT_CHANNEL_SUFFIX=<role>` — optional; omit it and the container consumes every role's stream. Set it (e.g. `backend`) only to narrow the container to that role
 - `GH_TOKEN` — fine-grained PAT scoped to this repo only, needing Contents/Pull requests/Metadata read-write plus **Administration: Read and write** (the last one is only needed at Phase 3.1's branch-protection step, above — a token missing it still works for everything else)
 
-For multi-repo projects, each container also needs the `../../setup:/agent-docs:ro` mount in `docker-compose.yml` — the same whole-directory mount every container gets, not a per-file selection: `subscriber.js` requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the subscriber at all. Routing to the right repo is ScrumMaster's job (`AGENT_CHANNEL_SUFFIX`, above), not a matter of which definitions are mounted.
+The container needs two mounts in `docker-compose.yml`: `- ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro`, which the subscriber reads to resolve its roles, and the `../../setup:/agent-docs:ro` mount — the whole-directory mount, not a per-file selection: `subscriber.js` requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the subscriber at all.
 
 ### 3.3 Project Map (CLAUDE.md)
 
@@ -891,7 +885,7 @@ sufficient on its own, GitHub is available but never required.
 
 ## Phase 4: End-to-End Test
 
-*Write this test based on the topology from Phase 0. The scenario below is a template — adapt it to the actual repos and agent roles in the project.*
+*Write this test based on the topology from Phase 0. The scenario below is a template — adapt it to the project's repository and agent roles in the project.*
 
 ### Create the test story
 
@@ -911,7 +905,7 @@ Adapt the story to match what the project's actual agents can implement.
 
 **`core` leg** (ScrumMaster is not a Jira client and receives no Jira
 webhook — `canonical-delivery-state.md` REQ-09):
-- Verify `core` receives the webhook: `docker compose logs core`
+- Verify `core` receives the webhook: `cd ~/vertair/services/core && docker compose logs api consumers`
 - Verify Agent field on the story is set to `refinement-agent`, by `core`'s
   outbound writer
 - Verify a comment appears: "Ticket received. Assigned to Refinement Agent for decomposition." — posted by the writer, through `core`'s one comment path
@@ -947,12 +941,17 @@ Django admin reaches the project container's agent.
 
 ### Write the story
 
-Open `http://127.0.0.1:9100/django-admin/` and sign in as the
-`AIGANG_ADMIN_USER` account from `.env`.
+Open `http://127.0.0.1:9100/django-admin/`. It sends you to
+`/accounts/login/`: log in as the `VERTAIR_ADMIN_USER` account from `.env`
+with its password. The first login leads to enrolment (confirm the
+password, add the secret to an authenticator app, give the code it shows,
+and keep the recovery codes); every later login takes the password and a
+current code. If you are locked out, `docs/UserGuide.md` ("Accounts")
+lists the host commands that restore access.
 
 Under **Workitems → Work items**, add a work item:
 
-- **Project**: the `project.name` from `ai-gang.config.json`
+- **Project**: the `project.name` from `vertair.config.json`
 - **Type**: `story`
 - **Display name**: `[TEST] Hello World endpoint`
 - **Status**: `proposed`
@@ -986,7 +985,7 @@ nothing is dispatched before that.
 
 ```bash
 docker logs core-relay --tail 50     # the outbox row was published
-docker exec ai-gang-redis redis-cli XLEN aigang:workitems:<project>:events
+docker exec vertair-redis redis-cli XLEN vertair:workitems:<project>:events
 ```
 
 The stream length increases by at least one when the story reaches
@@ -996,7 +995,7 @@ The stream length increases by at least one when the story reaches
 
 ```bash
 docker logs scrummaster --tail 50
-docker exec ai-gang-redis redis-cli XLEN aigang:agent:<project>:refinement
+docker exec vertair-redis redis-cli XLEN vertair:agent:<project>:refinement
 ```
 
 ScrumMaster's log names the work item and the agent it dispatched to. If
@@ -1009,7 +1008,7 @@ once, at startup.
 consumed:
 
 ```bash
-docker exec ai-gang-redis redis-cli XINFO GROUPS aigang:workitems:<project>
+docker exec vertair-redis redis-cli XINFO GROUPS vertair:workitems:<project>
 docker logs core-consumers --tail 50
 ```
 
@@ -1023,7 +1022,7 @@ the stream, nothing reads them, no subtask is ever created and no agent
 runs — with no error in any log. Make it re-read:
 
 ```bash
-cd ~/ai-gang/services/core && docker compose restart api consumers
+cd ~/vertair/services/core && docker compose restart api consumers
 ```
 
 **Project container leg** — the agent ran:
@@ -1041,12 +1040,12 @@ than as a separate hello-world call.
 **Deliverable leg** — the work reached GitHub:
 
 The agent's branch and pull request appear on the repository named by
-`repository.url` in `ai-gang.config.json`. A pull request there is the
+`repository.url` in `vertair.config.json`. A pull request there is the
 deliverable of a story.
 
 ### If a leg fails
 
-Each leg names the container whose log explains it. `.ai-gang/status.json`
+Each leg names the container whose log explains it. `.vertair/status.json`
 records what initialization believed about every service's health at the
 moment it finished; a service healthy there but silent here has stopped
 since, and `docker ps` will say so.
@@ -1055,23 +1054,12 @@ since, and `docker ps` will say so.
 
 ## Continuing Support
 
-### Adding a repo to an existing project
-
-**TODO: Define this path fully.** Known steps:
-1. Create the new GitHub repo
-2. Run `init-project.sh` for the new repo (it can be run multiple times for the same project)
-3. Follow Phase 3 for the new container
-4. Add the new agent to `agents.json` and, if the project should be able to assign it, to its entry in `projects.json`
-5. `[HUMAN]` Update each existing container's `/workspace/CLAUDE.md` to add the new agent to the Available Agents list — existing agents need to know the new role exists
-
-Existing containers are unaffected; the new container is independent.
-
 ### Rotating secrets / updating tokens
 
 Update the value in the relevant `.env` file, then restart the service that uses it:
 
 ```bash
-# Jira credentials (e.g. JIRA_TOKEN) — update ~/ai-gang/.env, the platform
+# Jira credentials (e.g. JIRA_TOKEN) — update ~/vertair/.env, the platform
 # .env, then re-run platform startup so derive-env.sh re-derives
 # services/core/.env and restarts core, the platform's only Jira client
 
@@ -1080,26 +1068,26 @@ curl -X POST http://localhost:8080/configuration-as-code/reload \
   -u "admin:$JENKINS_ADMIN_PASSWORD" -H "$(get_crumb)"
 
 # App container (e.g. ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN)
-cd ~/ai-gang/projects/<name> && docker compose restart
+cd ~/vertair/projects/<name> && docker compose restart
 ```
 
 ### Updating agent definitions
 
-Agent definitions in `~/ai-gang/setup/agents/` are mounted as live volumes into all running containers. A `git pull` on `~/ai-gang` is sufficient — no container restart required.
+Agent definitions in `~/vertair/setup/agents/` are mounted as live volumes into all running containers. A `git pull` on `~/vertair` is sufficient — no container restart required.
 
 ```bash
-cd ~/ai-gang && git pull
+cd ~/vertair && git pull
 ```
 
 ### Restarting services
 
 ```bash
 # ScrumMaster — config change (no image rebuild)
-cd ~/ai-gang/services/scrummaster && docker compose up -d --force-recreate scrummaster
+cd ~/vertair/services/scrummaster && docker compose up -d --force-recreate scrummaster
 
 # Jenkins — config change (no image rebuild) or credential rotation
-(set -o allexport; source ~/ai-gang/.env; set +o allexport
- docker compose -f ~/ai-gang/jenkins/docker-compose.yml up -d --force-recreate)
+(set -o allexport; source ~/vertair/.env; set +o allexport
+ docker compose -f ~/vertair/jenkins/docker-compose.yml up -d --force-recreate)
 
 # Any service — code change requiring image rebuild
 docker compose up -d --build
@@ -1109,7 +1097,7 @@ docker compose up -d --build
 
 ```bash
 # ScrumMaster activity
-cd ~/ai-gang/services/scrummaster && docker compose logs -f
+cd ~/vertair/services/scrummaster && docker compose logs -f
 
 # Redis subscriber (inside a project container)
 docker compose exec dev pm2 logs subscriber

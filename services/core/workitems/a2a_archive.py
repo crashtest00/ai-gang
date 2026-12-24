@@ -6,8 +6,8 @@ Core archives every A2A message as it appears on Redis Streams, through a
 consumer group of its own, ``core-a2a-archive``, on two kinds of stream per
 configured project:
 
-  aigang:gateway:{project}           agent -> ScrumMaster submissions
-  aigang:agent:{project}:{suffix}    ScrumMaster -> agent dispatches
+  vertair:gateway:{project}           agent -> ScrumMaster submissions
+  vertair:agent:{project}:{suffix}    ScrumMaster -> agent dispatches
 
 The streams are ScrumMaster's; Core only reads them, in its own group, beside
 the groups already on them (``scrummaster`` on a gateway stream, ``agent-

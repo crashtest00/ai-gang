@@ -1,6 +1,6 @@
 # Desktop App Handbook (v1)
 
-This handbook is the source of truth for Electron and Tauri projects in AI Gang.
+This handbook is the source of truth for Electron and Tauri projects in Vertair.
 It supplements `/agent-docs/DEVOPS_HANDBOOK_v1.md`; the canonical Release work item in `core` remains
 authoritative for release state, and the Jenkins release jobs for promotion.
 
@@ -9,8 +9,9 @@ authoritative for release state, and the Jenkins release jobs for promotion.
 Desktop projects keep their UI and shared logic runnable as an ordinary web app.
 `npm run dev` is the fast local loop and the built web frontend is deployed to beta
 for normal acceptance. Native builds validate OS integration and packaging. They
-run when a change affects native behavior, a Release ticket explicitly requests
-them, or the production gate requires them.
+run in the release-candidate job, once for each release candidate of a project
+that has `.github/workflows/build-desktop.yml`. No pipeline stage runs them on
+a pull request, and none decides from the content of a change.
 
 Native builds run on GitHub-hosted `windows-latest`, `macos-latest`, and
 `ubuntu-22.04` runners. Each runner checks out the exact SHA supplied by Jenkins,

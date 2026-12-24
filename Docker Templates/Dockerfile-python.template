@@ -1,4 +1,4 @@
-# AI Gang - Dockerfile Template (Python)
+# Vertair - Dockerfile Template (Python)
 # Save this as: Dockerfile
 
 FROM python:3.11-slim
@@ -10,12 +10,12 @@ FROM python:3.11-slim
 # build args in the project's docker-compose.yml. There is no default: a
 # build without them stops here rather than guess. An existing group with
 # the GID is reused.
-ARG AIGANG_UID
-ARG AIGANG_GID
-RUN : "${AIGANG_UID:?build arg AIGANG_UID (the uid that owns the project checkout) is required}" \
- && : "${AIGANG_GID:?build arg AIGANG_GID (the gid that owns the project checkout) is required}" \
- && (getent group "$AIGANG_GID" >/dev/null || groupadd -g "$AIGANG_GID" aigang) \
- && useradd -m -u "$AIGANG_UID" -g "$AIGANG_GID" aigang
+ARG VERTAIR_UID
+ARG VERTAIR_GID
+RUN : "${VERTAIR_UID:?build arg VERTAIR_UID (the uid that owns the project checkout) is required}" \
+ && : "${VERTAIR_GID:?build arg VERTAIR_GID (the gid that owns the project checkout) is required}" \
+ && (getent group "$VERTAIR_GID" >/dev/null || groupadd -g "$VERTAIR_GID" vertair) \
+ && useradd -m -u "$VERTAIR_UID" -g "$VERTAIR_GID" vertair
 
 # Install Node.js (required for Claude Code)
 RUN apt-get update && apt-get install -y \
@@ -50,11 +50,11 @@ WORKDIR /workspace
 
 # Optional: Copy requirements and install dependencies
 # Uncomment these lines if you want dependencies pre-installed in image:
-# COPY --chown=aigang:aigang requirements.txt ./
+# COPY --chown=vertair:vertair requirements.txt ./
 # RUN pip install --no-cache-dir -r requirements.txt
 
 # Switch to non-root user
-USER aigang
+USER vertair
 
 # Container stays running for interactive development
 CMD ["bash"]

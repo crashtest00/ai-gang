@@ -7,7 +7,7 @@
 // validated by core, a Django Admin Panel write, or any
 // future ingress. This is that single mechanism: one durable Streams
 // consumer on core's outbound canonical-event stream
-// (aigang:workitems:{project}:events), as one consumer group among the
+// (vertair:workitems:{project}:events), as one consumer group among the
 // groups any interested subscriber creates there.
 //
 // Every side effect this module performs is a canonical one, decided in
@@ -127,10 +127,18 @@ async function issueLikeFor(full) {
 // the arrival is identified by that row's id. Only when no such row is there
 // (a record with no status history) does it fall back to the triggering
 // event's own messageId, which is the per-event behaviour this replaced.
+//
+// The row is the most recent one that moved the item to 'ready', not the last
+// status row. Core's full read takes the item and its history in separate
+// queries, so a read that races the dispatch's own move to 'in-progress' can
+// show status 'ready' with history already ending ready -> in-progress. Keyed
+// on the last row, that read fell back to its own event id, won a second claim
+// and dispatched the task again (v8.2 live run: an "Apply the answer" task ran
+// twice and its second run found its marker already gone).
 function readyArrivalId(full, envelope) {
   const statusRows = (full.history || []).filter(h => h.field === 'status');
-  const last = statusRows[statusRows.length - 1];
-  if (last && last.id && last.new_value === 'ready') return `ready:${full.id}:${last.id}`;
+  const arrival = statusRows.filter(h => h.new_value === 'ready').pop();
+  if (arrival && arrival.id) return `ready:${full.id}:${arrival.id}`;
   return `event:${envelope.messageId}`;
 }
 
@@ -146,7 +154,7 @@ const ARRIVAL_CLAIM_TTL_SECONDS = 30 * 24 * 60 * 60;
 // false and does nothing.
 async function claimArrival(arrivalId, envelope) {
   const client = redis.getClient();
-  const key = `aigang:dispatch:arrival:${arrivalId}`;
+  const key = `vertair:dispatch:arrival:${arrivalId}`;
   const claimant = String(envelope.messageId);
   const taken = await client.set(key, claimant, { NX: true, EX: ARRIVAL_CLAIM_TTL_SECONDS });
   if (taken === 'OK') return true;

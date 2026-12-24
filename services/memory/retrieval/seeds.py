@@ -5,7 +5,7 @@ places, and is written as a row of ``related.rq``'s parameters
 (``semantics/queries/related.rq``'s header), which resolves it:
 
 ``workItemId``
-    the request's work item: its node, ``urn:aigang:work-item:<id>``, as the
+    the request's work item: its node, ``urn:vertair:work-item:<id>``, as the
     record graph names it.
 ``question``
     each identity the question writes in the qualified-identifier form

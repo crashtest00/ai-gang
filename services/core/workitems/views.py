@@ -131,12 +131,12 @@ ISSUE_LINK_CREATED_EVENT = 'issuelink_created'
 
 
 def _route_webhook_project(jira_project_key, jira_project_name):
-    """The AI Gang project a Jira webhook belongs to.
+    """The Vertair project a Jira webhook belongs to.
 
     canonical-delivery-state.md REQ-10: a webhook whose
     `issue.fields.project.key` equals a `ProjectConfig.jira_project_key` is
     routed to THAT ROW'S project, "before falling back to the project name,
-    because a Jira project's name need not match its AI Gang project's".
+    because a Jira project's name need not match its Vertair project's".
     Up to v5.1 the name was the only route, so a Jira project named
     anything else reached a project this service had never heard of and
     every webhook for it was recorded as an untracked event.
@@ -153,11 +153,11 @@ def _route_webhook_project(jira_project_key, jira_project_name):
 @csrf_exempt
 @require_http_methods(['POST'])
 def jira_webhook(request):
-    """Amended 2026-09-09 — Django is AI
-    Gang's sole external-facing surface; this replaces
+    """Amended 2026-09-09 — Django is
+    Vertair's sole external-facing surface; this replaces
     services/scrummaster/src/server.js's deleted `POST /webhook/jira` route.
 
-    Durably enqueues the raw webhook onto the SAME `aigang:webhooks:{project}`
+    Durably enqueues the raw webhook onto the SAME `vertair:webhooks:{project}`
     Redis Stream, using the SAME envelope/dedupe-key shape server.js used to
     produce, before ever acknowledging receipt — this is the
     acceptance test: a Django/core kill immediately after this

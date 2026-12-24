@@ -27,8 +27,8 @@ from tests.test_semantics_query_support import QueryLayer
 from tests.test_semantics_declarations_support import _production_cache_is_fresh, meta_core  # noqa: F401 - fixtures
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures' / 'semantics' / 'specifications'
-AIG = 'urn:aigang:ontology:'
-REC = 'urn:aigang:recognition:'
+AIG = 'urn:vertair:ontology:'
+REC = 'urn:vertair:recognition:'
 FEATURE = 'Feature Specification'
 
 
@@ -62,8 +62,8 @@ class SpecLayer(QueryLayer):
         record(artifact, fixture_text(name), updated_at=updated, filename=filename or name)
 
     def rows(self, text: str) -> list[dict]:
-        return self.sparql('PREFIX aig: <urn:aigang:ontology:>\n'
-                           'PREFIX rec: <urn:aigang:recognition:>\n'
+        return self.sparql('PREFIX aig: <urn:vertair:ontology:>\n'
+                           'PREFIX rec: <urn:vertair:recognition:>\n'
                            'PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>\n' + text).rows()
 
     def diagnostics(self) -> list[dict]:

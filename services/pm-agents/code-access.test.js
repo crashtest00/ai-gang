@@ -128,6 +128,27 @@ test('a later run brings in commits made since and prunes removed branches', () 
   assert.deepEqual(branches, ['refs/heads/dev']);
 });
 
+test('a fetch starts no automatic maintenance, so nothing races the chmod after it', () => {
+  // A fetch otherwise runs `git maintenance run --auto`, which can go on in
+  // the background while `chmod -R` walks the mirror: its lock file vanishes
+  // under chmod, chmod fails, and the script exits 1 after a good fetch.
+  const ws = workspace();
+  const source = upstream(ws, 'source');
+  commit(source, 'claims.txt', 'one\n', 'one');
+  list(ws, [`source file://${source}`]);
+  const trace = path.join(ws.root, 'git-trace.log');
+  const result = spawnSync(MIRROR, [ws.source, ws.destination, 'agents-group'], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${ws.bin}:${process.env.PATH}`, GIT_TRACE: trace },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const spawned = fs.readFileSync(trace, 'utf8').split('\n').filter(l => /run_command: git (maintenance run|gc) --auto/.test(l));
+  assert.deepEqual(spawned, [], 'no automatic maintenance is started');
+  const sourceMirror = path.join(ws.destination, 'source.git');
+  assert.equal(git([`--git-dir=${sourceMirror}`, 'config', 'maintenance.auto']).trim(), 'false');
+  assert.equal(git([`--git-dir=${sourceMirror}`, 'config', 'gc.auto']).trim(), '0');
+});
+
 test('nothing in the mirrors is writable by the group or others, and the root is the group\'s alone', () => {
   const ws = workspace();
   const source = upstream(ws, 'source');
@@ -209,7 +230,7 @@ test('the read credential is only ever asked for, never written back', () => {
 
 test('fetch-code runs the mirror over the mounted, root-only source into the agents\' mirror directory', () => {
   const fetch = fs.readFileSync(path.join(PM_AGENTS, 'fetch-code'), 'utf8');
-  assert.match(fetch, /^exec \/usr\/local\/lib\/pm-agents\/mirror-repositories \\\n  \/run\/pm-agents-source\/code \/var\/lib\/pm-agents\/code \\\n  "\$\(id -gn aigang\)"$/m);
+  assert.match(fetch, /^exec \/usr\/local\/lib\/pm-agents\/mirror-repositories \\\n  \/run\/pm-agents-source\/code \/var\/lib\/pm-agents\/code \\\n  "\$\(id -gn vertair\)"$/m);
   // The compose file mounts the operator's directory there, read-only, beneath
   // the directory the image makes root's alone.
   const compose = fs.readFileSync(CORE_COMPOSE, 'utf8');

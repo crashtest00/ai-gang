@@ -1,7 +1,7 @@
-# AI Gang - DevOps Handbook
+# Vertair - DevOps Handbook
 ## Continuous Integration & Delivery for Containerized Workspaces
 
-**Purpose**: Reference guide for the AI Gang DevOps agent. Covers CI/CD architecture, tooling decisions, and operational procedures for maintaining the AI Gang development lifecycle.
+**Purpose**: Reference guide for the Vertair DevOps agent. Covers CI/CD architecture, tooling decisions, and operational procedures for maintaining the Vertair development lifecycle.
 
 **Date**: March 19, 2026
 **Version**: 1.0 - Jenkins CI/CD Foundation
@@ -22,12 +22,12 @@
 
 ### Guiding Principles
 
-The AI Gang DevOps layer is designed around the same core value as the development layer: **isolation without friction**. Each project container is self-contained during development; the CI/CD pipeline must honor that boundary while still providing centralized visibility and control.
+The Vertair DevOps layer is designed around the same core value as the development layer: **isolation without friction**. Each project container is self-contained during development; the CI/CD pipeline must honor that boundary while still providing centralized visibility and control.
 
 Key principles:
 
 **1. One Project, One Droplet**
-Each project runs on its own droplet with its own Jenkins instance. There is no shared CI/CD infrastructure between projects. The `ai-gang` repo is the canonical source — cloning it on a fresh droplet and running the bootstrap scripts is all that is needed to stand up a fully working project. Zero external dependencies on other projects or shared services.
+Each project runs on its own droplet with its own Jenkins instance. There is no shared CI/CD infrastructure between projects. The `vertair` repo is the canonical source — cloning it on a fresh droplet and running the bootstrap scripts is all that is needed to stand up a fully working project. Zero external dependencies on other projects or shared services.
 
 **2. Tickets Drive Everything**
 Work originates as a canonical work item in Django/`core`, the platform's record of all work. The Refinement Agent interprets work items and breaks them into subtasks. Nothing gets built that doesn't trace back to a work item.
@@ -74,7 +74,7 @@ Each project lives entirely on its own droplet. There is no shared CI/CD infrast
 │                                                             │
 │  ┌──────────────────────────────────────┐                   │
 │  │ Jenkins Container                    │                   │
-│  │  - Config generated from ai-gang     │                   │
+│  │  - Config generated from vertair     │                   │
 │  │  - Receives GitHub PR webhooks       │                   │
 │  │  - Auto-merges on green tests        │                   │
 │  │  - Reports failures to core, no Jira │                   │
@@ -106,16 +106,11 @@ Each project lives entirely on its own droplet. There is no shared CI/CD infrast
 | Shared Jenkins across projects | ❌ Creates cross-project dependency — one droplet failure affects all projects |
 | **Jenkins per project droplet** | ✅ **Chosen** — fully self-contained, zero external dependencies |
 
-The core constraint is that each project must be bootstrappable from a fresh droplet by cloning `ai-gang` and running the init scripts. A shared Jenkins would break that guarantee. Jenkins config lives in `ai-gang` at `jenkins/`, and `init-jenkins.sh` builds and runs it from there on each droplet — the codebase stays DRY but each deployment is independent.
+The core constraint is that each project must be bootstrappable from a fresh droplet by cloning `vertair` and running the init scripts. A shared Jenkins would break that guarantee. Jenkins config lives in `vertair` at `jenkins/`, and `init-jenkins.sh` builds and runs it from there on each droplet — the codebase stays DRY but each deployment is independent.
 
-### Repo Count: Decide at Project Initiation
+### One Repository Per Project
 
-> **Architectural decision required before running `init-project.sh`.**
-
-A project may have one repo (`hello-world`) or multiple (`hello-world-fe`, `hello-world-be`, `hello-world-ext`). This decision affects how many times `init-repo.sh` must be run and how the Jenkinsfile is structured. It is difficult to change mid-project without rework.
-
-- **Single repo** — run `init-repo.sh` once after `init-project.sh`
-- **Multiple repos** — run `init-repo.sh` once per repo; each gets its own branches, branch protection, GitHub webhook, and Jenkinsfile
+A project is one repository, worked by one container. Run `init-project.sh`, then run `init-repo.sh` once for that repository. The repository gets its own branches, branch protection, GitHub webhook and Jenkinsfile.
 
 ---
 
@@ -127,7 +122,7 @@ Jenkins runs as its own persistent container on the project droplet, alongside t
 
 **Directory layout:**
 ```
-~/ai-gang/
+~/vertair/
 ├── setup/                    # Agent definitions (read-only mounts)
 ├── jenkins/                  # The one Jenkins config; init-jenkins.sh builds and runs from here
 │   ├── Dockerfile
@@ -142,10 +137,10 @@ Jenkins runs as its own persistent container on the project droplet, alongside t
 └── scripts/
     ├── init-jenkins.sh       # One-time: build and start the Jenkins master
     ├── init-project.sh       # Bootstrap: project folder and registration (Jira only with --connect-jira)
-    └── init-repo.sh          # Per-repo: branches, protection, webhook, Jenkinsfile
+    └── init-repo.sh          # Branches, protection, webhook, Jenkinsfile for the project's repository
 ```
 
-There is one Jenkins config, at `~/ai-gang/jenkins/`, and no per-project copy.
+There is one Jenkins config, at `~/vertair/jenkins/`, and no per-project copy.
 `init-jenkins.sh` builds the image and starts the master straight from that
 directory: `Dockerfile`, `docker-compose.yml`, `plugins.txt` and `jenkins.yaml`
 are all used as they are, with nothing project-specific to fill in. The one
@@ -193,7 +188,7 @@ runs, not by anything project-specific.
 
 ### GitHub Webhook Configuration
 
-Registered automatically by `init-repo.sh` for each repo. For manual registration or verification:
+Registered automatically by `init-repo.sh` for the project's repository. For manual registration or verification:
 
 1. Go to repository → Settings → Webhooks
 2. Confirm a webhook exists pointing at `http://<droplet-ip>:8080/github-webhook/`
@@ -280,7 +275,7 @@ see The Full Lifecycle and Production Promotion below for the full flow.
    - Reads the work item's full context from `core` — it never calls Jira;
      Django/`core` is the platform's only Jira client (V5.1 REQ-01)
    - Constructs prompt including agent definition path
-   - Durably dispatches to the agent's Redis Stream (aigang:agent:{project}:{suffix})
+   - Durably dispatches to the agent's Redis Stream (vertair:agent:{project}:{suffix})
 
 4. SPECIALIST AGENTS WORK
    - Container's Streams consumer (setup/subscriber.js) invokes Claude Code with prompt
@@ -291,7 +286,7 @@ see The Full Lifecycle and Production Promotion below for the full flow.
      /agent-docs on the host takes effect at the next dispatch and never
      inside a running session — nothing an agent reads changes under it
      mid-session. Each session logs the snapshot's content hash as
-     AIGANG_COMMONS_VERSION, which is the record of what it actually read.
+     VERTAIR_COMMONS_VERSION, which is the record of what it actually read.
    - Creates branch: feature/GANG-42-password-reset
    - Writes code inside project container
    - Opens PR on GitHub
@@ -309,8 +304,14 @@ see The Full Lifecycle and Production Promotion below for the full flow.
      work item, appends the failure comment there through its own comment
      path, and publishes a retry with the canonical work-item id —
      ScrumMaster redispatches that item's recorded owner from it
-     (canonical-delivery-state.md REQ-01). The work item's status is left
-     as it is
+     (canonical-delivery-state.md REQ-01). The message also carries the
+     failing stage and the end of the build log, and ScrumMaster puts both
+     in the redispatched agent's prompt. The work item's status is left
+     as it is. A PR build whose Jenkinsfile does not compile never reaches
+     this handler; a listener inside Jenkins
+     (`jenkins/init.groovy.d/pipeline-load-failure.groovy`) publishes the
+     same message for it, with stage `Jenkinsfile load` and the compile error
+     as the log
 
    ON SUCCESS (PR build):
    - Queues the PR for auto-merge; GitHub squash-merges it into dev as soon
@@ -382,9 +383,10 @@ canonical Release work item's release event, not by any branch event:
 
 | Trigger | Pipeline | On Success | On Failure |
 |---|---|---|---|
-| PR opened/updated against `dev` | Install, Test, Build, then queue auto-merge to `dev` | GitHub merges once the build's status lands; work item stays as it is | No tracker write; `pipeline_retry` names the promoted pull requests, `core` resolves them and comments, ScrumMaster redispatches |
-| Push to `dev` (the merge above) | Install, Test, Build, then promote to beta + deploy | Publishes a canonical event naming the promoted pull requests; `core` comments the Beta URL + SHA and moves each resolved work item to In Review | No tracker write; `pipeline_retry` names the promoted pull requests, `core` resolves them and comments, ScrumMaster redispatches |
+| PR opened/updated against `dev` | Install, Test, Build, then queue auto-merge to `dev` | GitHub merges once the build's status lands; work item stays as it is | No tracker write; `pipeline_retry` names the promoted pull requests and carries the failing stage and the end of the build log, `core` resolves them and comments, ScrumMaster redispatches with both in the agent's prompt |
+| Push to `dev` (the merge above) | Install, Test, Build, then promote to beta + deploy | Publishes a canonical event naming the promoted pull requests; `core` comments the Beta URL + SHA and moves each resolved work item to In Review | No tracker write; `pipeline_retry` names the promoted pull requests and carries the failing stage and the end of the build log, `core` resolves them and comments, ScrumMaster redispatches with both in the agent's prompt |
 | Release requested (`release-candidate` job) | Pin SHA, cut `release/<sha>`, open frozen PR, deploy preview | Comment preview link + SHA on the Release work item in `core` | Comment failure on the Release work item |
+| Release abandoned (`release-preview-teardown` job) | Tear down preview, close the frozen PR into `prod`, delete `release/<sha>` | Nothing is left mergeable | Job fails; re-run it |
 | Release → done (`production-promote` job) | Merge frozen PR, redeploy same artifact, teardown preview | Comment confirmation on the Release work item | Comment failure naming the failed stage and the PR's actual state; a re-run completes the remaining stages |
 
 Nothing here re-tests: the dev pipeline is the only quality gate. What
@@ -475,8 +477,17 @@ git branch -r --list 'origin/release/*' --sort=-committerdate | head -5
 
 # Redeploy that exact artifact to production (reuses the image if it still
 # exists on the Beta VM; rebuilds from that exact SHA otherwise)
-ssh prod-deploy@$PROD_VM_HOST deploy <project> <last-good-sha>
+# (Jenkins' deploy key and the recorded Prod host key: see
+# JenkinsConfig.md, "How the deploy key reaches Jenkins")
+ssh -i ~/.ssh/beta-deploy-jenkins -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+    -o UserKnownHostsFile=<the deploy known_hosts file> \
+    prod-deploy@$PROD_VM_HOST deploy <project> <last-good-sha>
 ```
+
+The key is the one `scripts/setup-beta-vm.sh` generated, and the known_hosts file is
+the one `DEPLOY_KNOWN_HOSTS_FILE` names in `~/vertair/.env`, with the Prod VM's host
+key appended. An unknown or changed host key stops the command; do not bypass it with
+`StrictHostKeyChecking=no`.
 
 `prod`'s branch tip is intentionally left behind `release/<sha>` until a
 proper revert-and-release closes the gap — the emergency path restores
@@ -588,19 +599,19 @@ docker system prune -a
 
 | File | Location | Purpose |
 |------|----------|---------|
-| `Dockerfile` | `~/ai-gang/jenkins/` | Jenkins image definition |
-| `docker-compose.yml` | `~/ai-gang/jenkins/` | Jenkins container config |
-| `jenkins.yaml` | `~/ai-gang/jenkins/` | JCasC — credentials, job DSL |
-| `plugins.txt` | `~/ai-gang/jenkins/` | Plugins baked into image at build time |
-| `init-jenkins.sh` | `~/ai-gang/scripts/` | One-time: build and start the Jenkins master from `~/ai-gang/jenkins/` |
-| `init-project.sh` | `~/ai-gang/scripts/` | Bootstrap: project folder and registration (Jira only with `--connect-jira`) |
-| `init-repo.sh` | `~/ai-gang/scripts/` | Per-repo: branches, protection, webhook, Jenkinsfile |
-| `Jenkinsfile` | Each repo root (generated) | Per-repo pipeline definition |
-| This handbook | `~/ai-gang/setup/` | DevOps agent reference |
+| `Dockerfile` | `~/vertair/jenkins/` | Jenkins image definition |
+| `docker-compose.yml` | `~/vertair/jenkins/` | Jenkins container config |
+| `jenkins.yaml` | `~/vertair/jenkins/` | JCasC — credentials, job DSL |
+| `plugins.txt` | `~/vertair/jenkins/` | Plugins baked into image at build time |
+| `init-jenkins.sh` | `~/vertair/scripts/` | One-time: build and start the Jenkins master from `~/vertair/jenkins/` |
+| `init-project.sh` | `~/vertair/scripts/` | Bootstrap: project folder and registration (Jira only with `--connect-jira`) |
+| `init-repo.sh` | `~/vertair/scripts/` | Branches, protection, webhook, Jenkinsfile for the project's repository |
+| `Jenkinsfile` | The repository root (generated) | The project's pipeline definition |
+| This handbook | `~/vertair/setup/` | DevOps agent reference |
 
 ---
 
-**Author**: AI Gang - DevOps Team
+**Author**: Vertair - DevOps Team
 **Version**: 1.0 - Jenkins CI/CD Foundation
 **Date**: March 19, 2026
 **Status**: Draft — Jenkins topology decided, implementation pending

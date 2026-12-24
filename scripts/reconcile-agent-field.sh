@@ -19,13 +19,13 @@
 # Usage:
 #   ./scripts/reconcile-agent-field.sh
 #
-# Reads Jira credentials from ~/ai-gang/.env (JIRA_URL, JIRA_EMAIL, JIRA_TOKEN).
+# Reads Jira credentials from ~/vertair/.env (JIRA_URL, JIRA_EMAIL, JIRA_TOKEN).
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
-HQ_ENV="${HQ_ENV:-$HOME/ai-gang/.env}"
+HQ_ENV="${HQ_ENV:-$HOME/vertair/.env}"
 # canonical-delivery-state.md REQ-10, "The field ids reach `core`" — the
 # Agent field id is read back from the platform .env, where
 # create-jira-fields.sh now writes it and scripts/startup/derive-env.sh

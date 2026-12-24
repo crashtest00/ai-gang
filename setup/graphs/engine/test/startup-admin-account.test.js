@@ -28,13 +28,13 @@ function stubDocker(dir) {
   const stub = path.join(bin, 'docker');
   fs.writeFileSync(stub, [
     '#!/usr/bin/env bash',
-    'tr "\\0" "\\n" < /proc/$$/cmdline > "$AIGANG_TEST_ARGV"',
+    'tr "\\0" "\\n" < /proc/$$/cmdline > "$VERTAIR_TEST_ARGV"',
     'prev=""',
     'for arg in "$@"; do',
     '  if [[ "$prev" == "--env-file" ]]; then',
-    '    printf "%s\\n" "$arg" > "$AIGANG_TEST_ENVFILE_PATH"',
-    '    stat -c %a "$arg" > "$AIGANG_TEST_ENVFILE_MODE"',
-    '    cat "$arg" > "$AIGANG_TEST_ENVFILE_BODY"',
+    '    printf "%s\\n" "$arg" > "$VERTAIR_TEST_ENVFILE_PATH"',
+    '    stat -c %a "$arg" > "$VERTAIR_TEST_ENVFILE_MODE"',
+    '    cat "$arg" > "$VERTAIR_TEST_ENVFILE_BODY"',
     '  fi',
     '  prev="$arg"',
     'done',
@@ -46,16 +46,16 @@ function stubDocker(dir) {
 }
 
 function runCreateAdmin() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-admin-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-admin-'));
   const stateDir = path.join(dir, 'state');
   fs.mkdirSync(stateDir);
   const envFile = path.join(dir, '.env');
   fs.writeFileSync(envFile, [
     'ANTHROPIC_API_KEY=sk-not-a-real-key',
     'GH_TOKEN=github_pat_test_not_a_real_token',
-    'AIGANG_ADMIN_USER=admin',
-    'AIGANG_ADMIN_EMAIL=admin@example.invalid',
-    `AIGANG_ADMIN_PASSWORD=${SECRET}`,
+    'VERTAIR_ADMIN_USER=admin',
+    'VERTAIR_ADMIN_EMAIL=admin@example.invalid',
+    `VERTAIR_ADMIN_PASSWORD=${SECRET}`,
     'PGPASSWORD=not-a-real-password',
     'DJANGO_SECRET_KEY=not-a-real-key',
     '',
@@ -71,12 +71,12 @@ function runCreateAdmin() {
   const env = {
     ...process.env,
     PATH: `${stubDocker(dir)}:${process.env.PATH}`,
-    AIGANG_STATE_DIR: stateDir,
-    AIGANG_ENV_FILE: envFile,
-    AIGANG_TEST_ARGV: paths.argv,
-    AIGANG_TEST_ENVFILE_PATH: paths.envFilePath,
-    AIGANG_TEST_ENVFILE_MODE: paths.envFileMode,
-    AIGANG_TEST_ENVFILE_BODY: paths.envFileBody,
+    VERTAIR_STATE_DIR: stateDir,
+    VERTAIR_ENV_FILE: envFile,
+    VERTAIR_TEST_ARGV: paths.argv,
+    VERTAIR_TEST_ENVFILE_PATH: paths.envFilePath,
+    VERTAIR_TEST_ENVFILE_MODE: paths.envFileMode,
+    VERTAIR_TEST_ENVFILE_BODY: paths.envFileBody,
   };
 
   const init = spawnSync('bash', [path.join(STARTUP_DIR, 'status.sh'), 'init'], { env, encoding: 'utf8', timeout: 15000 });
@@ -107,9 +107,9 @@ test('the file the values are handed over in is private, and is removed afterwar
 
   assert.equal(fs.readFileSync(paths.envFileMode, 'utf8').trim(), '600');
   const body = fs.readFileSync(paths.envFileBody, 'utf8');
-  assert.match(body, new RegExp(`^AIGANG_ADMIN_PASSWORD=${SECRET}$`, 'm'));
-  assert.match(body, /^AIGANG_ADMIN_USER=admin$/m);
-  assert.match(body, /^AIGANG_ADMIN_EMAIL=admin@example\.invalid$/m);
+  assert.match(body, new RegExp(`^VERTAIR_ADMIN_PASSWORD=${SECRET}$`, 'm'));
+  assert.match(body, /^VERTAIR_ADMIN_USER=admin$/m);
+  assert.match(body, /^VERTAIR_ADMIN_EMAIL=admin@example\.invalid$/m);
 
   const handedOver = fs.readFileSync(paths.envFilePath, 'utf8').trim();
   assert.equal(fs.existsSync(handedOver), false, 'the file must not outlive the command');
@@ -127,7 +127,7 @@ test('a failure removes the file too, rather than leaving the password on disk',
     '#!/usr/bin/env bash',
     'prev=""',
     'for arg in "$@"; do',
-    '  if [[ "$prev" == "--env-file" ]]; then printf "%s\\n" "$arg" > "$AIGANG_TEST_ENVFILE_PATH"; fi',
+    '  if [[ "$prev" == "--env-file" ]]; then printf "%s\\n" "$arg" > "$VERTAIR_TEST_ENVFILE_PATH"; fi',
     '  prev="$arg"',
     'done',
     'exit 1',

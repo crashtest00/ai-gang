@@ -6,7 +6,7 @@
 #
 # What this script does:
 #   1. Installs cloudflared (if not already installed)
-#   2. Creates a named tunnel "ai-gang" via Cloudflare's account-scoped
+#   2. Creates a named tunnel "vertair" via Cloudflare's account-scoped
 #      Tunnel REST API (idempotent) — see "Token-based tunnel creation"
 #      below
 #   3. Writes /etc/cloudflared/config.yml (HQ always; Jenkins, the preview
@@ -17,7 +17,7 @@
 #      set and CF_ACCOUNT_ID is available
 #   6. Installs cloudflared as a systemd service and starts it
 #   7. Updates HQ_URL (and JENKINS_URL/PREVIEW_DOMAIN/BETA_DOMAIN if
-#      applicable) in ~/ai-gang/.env
+#      applicable) in ~/vertair/.env
 #
 # Safe to re-run: the config is regenerated from .env each time, preserving all
 # ingress entries defined by the variables below.
@@ -50,7 +50,7 @@
 #   different CF_API_KEY/domain pair, not a second browser login.
 #
 # Prerequisites (must be done before running this script):
-#   Set the following in ~/ai-gang/.env:
+#   Set the following in ~/vertair/.env:
 #        CF_API_KEY=<API token — needs "Cloudflare Tunnel" Edit permission
 #                    (Account resources) to create the tunnel, "Edit zone
 #                    DNS" template permissions (scoped to your zone) for the
@@ -98,8 +98,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
-HQ_ENV="${HQ_ENV:-$HOME/ai-gang/.env}"
-TUNNEL_NAME="ai-gang"
+HQ_ENV="${HQ_ENV:-$HOME/vertair/.env}"
+TUNNEL_NAME="vertair"
 CF_CONFIG="/etc/cloudflared/config.yml"
 
 # --- Load env ---
@@ -341,8 +341,8 @@ configure_access() {
   fi
 }
 
-[[ -n "$PREVIEW_SUBDOMAIN" ]] && configure_access "$PREVIEW_SUBDOMAIN" "AI Gang Release Previews"
-[[ -n "$BETA_DOMAIN" ]] && configure_access "$BETA_DOMAIN" "AI Gang Beta"
+[[ -n "$PREVIEW_SUBDOMAIN" ]] && configure_access "$PREVIEW_SUBDOMAIN" "Vertair Release Previews"
+[[ -n "$BETA_DOMAIN" ]] && configure_access "$BETA_DOMAIN" "Vertair Beta"
 
 # --- Step 6: Install and start systemd service ---
 echo ""
@@ -415,6 +415,6 @@ echo "  HQ:      https://$HQ_SUBDOMAIN"
 echo ""
 echo "Next steps:"
 echo "  1. Verify: curl https://$HQ_SUBDOMAIN/health"
-echo "  2. Run:    cd ~/ai-gang && ./scripts/init-project.sh"
+echo "  2. Run:    cd ~/vertair && ./scripts/init-project.sh"
 echo "             (will auto-register the Jira webhook using the new HQ_URL)"
 echo ""

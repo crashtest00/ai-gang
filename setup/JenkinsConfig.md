@@ -1,6 +1,6 @@
 # Jenkins Configuration Log
 
-Setup checklist and configuration record for the AI Gang Jenkins master. Work through each section in order. Check off steps as completed.
+Setup checklist and configuration record for the Vertair Jenkins master. Work through each section in order. Check off steps as completed.
 
 **Reference:** the DevOps handbook, for architectural context. `JenkinsConfig.md` stays on the
 `/agent-docs` mount (V5.0 Agent Commons Amendment 1, decision 14-2), but the handbook does not: a
@@ -13,10 +13,10 @@ gives — not `DEVOPS_HANDBOOK_v1.md` beside this file on the mount.
 
 Handled by `scripts/init-jenkins.sh`. Prerequisites before running:
 
-- `GITHUB_TOKEN` set in `~/ai-gang/.env`
+- `GITHUB_TOKEN` set in `~/vertair/.env`
 - Docker and `docker compose` installed on the droplet
 
-Jenkins' CPU and memory caps are `JENKINS_CPUS` (default `2.0`) and `JENKINS_MEMORY` (default `3g`), read from `~/ai-gang/.env`; the JVM heap is 25% of the memory cap. `jenkins/docker-compose.yml` mounts `jenkins/scripts` read-only at `/opt/ai-gang/jenkins/scripts`, where every job runs its scripts, and `projects/` read-only at `/aigang/projects`, from which the release jobs read a project's origin URL before cloning it into their own workspace with the `github-token` credential.
+Jenkins' CPU and memory caps are `JENKINS_CPUS` (default `2.0`) and `JENKINS_MEMORY` (default `3g`), read from `~/vertair/.env`; the JVM heap is 25% of the memory cap. `jenkins/docker-compose.yml` mounts `jenkins/scripts` read-only at `/opt/vertair/jenkins/scripts`, where every job runs its scripts, and `projects/` read-only at `/vertair/projects`, from which the release jobs read a project's origin URL before cloning it into their own workspace with the `github-token` credential.
 
 Jenkins itself holds no Jira credential (`canonical-delivery-state.md`
 REQ-06): connecting a project to Jira is `core`'s `connect_jira` command,
@@ -46,7 +46,7 @@ Installed plugins:
 - **Configuration as Code** — JCasC config applied on container start
 - **Job DSL** — `release-candidate`, `production-promote`, and `release-preview-teardown` jobs created on first boot (see §6); `jenkins-cache-retention-nightly` and `jenkins-disk-usage-sweep` jobs also created on first boot (see §10)
 
-Also installed, as pipeline prerequisites rather than AI-Gang-specific
+Also installed, as pipeline prerequisites rather than Vertair-specific
 configuration: Git, Pipeline: Model Definition, Pipeline: Workflow
 Aggregator. See `jenkins/plugins.txt` for the exact, versioned list.
 
@@ -57,19 +57,31 @@ writer does, through v5.1's client (`canonical-delivery-state.md` REQ-06).
 
 ## 3. Credentials
 
-Injected automatically via JCasC (`jenkins/jenkins.yaml`) from environment variables in `~/ai-gang/.env`. No manual Jenkins UI step needed.
+Injected automatically via JCasC (`jenkins/jenkins.yaml`) from environment variables in `~/vertair/.env`. No manual Jenkins UI step needed.
 
 | Credential ID | Env var | Purpose |
 |---|---|---|
 | `github-token` | `GITHUB_TOKEN` | PR auto-merge (`gh pr merge`), release/prod PRs; git clone, push and tag in the release jobs' own workspace |
 | `github-api-token` | `GITHUB_TOKEN` | Same PAT, bound as Secret Text: the classic GitHub plugin's webhook/status-check management only accepts that credential kind, not Username/Password (`jenkins.yaml`'s `gitHubPluginConfig`) |
+| `deploy-ssh-key` | `DEPLOY_SSH_KEY_FILE` (a path) | The Beta and Prod deploy key, an "SSH Username with private key" credential. JCasC reads it from `/run/vertair/deploy/ssh-key`, where `jenkins/docker-compose.yml` mounts the file the variable names. Every deploy `ssh` step binds it with `sshUserPrivateKey` |
 
-Deploy credentials will be added here once deployment targets are decided.
+#### How the deploy key reaches Jenkins
 
-To rotate a credential: update the value in `~/ai-gang/.env`, then recreate the container from the sourced `.env`:
+The operator provides the deploy key by running `scripts/setup-beta-vm.sh` (`docs/ClaudeInstructions.md` Phase 2.5). Nobody pastes a key into Jenkins' UI or into `.env`.
+
+- **The key.** The script generates a dedicated keypair at `~/.ssh/beta-deploy-jenkins` (or the path `DEPLOY_KEY` names), unless one already exists there. It installs the public half in `beta-deploy`'s `authorized_keys` on the Beta VM, behind the `command=` forced command, and makes the private half readable by the group that owns the Docker socket. Jenkins runs as `jenkins` in its container, a member of that group (`jenkins/docker-entrypoint.sh`), so it can read the key through the mount.
+- **The host key.** The script reads the Beta VM's SSH host keys over its own admin connection and records them in `deploy-known-hosts` beside `~/vertair/.env` (or the path `DEPLOY_KNOWN_HOSTS` names). Lines for other hosts in that file are kept.
+- **Registration.** The script sets `DEPLOY_SSH_KEY_FILE` and `DEPLOY_KNOWN_HOSTS_FILE` in `~/vertair/.env`. `jenkins/docker-compose.yml` mounts the two files at `/run/vertair/deploy/ssh-key` and `/run/vertair/deploy/known_hosts`, and JCasC creates `deploy-ssh-key` from the first when Jenkins starts. If Jenkins is already running, the script recreates its container; otherwise `scripts/init-jenkins.sh` picks the variables up.
+- **Use.** Every Beta and Prod `ssh` step runs inside `withCredentials([sshUserPrivateKey(credentialsId: 'deploy-ssh-key', keyFileVariable: 'DEPLOY_KEY')])` as `ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/vertair/deploy/known_hosts`. An unknown or changed host key fails the step rather than being accepted. The steps are `release-candidate`'s preview deploy, `production-promote`'s Prod deploy and preview teardown, `release-preview-teardown`'s preview teardown, and the Beta deploy in `setup/Jenkinsfile.template`.
+- **Prod.** No script provisions a Prod VM yet. The Prod deploy uses the same key: install the public half (`~/.ssh/beta-deploy-jenkins.pub`) in `prod-deploy`'s `authorized_keys` behind the same forced command, and append the Prod VM's host key lines, each starting with `PROD_VM_HOST`'s value, to the deploy known_hosts file.
+- **Unset.** With neither variable set, both mounts are `/dev/null`: Jenkins starts, and every deploy `ssh` step fails on the host key check.
+
+To replace the deploy key, remove both halves, re-run `scripts/setup-beta-vm.sh`, and remove the old public key from `beta-deploy`'s `authorized_keys` on the Beta VM.
+
+To rotate a credential: update the value in `~/vertair/.env`, then recreate the container from the sourced `.env`:
 ```bash
-(set -o allexport; source ~/ai-gang/.env; set +o allexport
- docker compose -f ~/ai-gang/jenkins/docker-compose.yml up -d --force-recreate)
+(set -o allexport; source ~/vertair/.env; set +o allexport
+ docker compose -f ~/vertair/jenkins/docker-compose.yml up -d --force-recreate)
 ```
 `restart` is not enough: it keeps the container's existing environment, so a
 changed value never reaches Jenkins. The compose file takes its variables from
@@ -121,7 +133,7 @@ the Jira webhook. `jenkins/jenkins.yaml`'s `gitHubPluginConfig` sets
 plugin creates the repo's webhook when the project's `multibranchPipelineJob`
 (added to `jenkins.yaml` by hand, `docs/ClaudeInstructions.md` §3.6) first
 scans the repo. The hook points at Jenkins' public URL (`JENKINS_URL` in
-`~/ai-gang/.env`), so that URL must be reachable from GitHub by then.
+`~/vertair/.env`), so that URL must be reachable from GitHub by then.
 
 For manual registration or verification:
 1. Go to repo → **Settings → Webhooks**
@@ -174,15 +186,12 @@ Because the `dev` build works off `origin/beta..dev`, it copes with several
 PRs merging before it gets an executor, with a human merging from the GitHub
 UI, and with re-runs (nothing to promote → no-op).
 
-Note: "deploy it to the Beta VM" above assumes a provisioned Beta VM.
-Per `docs/release-strategy.md`'s Beta section, a project may instead deploy
-that same build as a container on the Development VM as an interim/test
-configuration before a Beta VM exists — the deploy step's `sh` command
-changes (see `setup/Jenkinsfile.template`'s TODO), but the Install → Test →
-Build stages and the Beta URL/SHA comment step do not.
+The Beta deploy runs `deploy.sh` on the Beta VM over the `deploy-ssh-key` credential (§3). `deploy.sh` reports success only once the app answers through Traefik, within a bounded wait, and its last line is `BETA_URL=<url>`. That URL is the Beta link the event carries: `https://<project>.<BETA_DOMAIN>` when the Beta VM's `BETA_TUNNEL_INGRESS` is `yes`, and `http://<project>.<BETA_DOMAIN>:<BETA_VM_TRAEFIK_PORT>` otherwise. The `beta_deployed` event is published only when that deploy step ran and succeeded.
+
+Note: "deploy it to the Beta VM" above assumes a provisioned Beta VM. Per `docs/release-strategy.md`'s Beta section, a project may instead deploy that same build as a container on the Development VM as an interim/test configuration before a Beta VM exists. The deploy step's `sh` command then changes, and the replacement must also fail when the app does not answer and print `BETA_URL=<url>`. The Install → Test → Build stages and the publish step do not change.
 
 - [ ] `setup/Jenkinsfile.template` copied into the project and its TODO
-      blocks (install/test/build/deploy commands) filled in
+      blocks (install/test/build commands) filled in
 
 ### beta → release candidate (`release-candidate` job)
 
@@ -223,6 +232,10 @@ comment (in Jira mode, its one Jira write) is the visible failure; it is a
 known limitation of REQ-09 (release-mode-parity.md §5). To report a new candidate for a Release already `in-review`, move it
 back to `in-progress` first; that move triggers no new candidate.
 
+To cut a new candidate after a failed one, create a new Release and move it
+from `proposed` to `in-progress`. That move is the only request that triggers
+`release-candidate`; moving the failed Release again does not.
+
 For a desktop-lane project (detected by the presence of
 `.github/workflows/build-desktop.yml` in the job's own clone of the repo — no separate
 config needed), the job also dispatches `build-desktop.yml` for the pinned SHA
@@ -232,11 +245,14 @@ comment (REQ-12), not inside the candidate note. See Desktop App
 Support. A native build
 failure never fails this job — it's supplementary to the web preview.
 
+The preview link is not built by Jenkins. `preview-deploy.sh` on the Beta VM exits non-zero unless the preview answers through Traefik, and its last line is `PREVIEW_URL=<url>`, which the job reports: `https://rc-<sha>.<PREVIEW_DOMAIN>` when the Beta VM's `BETA_TUNNEL_INGRESS` is `yes`, and `http://rc-<sha>.<PREVIEW_DOMAIN>:<BETA_VM_TRAEFIK_PORT>` otherwise.
+
 - [ ] Verify job exists: Jenkins UI → `release-candidate`
-- [ ] `BETA_VM_HOST` set in `~/ai-gang/.env` and passed through
+- [ ] `BETA_VM_HOST` set in `~/vertair/.env` and passed through
       `jenkins/docker-compose.yml`
-- [ ] `PREVIEW_DOMAIN` set in `~/ai-gang/.env` (see `scripts/setup-cloudflare-tunnel.sh`)
-- [ ] Beta VM remote-deploy mechanism installed — see `beta-vm/README.md`
+- [ ] `PREVIEW_DOMAIN` set in `~/vertair/.env` (see `scripts/setup-cloudflare-tunnel.sh`) before `scripts/setup-beta-vm.sh` runs, which writes it to the Beta VM
+- [ ] `BETA_TUNNEL_INGRESS=yes` in `~/vertair/.env` before `scripts/setup-beta-vm.sh` runs, only if a tunnel's HTTPS edge routes the preview and Beta domains to Traefik
+- [ ] Beta VM remote-deploy mechanism installed and the `deploy-ssh-key` credential registered — `scripts/setup-beta-vm.sh` (§3)
 
 The job reports candidate SHA, build identifier and preview URL to
 `core`'s `/admin/work-items/<id>/release-candidate` endpoint, in every
@@ -273,8 +289,9 @@ and is reported through the same failure comment as any other
 production-promote failure.
 
 - [ ] Verify job exists: Jenkins UI → `production-promote`
-- [ ] `PROD_VM_HOST` set in `~/ai-gang/.env` and passed through
+- [ ] `PROD_VM_HOST` set in `~/vertair/.env` and passed through
       `jenkins/docker-compose.yml`
+- [ ] The deploy public key installed for `prod-deploy` and the Prod VM's host key in the deploy known_hosts file (§3, "Prod")
 - [ ] `prod` branch protection restricts merges to this frozen PR (see §7)
 
 ### Release abandoned → preview teardown (`release-preview-teardown` job)
@@ -283,7 +300,11 @@ Fired by `handleReleaseAbandoned` when a release work item reaches
 `cancelled` without shipping — in Jira mode the person moves the ticket to the
 `Abandoned` status, which `core` maps to `cancelled` (REQ-14). `core` maps
 `cancelled` to the release event's `abandoned` kind and publishes it, and the
-handler tears the preview down:
+handler runs the job. The job tears the preview down, then closes the Release's
+frozen `release/<sha>` → `prod` PR and deletes its `release/<sha>` branch
+(`jenkins/scripts/close-release-pr.sh`), so neither stays mergeable. It finds the
+PR by its title, `Release <work-item-id>: release/<sha>`, and leaves a merged PR
+alone:
 
 ```
 POST http://<JENKINS_URL>/generic-webhook-trigger/invoke?token=release-preview-teardown
@@ -471,10 +492,10 @@ caused one hard build failure from disk exhaustion. Full detail:
 Runs nightly (`cron('H 2 * * *')`, i.e. once between 2:00 and 2:59am, exact
 minute hashed per job). Two stages:
 
-1. **Prune stale workspaces** — `node /opt/ai-gang/jenkins/scripts/prune-workspaces.js --trigger=scheduled-workspace`. Removes a job's on-disk workspace once
+1. **Prune stale workspaces** — `node /opt/vertair/jenkins/scripts/prune-workspaces.js --trigger=scheduled-workspace`. Removes a job's on-disk workspace once
    it's older than 14 days or beyond the 5 most-recently-used workspaces
    kept per job, whichever comes first.
-2. **Prune Docker image/layer cache** — `node /opt/ai-gang/jenkins/scripts/prune-docker-cache.js --trigger=scheduled-docker`. Runs
+2. **Prune Docker image/layer cache** — `node /opt/vertair/jenkins/scripts/prune-docker-cache.js --trigger=scheduled-docker`. Runs
    `docker system prune -f --filter until=72h` against the host Docker
    daemon (reached through the bind-mounted socket, `jenkins/docker-compose.yml`).
 
@@ -484,7 +505,7 @@ minute hashed per job). Two stages:
 
 ### `jenkins-disk-usage-sweep` job
 
-Runs at least every 30 minutes (`cron('H/30 * * * *')`) — `node /opt/ai-gang/jenkins/scripts/disk-usage-sweep.js`. Checks disk usage on the
+Runs at least every 30 minutes (`cron('H/30 * * * *')`) — `node /opt/vertair/jenkins/scripts/disk-usage-sweep.js`. Checks disk usage on the
 `jenkins-data` mount; if usage is at or above the 85% high watermark, it
 re-invokes the same two prunes above, in a loop, until usage drops back
 below the 70% low watermark or a small iteration cap is hit. This is the

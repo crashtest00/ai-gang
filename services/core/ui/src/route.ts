@@ -1,0 +1,87 @@
+// The view and its filters live in the URL's fragment (UI Core Views REQ-01): `/#/tasks?project=alpha&type=story`.
+// A reload or a shared link opens the same view, and no view adds a path.
+import { useCallback, useEffect, useState } from 'react';
+
+export type Route =
+  | { view: 'overview' }
+  | {
+      view: 'tasks';
+      project?: string;
+      type?: string;
+      /** "Assigned to me". */
+      mine: boolean;
+      /** The statuses whose columns show; undefined shows every column. */
+      status?: string[];
+    }
+  | { view: 'documents'; ref?: string }
+  /** The ontology view (Ontology View REQ-04): the node it starts from, and the class its search is limited to (REQ-06). */
+  | { view: 'graph'; node?: string; class?: string }
+  /** The workflow view (Workflow View REQ-04): a project's statuses, or the lifecycle. */
+  | { view: 'workflow'; project?: string; tab?: 'statuses' | 'lifecycle' }
+  /** The prototype view (Prototype View REQ-02): a project's recorded beta and preview URLs. */
+  | { view: 'prototypes'; project?: string };
+
+export type ViewName = Route['view'];
+
+/** The route a fragment names; a fragment that names no view opens the overview (REQ-03). */
+export function parseHash(hash: string): Route {
+  const body = hash.replace(/^#/, '');
+  const q = body.indexOf('?');
+  const path = (q < 0 ? body : body.slice(0, q)).replace(/^\/+|\/+$/g, '');
+  const params = new URLSearchParams(q < 0 ? '' : body.slice(q + 1));
+  const one = (key: string) => {
+    const value = params.get(key);
+    return value === null || value === '' ? undefined : value;
+  };
+  if (path === 'tasks') {
+    const status = params.has('status') ? params.getAll('status').filter((s) => s !== '') : undefined;
+    return { view: 'tasks', project: one('project'), type: one('type'), mine: params.get('mine') === '1', status };
+  }
+  if (path === 'documents') return { view: 'documents', ref: one('ref') };
+  if (path === 'graph') return { view: 'graph', node: one('node'), class: one('class') };
+  if (path === 'workflow') return { view: 'workflow', project: one('project'), tab: one('tab') === 'lifecycle' ? 'lifecycle' : one('tab') === 'statuses' ? 'statuses' : undefined };
+  if (path === 'prototypes') return { view: 'prototypes', project: one('project') };
+  return { view: 'overview' };
+}
+
+/** The fragment for a route, parameters in a fixed order. */
+export function formatRoute(route: Route): string {
+  const params = new URLSearchParams();
+  if (route.view === 'tasks') {
+    if (route.project !== undefined) params.set('project', route.project);
+    if (route.type !== undefined) params.set('type', route.type);
+    if (route.mine) params.set('mine', '1');
+    if (route.status !== undefined) {
+      if (route.status.length === 0) params.append('status', '');
+      for (const s of route.status) params.append('status', s);
+    }
+  } else if (route.view === 'documents' && route.ref !== undefined) {
+    params.set('ref', route.ref);
+  } else if (route.view === 'graph') {
+    if (route.node !== undefined) params.set('node', route.node);
+    if (route.class !== undefined) params.set('class', route.class);
+  } else if (route.view === 'prototypes') {
+    if (route.project !== undefined) params.set('project', route.project);
+  } else if (route.view === 'workflow') {
+    if (route.project !== undefined) params.set('project', route.project);
+    if (route.tab !== undefined) params.set('tab', route.tab);
+  }
+  const search = params.toString();
+  return `#/${route.view}${search === '' ? '' : `?${search}`}`;
+}
+
+/** The current route, following the fragment; `go` changes it. */
+export function useRoute(): [Route, (next: Route) => void] {
+  const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
+  useEffect(() => {
+    const onChange = () => setRoute(parseHash(window.location.hash));
+    window.addEventListener('hashchange', onChange);
+    return () => window.removeEventListener('hashchange', onChange);
+  }, []);
+  const go = useCallback((next: Route) => {
+    const hash = formatRoute(next);
+    if (window.location.hash !== hash) window.location.hash = hash;
+    setRoute(parseHash(hash));
+  }, []);
+  return [route, go];
+}

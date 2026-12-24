@@ -23,7 +23,7 @@ from tests.test_semantics_specifications_support import fixture_text
 pytestmark = pytest.mark.django_db(transaction=True)
 
 FIXTURE = fixture_text('fixture.md')
-ASK = ('PREFIX aig: <urn:aigang:ontology:> ASK { GRAPH ?g { ?s aig:claimText ?t '
+ASK = ('PREFIX aig: <urn:vertair:ontology:> ASK { GRAPH ?g { ?s aig:claimText ?t '
        'FILTER NOT EXISTS { ?s aig:category ?c } } }')
 DERIVE_PY = 'services/memory/semantics/specifications/derive.py'
 
@@ -62,10 +62,10 @@ def test_get_trace_and_assertions_show_each_rows_category_and_the_three_differ(a
     traced = alayer.trace(WI + wi)
     assert all(r.get('category') for r in traced)
     assert {r['category'] for r in traced} == {DERIVED_FACT, ASSERTION, PROMOTED_FACT}
-    about = {r['to']: r for r in traced if r['relation'] == 'urn:aigang:ontology:about'}
+    about = {r['to']: r for r in traced if r['relation'] == 'urn:vertair:ontology:about'}
     assert set(about) == {open_['iri'], fact['iri']}
     assert {r['from'] for r in about.values()} == {requirement}
-    assert about[fact['iri']]['toClass'] == 'urn:aigang:ontology:Claim'
+    assert about[fact['iri']]['toClass'] == 'urn:vertair:ontology:Claim'
     assert about[fact['iri']]['recordClass'] == 'assertion' and about[fact['iri']]['sourceOwner'] == 'memory'
     # trace follows none of them further: nothing is reached from a claim.
     assert not [r for r in traced if r['from'] in (open_['iri'], fact['iri'])]
@@ -115,7 +115,7 @@ def test_an_assertion_is_a_node_never_a_bare_statement_between_entities(alayer):
     rows = alayer.rows(f'SELECT ?s ?p ?o WHERE {{ GRAPH ?g {{ <{fact["iri"]}> a aig:Claim . ?s ?p ?o }} }}')
     assert rows and all(r['s'].startswith(fact['iri']) for r in rows)
     # An evidence node is a source reference, with the digest and the extraction's stamp.
-    [ev] = [r['o'] for r in rows if r['p'] == 'urn:aigang:ontology:evidence']
+    [ev] = [r['o'] for r in rows if r['p'] == 'urn:vertair:ontology:evidence']
     held = {r['p'].rsplit(':', 1)[1]: r['o'] for r in rows if r['s'] == ev}
     assert held['artifactId'] == document and held['lineStart'] == '28' and held['lineEnd'] == '29'
     assert held['evidenceDigest'] == sha256_of_lines(FIXTURE, 28, 29) and held['sourceUpdatedAt']
@@ -233,7 +233,7 @@ def test_a_promoted_fact_that_disagrees_with_the_record_changes_nothing_and_both
     assert alayer.loopback.work_items[wi] == before_spec          # Core's work item and its specification link
     assert alayer.run('check') == before_check
     got = alayer.run('get', _term(WI + wi))
-    implements = [r for r in got if r['predicate'] == 'urn:aigang:ontology:implements']
+    implements = [r for r in got if r['predicate'] == 'urn:vertair:ontology:implements']
     assert {(r['object'], r['category']) for r in implements} == {(requirement, DERIVED_FACT)}
     claims = [r for r in got if r['direction'] == 'about']
     assert {(r['subject'], r['object'], r['category']) for r in claims} == {

@@ -68,6 +68,11 @@ ENV JAVA_OPTS="-Djenkins.install.runSetupWizard=false -XX:MaxRAMPercentage=25.0 
 COPY plugins.txt /usr/share/jenkins/ref/plugins.txt
 RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
 
+# A listener that publishes `pipeline_retry` for a PR build whose Jenkinsfile
+# failed to compile, which the Jenkinsfile's own failure handler cannot do
+# (BF-051). Jenkins runs every script in this directory once at start.
+COPY init.groovy.d/ /usr/share/jenkins/ref/init.groovy.d/
+
 # Root-then-drop-privileges entrypoint: fixes up the docker.sock GID at
 # container start, then execs the real Jenkins startup as the `jenkins`
 # user via gosu. Must run as root, so no `USER jenkins` here — the

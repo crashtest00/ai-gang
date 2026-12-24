@@ -93,7 +93,7 @@ def last(artifact) -> dict:
 # -------------------------------------------------------- the namespace
 
 def test_the_step_namespace_is_a_constant_and_matches_only_step_items(world):
-    assert STEP_NAMESPACE == 'urn:aigang:ontology:'
+    assert STEP_NAMESPACE == 'urn:vertair:ontology:'
     for work_type in ('version', 'task', 'story', 'spike'):
         assert not work_type.startswith(STEP_NAMESPACE)
     step = make_item(STEP7, [])

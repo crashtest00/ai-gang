@@ -698,7 +698,8 @@ def test_a_real_nested_subdirectory_is_still_listed(lib):
     assert sub['type'] == 'directory'
     names = {child['name']: child for child in sub['children']}
     assert names['c.md'] == {'name': 'c.md', 'type': 'file', 'ref': 'git/library/strategy/sub/c.md',
-                             'id': str(record_for('strategy/sub/c.md').id)}
+                             'id': str(record_for('strategy/sub/c.md').id),
+                             'documentType': None, 'status': None}  # UI Core Views REQ-05
     assert names['deeper']['type'] == 'directory'
     assert names['deeper']['children'][0]['ref'] == 'git/library/strategy/sub/deeper/d.md'
     assert list(names) == sorted(names)

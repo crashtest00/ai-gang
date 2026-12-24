@@ -92,8 +92,8 @@ def test_compose_gives_the_extractor_no_network_no_port_and_no_credential():
 def test_compose_runs_the_dispatcher_from_memorys_image_sharing_only_the_spool():
     dispatcher = _service('memory-extraction')
     assert 'command: python manage.py run_extraction' in dispatcher
-    assert 'memory-extraction-spool:/var/lib/aigang/memory/extraction-spool' in dispatcher
-    assert 'MEMORY_EXTRACTION_SPOOL=/var/lib/aigang/memory/extraction-spool' in dispatcher
+    assert 'memory-extraction-spool:/var/lib/vertair/memory/extraction-spool' in dispatcher
+    assert 'MEMORY_EXTRACTION_SPOOL=/var/lib/vertair/memory/extraction-spool' in dispatcher
     assert 'ports:' not in dispatcher
 
 

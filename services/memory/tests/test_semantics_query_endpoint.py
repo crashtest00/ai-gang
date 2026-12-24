@@ -27,7 +27,7 @@ from tests.test_semantics_query_support import (  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-PREFIX = 'PREFIX aig: <urn:aigang:ontology:>\n'
+PREFIX = 'PREFIX aig: <urn:vertair:ontology:>\n'
 JSON_RESULTS = 'application/sparql-results+json'
 
 
@@ -35,7 +35,7 @@ JSON_RESULTS = 'application/sparql-results+json'
 
 def test_each_query_form_returns_its_declared_format(served):
     ids = corpus(served)
-    a = f'<urn:aigang:artifact:{ids["A"]}>'
+    a = f'<urn:vertair:artifact:{ids["A"]}>'
     select = served.sparql(PREFIX + f'SELECT ?id WHERE {{ {a} aig:documentIdentifier ?id }}')
     assert select.status == 200 and select.headers['Content-Type'] == JSON_RESULTS
     assert select.json['head']['vars'] == ['id']
@@ -49,13 +49,13 @@ def test_each_query_form_returns_its_declared_format(served):
                                        f'WHERE {{ {a} aig:documentIdentifier ?id }}', how='direct')
     assert construct.status == 200 and construct.headers['Content-Type'].startswith('text/turtle')
     triples = list(parse(construct.body, format=RdfFormat.TURTLE))
-    assert [(t.subject.value, t.object.value) for t in triples] == [(f'urn:aigang:artifact:{ids["A"]}',
+    assert [(t.subject.value, t.object.value) for t in triples] == [(f'urn:vertair:artifact:{ids["A"]}',
                                                                       'FEATURE-A')]
 
     describe = served.sparql(f'DESCRIBE {a}')
     assert describe.status == 200 and describe.headers['Content-Type'].startswith('text/turtle')
     described = {(t.predicate.value, t.object.value) for t in parse(describe.body, format=RdfFormat.TURTLE)}
-    assert ('urn:aigang:ontology:documentIdentifier', 'FEATURE-A') in described
+    assert ('urn:vertair:ontology:documentIdentifier', 'FEATURE-A') in described
 
 
 def test_a_query_that_is_not_sparql_is_refused_with_the_parsers_reason(served):
@@ -66,7 +66,7 @@ def test_a_query_that_is_not_sparql_is_refused_with_the_parsers_reason(served):
 
 # --- REQ-02: read-only, on both protocol operations ---------------------------------
 
-UPDATES = ('INSERT DATA { GRAPH <urn:aigang:semantics:graph:x> { <urn:x> <urn:y> "z" } }',
+UPDATES = ('INSERT DATA { GRAPH <urn:vertair:semantics:graph:x> { <urn:x> <urn:y> "z" } }',
            'DELETE WHERE { GRAPH ?g { ?s ?p ?o } }')
 
 
@@ -107,10 +107,10 @@ def test_no_request_can_set_a_declaration(served):
     way to set a declaration. Every write form is refused and the declared
     identifier is what the document declares."""
     ids = corpus(served)
-    a = f'<urn:aigang:artifact:{ids["A"]}>'
-    for text in (f'INSERT DATA {{ {a} <urn:aigang:ontology:documentIdentifier> "FORGED" }}',
+    a = f'<urn:vertair:artifact:{ids["A"]}>'
+    for text in (f'INSERT DATA {{ {a} <urn:vertair:ontology:documentIdentifier> "FORGED" }}',
                  f'DELETE {{ ?g {{ {a} ?p ?o }} }} WHERE {{ GRAPH ?g {{ {a} ?p ?o }} }}',
-                 f'WITH <urn:aigang:semantics:graph:x> INSERT {{ {a} <urn:p> "x" }} WHERE {{}}',
+                 f'WITH <urn:vertair:semantics:graph:x> INSERT {{ {a} <urn:p> "x" }} WHERE {{}}',
                  'LOAD <http://example.invalid/forged.ttl>', 'CLEAR ALL', 'DROP ALL'):
         assert served.sparql(text, how='direct').status == 403
         assert http(f'{served.url}/sparql', method='POST', body=text.encode(),
@@ -157,7 +157,7 @@ def test_a_query_that_cannot_be_recorded_returns_no_result(served, monkeypatch):
     monkeypatch.setattr(SemanticQuery.objects, 'create', refuse)
     response = served.sparql(PREFIX + 'SELECT ?id WHERE { ?d aig:documentIdentifier ?id }')
     assert response.status == 503 and 'withheld' in response.json['error']
-    assert b'FEATURE' not in response.body and 'AIGang-Query-Record' not in response.headers
+    assert b'FEATURE' not in response.body and 'Vertair-Query-Record' not in response.headers
 
 
 # --- REQ-04: the project is the only scope ------------------------------------------
@@ -190,10 +190,10 @@ def test_the_internal_and_stash_graphs_are_never_served(served):
     corpus(served)
     store = served.store
     internal = list(store.quads_for_pattern(None, None, None, INTERNAL_GRAPH))
-    stash = [q for q in store if q.graph_name.value.startswith('urn:aigang:semantics:stash')]
+    stash = [q for q in store if q.graph_name.value.startswith('urn:vertair:semantics:stash')]
     assert internal and stash     # the store holds both, and the corpus's citations are stashed
     graphs = {r['g'] for r in served.sparql('SELECT DISTINCT ?g WHERE { GRAPH ?g { ?s ?p ?o } }').rows()}
-    assert graphs and all(g.startswith(('urn:aigang:semantics:graph:', 'urn:aigang:semantics:meta:'))
+    assert graphs and all(g.startswith(('urn:vertair:semantics:graph:', 'urn:vertair:semantics:meta:'))
                           for g in graphs)
     assert served.sparql(f'ASK {{ GRAPH {INTERNAL_GRAPH} {{ ?s ?p ?o }} }}').json['boolean'] is False
     for q in internal[:5] + stash[:5]:
@@ -233,7 +233,7 @@ def test_a_query_past_the_time_bound_gets_the_bound_response_and_is_recorded_as_
     started = time.monotonic()
     response = served.sparql(_heavy())
     assert time.monotonic() - started < 5
-    assert response.status == 422 and response.headers['AIGang-Bound'] == 'time'
+    assert response.status == 422 and response.headers['Vertair-Bound'] == 'time'
     assert response.json['bound'] == 'time' and response.json['limit'] == 0.5
     assert 'results' not in response.json and 'boolean' not in response.json
     entry = SemanticQuery.objects.get(pk=response.record)
@@ -253,7 +253,7 @@ def test_a_result_past_the_size_bound_gets_the_bound_response_and_no_partial_res
                        ('CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }', 'triples'),
                        ('DESCRIBE ?s WHERE { ?s ?p ?o }', 'triples')):
         response = served.sparql(text)
-        assert response.status == 422 and response.headers['AIGang-Bound'] == 'result-size'
+        assert response.status == 422 and response.headers['Vertair-Bound'] == 'result-size'
         assert response.json == {'error': response.json['error'], 'bound': 'result-size', 'limit': 3,
                                  'unit': unit}
         entry = SemanticQuery.objects.get(pk=response.record)
@@ -275,14 +275,14 @@ def test_lag_is_reported_on_every_response_and_cleared_when_derived(served):
     served.document('# Late\n\n| Field | Value |\n| --- | --- |\n| Document ID | LATE |\n')
     lagging = served.sparql(text)
     assert lagging.status == 200 and lagging.incomplete is True
-    assert 'not derived yet' in lagging.headers['AIGang-Incomplete-Reasons']
+    assert 'not derived yet' in lagging.headers['Vertair-Incomplete-Reasons']
     assert SemanticQuery.objects.get(pk=lagging.record).incomplete is True
     refused = served.sparql('INSERT DATA { <urn:a> <urn:b> <urn:c> }')
     assert refused.status == 403 and refused.incomplete is True
     # Derivation resumes; the signal is gone and the document is there.
     served.settle()
     caught_up = served.sparql(text)
-    assert caught_up.incomplete is False and 'AIGang-Incomplete-Reasons' not in caught_up.headers
+    assert caught_up.incomplete is False and 'Vertair-Incomplete-Reasons' not in caught_up.headers
     assert {r['id'] for r in caught_up.rows()} == {'FEATURE-A', 'FEATURE-B', 'FEATURE-C', 'LATE'}
     assert SemanticQuery.objects.get(pk=caught_up.record).incomplete is False
 
@@ -328,7 +328,7 @@ def test_a_service_query_is_refused_and_sends_nothing(served):
     texts = [f'SELECT * WHERE {{ SERVICE {remote} {{ ?s ?p ?o }} }}',
              f'SELECT * WHERE {{ SERVICE SILENT {remote} {{ ?s ?p ?o }} }}',
              f'select * where {{ ?s ?p ?o . service{remote}{{ ?s ?p ?x }} }}',
-             f'SELECT * WHERE {{ ?s <urn:aigang:ontology:documentIdentifier> ?id .SeRvIcE {remote} {{ ?s ?p ?id }} }}',
+             f'SELECT * WHERE {{ ?s <urn:vertair:ontology:documentIdentifier> ?id .SeRvIcE {remote} {{ ?s ?p ?id }} }}',
              f'PREFIX svc: <urn:x:>\nSELECT * WHERE {{ VALUES ?e {{ {remote} }} SERVICE ?e {{ ?s ?p ?o }} }}']
     for text in texts:
         for how in ('get', 'form', 'direct'):

@@ -121,10 +121,10 @@ test('load() reads the fixture catalog and project config; getEffectiveAgents/ge
   // are the replacement, keyed by the same routing.channelSuffix.
   assert.equal(
     freshRegistry.agentStreamName('test-project', 'backend'),
-    'aigang:agent:test-project:backend'
+    'vertair:agent:test-project:backend'
   );
   assert.equal(
     freshRegistry.gatewayStreamName('test-project'),
-    'aigang:gateway:test-project'
+    'vertair:gateway:test-project'
   );
 });

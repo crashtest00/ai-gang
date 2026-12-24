@@ -1,4 +1,4 @@
-# AI Gang - docker-compose.yml Template
+# Vertair - docker-compose.yml Template
 # Save this as: docker-compose.yml
 
 version: '3.8'
@@ -26,6 +26,7 @@ services:
       # Mount shared agent definitions (read-only)
       # All containers can see these best practices
       - ../../setup:/agent-docs:ro
+      - ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro
 
       # The agent harness's session folder, and nothing else of its
       # configuration: this project's subdirectory of the shared harness
@@ -33,13 +34,13 @@ services:
       # to the project name, as scripts/init-project.sh does.
       - type: volume
         source: harness
-        target: /home/aigang/.claude/projects
+        target: /home/vertair/.claude/projects
         volume:
           subpath: my-app
       
       # Optional: Mount SSH keys for git operations
       # Uncomment if you need to push/pull from inside container
-      # - ~/.ssh:/home/aigang/.ssh:ro
+      # - ~/.ssh:/home/vertair/.ssh:ro
     
     environment:
       # Set environment variables here
@@ -54,7 +55,7 @@ services:
     # Optional: Expose ports for web services
     # Uncomment and customize as needed
     # ports:
-    #   - "3000:3000"  # Node.js apps
+    #   - "8080:8080"  # Node.js apps (the port contract: 8080 inside the container)
     #   - "8000:8000"  # Python/FastAPI apps
     #   - "5173:5173"  # Vite dev server
     
@@ -76,7 +77,7 @@ services:
   #   container_name: my-app-db
   #   environment:
   #     POSTGRES_DB: myapp
-  #     POSTGRES_USER: aigang
+  #     POSTGRES_USER: vertair
   #     POSTGRES_PASSWORD: devpassword
   #   volumes:
   #     - db-data:/var/lib/postgresql/data
@@ -89,6 +90,6 @@ services:
 volumes:
   harness:
     external: true
-    name: aigang-harness
+    name: vertair-harness
   # Uncomment if using database or other persistent services
   # db-data:

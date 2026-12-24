@@ -9,6 +9,9 @@ Who is calling the library API — Agent Document Access REQ-11, REQ-12.
   is ``<agentId>:<sessionId>``, the session id being the caller's claim. An
   agent token is accepted only where a view names the scope it needs (the
   merge's ``merge``); everywhere else it is refused with 403.
+- **A chat session's token** (class ``chat``, Chat Panel REQ-05) is an
+  agent's token whose actor is ``library-chat:<sessionId>``, the session id
+  taken from the chat session's record in Redis, never from the call.
 
 With neither, the answer is 401 and a pointer to Core's login page; a
 session user without the permission gets 403.
@@ -41,14 +44,22 @@ class Caller:
     username: str | None = None
     credential: LibraryCredential | None = None
 
+    @property
+    def chat_session(self) -> dict | None:
+        """The chat session's record, for a ``chat`` credential
+        (``credentials.authenticate`` attaches it); None otherwise."""
+        return getattr(self.credential, 'chat_session', None)
+
     def actor(self, session_id: str | None = None) -> str:
         if self.credential is not None:
+            if self.chat_session is not None:
+                session_id = self.chat_session['sessionId']
             return f'{self.credential.name}:{session_id}'
         return self.username
 
 
 def login_url() -> str:
-    return reverse('admin:login')
+    return reverse('account_login')
 
 
 def authenticate(request, *, agent_scope: str | None = None) -> tuple[Caller | None, JsonResponse | None]:

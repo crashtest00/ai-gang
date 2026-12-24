@@ -1,5 +1,5 @@
 """Shared helpers for the lifecycle tests (test_lifecycle_*.py): test profiles
-run through the same loader as AI Gang's, and the view read through the real
+run through the same loader as Vertair's, and the view read through the real
 route with the loaded profile a test names."""
 
 import json
@@ -21,7 +21,7 @@ def fixture_text(name: str) -> str:
 
 
 def fixture_profile(tmp_path: Path, name: str) -> Path:
-    """A small valid profile (the recognition AI Gang's conventions need) whose
+    """A small valid profile (the recognition Vertair's conventions need) whose
     lifecycle is the named fixture's."""
     return write_profile(tmp_path / name, ontology=BASE, lifecycle=fixture_text(name))
 

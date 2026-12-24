@@ -229,18 +229,18 @@ function normalizeProjectName(name) {
   return String(name).trim().toLowerCase();
 }
 
-// ScrumMaster -> agent: aigang:agent:{project}:{suffix}, group agent-{suffix}
+// ScrumMaster -> agent: vertair:agent:{project}:{suffix}, group agent-{suffix}
 function agentStreamName(projectName, suffix) {
-  return `aigang:agent:${normalizeProjectName(projectName)}:${suffix}`;
+  return `vertair:agent:${normalizeProjectName(projectName)}:${suffix}`;
 }
 
 function agentGroupName(suffix) {
   return `agent-${suffix}`;
 }
 
-// Agent -> ScrumMaster: aigang:gateway:{project}, group scrummaster
+// Agent -> ScrumMaster: vertair:gateway:{project}, group scrummaster
 function gatewayStreamName(projectName) {
-  return `aigang:gateway:${normalizeProjectName(projectName)}`;
+  return `vertair:gateway:${normalizeProjectName(projectName)}`;
 }
 
 // Core service -> ScrumMaster (outbound events): matches
@@ -248,7 +248,7 @@ function gatewayStreamName(projectName) {
 // exactly — the shared naming contract both sides agree on (same reasoning
 // as commandStreamName in canonicalWorkItems.js).
 function workItemEventStreamName(projectName) {
-  return `aigang:workitems:${normalizeProjectName(projectName)}:events`;
+  return `vertair:workitems:${normalizeProjectName(projectName)}:events`;
 }
 
 module.exports = {

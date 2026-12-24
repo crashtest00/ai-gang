@@ -125,7 +125,7 @@ class RecordResolver:
                 for ref in [source] + node_sources:
                     out.statements.append(Statement(node, COMMITTED_BY_SESSION, session, ref))
                 if ambiguous:
-                    relation = NamedNode('urn:aigang:relation:' + digest('committed', node.value, session.value))
+                    relation = NamedNode('urn:vertair:relation:' + digest('committed', node.value, session.value))
                     out.statements += [Statement(relation, RDF_SUBJECT, node, source),
                                        Statement(relation, RDF_PREDICATE, COMMITTED_BY_SESSION, source),
                                        Statement(relation, RDF_OBJECT, session, source),

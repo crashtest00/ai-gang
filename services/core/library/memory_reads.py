@@ -11,7 +11,7 @@ REQ-08). Core asks Memory nothing about a document's type, status or
 supersession.
 
 An answer the semantic query interface marks incomplete
-(``AIGang-Incomplete: true``: its derivation lags the documents) is treated as
+(``Vertair-Incomplete: true``: its derivation lags the documents) is treated as
 no answer, since a citation it has not derived yet would otherwise read as a
 document with nothing to wait on.
 """
@@ -28,7 +28,7 @@ from django.conf import settings
 # Seconds either read may take before it counts as unanswered.
 READ_TIMEOUT_SECONDS = 10
 
-DOCUMENT_IRI = re.compile(r'^urn:aigang:artifact:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+DOCUMENT_IRI = re.compile(r'^urn:vertair:artifact:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
                           r'[0-9a-fA-F]{12})$')
 # An IRI that may be written between angle brackets in a query.
 SAFE_IRI = re.compile(r'^[^\s<>"{}|\\^`]+$')
@@ -36,7 +36,7 @@ SAFE_IRI = re.compile(r'^[^\s<>"{}|\\^`]+$')
 # The documented ``cites`` query (Semantic Query Interface REQ-05, REQ-07),
 # reduced to the cited entity: each aig:cites whose citing entity is the
 # document or reaches it by aig:parent.
-CITES_QUERY = """PREFIX aig: <urn:aigang:ontology:>
+CITES_QUERY = """PREFIX aig: <urn:vertair:ontology:>
 SELECT DISTINCT ?to
 WHERE {
   ?from aig:parent* <%(document)s> .
@@ -47,7 +47,7 @@ WHERE {
 
 # The part of the documented ``get`` query that names the document a section
 # or item is in (aig:inDocument).
-IN_DOCUMENT_QUERY = """PREFIX aig: <urn:aigang:ontology:>
+IN_DOCUMENT_QUERY = """PREFIX aig: <urn:vertair:ontology:>
 SELECT DISTINCT ?node ?document
 WHERE {
   VALUES ?node { %(nodes)s }
@@ -95,7 +95,7 @@ def _select(query: str, what: str) -> list[dict]:
         url, data=query.encode('utf-8'), method='POST',
         headers={'Content-Type': 'application/sparql-query', 'Accept': 'application/sparql-results+json'})
     _status, headers, body = _fetch(request, what)
-    if (headers.get('AIGang-Incomplete') or '').lower() == 'true':
+    if (headers.get('Vertair-Incomplete') or '').lower() == 'true':
         raise MemoryUnavailable(f'{what} answered incompletely (its derivation lags the documents)')
     try:
         bindings = json.loads(body)['results']['bindings']
@@ -110,7 +110,7 @@ def cited_document_ids(artifact_id) -> set[str]:
     the document its ``aig:inDocument`` names; one that names no document is
     ignored."""
     what = 'the semantic query interface (cites)'
-    rows = _select(CITES_QUERY % {'document': f'urn:aigang:artifact:{artifact_id}'}, what)
+    rows = _select(CITES_QUERY % {'document': f'urn:vertair:artifact:{artifact_id}'}, what)
     documents: set[str] = set()
     entities: list[str] = []
     for row in rows:

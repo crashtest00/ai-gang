@@ -100,7 +100,7 @@ def test_a_version_carries_a_multi_line_prompt_and_a_roadmap_item_byte_for_byte(
 # --------------------------------------------------------------------- REQ-02
 
 def test_a_step_item_needs_no_story_detail_where_a_story_is_refused(library_env):
-    step = make('urn:aigang:ontology:lifecycleStep4', '4. Draft feature docs', status='ready')
+    step = make('urn:vertair:ontology:lifecycleStep4', '4. Draft feature docs', status='ready')
     move(step, 'in-progress', 'done')
     assert read(step)['status'] == 'done' and read(step)['storyDetail'] is None
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # init-project.sh
 #
-# Initialises a new AI Gang project in local mode (local mode is the
+# Initialises a new Vertair project in local mode (local mode is the
 # unconditional default; Jira mode cannot be chosen at init):
 #   1. Prompts for project name
-#   2. Creates the project folder under ~/ai-gang/projects/
+#   2. Creates the project folder under ~/vertair/projects/
 #   3. Registers the project (local mode, no Jira project/workflow)
 #
 # Pass --connect-jira to additionally perform one-time Jira-instance
@@ -16,7 +16,7 @@
 #      idempotent — create missing fields, skip existing)
 #   6. Registers the Jira webhook
 #   7. Creates the Jira project (company-managed Kanban)
-#   8. Creates the AI Gang Kanban workflow (idempotent) and assigns it to the project
+#   8. Creates the Vertair Kanban workflow (idempotent) and assigns it to the project
 #   9. Adds all JIRA_*_FIELD_ID fields from the platform .env to
 #      every screen in the new project (Stories, Tasks, Subtasks)
 #
@@ -68,8 +68,8 @@
 # for either field is rejected with the current supported choices listed.
 #
 # Prerequisites:
-#   - With --connect-jira: ~/ai-gang/.env contains JIRA_URL, JIRA_EMAIL, JIRA_TOKEN, HQ_URL
-#   - ~/ai-gang/.env optionally contains JENKINS_GITHUB_USER (the GitHub username
+#   - With --connect-jira: ~/vertair/.env contains JIRA_URL, JIRA_EMAIL, JIRA_TOKEN, HQ_URL
+#   - ~/vertair/.env optionally contains JENKINS_GITHUB_USER (the GitHub username
 #     behind Jenkins' github-token credential) — required to apply the beta/prod
 #     merge-restriction branch protection from setup/JenkinsConfig.md §7. Without
 #     it, dev/beta/prod are still created and dev protection is still applied, but
@@ -80,7 +80,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
-HQ_ENV="${HQ_ENV:-$HOME/ai-gang/.env}"
+HQ_ENV="${HQ_ENV:-$HOME/vertair/.env}"
 # canonical-delivery-state.md REQ-10, "The field ids reach `core`" —
 # get_field_ids below reads the ids back out of the platform .env, where
 # create-jira-fields.sh and create-release-fields.sh now write them and
@@ -89,7 +89,7 @@ HQ_ENV="${HQ_ENV:-$HOME/ai-gang/.env}"
 FIELD_ID_ENV="$HQ_ENV"
 # Overridable so tests can point this at a temp directory instead of the
 # real projects/ tree — see setup/graphs/engine/test/config-init-cli.test.js.
-PROJECTS_DIR="${AIGANG_PROJECTS_DIR:-$REPO_ROOT/projects}"
+PROJECTS_DIR="${VERTAIR_PROJECTS_DIR:-$REPO_ROOT/projects}"
 DEPLOYMENT=""
 DESKTOP_FRAMEWORK=""
 CONNECT_JIRA=false
@@ -112,15 +112,15 @@ done
 
 # --- Authentication method ---
 # The method is a platform-wide decision, so it comes from the platform
-# configuration — ai-gang.config.json at the checkout root, or the file
-# AIGANG_CONFIG_FILE names (platform startup sets it) — in every mode this
+# configuration — vertair.config.json at the checkout root, or the file
+# VERTAIR_CONFIG_FILE names (platform startup sets it) — in every mode this
 # script runs in, and never from a project's own --config file. It selects
 # which credential the project's .env receives. With no valid platform
 # configuration nothing is created: this runs ahead of every prompt and
 # every write.
-PLATFORM_CONFIG_FILE="${AIGANG_CONFIG_FILE:-$REPO_ROOT/ai-gang.config.json}"
+PLATFORM_CONFIG_FILE="${VERTAIR_CONFIG_FILE:-$REPO_ROOT/vertair.config.json}"
 if [[ ! -f "$PLATFORM_CONFIG_FILE" ]]; then
-  echo "Error: no platform configuration at $PLATFORM_CONFIG_FILE — copy ai-gang.config.template.json to ai-gang.config.json and fill it in." >&2
+  echo "Error: no platform configuration at $PLATFORM_CONFIG_FILE — copy vertair.config.template.json to vertair.config.json and fill it in." >&2
   exit 1
 fi
 if ! command -v node &> /dev/null; then
@@ -157,7 +157,7 @@ fi
 # generated without it would start against a volume nobody copies from.
 # Like the platform configuration above, this runs ahead of every prompt
 # and every write.
-HARNESS_VOLUME=aigang-harness
+HARNESS_VOLUME=vertair-harness
 if ! command -v docker &> /dev/null; then
   echo "Error: this script checks for Memory's shared harness volume with 'docker', but it was not found on PATH." >&2
   exit 1
@@ -326,7 +326,7 @@ fi
 # via an env-file `docker exec --env-file` reads, not the command line —
 # an argument sits in the host process table for as long as the call
 # lasts; a file scripts/startup/create-admin.sh already uses this same
-# pattern for AIGANG_ADMIN_* — so a credential is never readable there.
+# pattern for VERTAIR_ADMIN_* — so a credential is never readable there.
 # WEBHOOK_SECRET is deliberately NOT gathered or passed here: it is the
 # core service's own credential (workitems/views.py already authenticates
 # incoming webhooks against it), read from that service's own environment,
@@ -458,7 +458,7 @@ add_field_to_screen() {
 }
 
 # --- Workflow setup ---
-WORKFLOW_NAME="AI Gang Kanban"
+WORKFLOW_NAME="Vertair Kanban"
 STATUS_BACKLOG=""
 STATUS_SHOVEL_READY=""
 STATUS_IN_PROGRESS=""
@@ -494,10 +494,10 @@ ensure_workflow_statuses() {
   fi
 }
 
-# Create the AI Gang Kanban workflow if it doesn't already exist.
+# Create the Vertair Kanban workflow if it doesn't already exist.
 # Uses POST /workflow (singular) which is the classic workflow creation endpoint.
 # Response contains entityId (not id) on success.
-ensure_ai_gang_workflow() {
+ensure_vertair_workflow() {
   local response
   response=$(jira_post "/workflow" "$(jq -n \
     --arg name "$WORKFLOW_NAME" \
@@ -509,7 +509,7 @@ ensure_ai_gang_workflow() {
     --arg ab "$STATUS_ABANDONED" \
     '{
       name: $name,
-      description: "AI Gang: Backlog → Shovel Ready → In Progress → In Review → Done (or Abandoned)",
+      description: "Vertair: Backlog → Shovel Ready → In Progress → In Review → Done (or Abandoned)",
       statuses: [{id:$bs},{id:$sr},{id:$ip},{id:$ir},{id:$dn},{id:$ab}],
       transitions: [
         {name:"Create",       to:$bs, type:"initial", from:[]},
@@ -537,7 +537,7 @@ ensure_ai_gang_workflow() {
   fi
 }
 
-# Assign the AI Gang Kanban workflow to the project's workflow scheme.
+# Assign the Vertair Kanban workflow to the project's workflow scheme.
 # Active schemes require a draft → update → publish cycle.
 # Any statuses in the old workflow missing from the new one are mapped to Backlog.
 assign_workflow_to_project() {
@@ -613,7 +613,7 @@ setup_project_workflow() {
   echo "Configuring project workflow..."
   ensure_workflow_statuses
   echo "    Backlog($STATUS_BACKLOG) → Shovel Ready($STATUS_SHOVEL_READY) → In Progress($STATUS_IN_PROGRESS) → In Review($STATUS_IN_REVIEW) → Done($STATUS_DONE); Abandoned($STATUS_ABANDONED) from any status"
-  ensure_ai_gang_workflow && assign_workflow_to_project
+  ensure_vertair_workflow && assign_workflow_to_project
 }
 
 # Applies setup/JenkinsConfig.md §7 to the new repository: dev, beta and
@@ -702,7 +702,7 @@ apply_branch_protection() {
 
 # --- Prompt for project name ---
 echo ""
-echo "AI Gang — New Project Initialisation"
+echo "Vertair — New Project Initialisation"
 echo "====================================="
 echo ""
 
@@ -827,7 +827,7 @@ SRC_DIR="$PROJECT_DIR/src"
 # refused here, before touching anything else, rather than merging
 # incompatible state.
 if [[ -n "$CONFIG_FILE" ]]; then
-  CONFIG_IDENTITY_FILE="$PROJECT_DIR/.aigang-config-identity.json"
+  CONFIG_IDENTITY_FILE="$PROJECT_DIR/.vertair-config-identity.json"
   if [[ -f "$CONFIG_IDENTITY_FILE" ]]; then
     EXISTING_CONFIG_NAME=$(jq -r '.name' "$CONFIG_IDENTITY_FILE" 2>/dev/null || echo "")
     EXISTING_CONFIG_TYPE=$(jq -r '.type' "$CONFIG_IDENTITY_FILE" 2>/dev/null || echo "")
@@ -855,11 +855,11 @@ bash "$SCRIPT_DIR/init-repo.sh" "${INIT_REPO_ARGS[@]}"
 
 # --- The project container's agent user ---
 # The UID and GID that own this project's checkout (./src, the container's
-# /workspace). The project image creates its `aigang` user with exactly
+# /workspace). The project image creates its `vertair` user with exactly
 # these (the build args below; `Docker Templates/Dockerfile-*.template`), so
 # an agent can write, commit and clean in /workspace on any host, whatever
 # user owns the checkout there. Read from the checkout itself, the same way
-# scripts/startup/entrypoint.sh picks the user AI Gang's own container runs
+# scripts/startup/entrypoint.sh picks the user Vertair's own container runs
 # as. GNU stat first; BSD stat (macOS) takes -f. The checkout exists by now
 # unless the project folder predates this run; made here so it is never
 # left for Docker to create, as root, at the first `up`.
@@ -873,11 +873,11 @@ AGENT_GID="$(stat -c %g "$SRC_DIR" 2>/dev/null || stat -f %g "$SRC_DIR")"
 # start a container whose volume subpath is missing, and with a subpath
 # mount it is this directory, not the image, that carries the ownership of
 # what the harness writes: the agent user's UID and GID above, which the
-# project image creates its `aigang` user with (REQ-01). Made with Memory's
+# project image creates its `vertair` user with (REQ-01). Made with Memory's
 # own image, which is present wherever Memory's stack has been brought up.
-if ! docker run --rm --user 0:0 --entrypoint sh -v "$HARNESS_VOLUME:/harness" aigang-memory \
+if ! docker run --rm --user 0:0 --entrypoint sh -v "$HARNESS_VOLUME:/harness" vertair-memory \
     -c "mkdir -p \"/harness/\$1\" && chown $AGENT_UID:$AGENT_GID \"/harness/\$1\"" sh "$PROJECT_NAME" > /dev/null; then
-  echo "Error: could not create $PROJECT_NAME's subdirectory of the shared harness volume '$HARNESS_VOLUME' (with Memory's image, aigang-memory — start Memory first)." >&2
+  echo "Error: could not create $PROJECT_NAME's subdirectory of the shared harness volume '$HARNESS_VOLUME' (with Memory's image, vertair-memory — start Memory first)." >&2
   exit 1
 fi
 echo "Harness volume: $HARNESS_VOLUME/$PROJECT_NAME (owned by $AGENT_UID:$AGENT_GID)"
@@ -892,8 +892,8 @@ services:
       # The UID and GID that own ./src on this host, read by
       # scripts/init-project.sh: the image's agent user runs as them.
       args:
-        AIGANG_UID: "${AGENT_UID}"
-        AIGANG_GID: "${AGENT_GID}"
+        VERTAIR_UID: "${AGENT_UID}"
+        VERTAIR_GID: "${AGENT_GID}"
     container_name: ${PROJECT_NAME}-dev
     stdin_open: true
     tty: true
@@ -901,21 +901,24 @@ services:
     volumes:
       - ./src:/workspace
       - ../../setup:/agent-docs:ro
+      # ScrumMaster's agent catalog, read-only: setup/channel-suffixes.js
+      # reads the role suffixes this container consumes from it.
+      - ../../services/scrummaster/config/agents.json:/agent-config/agents.json:ro
       # The agent harness's session folder, and nothing else of its
       # configuration: this project's subdirectory of the shared harness
       # volume, which Memory copies every session from.
       - type: volume
         source: harness
-        target: /home/aigang/.claude/projects
+        target: /home/vertair/.claude/projects
         volume:
           subpath: ${PROJECT_NAME}
     command: sh -c "gh auth setup-git && tail -f /dev/null"
     restart: unless-stopped
     networks:
-      - ai-gang
+      - vertair
 
 networks:
-  ai-gang:
+  vertair:
     external: true
 
 volumes:
@@ -934,7 +937,7 @@ if [[ ! -f "$PROJECT_DIR/.env" ]]; then
   ( umask 077
     cat > "$PROJECT_DIR/.env" <<ENVFILE
 PROJECT_NAME=${PROJECT_NAME}
-REDIS_HOST=ai-gang-redis
+REDIS_HOST=vertair-redis
 ${CREDENTIAL_VAR}=${!CREDENTIAL_VAR:-}
 GITHUB_URL=${GITHUB_URL:-}
 GH_TOKEN=${GH_TOKEN:-}
@@ -1141,7 +1144,7 @@ echo ""
 echo "Registering $PROJECT_NAME in services/scrummaster/config/projects.json..."
 # Overridable so tests can point this at a temp fixture instead of the
 # real registry — see setup/graphs/engine/test/config-init-cli.test.js.
-PROJECTS_CONFIG="${AIGANG_PROJECTS_CONFIG:-$REPO_ROOT/services/scrummaster/config/projects.json}"
+PROJECTS_CONFIG="${VERTAIR_PROJECTS_CONFIG:-$REPO_ROOT/services/scrummaster/config/projects.json}"
 if jq -e --arg name "$PROJECT_NAME" '.projects[] | select(.name == $name)' "$PROJECTS_CONFIG" >/dev/null 2>&1; then
   echo "  Already registered — skipping."
 else

@@ -2,8 +2,8 @@
 REQ-04, REQ-06).
 
 ``Served`` keeps the query process (``worker.py``) holding exactly the
-store's served graphs: the statement graphs ``urn:aigang:semantics:graph:*``
-and their metadata graphs ``urn:aigang:semantics:meta:*``. Never the
+store's served graphs: the statement graphs ``urn:vertair:semantics:graph:*``
+and their metadata graphs ``urn:vertair:semantics:meta:*``. Never the
 driver's internal graph or the derivers' stash graphs, which the query
 process therefore cannot answer from, whatever the query.
 

@@ -207,8 +207,11 @@ def _open_child_directory(parent_fd: int, name: str) -> int | None:
         raise
 
 
-def _tree(directory_fd: int, relative: str, repo: gitrepo.Repo, ids: dict[str, str]) -> list[dict]:
-    """The entries of the directory ``directory_fd`` holds. The walk is by
+def _tree(directory_fd: int, relative: str, repo: gitrepo.Repo, records: dict[str, Artifact]) -> list[dict]:
+    """The entries of the directory ``directory_fd`` holds. A file with a
+    record carries its ``id``, ``documentType`` and ``status``, the values the
+    status read returns (REQ-05); a file with none carries ``id: null`` and
+    neither. The walk is by
     descriptor: each subdirectory is opened from its parent's descriptor
     with ``O_NOFOLLOW`` and listed through that descriptor, so a
     subdirectory swapped for a link after it is seen as a directory is
@@ -225,20 +228,41 @@ def _tree(directory_fd: int, relative: str, repo: gitrepo.Repo, ids: dict[str, s
                     continue
                 try:
                     entries.append({'name': entry.name, 'type': 'directory',
-                                    'children': _tree(child_fd, path, repo, ids)})
+                                    'children': _tree(child_fd, path, repo, records)})
                 finally:
                     os.close(child_fd)
             elif entry.is_file(follow_symlinks=False):
                 record_path = repo.record_path(path)
-                entries.append({'name': entry.name, 'type': 'file', 'ref': record_path,
-                                'id': ids.get(record_path)})
+                record = records.get(record_path)
+                item = {'name': entry.name, 'type': 'file', 'ref': record_path,
+                        'id': str(record.id) if record is not None else None}
+                if record is not None:
+                    item['documentType'] = record.document_type_id
+                    item['status'] = record.status
+                entries.append(item)
     return entries
+
+
+def _unmerged_count(repo: gitrepo.Repo) -> int:
+    """How many paths differ between the working tree and ``main``: added,
+    changed and removed, registered or not (REQ-05). It is what Merge to main
+    would commit, found the way the merge finds it, ``git add --all``'s view
+    of the working tree (untracked files, ``.gitignore`` honoured), but
+    read-only: ``--no-optional-locks`` keeps the diff from refreshing the
+    index, and nothing is staged. ``--no-renames`` counts a rename as the
+    removal and the addition it is."""
+    tracked = repo.git('--no-optional-locks', 'diff', '--name-only', '--no-renames', '-z', gitrepo.MAIN_BRANCH, '--',
+                       work_tree=True).stdout
+    untracked = repo.git('--no-optional-locks', 'ls-files', '--others', '--exclude-standard', '-z',
+                         work_tree=True).stdout
+    return len({path for path in (tracked + untracked).split(b'\0') if path})
 
 
 def listing() -> dict:
     """The git portion as a tree per repository, read from the working
-    tree, and the other artifacts by original filename."""
-    ids = {a.path: str(a.id) for a in Artifact.objects.filter(source=SOURCE_GIT).only('id', 'file')}
+    tree, with each repository's ``unmerged`` count (REQ-05), and the other
+    artifacts by original filename."""
+    records = {a.path: a for a in Artifact.objects.filter(source=SOURCE_GIT).only('id', 'file', 'document_type', 'status')}
     repos = []
     for name in gitrepo.list_repos():
         repo = gitrepo.Repo(name)
@@ -251,7 +275,8 @@ def listing() -> dict:
                 continue
             raise
         try:
-            repos.append({'repo': name, 'tree': _tree(work_fd, '', repo, ids)})
+            repos.append({'repo': name, 'tree': _tree(work_fd, '', repo, records),
+                          'unmerged': _unmerged_count(repo)})
         finally:
             os.close(work_fd)
     others = [{'id': str(a.id), 'originalFilename': a.original_filename, 'source': a.source}

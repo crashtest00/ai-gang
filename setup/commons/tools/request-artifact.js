@@ -17,10 +17,10 @@
  * listing and no browse").
  *
  * Follows librarian/README.md's read sequence exactly:
- *   1. Record aigang:librarian:responses' current last entry id, BEFORE
+ *   1. Record vertair:librarian:responses' current last entry id, BEFORE
  *      publishing, so an answer that arrives immediately cannot be missed.
- *   2. XADD the request envelope onto aigang:librarian:requests.
- *   3. XREAD BLOCK on aigang:librarian:responses in a loop, advancing past
+ *   2. XADD the request envelope onto vertair:librarian:requests.
+ *   3. XREAD BLOCK on vertair:librarian:responses in a loop, advancing past
  *      every entry read, until one arrives whose correlationId equals the
  *      request's own messageId — a value this script mints itself, so it
  *      knows what to look for before it publishes.
@@ -49,8 +49,8 @@ const fs = require('fs');
 const { createClient } = require('redis');
 const { buildEnvelope, KIND, toStreamFields, fromStreamFields } = require('./envelope');
 
-const REQUEST_STREAM = 'aigang:librarian:requests';
-const RESPONSE_STREAM = 'aigang:librarian:responses';
+const REQUEST_STREAM = 'vertair:librarian:requests';
+const RESPONSE_STREAM = 'vertair:librarian:responses';
 const INSTANCE_SCOPE = '_instance'; // librarian/README.md — these streams are instance-wide.
 
 // Sensible default: local delivery normally completes in well under a

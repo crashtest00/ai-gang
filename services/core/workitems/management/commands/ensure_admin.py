@@ -14,10 +14,10 @@ using; changing it is a separate, explicit act.
 Reads three environment variables, the same three the repository-root
 .env declares:
 
-    AIGANG_ADMIN_USER
-    AIGANG_ADMIN_EMAIL     — required because this service uses Django's
+    VERTAIR_ADMIN_USER
+    VERTAIR_ADMIN_EMAIL     — required because this service uses Django's
                              default user model
-    AIGANG_ADMIN_PASSWORD
+    VERTAIR_ADMIN_PASSWORD
 
 Nothing it prints contains the password.
 """
@@ -31,18 +31,18 @@ from django.core.management.base import BaseCommand, CommandError
 
 
 class Command(BaseCommand):
-    help = "Create or confirm the Django admin account from AIGANG_ADMIN_* environment variables."
+    help = "Create or confirm the Django admin account from VERTAIR_ADMIN_* environment variables."
 
     def handle(self, *args, **options):
-        username = (os.environ.get('AIGANG_ADMIN_USER') or '').strip()
-        email = (os.environ.get('AIGANG_ADMIN_EMAIL') or '').strip()
-        password = os.environ.get('AIGANG_ADMIN_PASSWORD') or ''
+        username = (os.environ.get('VERTAIR_ADMIN_USER') or '').strip()
+        email = (os.environ.get('VERTAIR_ADMIN_EMAIL') or '').strip()
+        password = os.environ.get('VERTAIR_ADMIN_PASSWORD') or ''
 
         missing = [
             name for name, value in (
-                ('AIGANG_ADMIN_USER', username),
-                ('AIGANG_ADMIN_EMAIL', email),
-                ('AIGANG_ADMIN_PASSWORD', password),
+                ('VERTAIR_ADMIN_USER', username),
+                ('VERTAIR_ADMIN_EMAIL', email),
+                ('VERTAIR_ADMIN_PASSWORD', password),
             ) if not value
         ]
         if missing:

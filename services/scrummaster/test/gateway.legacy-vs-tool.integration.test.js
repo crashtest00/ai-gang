@@ -159,7 +159,7 @@ function publishThroughConstructor(args) {
           A2A_TASK_ID: TASK_ID,
           A2A_CONTEXT_ID: TASK_ID,
           A2A_LAST_MESSAGE_ID: SEED_MESSAGE_ID,
-          AIGANG_COMMONS_DIR: commonsDir,
+          VERTAIR_COMMONS_DIR: commonsDir,
           // Durable A2A Message Record REQ-12: the constructor refuses without
           // the harness session id, and the runner's environment may lack it.
           CLAUDE_CODE_SESSION_ID: 'legacy-vs-tool-session',
@@ -214,7 +214,7 @@ function normalizeEntry(envelope) {
 
 // The canonical commands, with the two values that are fresh per round by
 // design normalised away: the envelope id the gateway stamps on a comment, and
-// the id it mints for a materialized subtask (a bare UUID, an AI-Gang-issued id
+// the id it mints for a materialized subtask (a bare UUID, a Vertair-issued id
 // — the whole point being that no id crosses the agent on either path).
 function normalizeCommands() {
   return fakeCanonical.commands.map(command => {

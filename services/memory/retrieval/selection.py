@@ -56,7 +56,7 @@ from . import interface, ranking, seeds as seeding, units
 SEED_COUNT = 1
 RELATIONS = ('implements', 'cited-by', 'promoted-fact', 'evidence')
 QUERY = Path(__file__).resolve().parents[1] / 'semantics' / 'queries' / 'related.rq'
-CATEGORY = {'urn:aigang:ontology:DerivedFact': 'derived fact', 'urn:aigang:ontology:PromotedFact': 'promoted fact'}
+CATEGORY = {'urn:vertair:ontology:DerivedFact': 'derived fact', 'urn:vertair:ontology:PromotedFact': 'promoted fact'}
 _SOURCE_FIELDS = (('artifact', 'artifactId'), ('sourceUpdatedAt', 'sourceUpdatedAt'),
                   ('sourceSha256', 'sourceSha256'), ('lineStart', 'lineStart'), ('lineEnd', 'lineEnd'),
                   ('coreRecord', 'coreRecord'), ('sourceOwner', 'sourceOwner'), ('recordClass', 'recordClass'),

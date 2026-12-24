@@ -49,7 +49,7 @@ def test_logged_out_the_api_is_401_naming_core_login_page(lib):
     for url in ('/api/documents', '/api/me', doc_url(git_ref('strategy/spec.md'))):
         response = Client().get(url)
         assert response.status_code == 401, url
-        assert response.json()['login'] == '/django-admin/login/'
+        assert response.json()['login'] == '/accounts/login/'
 
 
 def test_a_user_without_change_artifact_gets_403(lib):

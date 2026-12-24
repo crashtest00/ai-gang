@@ -377,7 +377,7 @@ function dispatchEnv({ contextId, messageId }) {
       A2A_TASK_ID: WORK_ITEM_ID,
       A2A_CONTEXT_ID: contextId,
       A2A_LAST_MESSAGE_ID: messageId,
-      AIGANG_COMMONS_DIR: path.join(dispatchDir, 'commons'),
+      VERTAIR_COMMONS_DIR: path.join(dispatchDir, 'commons'),
       // The harness session id the constructor writes into every message
       // (Durable A2A Message Record REQ-12), set explicitly: the runner's own
       // environment may not export one.
@@ -392,7 +392,7 @@ function dispatchEnv({ contextId, messageId }) {
 // Runs the real constructor and returns the envelope it published, read back
 // off the gateway stream exactly as ScrumMaster's own consumer reads it.
 async function submitThroughConstructor(args, { contextId, messageId }) {
-  const stream = `aigang:gateway:${PROJECT_NAME}`;
+  const stream = `vertair:gateway:${PROJECT_NAME}`;
   const { dispatchDir, env } = dispatchEnv({ contextId, messageId });
   const client = createRedisClient({ url: `redis://${TEST_REDIS.host}:${TEST_REDIS.port}` });
   await client.connect();
@@ -931,6 +931,30 @@ test("core's pipeline_retry redispatches the canonical work item's owner, once p
     `retry-dispatch:${WORK_ITEM_ID}:https://jenkins.example.com/job/hello-world/17/`,
     `retry-dispatch:${WORK_ITEM_ID}:https://jenkins.example.com/job/hello-world/17/`,
   ], 'the dedupe key is built from the canonical id, never from a tracker key');
+});
+
+test("core's pipeline_retry carries the failing stage and log tail into the dispatched prompt", async (t) => {
+  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'acquireOnce', async () => true);
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
+    id: WORK_ITEM_ID, project: PROJECT_NAME, status: 'in-progress', assignee_agent_id: 'backend-agent',
+    display_name: 'A task', comments: [], history: [], artifacts: [],
+  }));
+  t.mock.method(canonicalWorkItems, 'getMode', async () => ({ project: PROJECT_NAME, mode: 'local', jiraProjectKey: null }));
+  const prompts = [];
+  t.mock.method(handlers, 'dispatchTask', async (issueLike, agent, opts) => {
+    prompts.push(opts.promptFactory({ id: 't' }, { messageId: 'm' }));
+  });
+
+  const msg = {
+    type: 'pipeline_retry', workItemId: WORK_ITEM_ID, build_number: 18,
+    failed_stage: 'Test', failure_log: 'npm ERR! test failed',
+  };
+  await handlePipelineRetry(msg, retryEnvelope(msg), PROJECT_NAME);
+
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /Failed stage: Test/);
+  assert.match(prompts[0], /npm ERR! test failed/);
 });
 
 test("core's pipeline_retry whose redispatch throws gives its dedupe key back, so the redelivery dispatches the owner", async (t) => {

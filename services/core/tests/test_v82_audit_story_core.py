@@ -58,10 +58,14 @@ def test_req01_a_step_item_of_another_step_gets_no_scope_task(audit_env):
     assert children(step) == []
 
 
-def test_req01_a_project_whose_agents_list_lacks_pm_drafting_agent_gets_the_scope_task_unassigned(audit_env):
+def test_req01_a_project_whose_agents_list_lacks_pm_drafting_agent_gets_no_scope_task(audit_env):
+    # Rule: no audit-scope task is created where
+    # responsible_agent_for returns None; the story itself is still created.
     story = make(AUDIT_STEP_IRI, '6. audit', project=BARE_PROJECT)
-    scope = scope_task(story)
-    assert scope.status == 'proposed' and scope.assignee_agent_id is None
+    assert item(story).status == 'proposed'
+    assert children(story) == []
+    move(story, 'in-progress')
+    assert item(story).status == 'in-progress'
 
 
 # --------------------------------------------------------------------- REQ-03

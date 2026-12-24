@@ -1,4 +1,4 @@
-"""AI Gang's own specification corpus, the `platform` scope (Corpus
+"""Vertair's own specification corpus, the `platform` scope (Corpus
 Indexing REQ-08): the Markdown under `docs/` and `setup/` in the
 deployment's own Source checkout, mounted read-only into memory-indexer at
 MEMORY_PLATFORM_CORPUS_ROOT.

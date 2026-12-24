@@ -20,7 +20,7 @@ over the whole parsed layer in every step. Internal statements are never
 served; a rebuild derives the same ones.
 
 An entity is the artifact's node plus ``#`` and its local identifier:
-``urn:aigang:artifact:<id>#REQ-04``. The identity, not the node's name,
+``urn:vertair:artifact:<id>#REQ-04``. The identity, not the node's name,
 carries the document identifier, so a document whose identifier changes
 keeps its nodes and changes its identities.
 """
@@ -55,7 +55,7 @@ MISSING_DOCUMENT_ID = 'missing-document-id'
 
 
 def entity_node(artifact_id: str, local: str) -> NamedNode:
-    return NamedNode(f'urn:aigang:artifact:{artifact_id}#{local}')
+    return NamedNode(f'urn:vertair:artifact:{artifact_id}#{local}')
 
 
 def heading_node(artifact_id: str, line: int) -> NamedNode:

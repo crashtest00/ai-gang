@@ -144,8 +144,8 @@ def test_core_a2a_archive_runs_on_each_gateway_and_agent_channel_stream_and_no_o
     started = _run_consumers_once(monkeypatch)
 
     expected = {
-        'aigang:gateway:proj-one', 'aigang:gateway:proj-two',
-        'aigang:agent:proj-one:alpha', 'aigang:agent:proj-one:beta', 'aigang:agent:proj-two:gamma',
+        'vertair:gateway:proj-one', 'vertair:gateway:proj-two',
+        'vertair:agent:proj-one:alpha', 'vertair:agent:proj-one:beta', 'vertair:agent:proj-two:gamma',
     }
     archive_started = [stream for stream, group in started if group == a2a_archive.A2A_ARCHIVE_GROUP]
     assert sorted(archive_started) == sorted(expected)
@@ -164,8 +164,8 @@ def test_agents_sharing_a_channel_suffix_get_one_archive_consumer_on_that_stream
         a2a_db, redis_client, configured, monkeypatch):
     configured(shared_suffix=True)
     started = _run_consumers_once(monkeypatch)
-    on_alpha = [s for s, g in started if g == a2a_archive.A2A_ARCHIVE_GROUP and s == 'aigang:agent:proj-one:alpha']
-    assert on_alpha == ['aigang:agent:proj-one:alpha'], 'exactly one archive consumer on the shared stream'
+    on_alpha = [s for s, g in started if g == a2a_archive.A2A_ARCHIVE_GROUP and s == 'vertair:agent:proj-one:alpha']
+    assert on_alpha == ['vertair:agent:proj-one:alpha'], 'exactly one archive consumer on the shared stream'
     assert len([g for _s, g in started if g == a2a_archive.A2A_ARCHIVE_GROUP]) == 5
 
 

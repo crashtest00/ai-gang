@@ -425,8 +425,8 @@ def test_req02_a_same_millisecond_tie_between_streams_reads_by_stream_name(a2a_d
     ms = int(time.time() * 1000) + 60_000
     dispatch = agent_message(task_id, task_id, role='client')
     submission = agent_message(task_id, task_id)
-    # BACKEND_STREAM ('aigang:agent:…') sorts before GATEWAY_STREAM
-    # ('aigang:gateway:…'); the gateway entry gets the lower sequence number.
+    # BACKEND_STREAM ('vertair:agent:…') sorts before GATEWAY_STREAM
+    # ('vertair:gateway:…'); the gateway entry gets the lower sequence number.
     assert BACKEND_STREAM < GATEWAY_STREAM
     xadd(redis_client, GATEWAY_STREAM, gateway_envelope(task_id, {'state': 'working', 'message': submission},
                                                         context_id=task_id), entry_id=f'{ms}-1')

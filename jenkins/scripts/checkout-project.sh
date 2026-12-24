@@ -8,7 +8,7 @@
 # the agents' checkout, projects/<name>/src, which isn't mounted into
 # Jenkins and has no git credential (BF-012). Now the agents' checkout is
 # only read, for its `origin` URL, through the read-only mount
-# jenkins/docker-compose.yml gives /aigang/projects; nothing is written to it.
+# jenkins/docker-compose.yml gives /vertair/projects; nothing is written to it.
 #
 # Git authenticates from Jenkins' `github-token` credential: the calling
 # pipeline binds it as GIT_CREDS (GIT_CREDS_USR / GIT_CREDS_PSW), and the
@@ -23,7 +23,7 @@ set -euo pipefail
 PROJECT_NAME="${1:?usage: checkout-project.sh <project-name> <ref> <dest>}"
 REF="${2:?usage: checkout-project.sh <project-name> <ref> <dest>}"
 DEST="${3:?usage: checkout-project.sh <project-name> <ref> <dest>}"
-PROJECTS_ROOT="${AIGANG_PROJECTS_MOUNT:-/aigang/projects}"
+PROJECTS_ROOT="${VERTAIR_PROJECTS_MOUNT:-/vertair/projects}"
 
 CONFIG="$PROJECTS_ROOT/$PROJECT_NAME/src/.git/config"
 if [[ ! -f "$CONFIG" ]]; then

@@ -5,7 +5,7 @@ such as a renamed identifier field and a different identifier pattern.
 Confirm that they produce different derived statements from the same
 corpus."
 
-Each pair of test profiles is AI Gang's built-in profile, copied, and the
+Each pair of test profiles is Vertair's built-in profile, copied, and the
 same copy with one recognition declaration changed. The same small corpus is
 derived under each by the production derivers: the registrations
 ``declarations.register`` and ``specifications.register`` make (the two calls
@@ -28,7 +28,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 FEATURE = 'Feature Specification'
 
-# Two documents, one carrying its identifier under AI Gang's field name and
+# Two documents, one carrying its identifier under Vertair's field name and
 # one under another; each defines one requirement-style item and one
 # rule-style item.
 UNDER_DOCUMENT_ID = '''# Probe under Document ID
@@ -98,10 +98,10 @@ def _derive(store_path, profile_dir):
         while semantics.step().get('derived'):
             pass
         identifiers = {(r['doc'], r['v']) for r in select(semantics.store, '''
-            PREFIX aig: <urn:aigang:ontology:>
+            PREFIX aig: <urn:vertair:ontology:>
             SELECT ?doc ?v WHERE { ?doc aig:documentIdentifier ?v }''')}
         locals_ = {(r['doc'], r['v']) for r in select(semantics.store, '''
-            PREFIX aig: <urn:aigang:ontology:>
+            PREFIX aig: <urn:vertair:ontology:>
             SELECT ?doc ?v WHERE { ?e aig:inDocument ?doc ; aig:localIdentifier ?v }''')}
         return identifiers, locals_
     finally:
@@ -114,7 +114,7 @@ def corpus(meta_core):
     record(one, UNDER_DOCUMENT_ID, filename='under-document-id.md')
     two = meta_core.upload(FEATURE)
     record(two, UNDER_DOC_REF, filename='under-doc-ref.md')
-    return f'urn:aigang:artifact:{one}', f'urn:aigang:artifact:{two}'
+    return f'urn:vertair:artifact:{one}', f'urn:vertair:artifact:{two}'
 
 
 def test_a_renamed_identifier_field_records_the_identifier_only_under_the_field_it_names(tmp_path, corpus):

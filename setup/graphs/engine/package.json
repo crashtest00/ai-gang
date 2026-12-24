@@ -1,8 +1,8 @@
 {
-  "name": "aigang-graph-engine",
+  "name": "vertair-graph-engine",
   "version": "0.1.0",
   "private": true,
-  "description": "Graph-based process engine (schema validation, addressing, walking) and parallel branch coordination for AI Gang V2 initialization/setup procedures.",
+  "description": "Graph-based process engine (schema validation, addressing, walking) and parallel branch coordination for Vertair V2 initialization/setup procedures.",
   "main": "lib/index.js",
   "scripts": {
     "pretest": "node preflight.js",

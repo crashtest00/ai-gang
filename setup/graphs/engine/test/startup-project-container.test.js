@@ -36,7 +36,7 @@ function mapping(type, stack) {
 // A temporary checkout carrying only what this step reads: the templates,
 // the configuration, the project directory, and the state directory.
 function makeRoot({ projectDir = true, existingDockerfile = null, config = CONFIG } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigang-project-dockerfile-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-project-dockerfile-'));
   fs.mkdirSync(path.join(root, 'Docker Templates'), { recursive: true });
   for (const file of fs.readdirSync(path.join(REPO_ROOT, 'Docker Templates'))) {
     fs.copyFileSync(
@@ -44,7 +44,7 @@ function makeRoot({ projectDir = true, existingDockerfile = null, config = CONFI
       path.join(root, 'Docker Templates', file)
     );
   }
-  fs.writeFileSync(path.join(root, 'ai-gang.config.json'), JSON.stringify(config));
+  fs.writeFileSync(path.join(root, 'vertair.config.json'), JSON.stringify(config));
   if (projectDir) {
     fs.mkdirSync(path.join(root, 'projects', config.project.name), { recursive: true });
     if (existingDockerfile !== null) {
@@ -62,16 +62,16 @@ function makeRoot({ projectDir = true, existingDockerfile = null, config = CONFI
 }
 
 function install(root) {
-  const stateDir = path.join(root, '.ai-gang');
+  const stateDir = path.join(root, '.vertair');
   spawnSync('bash', [path.join(STARTUP_DIR, 'status.sh'), 'init'], {
     encoding: 'utf8',
-    env: { ...process.env, AIGANG_STATE_DIR: stateDir },
+    env: { ...process.env, VERTAIR_STATE_DIR: stateDir },
     timeout: 15000,
   });
   return spawnSync('bash', [INSTALL], {
     encoding: 'utf8',
     timeout: 20000,
-    env: { ...process.env, AIGANG_ROOT: root, AIGANG_STATE_DIR: stateDir },
+    env: { ...process.env, VERTAIR_ROOT: root, VERTAIR_STATE_DIR: stateDir },
   });
 }
 

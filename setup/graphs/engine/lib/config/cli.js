@@ -16,10 +16,10 @@
 //
 // `--platform` selects the platform configuration rules instead: the
 // `repository` object and `authMethod` become required and every field is
-// checked against ai-gang.config.template.json's own placeholder values.
+// checked against vertair.config.template.json's own placeholder values.
 // That mode also prints REPOSITORY_URL and AUTH_METHOD. In project mode
 // each is printed only when the file carries it. It is what the platform startup steps under
-// scripts/startup/ validate ai-gang.config.json with, before any service
+// scripts/startup/ validate vertair.config.json with, before any service
 // container exists.
 
 const path = require('path');

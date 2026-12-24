@@ -1,5 +1,5 @@
-# `docker compose up` here builds and starts exactly one container: the AI
-# Gang container. Everything else AI Gang runs — Redis, the work-item
+# `docker compose up` here builds and starts exactly one container: the
+# Vertair container. Everything else Vertair runs — Redis, the work-item
 # service, ScrumMaster, Memory, the configured project's container — is created by
 # that container's own initialization, as a sibling on this same daemon,
 # through each service's existing compose file. This file does not include
@@ -7,7 +7,7 @@
 #
 # Two mounts make that work:
 #
-#   - the daemon's socket, so the AI Gang container is an ordinary client
+#   - the daemon's socket, so the Vertair container is an ordinary client
 #     of the operator's daemon rather than a host for a nested one;
 #
 #   - this checkout at its own host path, ${PWD}:${PWD}, with the working
@@ -18,10 +18,10 @@
 #     daemon cannot find and would silently create as an empty directory.
 #
 # Run this in the foreground. It streams initialization until the
-# container exits, which is the signal that AI Gang is up.
+# container exits, which is the signal that Vertair is up.
 
 services:
-  ai-gang:
+  vertair:
     build: .
     # No `image:` tag, and build on every run. The entrypoint is the one
     # file baked into this image (every step script comes from the mounted
@@ -32,13 +32,13 @@ services:
     # a different checkout. The rebuild is cached and costs a second or
     # two when nothing changed, and the operator's command is unchanged.
     pull_policy: build
-    container_name: ai-gang-startup
+    container_name: vertair-startup
     # Initialization runs once and is done. A restart policy here would
     # re-run it every time the daemon came back.
     restart: "no"
     init: true
     env_file: .env
-    working_dir: ${PWD:?docker compose must be run from the AI Gang checkout root}
+    working_dir: ${PWD:?docker compose must be run from the Vertair checkout root}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${PWD}:${PWD}

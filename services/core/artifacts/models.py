@@ -229,10 +229,15 @@ class ArtifactSupersession(models.Model):
 # ``list`` and ``person`` were removed by V8 decision 21; no class names a
 # person.
 CREDENTIAL_CLASS_AGENT = 'agent'
+# Chat Panel REQ-05: the credential Core issues a chat session when the
+# session starts, named ``library-chat``, with ``merge`` and ``status`` only.
+# It lives only while its session's live key exists (``library.chat``).
+CREDENTIAL_CLASS_CHAT = 'chat'
 SCOPE_REGISTER = 'register'
 SCOPE_STATUS = 'status'
 SCOPE_MERGE = 'merge'
-CLASS_SCOPES = {CREDENTIAL_CLASS_AGENT: [SCOPE_REGISTER, SCOPE_STATUS, SCOPE_MERGE]}
+CLASS_SCOPES = {CREDENTIAL_CLASS_AGENT: [SCOPE_REGISTER, SCOPE_STATUS, SCOPE_MERGE],
+                CREDENTIAL_CLASS_CHAT: [SCOPE_MERGE, SCOPE_STATUS]}
 ALL_SCOPES = sorted({scope for scopes in CLASS_SCOPES.values() for scope in scopes})
 
 

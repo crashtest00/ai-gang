@@ -538,7 +538,7 @@ def test_ac04_after_a_re_upload_retrieval_returns_the_new_content_and_not_the_ol
 
     new_at = old.source_updated_at + timedelta(minutes=5)
     status_core.artifacts[artifact_id] = new_at.isoformat()
-    redis_client.xadd('aigang:artifacts:events', upload_event(artifact_id, new_at, action='replaced'))
+    redis_client.xadd('vertair:artifacts:events', upload_event(artifact_id, new_at, action='replaced'))
     index_once()
     # Announced, not yet extracted: the old text is not current and the index says it may be incomplete.
     status, body = ask(client, 'When does the walrus budget close?')
