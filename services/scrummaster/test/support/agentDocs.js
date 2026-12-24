@@ -31,6 +31,7 @@ const FIXTURE_TABLES = Object.freeze({
     'search-web': ['harness-search'],
     'a2a-submit': [],
     'request-artifact': [],
+    'thread-state': [],
   },
   models: { standard: 'fixture-model-1' },
 });

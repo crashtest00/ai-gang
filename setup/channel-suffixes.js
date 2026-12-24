@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Role-suffix resolution for the container subscriber (setup/subscriber.js).
+ * Role-suffix resolution for the container runtime (setup/runtime/main.ts).
  *
  * The roster is the entry agents the module manifests name: each module under
  * the modules directory is a package whose package.json carries a `vertair`
@@ -22,7 +22,7 @@ const path = require('path');
 
 // The modules directory beside this file: setup/modules in a checkout, and
 // /agent-docs/modules in every container that mounts setup/ at /agent-docs,
-// which is where the subscriber runs from in each of them.
+// which is where the runtime runs from in each of them.
 const DEFAULT_MODULES = path.join(__dirname, 'modules');
 
 function modulesPath(env = process.env) {
@@ -78,7 +78,7 @@ function resolveSuffixes(env = process.env, dir) {
     .filter(Boolean);
 }
 
-// What the subscriber runs at start: the suffixes, or, when the environment
+// What the runtime runs at start: the suffixes, or, when the environment
 // names one no agent owns (or no manifest can be read), the error on stderr
 // and a non-zero exit before any connection is made.
 function suffixesOrExit(env = process.env, { exit = process.exit, log = console.error } = {}) {

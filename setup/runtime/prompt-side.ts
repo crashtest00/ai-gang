@@ -31,6 +31,7 @@
 //      `maxSteps` ends the turn at that many steps, with the `max-steps`
 //      stop.
 import crypto from 'node:crypto';
+import { structuredLaunch } from './launch.ts';
 import type { Launch } from './launch.ts';
 import { runTurn } from './turn.ts';
 import type { TurnResult } from './turn.ts';
@@ -50,19 +51,6 @@ export interface TurnEnv {
 // ---------------------------------------------------------------------------
 // The structured turn
 // ---------------------------------------------------------------------------
-
-// The structured turn's launch: the dispatch's model, every harness tool
-// removed, the answer's schema, and JSON output. The prompt is on standard
-// input (`-`), after every flag that takes a list of values.
-function structuredLaunch(base: Launch, schema: object): Launch {
-  return {
-    ...base,
-    args: ['--print', '--tools', '', '--output-format', 'json', '--json-schema', JSON.stringify(schema), '--model', base.model, '-'],
-    tools: [],
-    skills: [],
-    maxSteps: null,
-  };
-}
 
 export interface StructuredTurn {
   launch: Launch;

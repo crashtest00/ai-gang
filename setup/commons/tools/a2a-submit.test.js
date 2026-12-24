@@ -32,6 +32,8 @@ const { createClient } = require('redis');
 const { fromStreamFields } = require('./envelope');
 
 const REDIS_URL = process.env.REDIS_TEST_URL || 'redis://localhost:16399';
+// The child's port comes from the same URL, so a lane other than 1 works (v10.1 brief, Open item 2).
+const REDIS_PORT = String(new URL(REDIS_URL).port || 6379);
 const PROJECT = 'v5-constructor-test';
 const STREAM = `vertair:gateway:${PROJECT}`;
 const TASK_ID = 'HW-1';
@@ -86,7 +88,7 @@ function submit(dispatch, args, { env = {}, unset = [], taskId = TASK_ID } = {})
     ...process.env,
     PROJECT_NAME: PROJECT,
     REDIS_HOST: 'localhost',
-    REDIS_PORT: '16399',
+    REDIS_PORT: REDIS_PORT,
     A2A_TASK_ID: taskId,
     A2A_CONTEXT_ID: CONTEXT_ID,
     A2A_LAST_MESSAGE_ID: DISPATCH_MESSAGE_ID,

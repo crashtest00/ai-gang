@@ -33,7 +33,8 @@
             }
           ]
         },
-        "definition": "definitions.ts"
+        "definition": "definitions.ts",
+        "prompt": "refinement"
       },
       "backend-agent": {
         "displayName": "Backend Agent",
@@ -51,6 +52,7 @@
           ]
         },
         "definition": "definitions.ts",
+        "prompt": "software-engineer.backend",
         "profile": "backend"
       },
       "frontend-agent": {
@@ -69,6 +71,7 @@
           ]
         },
         "definition": "definitions.ts",
+        "prompt": "software-engineer.frontend",
         "profile": "frontend"
       },
       "devops-agent": {
@@ -87,6 +90,7 @@
           ]
         },
         "definition": "definitions.ts",
+        "prompt": "software-engineer.devops",
         "profile": "devops"
       },
       "pm-drafting-agent": {
@@ -108,7 +112,8 @@
         "exception": "Work that cannot be clearly defined in advance: it drafts planning documents whose content is not known beforehand.",
         "instructions": "instructions/pm-drafting-agent.md",
         "model": "standard",
-        "tools": ["read-file", "edit-file", "write-file", "search-files", "run-shell", "fetch-web", "search-web", "a2a-submit", "request-artifact"],
+        "maxSessionTurns": 1,
+        "tools": ["read-file", "edit-file", "write-file", "search-files", "run-shell", "fetch-web", "search-web", "a2a-submit", "request-artifact", "thread-state"],
         "skills": ["a2a-submit", "comment-threads", "requirements-first"]
       },
       "pm-adjudicating-agent": {
@@ -130,7 +135,8 @@
         "exception": "Work that cannot be clearly defined in advance: it settles questions raised during definition work, whose content is not known beforehand.",
         "instructions": "instructions/pm-adjudicating-agent.md",
         "model": "standard",
-        "tools": ["read-file", "edit-file", "write-file", "search-files", "run-shell", "fetch-web", "search-web", "a2a-submit", "request-artifact"],
+        "maxSessionTurns": 1,
+        "tools": ["read-file", "edit-file", "write-file", "search-files", "run-shell", "fetch-web", "search-web", "a2a-submit", "request-artifact", "thread-state"],
         "skills": ["a2a-submit", "comment-threads", "requirements-first"]
       }
     }

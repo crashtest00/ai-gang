@@ -1,7 +1,7 @@
 #!/bin/sh
 # PM Agents REQ-23: one dispatch's session, run as its agent's own user.
 #
-# setup/subscriber.js runs it, in this container only, as
+# setup/runtime/main.ts runs it, in this container only, as
 #   sudo -n -u <agent id> -- session <harness command and arguments>
 # (/etc/sudoers.d/pm-agents: the container's user may run this, and only
 # this, as each agent's user, with its environment kept). So the session's
@@ -15,7 +15,7 @@
 #     what the harness keeps there, a transcript holding the credential it
 #     read among it, is the agent's alone;
 #   - installs the dispatch snapshot's skills into that home, with the
-#     subscriber's own installSkills (setup/dispatch-snapshot.js);
+#     runtime's own installSkills (setup/dispatch-snapshot.js);
 #   - puts the snapshot's tools first on PATH, in case sudo reset it;
 #   - exports the harness's credential from /run/secrets/harness.
 # umask 002 keeps what the session writes in the library group-writable, as

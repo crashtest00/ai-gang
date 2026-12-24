@@ -47,10 +47,10 @@ function filesUnder(dir, keep) {
 const quoted = term => new RegExp(`['"\`]${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"\`]`);
 
 // The harness's command name and every `--` flag the binding's launch passes,
-// read from the launch itself (setup/subscriber.js), the one file besides the
+// read from the launch itself (setup/runtime/launch.ts), the one file besides the
 // tables that may name them.
 function launchTerms() {
-  const source = fs.readFileSync(path.join(SETUP, 'subscriber.js'), 'utf8');
+  const source = fs.readFileSync(path.join(SETUP, 'runtime', 'launch.ts'), 'utf8');
   const command = /return \{ file: '([^']+)', args: launch\.args \}/.exec(source);
   assert.ok(command, 'the launch names the harness command');
   const flags = new Set([...source.matchAll(/[`'](--[A-Za-z][A-Za-z-]*)[=`']/g)].map(m => m[1]));
@@ -93,12 +93,12 @@ test('the run-shell row lists its harness tools once each, and no other row list
   }
 });
 
-test('the table\'s script-tool rows and tools.ts\'s declarations are the same two names (Coding-Agent Tool Suite REQ-03)', async () => {
+test('the table\'s script-tool rows and tools.ts\'s declarations are the same three names (Coding-Agent Tool Suite REQ-03; Agent Runtime REQ-11)', async () => {
   const { scriptTools } = await importModule(path.join(MODULES, 'core', 'tools.ts'));
   const declared = scriptTools.map(tool => tool.name).sort();
   const rows = Object.keys(TABLES.tools).filter(name => TABLES.tools[name].length === 0).sort();
   assert.deepStrictEqual(rows, declared);
-  assert.deepStrictEqual(declared, ['a2a-submit', 'request-artifact']);
+  assert.deepStrictEqual(declared, ['a2a-submit', 'request-artifact', 'thread-state']);
   assert.ok(!('gateway-publish' in TABLES.tools), 'the raw entry point is declared for no agent');
 });
 
@@ -112,7 +112,8 @@ test('every entry agent requests exactly the table\'s tool names, and every mode
         prompt = entry;
       } else {
         const definitions = await importModule(path.join(mod.dir, entry.definition));
-        prompt = definitions.prompts[definitions.agents[id].sideA.prompt];
+        // A migrated agent's working side is a handler side; its manifest entry names the prompt (C11).
+        prompt = definitions.prompts[entry.prompt];
       }
       assert.deepStrictEqual([...prompt.tools].sort(), names, `${mod.name}/${id} requests every name in the tool table`);
       assert.ok(typeof TABLES.models[prompt.model] === 'string' && TABLES.models[prompt.model],

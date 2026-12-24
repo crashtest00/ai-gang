@@ -209,8 +209,11 @@ test('REQ-05: two runtime processes on one stream never run two steps of one thr
   const steps = core.thread(ctx.taskId).steps;
   assert.ok(Date.parse(steps[0].endedAt) <= Date.parse(steps[1].startedAt), 'and so do their records');
   assert.match(one.log() + two.log(), /is leased by .*; waiting for it/, 'the second process waited for the lease');
-  const consumers = (await redis.xPendingRange(streamName(ctx.project), 'agent-backend', '-', '+', 10)).length;
-  assert.equal(consumers, 0);
+  // Each entry is acknowledged after its status is published, so the pending
+  // count is read once it settles, not at the instant the status appears.
+  const pending = async () => (await redis.xPendingRange(streamName(ctx.project), 'agent-backend', '-', '+', 10)).length;
+  await waitFor(async () => (await pending()) === 0, 5000, 'both entries acknowledged', () => one.log() + two.log());
+  assert.equal(await pending(), 0);
 });
 
 test('REQ-13: a turn whose harness exits non-zero runs once and the work item gets one failed report', async () => {

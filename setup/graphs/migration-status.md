@@ -29,7 +29,7 @@ future finding gives it real branch points.
 | Phase 3.2: Container Setup (base-image family) | Yes — which Dockerfile template/base image family determines user-management syntax | converted: `base-image-family` (`setup/graphs/base-image-family.graph.yaml`) — covers only the base-image-family branch point; the rest of 3.2 (copying and customizing the Dockerfile, `docker compose build/up`) remains as-is |
 | Phase 3.3: Project Map (CLAUDE.md) | No — a fill-in-the-blank template | as-is |
 | Phase 3.4: Verify Claude Code and Git Access | No — linear steps | as-is |
-| Phase 3.5: Start the Redis Subscriber | No — linear steps (now also automated at container start via each Dockerfile template's ENTRYPOINT) | as-is |
+| Phase 3.5: Start the Agent Runtime | No — linear steps (now also automated at container start via each Dockerfile template's ENTRYPOINT) | as-is |
 | Phase 3.6: Jenkins Pipeline | Yes — per-deployment-target pipeline step selection (web static vs. SSR/container, mobile, MCP) exists in prose, not yet graphed | as-is |
 | Phase 3.7: Release Promotion | No — the Release-ticket flow is Jenkins/ScrumMaster-automated, not a human-followed branch | as-is |
 | Phase 4: End-to-End Test | No — a fixed validation checklist | as-is |

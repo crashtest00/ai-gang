@@ -28,6 +28,9 @@ const tools = await import('../tools.ts');
 const STANDARD_IDS = ['refinement-agent', 'backend-agent', 'frontend-agent', 'devops-agent'];
 const NON_STANDARD_IDS = ['pm-drafting-agent', 'pm-adjudicating-agent'];
 const SIX = [...STANDARD_IDS, ...NON_STANDARD_IDS];
+// A migrated agent's prompt: its working side is a handler side and names none,
+// so the manifest entry's `prompt` does (Agent Runtime REQ-06, coordinator decision C11).
+const promptOf = (id) => defs.prompts[manifest.vertair.agents[id].prompt];
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 function walk(dir, out = []) {
@@ -115,7 +118,7 @@ test('manifest: a standard-form entry names definitions.ts, whose agents export 
     assert.equal(entry.exception, undefined, id);
     assert.ok(fs.existsSync(path.join(moduleDir, entry.definition)));
     assert.equal(defs.agents[id].name, id);
-    const promptName = defs.agents[id].sideA.prompt;
+    const promptName = entry.prompt;
     assert.ok(defs.prompts[promptName], promptName);
     if (entry.profile) {
       assert.equal(promptName, `software-engineer.${entry.profile}`);
@@ -164,9 +167,10 @@ test('definitions: each prompt equals its instruction files joined in order, and
   for (const id of STANDARD_IDS) {
     const agent = defs.agents[id];
     assert.ok(Array.isArray(agent.hooks) && agent.hooks.length === 0, `${id} hooks`);
-    assert.equal(agent.sideA.stopOnResponse, true, id);
+    assert.equal(agent.sideA.stopOnResponse, undefined, `${id}: a handler side carries no stopOnResponse`);
+    assert.equal(agent.maxSessionTurns, 1, `${id}: maxSessionTurns is its stop rule`);
     assert.deepEqual(agent.sideB, { human: true });
-    const prompt = defs.prompts[agent.sideA.prompt];
+    const prompt = promptOf(id);
     assert.equal(prompt.model, 'standard', id);
     assert.ok(Array.isArray(prompt.tools), id);
     assert.deepEqual(prompt.hooks, []);
@@ -222,15 +226,15 @@ test('definitions: Backend, Frontend and DevOps are three profiles of software-e
   const resolved = three.map((id) => {
     const entry = manifest.vertair.agents[id];
     const agent = defs.agents[id];
-    const prompt = defs.prompts[agent.sideA.prompt];
+    const prompt = promptOf(id);
     assert.equal(prompt.name.split('.')[0], 'software-engineer', id);
     assert.equal(prompt.name.split('.')[1], entry.profile, id);
-    return { model: prompt.model, stop: agent.sideA.stopOnResponse, hooks: agent.hooks, skills: prompt.skills, tools: prompt.tools };
+    return { model: prompt.model, side: agent.sideA, turns: agent.maxSessionTurns, hooks: agent.hooks, skills: prompt.skills, tools: prompt.tools };
   });
   assert.deepEqual(resolved[1], resolved[0]);
   assert.deepEqual(resolved[2], resolved[0]);
   assert.deepEqual(resolved[0].skills, ['a2a-submit', 'comment-threads']);
-  const instr = three.map((id) => defs.prompts[defs.agents[id].sideA.prompt].instructions);
+  const instr = three.map((id) => promptOf(id).instructions);
   assert.deepEqual(instr, [
     ['./instructions/backend-agent.md'],
     ['./instructions/frontend-agent.md'],
@@ -239,7 +243,7 @@ test('definitions: Backend, Frontend and DevOps are three profiles of software-e
 });
 
 test('definitions: Refinement is one definition with the two commons skills (Migration REQ-04)', () => {
-  const prompt = defs.prompts[defs.agents['refinement-agent'].sideA.prompt];
+  const prompt = promptOf('refinement-agent');
   assert.deepEqual(prompt.skills, ['a2a-submit', 'comment-threads']);
   assert.deepEqual(prompt.instructions, ['./instructions/refinement-agent.md']);
 });
@@ -321,14 +325,14 @@ test('definitions: every prompt names a model reference (Definitions REQ-11)', (
 
 // ---- Tool Suite REQ-03
 
-test('tools: tools.ts declares exactly a2a-submit and request-artifact, each with an existing script; no definition lists gateway-publish (Tool Suite REQ-03)', () => {
-  assert.deepEqual(tools.scriptTools.map((t) => t.name), ['a2a-submit', 'request-artifact']);
+test('tools: tools.ts declares exactly a2a-submit, request-artifact and thread-state, each with an existing script; no definition lists gateway-publish (Tool Suite REQ-03)', () => {
+  assert.deepEqual(tools.scriptTools.map((t) => t.name), ['a2a-submit', 'request-artifact', 'thread-state']);
   for (const t of tools.scriptTools) {
     assert.ok(t.description.length > 0);
     assert.ok(fs.existsSync(path.join(repoRoot, t.script)), t.script);
   }
   for (const p of Object.values(defs.prompts)) {
-    assert.ok(p.tools.includes('a2a-submit') && p.tools.includes('request-artifact'));
+    assert.ok(['a2a-submit', 'request-artifact', 'thread-state'].every((n) => p.tools.includes(n)));
     assert.equal(p.tools.includes('gateway-publish'), false);
   }
   assert.equal(JSON.stringify(manifest).includes('gateway-publish'), false);
@@ -354,4 +358,47 @@ test('the retired desktop agent is gone: no instruction file, definition or mani
     .filter((f) => !f.includes(`${path.sep}test${path.sep}`))
     .filter((f) => fs.readFileSync(f, 'utf8').includes(RETIRED_ID));
   assert.deepEqual(hits, []);
+});
+
+// ---- Agent Runtime REQ-06, REQ-11, REQ-14
+
+test('migration: each standard agent runs harness_turn, drops stopOnResponse, stops after one session turn, and its entry names its v10.0 prompt (Runtime REQ-06, REQ-14)', () => {
+  const v100Prompts = {
+    'refinement-agent': 'refinement',
+    'backend-agent': 'software-engineer.backend',
+    'frontend-agent': 'software-engineer.frontend',
+    'devops-agent': 'software-engineer.devops',
+  };
+  for (const id of STANDARD_IDS) {
+    assert.deepEqual(defs.agents[id].sideA, { handler: 'harness_turn' }, id);
+    assert.equal(defs.agents[id].maxSessionTurns, 1, id);
+    assert.equal(manifest.vertair.agents[id].prompt, v100Prompts[id], id);
+    assert.equal(promptOf(id).model, 'standard', `${id} keeps its v10.0 model`);
+  }
+});
+
+test('migration: the handlers export resolves each side\'s handler name to the core module\'s defineHandler object (Runtime REQ-06)', () => {
+  assert.deepEqual(Object.keys(defs.handlers), ['harness_turn']);
+  assert.equal(typeof defs.handlers.harness_turn.execute, 'function');
+  for (const id of STANDARD_IDS) assert.ok(defs.handlers[defs.agents[id].sideA.handler], id);
+});
+
+test('migration: harness_turn runs the one harness turn its execution offers, and nothing else (Runtime REQ-06)', async () => {
+  const calls = [];
+  const state = { execution: { runHarnessTurn: async () => { calls.push('turn'); } } };
+  await defs.handlers.harness_turn.execute(state, { text: 'dispatch' });
+  assert.deepEqual(calls, ['turn']);
+});
+
+test('migration: each PM Agent\'s entry declares maxSessionTurns 1 and requests thread-state (Runtime REQ-11, REQ-14)', () => {
+  for (const id of NON_STANDARD_IDS) {
+    const entry = manifest.vertair.agents[id];
+    assert.equal(entry.maxSessionTurns, 1, id);
+    assert.ok(entry.tools.includes('thread-state'), id);
+    assert.equal(entry.prompt, undefined, `${id} has no definition and so no prompt export`);
+  }
+});
+
+test('migration: every migrated entry agent\'s resolved tools include thread-state (Runtime REQ-11)', () => {
+  for (const id of STANDARD_IDS) assert.ok(promptOf(id).tools.includes('thread-state'), id);
 });

@@ -214,7 +214,7 @@ test('the services the documents say startup brings up are the ones it checks', 
 test('the phases the section claims to cover, and those it excludes, both exist in the document', () => {
   const doc = read(CLAUDE_DOC);
   for (const heading of ['### 2.1 Redis', '### 2.2 ScrumMaster', '### 2.6 Memory', '### 3.0 Create Project Repo',
-    '### 3.1 Project Initialisation', '### 3.2 Container Setup', '### 3.5 Start the Redis Subscriber',
+    '### 3.1 Project Initialisation', '### 3.2 Container Setup', '### 3.5 Start the Agent Runtime',
     '### 2.0 Cloudflare Tunnel', '### 2.3 Jenkins', '### 3.6 Jenkins Pipeline', '### 3.7 Release Promotion']) {
     assert.ok(doc.includes(heading), `the section refers to a phase with no heading: ${heading}`);
   }

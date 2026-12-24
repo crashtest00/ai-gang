@@ -321,7 +321,7 @@ function createConsumer(client, {
 
   // Heartbeat an entry until release(): keeps it from reaching leaseMs while
   // it waits for its turn here, waits behind other work inside the handler
-  // (setup/subscriber.js runs one handler at a time across a container's
+  // (the runtime, setup/runtime/queue.ts, runs one handler at a time across a container's
   // consumers), or runs. Stops on its own if the entry is no longer this
   // consumer's. The timer is unref'd and stop() clears it, so it never keeps
   // the process alive.
