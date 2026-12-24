@@ -14,6 +14,13 @@
 // already has a step is never run again: a session whose steps all ended
 // repeats its report, which the gateway applies once per messageId, and a
 // step a crash left unended is ended as failed, with the same one report.
+//
+// A message queued to the session is never dropped (REQ-09, CP-22): the
+// session leaves the registry in the same tick as its last inbox read, so a
+// message queued after that finds no running session and its sender keeps it
+// on the thread (setup/runtime/subagents.ts), and every message still in the
+// inbox then (the turn cap reached, a failed or cancelled turn) is kept on
+// the thread as a queued record before the session's report.
 import type { CoreClient } from './core-client.ts';
 import { CoreError } from './core-client.ts';
 import { extractPrompt, readToolTable, sessionLaunch } from './launch.ts';
@@ -165,6 +172,23 @@ export function createLoop(options: LoopOptions) {
     }
   }
 
+  // Ends a session's registration and takes what its inbox still holds, in
+  // one tick: a message queued after this finds no running session.
+  function closeSession(threadId: string, state: Session): any[] {
+    if (sessions.get(threadId) === state) sessions.delete(threadId);
+    return state.inbox.splice(0);
+  }
+
+  // Keeps each message a session did not answer on its thread, as a queued
+  // record, as a sender with no running session does (subagents.ts), so the
+  // thread's next assembly reads it.
+  async function keepQueued(threadId: string, session: string, messages: any[]) {
+    for (const message of messages) {
+      const step = await core.startStep(threadId, { messages: [message], detail: { kind: 'queued', session } });
+      await core.endStep(threadId, step.id, { outcome: 'completed' });
+    }
+  }
+
   async function runSession(envelope: any, lease: any, first: any) {
     const threadId = envelope.taskId;
     const session = envelope.messageId;
@@ -229,6 +253,10 @@ export function createLoop(options: LoopOptions) {
         await endStep(threadId, step.id, end);
 
         if (!next) {
+          // The session ends: what its inbox holds now, including a message
+          // queued while its last step's end was recorded, is kept on the
+          // thread before the report.
+          await keepQueued(threadId, session, closeSession(threadId, state));
           const { outcome, reason, diagnostic } = reported(result);
           await publish(envelope, session, outcome, reason, diagnostic);
           return;
@@ -249,7 +277,14 @@ export function createLoop(options: LoopOptions) {
         };
       }
     } finally {
-      sessions.delete(threadId);
+      // A session cut short by an error keeps its unanswered messages too,
+      // when Core takes them.
+      const left = closeSession(threadId, state);
+      if (left.length) {
+        await keepQueued(threadId, session, left).catch(err => {
+          console.error(`[runtime] ${left.length} message(s) queued to ${session} on ${threadId} could not be kept: ${err.message}`);
+        });
+      }
     }
   }
 

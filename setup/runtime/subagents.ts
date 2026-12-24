@@ -225,7 +225,18 @@ async function runChild(env: RuntimeEnv, run: { child: any; rel: any; parentId: 
       detail: { turn: 1, ...(result.reason ? { reason: result.reason } : {}), ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}) },
     });
   } finally {
+    // A message queued to the child that its turn did not take is kept on
+    // its thread, as messageChild keeps one when the child is not running;
+    // from here on, messageChild finds it not running.
     childInboxes.delete(child.id);
+    for (const message of inbox.splice(0)) {
+      try {
+        const step = await env.core.startStep(child.id, { messages: [message], detail: { kind: 'queued' } });
+        await env.core.endStep(child.id, step.id, { outcome: 'completed' });
+      } catch (err: any) {
+        console.error(`[runtime] A message queued to child thread ${child.id} could not be kept: ${err.message}`);
+      }
+    }
     await lease.release();
   }
 

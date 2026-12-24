@@ -176,18 +176,21 @@ test('CP-03 | Enforce configured limits and stop semantics (§1; §16 "enforce s
   assert.deepEqual(models.map(m => [m.detail.step, m.stop]), [[1, null], [2, 'max-steps']]);
   assert.equal(capped.home.starts().filter(s => s.structured).length, 2);
   // A handler side's Max session turns: with a cap of 1 and two messages
-  // queued, the session runs one turn and stops with turn-cap.
+  // queued, the session runs one turn and stops with turn-cap; the two
+  // messages it did not answer are kept on the thread as queued records.
   const ctx = setup();
   const home = stubHome();
   const envelope = envelopeFor(ctx, 'STUB sleep 600\nthe dispatch', 'backend-agent', ['read-file'], ['Max session turns: 1']);
+  const unanswered = [message(ctx.taskId, 'queued 1'), message(ctx.taskId, 'queued 2')];
   await drive(home, core, {
     token: ctx.token, project: ctx.project,
-    dispatches: [{ envelope, inject: [{ message: message(ctx.taskId, 'queued 1') }, { message: message(ctx.taskId, 'queued 2') }] }],
+    dispatches: [{ envelope, inject: unanswered.map(m => ({ message: m })) }],
   });
-  const turns = steps(ctx.taskId);
+  const turns = steps(ctx.taskId).filter(s => s.detail?.kind !== 'queued');
   assert.equal(turns.length, 1);
   assert.equal(turns[0].stop, 'turn-cap');
   assert.equal(turns[0].detail.pending, 2);
+  assert.deepEqual(kind(ctx.taskId, 'queued').map(s => s.messages), unanswered.map(m => [m]));
 });
 
 test('CP-04 | Support queued work for idle and active threads (§1); support durable queue semantics (§16)', async () => {
