@@ -59,7 +59,7 @@ def test_req01_a_step_item_of_another_step_gets_no_scope_task(audit_env):
 
 
 def test_req01_a_project_whose_agents_list_lacks_pm_drafting_agent_gets_no_scope_task(audit_env):
-    # Forced by v8.2 Build Decision 2: no audit-scope task where
+    # Rule: no audit-scope task is created where
     # responsible_agent_for returns None; the story itself is still created.
     story = make(AUDIT_STEP_IRI, '6. audit', project=BARE_PROJECT)
     assert item(story).status == 'proposed'

@@ -55,7 +55,7 @@ services:
     # Optional: Expose ports for web services
     # Uncomment and customize as needed
     # ports:
-    #   - "3000:3000"  # Node.js apps
+    #   - "8080:8080"  # Node.js apps (the port contract: 8080 inside the container)
     #   - "8000:8000"  # Python/FastAPI apps
     #   - "5173:5173"  # Vite dev server
     
