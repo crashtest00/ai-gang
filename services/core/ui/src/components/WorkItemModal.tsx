@@ -1,0 +1,268 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
+import { ApiError, GateError } from '../platform/api';
+import { refusalText } from '../platform/library';
+import { postComment, readWorkItem, type WorkItemComment, type WorkItemDetail } from '../platform/workItems';
+import { MarkdownView } from './MarkdownView';
+
+/** Everything the modal can focus, for the Tab trap. */
+const FOCUSABLE = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const button = 'h-8 rounded-control border border-border bg-transparent px-3 text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
+
+const when = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+};
+
+/**
+ * The place for the decision card (Work Item Modal REQ-04, Decision Card REQ-04). The modal renders it for every item whose
+ * `decision` is `open` or `closed`, above the comment form. The card reads `GET /api/decisions/<id>` itself; `onRefresh` makes
+ * the modal read the item again, so that `commentable` is current, and `version` counts the comments added through the
+ * modal's form, after each of which the card reads the decision again.
+ */
+export interface DecisionCardProps {
+  item: WorkItemDetail;
+  version: number;
+  onRefresh: () => Promise<void>;
+}
+
+export function DecisionCardSlot(_props: DecisionCardProps) {
+  return <section data-slot="decision-card" aria-label="Decision" />;
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <span>
+      {label}: {children}
+    </span>
+  );
+}
+
+function Details({ item }: { item: WorkItemDetail }) {
+  const assignee = item.assignee_user ?? item.assignee_agent_id ?? 'unassigned';
+  return (
+    <>
+      <p className="m-0 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
+        <Field label="Type">
+          <span data-field="type">{item.type}</span>
+        </Field>
+        <Field label="Status">
+          <span data-field="status">{item.status}</span>
+        </Field>
+        <Field label="Assignee">
+          <span data-field="assignee">{assignee}</span>
+        </Field>
+        <Field label="Priority">
+          <span data-field="priority">{item.priority === 0 ? 'none' : item.priority}</span>
+        </Field>
+      </p>
+      {item.decision === null && (
+        <section aria-label="Description" className="flex shrink-0 flex-col overflow-x-auto [&_.cm-content]:!px-0 [&_.cm-content]:!pb-2 [&_.cm-content]:!pt-0">
+          {item.description.trim() === '' ? <p className="m-0 text-muted-foreground">No description.</p> : <MarkdownView text={item.description} />}
+        </section>
+      )}
+    </>
+  );
+}
+
+function Comments({ comments }: { comments: WorkItemComment[] }) {
+  return (
+    <section aria-label="Comments" className="flex flex-col gap-2">
+      <h3 className="score-label m-0 uppercase text-muted-foreground">Comments</h3>
+      {comments.length === 0 && <p className="m-0 text-muted-foreground">No comments.</p>}
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {comments.map((c) => (
+          <li key={c.id} data-comment={c.id} className="rounded-control border border-border bg-surface-sunken p-2">
+            <p className="m-0 text-[12px] text-muted-foreground">
+              <span data-field="author">{c.author}</span>, <time dateTime={c.created_at}>{when(c.created_at)}</time>
+            </p>
+            <p className="m-0 mt-1 whitespace-pre-wrap break-words">{c.body}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The comment form of REQ-05; it keeps the typed text on every failure. */
+function CommentForm({ itemId, onAdded, onUnsure }: { itemId: string; onAdded: (c: WorkItemComment) => void; onUnsure: () => void }) {
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const live = useRef(true);
+  useEffect(() => () => void (live.current = false), []);
+
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    if (sending || text.trim() === '') return;
+    setSending(true);
+    setNotice(null);
+    try {
+      const comment = await postComment(itemId, text);
+      if (!live.current) return;
+      setText('');
+      onAdded(comment);
+    } catch (err) {
+      if (!live.current || err instanceof GateError) return;
+      if (err instanceof ApiError) {
+        setNotice(refusalText(err));
+      } else {
+        // No answer arrived: Core may or may not hold the comment, so the person sees the item as Core has it.
+        setNotice('The comment may not have been sent. The item was read again; check whether the comment is there before you send it again.');
+        onUnsure();
+      }
+    } finally {
+      if (live.current) setSending(false);
+    }
+  };
+
+  return (
+    <form aria-label="Add a comment" onSubmit={send} className="flex flex-col gap-2">
+      <label className="flex flex-col gap-1 text-[13px]">
+        Comment
+        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} className="rounded-control border border-border bg-surface-sunken p-2 text-[14px]" />
+      </label>
+      <div className="flex items-center gap-3">
+        <button type="submit" disabled={sending || text.trim() === ''} className={button}>
+          Send comment
+        </button>
+        {notice !== null && (
+          <p role="alert" className="m-0 text-[13px] text-destructive">
+            {notice}
+          </p>
+        )}
+      </div>
+    </form>
+  );
+}
+
+type Read = { state: 'loading' } | { state: 'ok'; item: WorkItemDetail } | { state: 'missing' } | { state: 'failed'; message: string };
+
+/**
+ * The work item modal (Work Item Modal REQ-01, REQ-04, REQ-05): one dialog over the current view, for the fragment's `item`.
+ * The shell renders it with `key={itemId}`, so a change of item starts from nothing and a late answer for the earlier item
+ * cannot reach it. It closes by its button and by Escape, never by a click outside.
+ */
+export function WorkItemModal({ itemId, onClose, card: Card = DecisionCardSlot }: { itemId: string; onClose: () => void; card?: ComponentType<DecisionCardProps> }) {
+  const [read, setRead] = useState<Read>({ state: 'loading' });
+  const [version, setVersion] = useState(0);
+  const dialog = useRef<HTMLDivElement>(null);
+  const latest = useRef(0);
+  const live = useRef(true);
+
+  const load = useCallback(async () => {
+    const mine = ++latest.current;
+    try {
+      const item = await readWorkItem(itemId);
+      if (live.current && mine === latest.current) setRead({ state: 'ok', item });
+    } catch (e) {
+      if (!live.current || mine !== latest.current || e instanceof GateError) return;
+      setRead(e instanceof ApiError && e.status === 404 ? { state: 'missing' } : { state: 'failed', message: refusalText(e) });
+    }
+  }, [itemId]);
+
+  useEffect(() => {
+    live.current = true;
+    void load();
+    return () => {
+      live.current = false;
+    };
+  }, [load]);
+
+  // Focus moves in when the modal opens, and back to the link that opened it, if the page still has it, when it closes.
+  // A browser refuses focus inside an inert view. App changes `inert` in a layout effect, so the opener is read in an earlier one and gets focus in a later, passive cleanup.
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    dialog.current?.focus();
+  }, []);
+  useEffect(
+    () => () => {
+      if (opener.current?.isConnected) opener.current.focus();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  // Tab stays inside the dialog, as the view behind is inert while it is open.
+  const trap = (e: KeyboardEvent) => {
+    if (e.key !== 'Tab' || dialog.current === null) return;
+    const items = [...dialog.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+    if (items.length === 0) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const at = document.activeElement;
+    if (e.shiftKey && (at === first || at === dialog.current)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && at === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
+  const item = read.state === 'ok' ? read.item : null;
+  const title = read.state === 'missing' ? 'No such work item' : (item?.display_name ?? 'Work item');
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-foreground/30 p-2 sm:p-6">
+      <div
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="work-item-title"
+        tabIndex={-1}
+        onKeyDown={trap}
+        className="flex max-h-full w-full max-w-[760px] flex-col gap-4 overflow-y-auto rounded-container border border-border bg-surface p-4 outline-none [box-shadow:var(--shadow-dialog)] sm:p-5"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <h2 id="work-item-title" className="score-title m-0 break-words">
+            {title}
+          </h2>
+          <button type="button" onClick={onClose} className={`${button} shrink-0`}>
+            Close
+          </button>
+        </div>
+        {read.state === 'loading' && <p className="m-0 text-muted-foreground">Loading…</p>}
+        {read.state === 'failed' && (
+          <div className="flex items-center gap-3">
+            <p role="alert" className="m-0 text-destructive">
+              {read.message}
+            </p>
+            <button type="button" onClick={() => void load()} className={button}>
+              Read again
+            </button>
+          </div>
+        )}
+        {item !== null && (
+          <>
+            <Details item={item} />
+            {item.decision !== null && <Card item={item} version={version} onRefresh={load} />}
+            {item.decision === null && <Comments comments={item.comments} />}
+            {item.commentable && (
+              <CommentForm
+                itemId={item.id}
+                onAdded={(c) => {
+                  setRead((r) => (r.state === 'ok' ? { state: 'ok', item: { ...r.item, comments: [...r.item.comments, c] } } : r));
+                  setVersion((v) => v + 1);
+                }}
+                onUnsure={() => void load()}
+              />
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

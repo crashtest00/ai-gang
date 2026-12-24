@@ -29,10 +29,10 @@ test('defaults: the first project, all types, not only mine, every column; the t
   expect(cards().sort()).toEqual(['Alpha loose', 'Alpha story', 'Alpha task']);
 });
 
-test("a card shows its name, type, assignee and priority, and opens the item's admin page", async () => {
+test("a card shows its name, type, assignee and priority, and opens the item's modal", async () => {
   await open();
   const story = screen.getByRole('link', { name: 'Alpha story' });
-  expect(story).toHaveAttribute('href', '/django-admin/workitems/workitem/a1/change/');
+  expect(story).toHaveAttribute('href', '#/tasks?item=a1');
   expect(story.querySelector('[data-field="type"]')).toHaveTextContent('story');
   expect(story.querySelector('[data-field="assignee"]')).toHaveTextContent('alice');
   expect(story.querySelector('[data-field="priority"]')).toHaveTextContent('3');

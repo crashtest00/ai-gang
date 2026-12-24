@@ -39,7 +39,8 @@ describe('source references (Ontology View REQ-05)', () => {
     expect(sourceOfEvidence({ kind: 'library', artifactId: 'id-a', lineStart: 1, lineEnd: 2 } as never)).toEqual({ kind: 'library', artifactId: 'id-a', lineStart: 1, lineEnd: 2 });
   });
 
-  it("opens a document at its lines, a work item's admin page, and shows anything else as text", () => {
+  it("opens a document at its lines, a work item's modal, and shows anything else as text", () => {
+    window.location.hash = '#/graph?node=n';
     render(
       <SourceList
         label="Refs"
@@ -56,7 +57,7 @@ describe('source references (Ontology View REQ-05)', () => {
     expect(doc).toHaveAttribute('href', '#/documents?ref=git%2Flibrary%2Fdocs%2Fa.md');
     expect(doc.parentElement).toHaveTextContent('library/docs/a.md, lines 3–5');
     expect(screen.getByText('Artifact id-gone').parentElement).toHaveTextContent('Artifact id-gone, line 7');
-    expect(screen.getByRole('link', { name: 'Work item w-7' })).toHaveAttribute('href', '/django-admin/workitems/workitem/w-7/change/');
+    expect(screen.getByRole('link', { name: 'Work item w-7' })).toHaveAttribute('href', '#/graph?node=n&item=w-7');
     expect(screen.getByText('memory:assertion:1#record')).toHaveAttribute('data-source', 'text');
   });
 });

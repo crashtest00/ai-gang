@@ -2,20 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import { GateError } from '../platform/api';
 import { refusalText } from '../platform/library';
 import { readWorkItems, type WorkItem } from '../platform/workItems';
-import type { Route } from '../route';
+import { itemHref, type Route } from '../route';
 import { projectsOf, statusOrder } from './counts';
 
 type TasksRoute = Extract<Route, { view: 'tasks' }>;
-
-/** A work item's page in Django's admin: the board's only way to act on an item (it is read-only). */
-const adminItemHref = (id: string) => `/django-admin/workitems/workitem/${encodeURIComponent(id)}/change/`;
 
 function Card({ item }: { item: WorkItem }) {
   const assignee = item.assignee_user ?? item.assignee_agent_id ?? 'unassigned';
   return (
     <li>
       <a
-        href={adminItemHref(item.id)}
+        href={itemHref(item.id)}
         aria-label={item.display_name}
         className="block rounded-control border border-border bg-surface p-2 text-foreground no-underline hover:border-primary"
       >
