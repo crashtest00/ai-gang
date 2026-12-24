@@ -311,7 +311,7 @@ def test_the_web_template_server_defaults_to_8080(tmp_path):
 
 @pytest.mark.parametrize('role', ['backend', 'frontend', 'devops'])
 def test_the_agent_definitions_state_the_port_contract(role):
-    text = (REPO_ROOT / 'setup' / 'agents' / f'{role}-agent.md').read_text()
+    text = (REPO_ROOT / 'setup' / 'modules' / 'core' / 'instructions' / f'{role}-agent.md').read_text()
     assert 'ENV PORT=8080' in text and 'EXPOSE 8080' in text, role
     # F3's "Requesting an Artifact" section is not where the contract lives.
     artifact_section = re.search(r'^## Requesting an Artifact\n.*?(?=^## )', text, re.M | re.S)

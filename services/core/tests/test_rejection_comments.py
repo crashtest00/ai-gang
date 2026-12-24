@@ -207,7 +207,7 @@ def test_in_jira_mode_a_rejection_leaves_the_same_single_comment_in_jira_and_no_
     # part of the text in both modes.
     assert texts[0] == f'[system] [system] assign rejected: ' \
         f'assignment of "not-an-agent" to {item_id} rejected: UNKNOWN_AGENT' \
-        '\n\nReason: "not-an-agent" is not a registered agent id in the catalog.' \
+        '\n\nReason: "not-an-agent" is not an agent provided by any installed module.' \
         '\nPermitted agents for this project: refinement-agent, backend-agent' \
         '\nRecovery: retry with one of the permitted agents above; if none is configured, ' \
         "add this project's agents to its project configuration first.", texts

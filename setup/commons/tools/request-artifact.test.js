@@ -39,6 +39,8 @@ const { createClient } = require('redis');
 const { buildEnvelope, KIND, toStreamFields, fromStreamFields } = require('./envelope');
 
 const REDIS_URL = process.env.REDIS_TEST_URL || 'redis://localhost:16399';
+// The child's port comes from the same URL, so a lane other than 1 works (v10.1 brief, Open item 2).
+const REDIS_PORT = String(new URL(REDIS_URL).port || 6379);
 const HELPER_PATH = path.join(__dirname, 'request-artifact.js');
 const REQUEST_STREAM = 'vertair:librarian:requests';
 const RESPONSE_STREAM = 'vertair:librarian:responses';
@@ -88,7 +90,7 @@ async function trimStreamSince(stream, sinceId) {
 
 function runHelper(args, extraEnv = {}) {
   return new Promise(resolve => {
-    const env = { ...process.env, REDIS_HOST: '127.0.0.1', REDIS_PORT: '16399', PROJECT_NAME: 'test-project' };
+    const env = { ...process.env, REDIS_HOST: '127.0.0.1', REDIS_PORT: REDIS_PORT, PROJECT_NAME: 'test-project' };
     delete env.AGENT_DISPLAY_NAME;
     Object.assign(env, extraEnv);
     execFile('node', [HELPER_PATH, ...args], { env, timeout: 15000 }, (err, stdout, stderr) => {
@@ -279,7 +281,7 @@ test('reads the request from stdin as JSON when the second argument is "-"', asy
   const stdinRequest = JSON.stringify({ artifactId, requestedPath: 'from-stdin.txt', taskId: 'GANG-9' });
 
   const helperPromise = new Promise(resolve => {
-    const env = { ...process.env, REDIS_HOST: '127.0.0.1', REDIS_PORT: '16399', PROJECT_NAME: 'test-project' };
+    const env = { ...process.env, REDIS_HOST: '127.0.0.1', REDIS_PORT: REDIS_PORT, PROJECT_NAME: 'test-project' };
     const child = execFile('node', [HELPER_PATH, 'proj-alpha', '-'], { env, timeout: 15000 }, (err, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr });
     });

@@ -20,7 +20,7 @@ const path = require('node:path');
 
 const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt } = require('./prompt');
 
-const AGENT = { displayName: 'Backend Agent', definitionPath: '/agent-docs/agents/backend-agent.md' };
+const AGENT = { displayName: 'Backend Agent', instructionPaths: ['/agent-docs/modules/core/instructions/backend-agent.md'] };
 const TASK = { id: 'task-1', contextId: 'ctx-1' };
 const MESSAGE = { messageId: 'msg-1' };
 
@@ -335,4 +335,15 @@ test('each builder renders the retrieved section after the references block, and
     assert.ok(withSection.startsWith(without), `${name}: the section is purely additive, after the references block`);
     assert.match(withSection.slice(without.length), /\| prior fact/);
   }
+});
+
+// Agent Runtime REQ-08: the block's `Max session turns` field, written when
+// the dispatch carries a session turn cap, after `Max steps`, and absent
+// otherwise.
+test('the DISPATCH block carries Max session turns exactly when the dispatch sets one', () => {
+  const dispatch = { agentId: 'backend-agent', model: 'm', tools: ['read-file'], skills: [] };
+  const capped = buildTaskPrompt(baseIssue({ dispatch: { ...dispatch, maxSteps: 4, maxSessionTurns: 2 } }), AGENT, { task: TASK, message: MESSAGE });
+  assert.ok(capped.startsWith('## DISPATCH\nAgent id: backend-agent\nModel: m\nTools: read-file\nSkills: \nMax steps: 4\nMax session turns: 2\n\n'));
+  const uncapped = buildTaskPrompt(baseIssue({ dispatch }), AGENT, { task: TASK, message: MESSAGE });
+  assert.doesNotMatch(uncapped, /Max session turns/);
 });

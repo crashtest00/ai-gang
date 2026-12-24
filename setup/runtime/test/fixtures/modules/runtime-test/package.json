@@ -1,0 +1,27 @@
+{
+  "name": "vertair-runtime-test-agents",
+  "version": "1.0.0",
+  "description": "The runtime's test module: handler sides, prompt-backed sides, tools and subagents, for the runtime's own tests only.",
+  "private": true,
+  "type": "module",
+  "keywords": ["standardagent"],
+  "standardagent": {
+    "entryAgents": ["backend-agent", "frontend-agent", "pm-agent", "prompt-agent", "steps-agent", "handoff-agent", "child-agent", "decide-agent", "values-agent", "throwing-agent", "ns-agent"]
+  },
+  "vertair": {
+    "specVersion": "0.2.0",
+    "agents": {
+      "backend-agent": { "displayName": "Test Backend", "routing": { "channelSuffix": "backend" }, "definition": "definitions.ts", "prompt": "turn" },
+      "frontend-agent": { "displayName": "Test Frontend", "routing": { "channelSuffix": "frontend" }, "definition": "definitions.ts", "prompt": "turn" },
+      "pm-agent": { "displayName": "Test PM", "routing": { "channelSuffix": "pm" }, "definition": "definitions.ts", "prompt": "turn" },
+      "prompt-agent": { "displayName": "Test Prompt", "routing": { "channelSuffix": "prompt" }, "definition": "definitions.ts" },
+      "steps-agent": { "displayName": "Test Steps", "routing": { "channelSuffix": "steps" }, "definition": "definitions.ts" },
+      "handoff-agent": { "displayName": "Test Handoff", "routing": { "channelSuffix": "handoff" }, "definition": "definitions.ts" },
+      "child-agent": { "displayName": "Test Child", "routing": { "channelSuffix": "child" }, "definition": "definitions.ts", "prompt": "turn" },
+      "decide-agent": { "displayName": "Test Decide", "routing": { "channelSuffix": "decide" }, "definition": "definitions.ts", "prompt": "turn" },
+      "values-agent": { "displayName": "Test Values", "routing": { "channelSuffix": "values" }, "definition": "definitions.ts", "prompt": "turn" },
+      "throwing-agent": { "displayName": "Test Throwing", "routing": { "channelSuffix": "throwing" }, "definition": "definitions.ts", "prompt": "turn" },
+      "ns-agent": { "displayName": "Test Non-standard", "routing": { "channelSuffix": "ns" }, "exception": "A test of a non-standard agent's one harness turn.", "instructions": "instructions/ns-agent.md", "model": "standard", "tools": ["read-file"], "skills": [] }
+    }
+  }
+}

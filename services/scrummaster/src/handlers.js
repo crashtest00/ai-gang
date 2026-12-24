@@ -40,7 +40,14 @@ const { buildEnvelope, KIND } = require('./envelope');
 // BEFORE this function runs: nothing between the taskStore read below and the
 // Task's registration or reopening may await, or two consumers dispatching one
 // work item could both read it as new.
-async function dispatchTask(issue, agent, { dispatchId, promptFactory, memoryRecord }) {
+//
+// `effectiveConfiguration` is the resolved definition the session runs with
+// (dispatchResolver.resolveDispatch's record: agent, definition, profile,
+// model, skills, requested and granted tools, stop rules, and a version for
+// each part). It is carried in the same `metadata`, so Core's archive holds
+// it with the dispatch message (Agent Definitions REQ-07), and the next
+// redispatch compares its versions with this one's.
+async function dispatchTask(issue, agent, { dispatchId, promptFactory, memoryRecord, effectiveConfiguration }) {
   const contextId = taskStore.contextFor(issue);
   const existing = taskStore.getTaskById(issue.key);
   const messageId = newMessageId();
@@ -57,7 +64,7 @@ async function dispatchTask(issue, agent, { dispatchId, promptFactory, memoryRec
     role: 'client',
     parts: [buildTextPart(prompt)],
     referenceMessageId,
-    metadata: memoryRecord ? { memoryRetrieval: memoryRecord } : undefined,
+    metadata: dispatchMetadata(memoryRecord, effectiveConfiguration),
   });
 
   if (existing) {
@@ -104,6 +111,13 @@ async function dispatchTask(issue, agent, { dispatchId, promptFactory, memoryRec
   });
   await streams.publish(client, stream, envelope, { dedupeKey: `dispatch:${dispatchId || newMessageId()}` });
   console.log(`[handler] Dispatched (${state}) for ${issue.key} to ${agent.id} on ${stream}`);
+}
+
+function dispatchMetadata(memoryRecord, effectiveConfiguration) {
+  const metadata = {};
+  if (memoryRecord) metadata.memoryRetrieval = memoryRecord;
+  if (effectiveConfiguration) metadata.effectiveConfiguration = effectiveConfiguration;
+  return Object.keys(metadata).length > 0 ? metadata : undefined;
 }
 
 // One `superseded` outcome update for core (REQ-04), as a `recordA2AVerdict`

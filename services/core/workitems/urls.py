@@ -41,6 +41,23 @@ unchanged:
     `core-a2a-archive` group and the `recordA2AVerdict` command, never here
     (REQ-05).
 
+  Agent Runtime (v10.1, agent-runtime.md REQ-03, REQ-05, REQ-09, REQ-11,
+  REQ-12, REQ-13): the runtime's thread routes, each called with the
+  project's token as a bearer token. Core derives the project from the token
+  and refuses a thread of another project with 403. `GET /a2a/tasks/<task
+  id>` above also answers the thread's `steps`, and `GET /work-items/<uuid>`
+  its status's `baseline`.
+  POST   /a2a/tasks/<task id>/steps  — record a step's start
+  PATCH  /a2a/tasks/<task id>/steps/<step id>  — record its end, once
+  POST, PUT, DELETE /a2a/tasks/<task id>/lease  — take, renew, release the
+    thread's lease; take and renew answer the work item's status and baseline
+  GET, PUT, DELETE /a2a/tasks/<task id>/values/<key>  — the thread's values
+  POST   /a2a/tasks/<task id>/children  — create a child thread
+  GET    /a2a/threads/<thread id>  — a thread with its steps, messages,
+    parent link, children and values
+  POST, DELETE /projects/checkout-lock  — take or release the project's
+    checkout lock, which never expires (an operator removes it in the admin)
+
   GET  /decision-records[?project=&workItemId=]  — decision-records.md
     REQ-11: every matching decision record in `decided_at` order, not paged.
   GET  /decision-records/<id>  — REQ-11: one record with its premises,
@@ -91,6 +108,13 @@ urlpatterns = [
     path('webhooks/jira', views.jira_webhook),
     path('a2a/tasks', views.list_a2a_tasks),
     path('a2a/tasks/<str:task_id>', views.get_a2a_task),
+    path('a2a/tasks/<str:task_id>/steps', views.thread_steps),
+    path('a2a/tasks/<str:task_id>/steps/<uuid:step_id>', views.thread_step),
+    path('a2a/tasks/<str:task_id>/lease', views.thread_lease),
+    path('a2a/tasks/<str:task_id>/values/<str:key>', views.thread_value),
+    path('a2a/tasks/<str:task_id>/children', views.thread_children),
+    path('a2a/threads/<str:thread_id>', views.get_thread),
+    path('projects/checkout-lock', views.checkout_lock),
     path('decision-records', views.list_decision_records),
     path('decision-records/<str:decision_id>', views.get_decision_record),
     path('work-items/<uuid:work_item_id>/start-pass', views.start_pass),

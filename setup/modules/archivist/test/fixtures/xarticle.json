@@ -1,0 +1,92 @@
+{
+ "tweet": {
+  "text": "",
+  "article": {
+   "title": "Fixture Article",
+   "content": {
+    "blocks": [
+     {
+      "type": "header-two",
+      "text": "A heading",
+      "entityRanges": [],
+      "inlineStyleRanges": []
+     },
+     {
+      "type": "unstyled",
+      "text": "Plain and bold words here.",
+      "entityRanges": [],
+      "inlineStyleRanges": [
+       {
+        "style": "Bold",
+        "offset": 10,
+        "length": 4
+       }
+      ]
+     },
+     {
+      "type": "blockquote",
+      "text": "A quoted line.",
+      "entityRanges": [],
+      "inlineStyleRanges": []
+     },
+     {
+      "type": "atomic",
+      "text": " ",
+      "entityRanges": [
+       {
+        "key": "0",
+        "offset": 0,
+        "length": 1
+       }
+      ],
+      "inlineStyleRanges": []
+     },
+     {
+      "type": "atomic",
+      "text": " ",
+      "entityRanges": [
+       {
+        "key": "1",
+        "offset": 0,
+        "length": 1
+       }
+      ],
+      "inlineStyleRanges": []
+     },
+     {
+      "type": "unstyled",
+      "text": "",
+      "entityRanges": [],
+      "inlineStyleRanges": []
+     },
+     {
+      "type": "unstyled",
+      "text": "Last paragraph with 😀 before bold word.",
+      "entityRanges": [],
+      "inlineStyleRanges": [
+       {
+        "style": "Bold",
+        "offset": 30,
+        "length": 4
+       }
+      ]
+     }
+    ],
+    "entityMap": {
+     "0": {
+      "value": {
+       "type": "MARKDOWN",
+       "data": {
+        "markdown": "```\ncode block\n```\n"
+       }
+      }
+     },
+     "1": {
+      "type": "DIVIDER",
+      "data": {}
+     }
+    }
+   }
+  }
+ }
+}

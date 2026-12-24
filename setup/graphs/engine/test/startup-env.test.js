@@ -586,6 +586,10 @@ test('REQ-05: derive-env.sh leaves the three out of services/core/.env when the 
   }
 });
 
+// Every service in Core's compose file except pm-agents, which step 9 starts
+// (Agent Runtime REQ-16); the next test reads the list against the file.
+const CORE_SERVICES_AT_STEP_3 = 'core-postgres migrate api relay consumers librarian library-reconcile';
+
 function runStartCore(coreEnv) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-start-core-'));
   fs.mkdirSync(path.join(root, 'services', 'core'), { recursive: true });
@@ -610,7 +614,7 @@ test('REQ-05: without CORE_PUBLISH_ADDRESS, start-core.sh brings Core up with it
   const { root, result, calls, overrides } = runStartCore('PGUSER=workitem\n');
   assert.equal(result.status, 0, result.stderr);
   const up = calls.filter((call) => call.includes('compose') && call.includes(' up '));
-  assert.deepEqual(up, [`${path.join(root, 'services', 'core')}|compose -f docker-compose.yml up -d --build`]);
+  assert.deepEqual(up, [`${path.join(root, 'services', 'core')}|compose -f docker-compose.yml up -d --build ${CORE_SERVICES_AT_STEP_3}`]);
   assert.deepEqual(overrides, []);
 });
 
@@ -642,7 +646,7 @@ for (const address of ['192.0.2.20', '2001:db8::20']) {
     assert.equal(result.status, 0, result.stderr);
     const up = calls.filter((call) => call.includes('compose') && call.includes(' up '));
     assert.equal(up.length, 1, calls.join('\n'));
-    assert.match(up[0], new RegExp(`^${path.join(root, 'services', 'core')}\\|compose -f docker-compose\\.yml -f \\S+ up -d --build$`));
+    assert.match(up[0], new RegExp(`^${path.join(root, 'services', 'core')}\\|compose -f docker-compose\\.yml -f \\S+ up -d --build ${CORE_SERVICES_AT_STEP_3}$`));
     assert.equal(overrides.length, 1);
     assert.deepEqual(mergedApiPorts(overrides[0]), [`${address}|9100|9101|tcp`, '127.0.0.1|9100|9101|tcp'].sort());
     // The override is written for this one command and removed after it.

@@ -64,6 +64,24 @@ async function listChildren(parentId, { client = axios } = {}) {
   return data;
 }
 
+// One Task's durable A2A record from Core's archive (`GET /a2a/tasks/<id>`,
+// Durable A2A Message Record REQ-06): its messages in stream order, each with
+// the `metadata` it was sent with. Read before a redispatch to compare the
+// previous dispatch's recorded versions with the new ones (Agent Definitions
+// REQ-07). Null when Core holds no record for the Task; any other failure
+// raises, so the caller can say the versions could not be compared.
+async function getA2ATask(taskId, { client = axios } = {}) {
+  try {
+    const { data } = await client.get(`${baseUrl()}/a2a/tasks/${encodeURIComponent(taskId)}`, {
+      headers: { 'X-Actor': 'scrummaster' },
+    });
+    return data;
+  } catch (err) {
+    if (err.response && err.response.status === 404) return null;
+    throw err;
+  }
+}
+
 // Publish a command onto the internal API's Streams command
 // channel. `payload` is the same { command, actor, ... } shape
 // services/core/workitems/command_consumer.py expects.
@@ -77,4 +95,4 @@ async function publishCommand(project, payload, { redisClient, dedupeKey } = {})
   return streams.publish(client, commandStreamName(project), envelope, { dedupeKey });
 }
 
-module.exports = { commandStreamName, getMode, getWorkItem, listChildren, publishCommand };
+module.exports = { commandStreamName, getMode, getWorkItem, getA2ATask, listChildren, publishCommand };

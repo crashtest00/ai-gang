@@ -3,8 +3,9 @@
     {
       "id": "refinement-agent",
       "displayName": "Refinement Agent",
-      "definitionPath": "/agent-docs/agents/refinement-agent.md",
-      "routing": { "channelSuffix": "refinement" },
+      "routing": {
+        "channelSuffix": "refinement"
+      },
       "agentCard": {
         "name": "Refinement Agent",
         "description": "Decomposes an implementation-ready story into subtasks and assigns each to the agent role required to implement it.",
@@ -21,8 +22,9 @@
     {
       "id": "backend-agent",
       "displayName": "Backend Agent",
-      "definitionPath": "/agent-docs/agents/backend-agent.md",
-      "routing": { "channelSuffix": "backend" },
+      "routing": {
+        "channelSuffix": "backend"
+      },
       "agentCard": {
         "name": "Backend Agent",
         "description": "Implements APIs, business logic, and data persistence.",
@@ -39,8 +41,9 @@
     {
       "id": "frontend-agent",
       "displayName": "Frontend Agent",
-      "definitionPath": "/agent-docs/agents/frontend-agent.md",
-      "routing": { "channelSuffix": "frontend" },
+      "routing": {
+        "channelSuffix": "frontend"
+      },
       "agentCard": {
         "name": "Frontend Agent",
         "description": "Implements UI, components, styling, and client-side logic.",
@@ -57,8 +60,9 @@
     {
       "id": "devops-agent",
       "displayName": "DevOps Agent",
-      "definitionPath": "/agent-docs/agents/devops-agent.md",
-      "routing": { "channelSuffix": "devops" },
+      "routing": {
+        "channelSuffix": "devops"
+      },
       "agentCard": {
         "name": "DevOps Agent",
         "description": "Owns pipelines, infrastructure, and deployment configuration.",
@@ -73,28 +77,11 @@
       }
     },
     {
-      "id": "desktop-agent",
-      "displayName": "Desktop Agent",
-      "definitionPath": "/agent-docs/agents/desktop-agent.md",
-      "routing": { "channelSuffix": "desktop" },
-      "agentCard": {
-        "name": "Desktop Agent",
-        "description": "Implements native desktop-app UI and platform integration (e.g. Tauri) — a first-class role so desktop projects no longer have to reuse the Frontend Agent's channel as a workaround.",
-        "version": "1.0.0",
-        "skills": [
-          {
-            "id": "implement-desktop-change",
-            "name": "Implement desktop change",
-            "description": "Implements, verifies, and opens a pull request for a desktop-app subtask's described behavior."
-          }
-        ]
-      }
-    },
-    {
       "id": "pm-drafting-agent",
       "displayName": "PM Drafting Agent",
-      "definitionPath": "/agent-docs/agents/pm-drafting-agent.md",
-      "routing": { "channelSuffix": "pm-drafting" },
+      "routing": {
+        "channelSuffix": "pm-drafting"
+      },
       "assignableByRefinement": false,
       "agentCard": {
         "name": "PM Drafting Agent",
@@ -112,8 +99,9 @@
     {
       "id": "pm-adjudicating-agent",
       "displayName": "PM Adjudicating Agent",
-      "definitionPath": "/agent-docs/agents/pm-adjudicating-agent.md",
-      "routing": { "channelSuffix": "pm-adjudicating" },
+      "routing": {
+        "channelSuffix": "pm-adjudicating"
+      },
       "assignableByRefinement": false,
       "agentCard": {
         "name": "PM Adjudicating Agent",
@@ -128,6 +116,5 @@
         ]
       }
     }
-  ],
-  "retiredAgents": []
+  ]
 }

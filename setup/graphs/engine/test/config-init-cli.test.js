@@ -693,8 +693,6 @@ test("the generated compose file mounts the project's own subdirectory of the sh
   const compose = fs.readFileSync(path.join(projectsDir, 'acceptance-project', 'docker-compose.yml'), 'utf8');
   assert.match(compose, /- type: volume\n\s+source: harness\n\s+target: \/home\/vertair\/\.claude\/projects\n\s+volume:\n\s+subpath: acceptance-project\n/);
   assert.match(compose, /\nvolumes:\n  harness:\n    external: true\n    name: vertair-harness\n/);
-  // The subscriber resolves its role suffixes from the catalog; without this mount a project container refuses to start.
-  assert.match(compose, /services\/scrummaster\/config\/agents\.json:\/agent-config\/agents\.json:ro\n/);
   // Nothing else of the harness's configuration directory is mounted.
   assert.equal((compose.match(/\.claude/g) || []).length, 1);
 
@@ -720,4 +718,102 @@ test("a re-run creates the project's subdirectory again and leaves an existing c
   assert.equal(retry.status, 0, retry.stderr + retry.stdout);
   assert.ok(dockerCalls(env).some((call) => call.startsWith('run ') && call.endsWith(' acceptance-project')));
   assert.equal(fs.readFileSync(composePath, 'utf8'), before);
+});
+
+// ---- Roster Changes REQ-06: registration lists every installed agent ----
+
+const CORE_MODULE_MANIFEST = path.join(REPO_ROOT, 'setup', 'modules', 'core', 'package.json');
+const CORE_PROJECT_AGENTS = ['refinement-agent', 'backend-agent', 'frontend-agent', 'devops-agent'];
+
+// A modules directory holding the real core module's manifest and a test
+// module that offers one more agent, for VERTAIR_MODULES_PATH to name.
+function writeModulesWithTestModule(root) {
+  const modules = path.join(root, 'modules');
+  fs.mkdirSync(path.join(modules, 'core'), { recursive: true });
+  fs.copyFileSync(CORE_MODULE_MANIFEST, path.join(modules, 'core', 'package.json'));
+  fs.mkdirSync(path.join(modules, 'extra'), { recursive: true });
+  fs.writeFileSync(path.join(modules, 'extra', 'package.json'), JSON.stringify({
+    name: 'test-extra-agents',
+    version: '1.0.0',
+    keywords: ['standardagent'],
+    standardagent: { entryAgents: ['extra-agent'] },
+    vertair: {
+      specVersion: '0.2.0',
+      agents: {
+        'extra-agent': {
+          displayName: 'Extra Agent',
+          routing: { channelSuffix: 'extra' },
+          agentCard: { name: 'Extra Agent', description: 'A test agent.' },
+          definition: 'definitions.ts',
+        },
+      },
+    },
+  }));
+  // A directory with no manifest is not a module and offers nothing.
+  fs.mkdirSync(path.join(modules, 'not-a-module'), { recursive: true });
+  return modules;
+}
+
+function registeredAgents(projectsConfigPath) {
+  const [project] = readProjectsConfig(projectsConfigPath).projects.filter((p) => p.name === 'acceptance-project');
+  return project.agents;
+}
+
+test('registration lists the installed project agents from the manifests under VERTAIR_MODULES_PATH: a test module joins the core four, and no PM Agent is listed', () => {
+  const { root, projectsConfigPath, env } = makeIsolatedEnv();
+  const modules = writeModulesWithTestModule(root);
+  const configPath = writeConfigFile(root, 'config.json', VALID_CONFIG);
+
+  const result = runScript(['--config', configPath], { env: { ...env, VERTAIR_MODULES_PATH: modules } });
+
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.deepEqual(registeredAgents(projectsConfigPath), [...CORE_PROJECT_AGENTS, 'extra-agent']);
+  assert.ok(!registeredAgents(projectsConfigPath).some((id) => id.startsWith('pm-')));
+});
+
+test('with VERTAIR_MODULES_PATH unset, registration reads the checkout\'s setup/modules, never /agent-docs/modules', () => {
+  const { root, projectsConfigPath, env } = makeIsolatedEnv();
+  const { VERTAIR_MODULES_PATH: _inherited, ...withoutPath } = env;
+  const configPath = writeConfigFile(root, 'config.json', VALID_CONFIG);
+
+  const result = runScript(['--config', configPath], { env: withoutPath });
+
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.deepEqual(registeredAgents(projectsConfigPath), CORE_PROJECT_AGENTS);
+  // The checkout's manifest is the source: its project agents are exactly the entries not marked false.
+  const manifest = JSON.parse(fs.readFileSync(CORE_MODULE_MANIFEST, 'utf8'));
+  const expected = Object.entries(manifest.vertair.agents)
+    .filter(([, entry]) => entry.assignableByRefinement !== false).map(([id]) => id);
+  assert.deepEqual(registeredAgents(projectsConfigPath), expected);
+  // The Quality Engineer and the Archivist are installed modules, marked
+  // `assignableByRefinement: false`, so a project registered after they are
+  // added lists neither (Quality Engineer REQ-01; Archivist REQ-01).
+  for (const id of ['quality-engineer-agent', 'archivist-agent']) {
+    assert.ok(!registeredAgents(projectsConfigPath).includes(id), `${id} is not registered with a project`);
+  }
+});
+
+test('registration refuses, naming the directory, when VERTAIR_MODULES_PATH holds no manifest', () => {
+  const { root, projectsConfigPath, env } = makeIsolatedEnv();
+  const empty = path.join(root, 'empty-modules');
+  fs.mkdirSync(empty);
+  const configPath = writeConfigFile(root, 'config.json', VALID_CONFIG);
+
+  const result = runScript(['--config', configPath], { env: { ...env, VERTAIR_MODULES_PATH: empty } });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /no module manifest/);
+  assert.match(result.stderr, new RegExp(empty.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.deepEqual(readProjectsConfig(projectsConfigPath).projects, []);
+});
+
+test("the generated compose mounts setup at /agent-docs and no longer mounts the agent catalog", () => {
+  const { root, projectsDir, env } = makeIsolatedEnv();
+  const configPath = writeConfigFile(root, 'config.json', VALID_CONFIG);
+
+  assert.equal(runScript(['--config', configPath], { env }).status, 0);
+
+  const compose = fs.readFileSync(path.join(projectsDir, 'acceptance-project', 'docker-compose.yml'), 'utf8');
+  assert.match(compose, /- \.\.\/\.\.\/setup:\/agent-docs:ro\n/);
+  assert.doesNotMatch(compose, /agent-config|agents\.json/);
 });

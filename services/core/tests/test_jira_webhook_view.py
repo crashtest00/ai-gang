@@ -294,7 +294,7 @@ def _consumer_env(**overrides):
     env.setdefault('PGPASSWORD', os.environ.get('PGPASSWORD', 'workitem'))
     env['PGDATABASE'] = connection.settings_dict['NAME']
     env.setdefault('REDIS_URL', os.environ.get('REDIS_TEST_URL', 'redis://localhost:16399'))
-    env.setdefault('AGENTS_CATALOG_PATH', os.environ['AGENTS_CATALOG_PATH'])
+    env.setdefault('VERTAIR_MODULES_PATH', os.environ['VERTAIR_MODULES_PATH'])
     env.setdefault('PROJECTS_CONFIG_PATH', os.environ['PROJECTS_CONFIG_PATH'])
     env.update(overrides)
     return env

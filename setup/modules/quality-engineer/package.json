@@ -1,0 +1,35 @@
+{
+  "name": "vertair-quality-engineer",
+  "version": "1.0.0",
+  "description": "The Quality Engineer Agent: an independent verifier that reads and runs a change, never edits it, and reports a verdict with proof for each acceptance criterion.",
+  "private": true,
+  "type": "module",
+  "keywords": ["standardagent"],
+  "standardagent": {
+    "entryAgents": ["quality-engineer-agent"]
+  },
+  "vertair": {
+    "specVersion": "0.2.0",
+    "agents": {
+      "quality-engineer-agent": {
+        "displayName": "Quality Engineer Agent",
+        "routing": { "channelSuffix": "quality" },
+        "assignableByRefinement": false,
+        "agentCard": {
+          "name": "Quality Engineer Agent",
+          "description": "Verifies a pull request or the dev branch against a story's written acceptance criteria, in a read-only snapshot, and reports one verdict with proof per criterion.",
+          "version": "1.0.0",
+          "skills": [
+            {
+              "id": "verify-against-criteria",
+              "name": "Verify against criteria",
+              "description": "Reads and runs the change, gives each acceptance criterion pass, fail, ambiguous or unverifiable with its proof, and submits the report through qe-report."
+            }
+          ]
+        },
+        "definition": "definitions.ts",
+        "prompt": "quality-engineer"
+      }
+    }
+  }
+}

@@ -61,7 +61,7 @@ from django.utils import timezone
 
 from . import store, write_gate
 from .models import (
-    AccessLog, DecisionOption, DecisionPremise, DecisionRecord, DecisionWorkItem, OutboxEvent, ProjectConfig, ProjectStatusConfig, WebhookFailure, WorkItem, WorkItemArtifact,
+    AccessLog, CheckoutLock, DecisionOption, DecisionPremise, DecisionRecord, DecisionWorkItem, OutboxEvent, ProjectConfig, ProjectStatusConfig, WebhookFailure, WorkItem, WorkItemArtifact,
     WorkItemArtifactLink, WorkItemComment, WorkItemHistory, WorkItemLink, WorkItemReleaseDetail,
     WorkItemSpecificationLink, WorkItemStoryDetail,
 )
@@ -882,3 +882,21 @@ class ProjectConfigAdmin(admin.ModelAdmin):
 class ProjectStatusConfigAdmin(admin.ModelAdmin):
     list_display = ('project', 'status', 'baseline_status', 'jira_status_name')
     list_filter = ('project',)
+
+
+@admin.register(CheckoutLock)
+class CheckoutLockAdmin(admin.ModelAdmin):
+    """Agent Runtime REQ-12, REQ-13: a project's checkout lock. It never
+    expires, so a lock whose writer's processes could not be confirmed ended
+    (a crashed or unconfirmed cancel) stays held until an operator deletes it
+    here. Nothing else is done to a lock through the admin: no add, no
+    change."""
+
+    list_display = ('project', 'thread', 'holder', 'acquired_at')
+    readonly_fields = ('project', 'lock_id', 'thread', 'holder', 'acquired_at')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

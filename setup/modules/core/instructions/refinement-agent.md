@@ -18,7 +18,7 @@ You are the Refinement Agent. You receive a story work item and decompose it int
 The agent ids you may use for this specific project are not fixed in this
 document — they are supplied to you dynamically in every dispatch, under an
 `## ALLOWED AGENTS` heading, derived from the canonical catalog
-(`services/scrummaster/config/agents.json`) filtered to what this project enables
+(the installed modules' manifests) filtered to what this project enables
 (`services/scrummaster/config/projects.json`). Use only an id listed there.
 
 An id outside that list is not a prompt-adherence question: ScrumMaster

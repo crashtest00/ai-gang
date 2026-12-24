@@ -654,9 +654,9 @@ def _handle_agent_field_change(project: str, issue: dict, issue_key: str, work_i
 
     Validation reuses `store.assign_work_item`'s own rule
     (`_assert_assignment_valid` -> `assignment.validate_assignment`, the
-    same catalog check `_subtask_assignee` runs for a mirrored Sub-task)
+    same installed-module check `_subtask_assignee` runs for a mirrored Sub-task)
     rather than calling `validate_assignment` a second time here: a value
-    outside the catalog surfaces as `AssignmentRejectedError`, caught below
+    no installed module provides surfaces as `AssignmentRejectedError`, caught below
     and recorded as one webhook failure, not applied. A cleared field
     (`parse_agent_field` returns falsy) is recorded as one webhook failure
     and not applied. A value equal to the item's current assignee is the
@@ -1027,9 +1027,9 @@ def _subtask_parent(project: str, issue: dict, issue_key: str, envelope: dict) -
 
 def _subtask_assignee(project: str, fields: dict, issue_key: str, envelope: dict) -> Optional[str]:
     """The subtask's assignee, "from the Agent field, validated against the
-    agent catalog (a missing or unknown agent is recorded as a webhook
+    agents the installed modules provide (a missing or unknown agent is recorded as a webhook
     failure, and the subtask is mirrored unassigned)" (REQ-11). Validated by
-    the same catalog-backed rules every assignment goes through
+    the same installed-module rules every assignment goes through
     (`assignment.validate_assignment`), never by what Jira's field happens
     to offer."""
     agent_id = jira_interpret.parse_agent_field(fields)

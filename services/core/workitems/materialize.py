@@ -182,7 +182,7 @@ def _reject_pm_agents_from_refinement(project: str, subtasks: list, validation: 
     permitted = validation.get('permittedAgents')
     if permitted is None:
         found = assignment.registry.get_project(project)
-        permitted = list(found['agents']) if found else []
+        permitted = assignment.registry.get_installed_project_agents(project) if found else []
     return {'ok': False, 'errorCode': 'INVALID_AGENT_ASSIGNMENT', 'rejected': rejected,
             'permittedAgents': permitted}
 

@@ -29,7 +29,7 @@ future finding gives it real branch points.
 | Phase 3.2: Container Setup (base-image family) | Yes — which Dockerfile template/base image family determines user-management syntax | converted: `base-image-family` (`setup/graphs/base-image-family.graph.yaml`) — covers only the base-image-family branch point; the rest of 3.2 (copying and customizing the Dockerfile, `docker compose build/up`) remains as-is |
 | Phase 3.3: Project Map (CLAUDE.md) | No — a fill-in-the-blank template | as-is |
 | Phase 3.4: Verify Claude Code and Git Access | No — linear steps | as-is |
-| Phase 3.5: Start the Redis Subscriber | No — linear steps (now also automated at container start via each Dockerfile template's ENTRYPOINT) | as-is |
+| Phase 3.5: Start the Agent Runtime | No — linear steps (now also automated at container start via each Dockerfile template's ENTRYPOINT) | as-is |
 | Phase 3.6: Jenkins Pipeline | Yes — per-deployment-target pipeline step selection (web static vs. SSR/container, mobile, MCP) exists in prose, not yet graphed | as-is |
 | Phase 3.7: Release Promotion | No — the Release-ticket flow is Jenkins/ScrumMaster-automated, not a human-followed branch | as-is |
 | Phase 4: End-to-End Test | No — a fixed validation checklist | as-is |
@@ -132,7 +132,7 @@ These generalize beyond a single phase:
 | Branch-point class | Applies wherever | Status |
 | --- | --- | --- |
 | Base-image family (Alpine/BusyBox vs. Debian/Ubuntu user-management syntax) | Any Dockerfile customization step (currently Phase 3.2; also relevant to any future Docker Templates/ addition) | converted: `base-image-family` |
-| Git branch-tracking / stale-ref state | Any step that assumes a local checkout's tracking ref still matches the remote default branch (Phase 0's platform-repo clone, Phase 3.0/3.1's new project repo, and the Frontend/Backend Agent's own `git checkout -b feature/<reference>-short-description origin/dev` step per `setup/agents/frontend-agent.md:127`/`setup/agents/backend-agent.md:125`) | converted: `branch-tracking-stale-ref` (`setup/graphs/branch-tracking-stale-ref.graph.yaml`) — the graph exists and is walkable; it is not yet wired into every one of those call sites as a mandatory pre-step, which would be a separate follow-on change to those scripts/docs, not a graph-schema change |
+| Git branch-tracking / stale-ref state | Any step that assumes a local checkout's tracking ref still matches the remote default branch (Phase 0's platform-repo clone, Phase 3.0/3.1's new project repo, and the Frontend/Backend Agent's own `git checkout -b feature/<reference>-short-description origin/dev` step per `setup/modules/core/instructions/frontend-agent.md:127`/`setup/modules/core/instructions/backend-agent.md:125`) | converted: `branch-tracking-stale-ref` (`setup/graphs/branch-tracking-stale-ref.graph.yaml`) — the graph exists and is walkable; it is not yet wired into every one of those call sites as a mandatory pre-step, which would be a separate follow-on change to those scripts/docs, not a graph-schema change |
 
 ## Not yet converted, and why
 

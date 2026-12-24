@@ -36,6 +36,7 @@ const handlers = require('./handlers');
 const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt } = require('./prompt');
 const dispatchContext = require('./dispatchContext');
 const lifecycle = require('./lifecycle');
+const { resolveDispatch } = require('./dispatchResolver');
 
 const consumers = [];
 
@@ -259,6 +260,81 @@ async function reportNotDispatched(full, refusalKey, reason) {
   });
 }
 
+// The Quality Engineer's dispatch (Quality Engineer REQ-02). Its work item is a
+// story whose summary names what to verify, in one of two forms, and the form
+// gives the `Pin` the runtime builds its verifier snapshot at:
+//
+//   Verify pull request: https://github.com/<owner>/<repo>/pull/<number>
+//     -> refs/pull/<number>/head, for the project's own repository only
+//   Verify story: <work item id>
+//     -> dev, for a work item of the project
+//
+// Returns undefined for any other agent (no `Pin`: Agent Runtime REQ-12),
+// null when the work item is refused (the comment saying why is posted,
+// keyed by `refusalKey`, so a redelivery posts no second comment), or the
+// `Pin`. No empty-criteria check is made here: Core refuses to move a story
+// out of `proposed` while its acceptance criteria field is empty.
+const fs = require('fs');
+const path = require('path');
+
+const QUALITY_ENGINEER_ID = 'quality-engineer-agent';
+const VERIFY_PULL_REQUEST = /^Verify pull request: (\S+)$/;
+const VERIFY_STORY = /^Verify story: (\S+)$/;
+const PULL_REQUEST_URL = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)$/;
+const EXPECTED_FORMS = 'the summary must be `Verify pull request: https://github.com/<owner>/<repo>/pull/<number>`, '
+  + 'for a pull request of this project\'s repository, or `Verify story: <work item id>`';
+
+async function prepareQualityEngineerDispatch(full, refusalKey) {
+  if (full.assignee_agent_id !== QUALITY_ENGINEER_ID) return undefined;
+  if (full.type !== 'story') {
+    await reportNotDispatched(full, refusalKey, `the Quality Engineer verifies a story, which carries the acceptance criteria to judge; this work item is a \`${full.type}\`.`);
+    return null;
+  }
+  const summary = String(full.display_name || '').trim();
+
+  const story = VERIFY_STORY.exec(summary);
+  if (story) {
+    const target = await canonicalWorkItems.getWorkItem(story[1]);
+    if (!target || target.project !== full.project) {
+      await reportNotDispatched(full, refusalKey, `\`${story[1]}\` is not a work item of project ${full.project}.`);
+      return null;
+    }
+    return 'dev';
+  }
+
+  const pull = VERIFY_PULL_REQUEST.exec(summary);
+  const url = pull && PULL_REQUEST_URL.exec(pull[1]);
+  const own = url && projectRepository(full.project);
+  if (url && own && url[1].toLowerCase() === own.owner && url[2].toLowerCase() === own.repo) {
+    return `refs/pull/${url[3]}/head`;
+  }
+  const unknown = url && !own ? ` (this project's repository is unknown: its checkout under ${projectsBasePath()} has no origin to compare)` : '';
+  await reportNotDispatched(full, refusalKey, `${EXPECTED_FORMS}${unknown}.`);
+  return null;
+}
+
+function projectsBasePath() {
+  return process.env.PROJECTS_BASE_PATH || '/projects';
+}
+
+// The project's own repository, as `{ owner, repo }` in lower case: the
+// `origin` remote of the project's checkout, which ScrumMaster reads through
+// its read-only projects mount (the one findBlockedMarker searches). Only the
+// owner and repository are taken from the url; nothing else in it is kept or
+// logged. Null when the checkout or its origin cannot be read.
+function projectRepository(projectName) {
+  let config;
+  try {
+    config = fs.readFileSync(path.join(projectsBasePath(), projectName, 'src', '.git', 'config'), 'utf8');
+  } catch {
+    return null;
+  }
+  const section = /^\s*\[remote "origin"\]\s*$([\s\S]*?)(?=^\s*\[|(?![\s\S]))/m.exec(config);
+  const line = section && /^\s*url\s*=\s*(\S+)\s*$/m.exec(section[1]);
+  const match = line && /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(line[1]);
+  return match ? { owner: match[1].toLowerCase(), repo: match[2].toLowerCase() } : null;
+}
+
 // Returns undefined for a work item that is not a PM Agent's (dispatch goes
 // on exactly as before), null when the task must not be dispatched (the
 // comment saying why is already posted), or what the prompt carries for it.
@@ -304,6 +380,116 @@ async function preparePmDispatch(full, refusalKey) {
   return pm;
 }
 
+// The latest archived dispatch message of a Task that records an effective
+// configuration: undefined when Core holds none, null when the archive could
+// not be read.
+async function previousConfiguration(taskId) {
+  let record;
+  try {
+    record = await canonicalWorkItems.getA2ATask(taskId);
+  } catch (err) {
+    console.error(`[dispatch] ${taskId}: Core's A2A archive could not be read (${err.message})`);
+    return null;
+  }
+  const messages = (record && Array.isArray(record.messages)) ? record.messages : [];
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const configuration = messages[i] && messages[i].metadata && messages[i].metadata.effectiveConfiguration;
+    if (configuration && typeof configuration === 'object') return configuration;
+  }
+  return undefined;
+}
+
+// Agent Definitions REQ-07 and Decision 4: a redispatch runs the current
+// versions, and every part whose version changed, or that was added or
+// removed, since the Task's previous recorded dispatch is named on the work
+// item. Each comment is keyed by this dispatch's refusal key and the part, so
+// a redelivered event posts no second comment.
+async function reportVersionChanges(full, configuration, refusalKey) {
+  const agentId = configuration.agentId;
+  const previous = await previousConfiguration(String(full.id));
+  if (previous === undefined) return;
+  if (previous === null) {
+    await canonicalWorkItems.publishCommand(full.project, {
+      command: 'appendComment',
+      actor: 'system',
+      workItemId: full.id,
+      author: 'system',
+      body: `[system] Redispatched ${agentId}: the versions it runs could not be compared with its previous dispatch, because Core's A2A archive could not be read.\nTicket: ${full.id}`,
+      sourceMessageId: `${refusalKey}:version-change:unreadable`,
+    });
+    return;
+  }
+  const before = (previous.versions && typeof previous.versions === 'object') ? previous.versions : {};
+  const after = configuration.versions;
+  const parts = [...Object.keys(before), ...Object.keys(after).filter(part => !(part in before))];
+  for (const part of parts) {
+    const oldVersion = before[part] || '(none)';
+    const newVersion = after[part] || '(none)';
+    if (oldVersion === newVersion) continue;
+    await canonicalWorkItems.publishCommand(full.project, {
+      command: 'appendComment',
+      actor: 'system',
+      workItemId: full.id,
+      author: 'system',
+      body: `[system] Redispatched ${agentId} on changed versions: ${part} ${oldVersion}→${newVersion}\nTicket: ${full.id}`,
+      sourceMessageId: `${refusalKey}:version-change:${part}`,
+    });
+  }
+}
+
+// Everything a dispatch needs before its Task is read, on every one of the
+// four dispatch paths, or null when the task must not be dispatched (the
+// comment saying why is already posted, keyed by `refusalKey`):
+//
+//  - the assignee's index entry; an agent no installed module offers is
+//    refused (Agent Discovery REQ-07);
+//  - a PM Agent's lifecycle entry and step model (PM Agents REQ-20 to REQ-22);
+//  - the resolved definition: the `## DISPATCH` block's terms and the
+//    effective configuration the dispatch message records, or a refusal of a
+//    term the binding cannot apply (Agent Definitions REQ-06 to REQ-12);
+//  - the comparison with the Task's previous recorded versions (REQ-07).
+//
+// All of it is awaited here, before the caller reads the Task: nothing
+// awaited may sit between that read and dispatchTask's registration (I-07).
+async function prepareDispatch(full, refusalKey) {
+  const agent = registry.getAgent(full.assignee_agent_id);
+  if (!agent) {
+    await reportNotDispatched(full, refusalKey, `no installed module offers agent \`${full.assignee_agent_id}\`.`);
+    return null;
+  }
+
+  const pin = await prepareQualityEngineerDispatch(full, refusalKey);
+  if (pin === null) return null;
+
+  const pm = await preparePmDispatch(full, refusalKey);
+  if (pm === null) return null;
+
+  const resolution = resolveDispatch({
+    agent,
+    projectName: full.project,
+    description: full.description || '',
+    stepModel: pm ? pm.model : null,
+  });
+  if (resolution.refusal) {
+    await reportNotDispatched(full, refusalKey, `${resolution.refusal}.`);
+    return null;
+  }
+
+  if (pin !== undefined) resolution.dispatch.pin = pin;
+
+  await reportVersionChanges(full, resolution.effectiveConfiguration, refusalKey);
+  return { agent, pm, dispatch: resolution.dispatch, effectiveConfiguration: resolution.effectiveConfiguration };
+}
+
+// The issue-like object for a prepared dispatch: the work item's, with the
+// `## DISPATCH` block's terms and, for a PM Agent, its own sections.
+async function preparedIssueLike(full, prepared) {
+  const issueLike = await issueLikeFor(full);
+  issueLike.dispatch = prepared.dispatch;
+  if (prepared.pm) issueLike.pm = prepared.pm;
+  return issueLike;
+}
+
 async function maybeDispatch(workItemId, envelope) {
   if (!workItemId) return;
   const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
@@ -312,23 +498,18 @@ async function maybeDispatch(workItemId, envelope) {
   if (!full.assignee_agent_id) return;
   if (full.status !== 'ready') return;
 
-  const agent = registry.getAgent(full.assignee_agent_id);
-  if (!agent) {
-    console.error(`[dispatch] Unknown agent "${full.assignee_agent_id}" for work item ${workItemId} — skipping dispatch`);
-    return;
-  }
-
   const arrivalId = readyArrivalId(full, envelope);
   if (!(await claimArrival(arrivalId, envelope))) {
     console.log(`[dispatch] ${workItemId}'s arrival at ready (${arrivalId}) is already claimed by another event — not dispatching again`);
     return;
   }
 
-  const pm = await preparePmDispatch(full, arrivalId);
-  if (pm === null) return;
-
-  const issueLike = await issueLikeFor(full);
-  if (pm) issueLike.pm = pm;
+  // The assignee is looked up after the arrival is claimed, so an absent
+  // agent's refusal is keyed by the arrival (Agent Discovery REQ-07).
+  const prepared = await prepareDispatch(full, arrivalId);
+  if (!prepared) return;
+  const { agent, effectiveConfiguration } = prepared;
+  const issueLike = await preparedIssueLike(full, prepared);
   // Retrieved before the Task is read, and before dispatchTask is called: the
   // awaited retrieval must not sit between reading whether the work item has a
   // Task and dispatchTask registering or reopening it, or two consumers
@@ -362,7 +543,7 @@ async function maybeDispatch(workItemId, envelope) {
   // Keyed on the arrival, not the event: a retry of the claiming event then
   // finds its first attempt's publish already made and adds no second Task
   // message (streams.publish's dedupeKey).
-  await handlers.dispatchTask(issueLike, agent, { dispatchId: arrivalId, promptFactory, memoryRecord });
+  await handlers.dispatchTask(issueLike, agent, { dispatchId: arrivalId, promptFactory, memoryRecord, effectiveConfiguration });
 
   // Post-dispatch, the work item must stop reading as merely waiting to be
   // picked up: an agent now has it, and the only place an operator can see
@@ -401,18 +582,16 @@ async function maybeRedispatchForRework(workItemId, envelope) {
   const last = statusHistory[statusHistory.length - 1];
   if (!last || last.old_value !== 'in-review' || last.new_value !== 'in-progress') return;
 
-  const agent = registry.getAgent(full.assignee_agent_id);
-  if (!agent) return;
-
-  const pm = await preparePmDispatch(full, envelope.messageId);
-  if (pm === null) return;
-  const issueLike = await issueLikeFor(full);
-  if (pm) issueLike.pm = pm;
+  const prepared = await prepareDispatch(full, envelope.messageId);
+  if (!prepared) return;
+  const { agent, effectiveConfiguration } = prepared;
+  const issueLike = await preparedIssueLike(full, prepared);
   const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
   await handlers.dispatchTask(issueLike, agent, {
     dispatchId: envelope.messageId,
     promptFactory: (task, message) => buildRetryPrompt(issueLike, agent, { kind: 'human_rework' }, task, message, retrieved),
     memoryRecord,
+    effectiveConfiguration,
   });
 }
 
@@ -426,19 +605,17 @@ async function handleBlockedClearedSideEffect(workItemId, envelope) {
   if (full) logPersonsTask(full, 'the cleared block');
   if (!full || !full.assignee_agent_id) return;
 
-  const agent = registry.getAgent(full.assignee_agent_id);
-  if (!agent) return;
-
-  const pm = await preparePmDispatch(full, envelope.messageId);
-  if (pm === null) return;
-  const issueLike = await issueLikeFor(full);
-  if (pm) issueLike.pm = pm;
+  const prepared = await prepareDispatch(full, envelope.messageId);
+  if (!prepared) return;
+  const { agent, effectiveConfiguration } = prepared;
+  const issueLike = await preparedIssueLike(full, prepared);
   const blockedMarker = await handlers.findBlockedMarker(issueLike.key);
   const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
   await handlers.dispatchTask(issueLike, agent, {
     dispatchId: envelope.messageId,
     promptFactory: (task, message) => buildUnblockPrompt(issueLike, agent, task, message, blockedMarker, retrieved),
     memoryRecord,
+    effectiveConfiguration,
   });
 }
 
@@ -532,13 +709,11 @@ module.exports = {
   issueLikeFromCanonical,
   // Exported for gateway.js's restored pipeline-retry redispatch (V5.2
   // Canonical Delivery State REQ-01), which "follows dispatchConsumer.js's
-  // canonical pattern". Exported rather than reimplemented so the ONE mode
-  // read this module keeps (line 112, the dispatch prompt's display line,
-  // REQ-09's kept exception) stays the only one: a second caller building
-  // its own issue-like object would need its own getMode call, which is
-  // exactly the mode leak REQ-09's search forbids.
-  issueLikeFor,
-  // Exported for the same caller: the pipeline-retry redispatch prepares a PM
-  // Agent task exactly as every dispatch path here does.
-  preparePmDispatch,
+  // canonical pattern": it prepares its dispatch exactly as every dispatch
+  // path here does (the assignee's lookup, a PM Agent's entry, the resolved
+  // definition and the version comparison), and builds its issue-like object
+  // here, so the ONE mode read this module keeps (the dispatch prompt's
+  // display line, REQ-09's kept exception) stays the only one.
+  prepareDispatch,
+  preparedIssueLike,
 };
