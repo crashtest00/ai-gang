@@ -19,4 +19,9 @@ export const scriptTools: ScriptTool[] = [
     description: 'Asks the librarian for one artifact by id and waits for it.',
     script: 'setup/commons/tools/request-artifact.js',
   },
+  {
+    name: 'thread-state',
+    description: "Reads or writes this thread's durable key-value store: `thread-state get <key>` prints the value as JSON, or null; `thread-state set <key> <json>` stores it; a null value deletes the key.",
+    script: 'setup/commons/tools/thread-state.js',
+  },
 ];

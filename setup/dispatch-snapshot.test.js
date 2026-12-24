@@ -11,7 +11,7 @@
  * moves the stamp, that a running snapshot is unaffected by a change to the
  * mount, and that no path the session is given for one of them still names
  * `/agent-docs`. They do not stand in for REQ-02's acceptance, which is about
- * what a session started by the subscriber sees and is proved against a running
+ * what a session started by the runtime sees and is proved against a running
  * project container.
  *
  * Run through setup/commons/tools/test.sh, which runs this file alongside the
@@ -54,7 +54,7 @@ after(() => {
 });
 
 // The mount-only entries: on the real mount these are the two specifications,
-// JenkinsConfig.md, the Jenkinsfile template, graphs/ and subscriber.js.
+// JenkinsConfig.md, the Jenkinsfile template, graphs/ and the runtime.
 const MOUNT_ONLY = {
   'SCRUMMASTER_SPEC_v1.md': '# ScrumMaster spec\n\n`/agent-docs/modules/{module}/{instruction-file}.md`\n',
   'JIRA_SPEC_v1.md': '# Jira spec\n',
@@ -62,7 +62,7 @@ const MOUNT_ONLY = {
   'Jenkinsfile.template': 'pipeline { }\n',
   'graphs/migration-status.md': `- see \`/agent-docs/${DEVOPS}\`\n`,
   'binding/tables.json': '{"tools": {}, "models": {}}\n',
-  'subscriber.js': "'use strict';\n",
+  'runtime/main.ts': '// the runtime\n',
 };
 
 // The handbook line the DevOps instruction file really carries, and the bare mount
@@ -137,7 +137,7 @@ test('the comment-threads skill is in the snapshot with the same bytes and a nam
 
 test('the snapshot directory is outside the project working tree', () => {
   const source = makeMount();
-  // Default root, which is the value the subscriber uses in the container.
+  // Default root, which is the value the runtime uses in the container.
   const snapshot = createSnapshot({ source });
   try {
     assert.ok(!snapshot.dispatchDir.startsWith('/workspace'), snapshot.dispatchDir);
@@ -340,10 +340,10 @@ test('removing the snapshot removes the snapshot and the state beside it', () =>
 // ---------------------------------------------------------------------------
 
 test('a failed copy leaves no dispatch directory behind', () => {
-  // mkdtemp mints the directory before cpSync runs, and subscriber.js's guarded
+  // mkdtemp mints the directory before cpSync runs, and the runtime's guarded
   // removeSnapshot cannot reach it: createSnapshot never returned a snapshot to
-  // pass. Three attempts per task at MAX_ATTEMPTS used to mean three full
-  // copies, or three empty shells, left in the container's temporary directory.
+  // pass. A failed copy used to mean a full copy, or an empty shell, left in the
+  // container's temporary directory.
   const root = makeRoot();
   assert.throws(() => createSnapshot({ source: path.join(root, 'no-such-commons'), root }), /ENOENT/);
   assert.deepStrictEqual(fs.readdirSync(root), [], 'nothing was left in the snapshot root');
@@ -419,16 +419,16 @@ test('pruneSnapshotRoot on a root that does not exist yet is a no-op, not an err
   assert.deepStrictEqual(removed, []);
 });
 
-test('the subscriber sweeps the snapshot root once, before its first consumer starts', () => {
+test('the runtime sweeps the snapshot root once, before its first consumer starts', () => {
   // The sweep is only safe there: dispatches are serial, so from the first
   // consumer on a directory in the root may be the running session's.
-  const subscriber = fs.readFileSync(path.join(__dirname, 'subscriber.js'), 'utf8');
-  assert.match(subscriber, /pruneSnapshotRoot,\n\} = require\('\.\/dispatch-snapshot'\);/);
-  const call = subscriber.indexOf('pruneSnapshotRoot()');
-  const firstConsumer = subscriber.indexOf('await consumer.start()');
-  assert.notStrictEqual(call, -1, 'the subscriber must call it');
+  const runtime = fs.readFileSync(path.join(__dirname, 'runtime', 'main.ts'), 'utf8');
+  assert.match(runtime, /\{ pruneSnapshotRoot \} = require\('\.\.\/dispatch-snapshot\.js'\);/);
+  const call = runtime.indexOf('pruneSnapshotRoot()');
+  const firstConsumer = runtime.indexOf('await consumer.start()');
+  assert.notStrictEqual(call, -1, 'the runtime must call it');
   assert.ok(call < firstConsumer, 'and call it before the first consumer starts');
-  assert.strictEqual(subscriber.split('pruneSnapshotRoot()').length - 1, 1, 'exactly once');
+  assert.strictEqual(runtime.split('pruneSnapshotRoot()').length - 1, 1, 'exactly once');
 });
 
 // ---------------------------------------------------------------------------
@@ -463,7 +463,7 @@ test('the snapshot carries the role definitions and both handbooks beside the co
     ['commons', 'modules', 'DEVOPS_HANDBOOK_v1.md', 'DESKTOP_HANDBOOK_v1.md']);
 });
 
-test('the snapshot carries nothing else from the mount: the specifications, graphs/ and subscriber.js stay on it', () => {
+test('the snapshot carries nothing else from the mount: the specifications, graphs/ and the runtime stay on it', () => {
   const source = makeMount();
   const snapshot = createSnapshot({ source, root: makeRoot() });
 
@@ -533,7 +533,8 @@ async function instructionMountPaths() {
       let prompt = entry;
       if (!entry.exception) {
         const definitions = await import(pathToFileURL(path.join(modulesDir, name, entry.definition)).href);
-        prompt = definitions.prompts[definitions.agents[id].sideA.prompt];
+        // A migrated agent's working side is a handler side; the manifest entry names the prompt (C11).
+        prompt = definitions.prompts[entry.prompt];
       }
       const files = Array.isArray(prompt.instructions) ? prompt.instructions : [prompt.instructions];
       for (const file of files) paths.push(`/agent-docs/${path.posix.join('modules', name, file)}`);
@@ -544,7 +545,7 @@ async function instructionMountPaths() {
 
 test("every instruction file path ScrumMaster prints is rewritten onto the session's own snapshot", async () => {
   // The prompt's `## ROLE` section names each instruction file by its mount
-  // path, so the subscriber rewrites the prompt it received — and this reads
+  // path, so the runtime rewrites the prompt it received — and this reads
   // the real modules, so a changed instruction file or a new agent trips here.
   const paths = await instructionMountPaths();
   assert.ok(paths.length >= 6, `expected every entry agent, got ${paths.length}`);
@@ -614,7 +615,7 @@ test('a path under an entry that stays on the mount is not rewritten', () => {
     '/agent-docs/JenkinsConfig.md',
     '/agent-docs/Jenkinsfile.template',
     '/agent-docs/graphs/migration-status.md',
-    '/agent-docs/subscriber.js',
+    '/agent-docs/runtime/main.ts',
   ].join('\n');
   assert.strictEqual(rewriteAgentPaths(kept, snapshot), kept);
 });
@@ -661,8 +662,8 @@ test('the real setup/ tree snapshots exactly the four entries, and the state der
   // has to be classified rather than land unnoticed on either side (V5.0 audit
   // row 89).
   const keptOnTheMount = ['SCRUMMASTER_SPEC_v1.md', 'JIRA_SPEC_v1.md', 'JenkinsConfig.md',
-    'Jenkinsfile.template', 'graphs', 'binding', 'subscriber.js', 'dispatch-snapshot.js',
-    'dispatch-snapshot.test.js', 'channel-suffixes.js', 'subscriber.test.js', 'ROSTER_CHANGES.md'];
+    'Jenkinsfile.template', 'graphs', 'binding', 'runtime', 'dispatch-snapshot.js',
+    'dispatch-snapshot.test.js', 'channel-suffixes.js', 'channel-suffixes.test.js', 'ROSTER_CHANGES.md'];
   for (const rel of keptOnTheMount) {
     assert.ok(fs.existsSync(path.join(__dirname, rel)), `${rel} is on the mount`);
     assert.ok(!fs.existsSync(path.join(snapshot.dispatchDir, rel)), `${rel} is not snapshotted`);
@@ -726,6 +727,8 @@ const REAL_COMMONS_TREE = {
     'tools/streams.js',
     'tools/streams.test.js',
     'tools/test.sh',
+    'tools/thread-state.js',
+    'tools/thread-state.test.js',
   ],
   directories: ['skills', 'skills/a2a-submit', 'skills/comment-threads', 'tools'],
 };
@@ -905,21 +908,20 @@ test('the only snapshotted non-markdown files naming a mount path are three comm
   ]);
 });
 
-test('the subscriber rewrites the prompt it received before writing it to the session', () => {
+test('the runtime rewrites the prompt it received before writing it to the session', () => {
   // The real enforcement point is a dispatch into a running container, which is
   // where REQ-02's acceptance is proved. This is the cheap structural half: the
   // prompt that reaches the session is the rewritten one, and the rewrite
   // happens after the snapshot it rewrites onto exists.
-  const subscriber = fs.readFileSync(path.join(__dirname, 'subscriber.js'), 'utf8');
-  assert.match(subscriber, /rewriteAgentPaths,\n/);
-  const created = subscriber.indexOf('snapshot = createSnapshot({ skills: launch.skills });');
-  assert.notStrictEqual(created, -1, 'the subscriber snapshots the dispatch\'s effective skills');
-  const rewritten = subscriber.indexOf('const sessionPrompt = rewriteAgentPaths(prompt, snapshot);');
-  const written = subscriber.indexOf('child.stdin.write(sessionPrompt);');
-  assert.notStrictEqual(rewritten, -1, 'the subscriber rewrites the prompt');
+  const turn = fs.readFileSync(path.join(__dirname, 'runtime', 'turn.ts'), 'utf8');
+  const created = turn.indexOf('snapshot = snapshots.createSnapshot({ skills: spec.launch.skills });');
+  assert.notStrictEqual(created, -1, 'the runtime snapshots the dispatch\'s effective skills');
+  const rewritten = turn.indexOf('const sessionPrompt = snapshots.rewriteAgentPaths(spec.prompt, snapshot);');
+  const written = turn.indexOf('child.stdin!.write(sessionPrompt);');
+  assert.notStrictEqual(rewritten, -1, 'the runtime rewrites the prompt');
   assert.notStrictEqual(written, -1, 'and writes the rewritten prompt, not the one it received');
   assert.ok(created < rewritten && rewritten < written);
-  assert.strictEqual(subscriber.split('child.stdin.write(').length - 1, 1, 'and writes stdin once');
+  assert.strictEqual(turn.split('child.stdin!.write(').length - 1, 1, 'and writes stdin once');
 });
 
 // The effective skills (Agent Definitions REQ-06, REQ-07): a dispatch's

@@ -7,7 +7,7 @@
  *
  * An agent names an operation and gives it its fields. Everything else comes
  * from the dispatch: the project name and the task this session is working,
- * from the environment the subscriber exports (Agent Commons REQ-03); the
+ * from the environment the runtime exports (Agent Commons REQ-03); the
  * message id, the `kind`, the `role`, the Part wrapping and the transport
  * envelope, from this tool; and the chain — which message this one replies to
  * — from per-session state this tool keeps beside the commons snapshot. No id
@@ -39,7 +39,7 @@ const TOOL = 'a2a-submit.js';
 
 // Redis is reached over the container network, and an unreachable one used to
 // retry for ever: one ECONNREFUSED per attempt on stderr and no exit, bounded
-// only by the subscriber's 30-minute session kill (V5.0 audit row 9). Three
+// only by the runtime's 30-minute session kill (V5.0 audit row 9). Three
 // connection attempts, each itself bounded, then the strategy returns an Error
 // — which makes `connect()` reject, so this tool exits non-zero with the reason
 // on stderr within seconds. gateway-publish.js, the raw entry point, carries
@@ -439,7 +439,7 @@ function fail(lines) {
   process.exit(1);
 }
 
-// The dispatch context, from the environment the subscriber exports. A missing
+// The dispatch context, from the environment the runtime exports. A missing
 // value is a broken session rather than a mistake an agent made, so it is
 // named as such.
 function dispatchContext() {
@@ -513,7 +513,7 @@ function readChain(file) {
 // (V5.0 audit row 47). Two invocations racing here could lose the earlier
 // entry, but nothing can put them in that position: the state directory is per
 // dispatch, one dispatch works one task, and dispatches are serial (the
-// subscriber's own runSerially queue). The worst a same-task race could do
+// runtime's own per-thread queue). The worst a same-task race could do
 // anyway is chain two submissions to one predecessor, and taskStore accepts
 // that — they are siblings, not a rejection. A lock here would buy nothing and
 // add a failure mode of its own.

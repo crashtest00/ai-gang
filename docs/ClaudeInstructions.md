@@ -187,7 +187,7 @@ Included, performed by the steps above: **2.1** (Redis), **2.2**
 setup), **3.3** (the project map stub `init-project.sh` writes — filling
 it in is still the operator's), **3.4** (Claude Code and git access in the
 project container, exercised by the end-to-end test below) and **3.5**
-(the Redis subscriber, which the project container's own entrypoint
+(the agent runtime, which the project container's own entrypoint
 starts on every start).
 
 Not included, and left exactly as they are for an operator to add
@@ -815,7 +815,7 @@ docker ps  # verify running
 - `AGENT_CHANNEL_SUFFIX=<role>` — optional; omit it and the container consumes every role's stream. Set it (e.g. `backend`) only to narrow the container to that role
 - `GH_TOKEN` — fine-grained PAT scoped to this repo only, needing Contents/Pull requests/Metadata read-write plus **Administration: Read and write** (the last one is only needed at Phase 3.1's branch-protection step, above — a token missing it still works for everything else)
 
-The container needs the `../../setup:/agent-docs:ro` mount, from which the subscriber reads the module manifests under `/agent-docs/modules` to resolve its roles — the whole-directory mount, not a per-file selection: `subscriber.js` requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the subscriber at all.
+The container needs the `../../setup:/agent-docs:ro` mount, from which the runtime reads the module manifests under `/agent-docs/modules` to resolve its roles — the whole-directory mount, not a per-file selection: the runtime requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the runtime at all.
 
 ### 3.3 Project Map (CLAUDE.md)
 
@@ -838,10 +838,10 @@ docker compose exec dev claude --print "say hello" --dangerously-skip-permission
 docker compose exec dev gh auth status
 ```
 
-### 3.5 Start the Redis Subscriber
+### 3.5 Start the Agent Runtime
 
 ```bash
-docker compose exec dev pm2 start /agent-docs/subscriber.js --name subscriber
+docker compose exec dev pm2 start tini --name subscriber --interpreter none -- -s -- node /agent-docs/runtime/main.ts
 docker compose exec dev pm2 list  # verify running
 ```
 
@@ -1028,11 +1028,11 @@ cd ~/vertair/services/core && docker compose restart api consumers
 **Project container leg** — the agent ran:
 
 ```bash
-docker exec <project>-dev pm2 list             # subscriber: online
+docker exec <project>-dev pm2 list             # subscriber (the runtime's pm2 name): online
 docker exec <project>-dev pm2 logs subscriber --lines 50 --nostream
 ```
 
-The subscriber's log shows the task being received and Claude Code being
+The runtime's log shows the task being received and Claude Code being
 invoked. This is also the first proof that the container's Claude Code and
 its `gh` credentials work — Phase 3.4's verification, done for real rather
 than as a separate hello-world call.
@@ -1099,7 +1099,7 @@ docker compose up -d --build
 # ScrumMaster activity
 cd ~/vertair/services/scrummaster && docker compose logs -f
 
-# Redis subscriber (inside a project container)
+# Agent runtime (inside a project container; its pm2 name is subscriber)
 docker compose exec dev pm2 logs subscriber
 
 # Jenkins build history

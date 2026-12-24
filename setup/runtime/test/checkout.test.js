@@ -122,11 +122,19 @@ test('REQ-12: a step granted run-shell and neither edit-file nor write-file is a
   gitIn(other, 'push', '--quiet', 'origin', 'HEAD:refs/heads/pinned');
   const pinned = gitIn(other, 'rev-parse', 'HEAD');
   assert.throws(() => gitIn(ctx.repo.checkout, 'cat-file', '-e', `${pinned}^{commit}`), 'the checkout lacks the pinned commit');
+  // A pull request's head is a full ref name outside refs/heads and refs/tags
+  // (Quality Engineer REQ-02 writes `Pin: refs/pull/<n>/head`), on a commit no
+  // branch holds.
+  fs.writeFileSync(path.join(other, 'PULL'), 'pull\n');
+  gitIn(other, 'add', 'PULL');
+  gitIn(other, 'commit', '--quiet', '-m', 'pull request head');
+  gitIn(other, 'push', '--quiet', 'origin', 'HEAD:refs/pull/7/head');
+  const pullHead = gitIn(other, 'rev-parse', 'HEAD');
   const refsBefore = gitIn(ctx.repo.checkout, 'for-each-ref');
 
   const home = cancelHome();
   const runtime = await runtimeFor(ctx, home);
-  for (const pin of [pinned, 'pinned']) {
+  for (const [pin, expected] of [[pinned, pinned], ['pinned', pinned], ['refs/pull/7/head', pullHead]]) {
     const taskId = thread(ctx);
     const envelope = taskEnvelope(ctx.project, taskId, dispatchPrompt('DO verify', { tools: VERIFIER, extra: [`Pin: ${pin}`] }));
     await addEntry(redis, ctx.project, envelope);
@@ -134,7 +142,7 @@ test('REQ-12: a step granted run-shell and neither edit-file nor write-file is a
     assert.equal(status.payload.status, 'completed', runtime.log());
     const verify = home.of('verify').at(-1);
     const start = home.of('start').at(-1);
-    assert.equal(verify.head, pinned, `the snapshot is at the Pin (${pin})`);
+    assert.equal(verify.head, expected, `the snapshot is at the Pin (${pin})`);
     assert.equal(verify.remotes, '', '`git remote` is empty');
     assert.notEqual(verify.pushStatus, 0, `a push fails: ${verify.pushError}`);
     assert.deepEqual(start.credential, [], 'the environment holds no repository token');

@@ -6,8 +6,9 @@
 // Named exports, read by discovery and by the dispatch:
 //   agents   - each entry agent's id to its defineAgent object;
 //   prompts  - each prompt's name to its definePrompt object. An agent's
-//              working side names its prompt (sideA.prompt). A profile-built
-//              prompt is named `<definition>.<profile>`, so the part before
+//              manifest entry names its prompt (`prompt`, decision C11).
+//   handlers - each handler's name to its defineHandler object (handlers.ts).
+// A profile-built prompt is named `<definition>.<profile>`, so the part before
 //              the dot is the definition and the part after is the profile.
 import {
   composePrompt,
@@ -16,7 +17,10 @@ import {
   readInstructions,
 } from './define.ts';
 import type { AgentDefinition, PromptBase, PromptDefinition } from './define.ts';
+import { HARNESS_TURN, handlers } from './handlers.ts';
 import { scriptTools } from './tools.ts';
+
+export { handlers };
 
 // The model reference every migrated definition names. The binding's model
 // table resolves it to a harness model.
@@ -38,10 +42,16 @@ const REQUESTED_TOOLS = [...CAPABILITY_TOOLS, ...scriptTools.map((tool) => tool.
 // The two commons skills every session installs today.
 const COMMONS_SKILLS = ['a2a-submit', 'comment-threads'];
 
-// A single-turn session ends on a text response with no tool call.
-function workingSide(promptName: string) {
-  return { prompt: promptName, stopOnResponse: true };
+// Every migrated agent's working side runs its prompt as one harness turn
+// (Agent Runtime REQ-06, REQ-14). The side names no prompt: the manifest
+// entry's `prompt` field does (coordinator decision C11).
+function workingSide() {
+  return { handler: HARNESS_TURN };
 }
+
+// Each dispatch runs exactly one harness turn today, so each agent's stop rule
+// is one session turn (Agent Runtime REQ-14, coordinator decision C6).
+const MAX_SESSION_TURNS = 1;
 
 const refinementPrompt = definePrompt({
   name: 'refinement',
@@ -84,13 +94,14 @@ for (const [profile, part] of Object.entries(softwareEngineerProfiles)) {
   prompts[name] = composePrompt(name, import.meta.url, softwareEngineerBase, part);
 }
 
-function entryAgent(id: string, title: string, description: string, promptName: string): AgentDefinition {
+function entryAgent(id: string, title: string, description: string): AgentDefinition {
   return defineAgent({
     name: id,
     title,
     description,
-    sideA: workingSide(promptName),
+    sideA: workingSide(),
     sideB: { human: true },
+    maxSessionTurns: MAX_SESSION_TURNS,
     hooks: [],
   });
 }
@@ -100,24 +111,20 @@ export const agents: Record<string, AgentDefinition> = {
     'refinement-agent',
     'Refinement Agent',
     'Decomposes an implementation-ready story into subtasks and assigns each to the agent role required to implement it.',
-    'refinement',
   ),
   'backend-agent': entryAgent(
     'backend-agent',
     'Backend Agent',
     'Implements APIs, business logic, and data persistence.',
-    'software-engineer.backend',
   ),
   'frontend-agent': entryAgent(
     'frontend-agent',
     'Frontend Agent',
     'Implements UI, components, styling, and client-side logic.',
-    'software-engineer.frontend',
   ),
   'devops-agent': entryAgent(
     'devops-agent',
     'DevOps Agent',
     'Owns pipelines, infrastructure, and deployment configuration.',
-    'software-engineer.devops',
   ),
 };

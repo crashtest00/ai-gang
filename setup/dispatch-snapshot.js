@@ -24,7 +24,7 @@
  * hazard the snapshot exists to remove (V5.0 audit row 26, Amendment 1;
  * Agent Definitions REQ-09). What stays on the mount is what no agent reads as
  * an instruction: the two specifications, `JenkinsConfig.md`, the Jenkinsfile
- * template, `graphs/`, the binding's tables in `binding/`, `subscriber.js`
+ * template, `graphs/`, the binding's tables in `binding/`, `runtime/`
  * itself and its suffix module, and this module and the two tests beside it
  * (V5.0 audit row 89).
  *
@@ -66,7 +66,7 @@
  * `VERTAIR_COMMONS_DIR` at `<dispatchDir>/commons` is what keeps that derivation
  * — the constructor's contract in `commons/tools/a2a-submit.js` — true.
  *
- * This module lives in `setup/` beside `subscriber.js`, the runtime that calls
+ * This module lives in `setup/` beside `runtime/`, the runtime that calls
  * it, and not in `setup/commons/` — it is not something an agent runs, and the
  * commons holds only what every agent shares. Keeping it out also keeps it out
  * of the hash it computes.
@@ -240,7 +240,7 @@ function markExecutables(dir) {
  * the two places such a path reaches an agent:
  *
  *   - the dispatch prompt, whose `## ROLE` section names the agent's
- *     instruction files under `/agent-docs/modules/`, so the subscriber
+ *     instruction files under `/agent-docs/modules/`, so the runtime
  *     rewrites the prompt it received before spawning the session (the
  *     mechanism REQ-02 names);
  *   - the snapshotted documents themselves, because an instruction file names
@@ -250,7 +250,7 @@ function markExecutables(dir) {
  * A path under an entry that is *not* snapshotted is left alone, because the
  * mount is still where it lives and still where it should be read from: the two
  * specifications, `JenkinsConfig.md`, the Jenkinsfile template, `graphs/` and
- * `subscriber.js` (§4). So is a bare `/agent-docs` with no entry after it: it
+ * `runtime/` (§4). So is a bare `/agent-docs` with no entry after it: it
  * names the mount as a directory, which still exists, is still read-only, and
  * still holds those files.
  *
@@ -301,7 +301,7 @@ function rewriteSnapshottedDocs(snapshot) {
 // approved set applies. A name found in neither, or in two of those
 // directories, fails the dispatch, naming the skill (and both paths):
 // ScrumMaster refuses such a task before it is sent (Agent Definitions
-// REQ-06), so reaching this is a dispatch the subscriber cannot run as named.
+// REQ-06), so reaching this is a dispatch the runtime cannot run as named.
 function keepEffectiveSkills(dispatchDir, skills) {
   const commonsSkills = path.join(dispatchDir, 'commons', 'skills');
   const holders = [commonsSkills];
@@ -344,7 +344,7 @@ function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries =
   // `mkdtemp` has already minted the directory, so everything after it runs
   // under this guard: a copy that throws — an absent mount, ENOSPC, a dangling
   // symlink — used to leave the whole directory behind, once per attempt and so
-  // three times per task at the subscriber's MAX_ATTEMPTS. subscriber.js's own
+  // three times per task at the old consumer loop's retry limit. The runtime's own
   // guarded `removeSnapshot` cannot reach it, because there is no snapshot to
   // pass it: this call never returned (V5.0 audit row 27).
   try {
@@ -427,10 +427,10 @@ function removeSnapshot(snapshot) {
 /**
  * Remove every dispatch directory sitting in `<root>`, and report their names.
  *
- * A subscriber that is killed rather than shut down never reaches
+ * A runtime that is killed rather than shut down never reaches
  * `removeSnapshot`, and pm2 restarts it — so its snapshot, a full copy of the
  * commons, would sit in the container's temporary directory for the container's
- * life, one per kill (V5.0 audit row 27). This is called once by the subscriber
+ * life, one per kill (V5.0 audit row 27). This is called once by the runtime
  * before its first consumer starts, and only there: dispatches are serial and
  * this process is the only writer of `<root>`, so at that moment nothing in it
  * can belong to a live session. Calling it later would delete the snapshot of

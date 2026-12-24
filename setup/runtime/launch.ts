@@ -150,6 +150,19 @@ export function sessionLaunch(prompt: string, toolTable: Record<string, string[]
   };
 }
 
+// The structured turn's launch: the dispatch's model, every harness tool
+// removed, the answer's schema, and JSON output. The prompt is on standard
+// input (`-`), after every flag that takes a list of values.
+export function structuredLaunch(base: Launch, schema: object): Launch {
+  return {
+    ...base,
+    args: ['--print', '--tools', '', '--output-format', 'json', '--json-schema', JSON.stringify(schema), '--model', base.model, '-'],
+    tools: [],
+    skills: [],
+    maxSteps: null,
+  };
+}
+
 // PM Agents REQ-23. In the PM Agents container every agent has a user of its
 // own, named for its id, and only that user can read the agent's library
 // credential. A session there runs as its agent's user, through the launcher

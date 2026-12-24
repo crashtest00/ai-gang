@@ -31,8 +31,8 @@
  * the projects root (librarian/README.md, "Repositories").
  *
  * `requestedBy` is always $AGENT_DISPLAY_NAME, falling back to
- * $PROJECT_NAME — the same identity subscriber.js already reports agent
- * task-status updates under (setup/subscriber.js's AGENT_DISPLAY_NAME).
+ * $PROJECT_NAME — the same identity the runtime already reports agent
+ * task-status updates under (AGENT_DISPLAY_NAME).
  * There is no flag to override it: the librarian records it as "who is
  * asking", which is the invoking agent, not a value the request should be
  * free to spoof.

@@ -113,7 +113,7 @@ Each reader loads the manifests once, at startup. A roster change therefore take
 | A project's enabled agents | `services/core/workitems/assignment.py` (`permittedAgents`); `services/scrummaster/src/registry.js` (`getEffectiveAgents`) | The agent is listed, or not |
 | The agents offered to the Refinement Agent | `services/scrummaster/src/prompt.js` (`## ALLOWED AGENTS`), from `getRefinementAssignableAgents` in `registry.js` | The agent's id and description appear, or not |
 | Stream topology and archive | `services/scrummaster/src/index.js` (`bootstrapStreams`, `everyStreamGroup`); `services/core/workitems/a2a_archive.py` (`archive_targets`) | The agent's stream has a group and is archived |
-| Project containers | `setup/subscriber.js`, through `setup/channel-suffixes.js` | The container consumes the agent's stream |
+| Project containers | `setup/runtime/main.ts`, through `setup/channel-suffixes.js` | The container consumes the agent's stream |
 
 A surface that is per project (a project's enabled agents, the stream topology, the archive targets and a project container's streams) shows a change for a project that lists the agent. Enabling an agent in an existing project is the one-line edit of section 2, step 3.
 
@@ -122,7 +122,7 @@ A surface that is per project (a project's enabled agents, the stream topology, 
 Restart in this order, always:
 
 1. **Core's services, then ScrumMaster.** Core's services that mount the modules are `migrate` (a one-shot that runs the database migration and exits), `api`, `relay`, `consumers` and `librarian` (`services/core/docker-compose.yml`, each mounting `../../setup/modules` at `/agent-docs/modules`). Only `api`, `relay`, `consumers` and `librarian` are long-running and need the restart. ScrumMaster mounts `setup/` at `/agent-docs` (`services/scrummaster/docker-compose.yml`). ScrumMaster's startup creates the consumer group of every enabled agent's stream before anything is dispatched (`bootstrapStreams`), and each group starts at the stream's beginning (`ensureGroup` creates it at `'0'`).
-2. **The PM Agents container and each project container.** A subscriber reads the agents it consumes for at startup, from the manifests (`setup/channel-suffixes.js`). A project's `dev` container runs `tail -f /dev/null`, so restarting it starts no subscriber: after each restart, start the subscriber by hand (the last command below). The PM Agents container (`pm-agents` in `services/core/docker-compose.yml`) reads each project's `agents` list at its entrypoint, so it restarts here too.
+2. **The PM Agents container and each project container.** A runtime reads the agents it consumes for at startup, from the manifests (`setup/channel-suffixes.js`). A project's `dev` container runs `tail -f /dev/null`, so restarting it starts no runtime: after each restart, start the runtime by hand (the last command below). The PM Agents container (`pm-agents` in `services/core/docker-compose.yml`) reads each project's `agents` list at its entrypoint, so it restarts here too.
 
 The gap between the two steps loses nothing. The group created in step 1 reads from the stream's beginning, so a task dispatched between the steps waits on the stream and is consumed when step 2 completes.
 
@@ -133,10 +133,10 @@ docker compose -f services/core/docker-compose.yml restart api relay consumers l
 docker compose -f services/scrummaster/docker-compose.yml restart scrummaster
 docker compose -f services/core/docker-compose.yml restart pm-agents
 docker compose -f projects/<project>/docker-compose.yml restart dev      # each project
-docker compose -f projects/<project>/docker-compose.yml exec dev node /agent-docs/subscriber.js &   # each project, after its restart
+docker compose -f projects/<project>/docker-compose.yml exec dev tini -s -- node /agent-docs/runtime/main.ts &   # each project, after its restart
 ```
 
-Run the last two lines once for each project directory under `projects/`; the subscriber command is the one `scripts/init-project.sh` prints and `docs/UserGuide.md` documents. The project container's compose service is named `dev` and its container `<project>-dev` (`scripts/init-project.sh`).
+Run the last two lines once for each project directory under `projects/`; the runtime command is the one `scripts/init-project.sh` prints and `docs/UserGuide.md` documents. The project container's compose service is named `dev` and its container `<project>-dev` (`scripts/init-project.sh`).
 
 ## 7. Checks
 
@@ -149,5 +149,5 @@ After the restarts:
 
 ## 8. Not covered here
 
-- Running this procedure on a live install is a separate step. This document is its text. The offline pieces it relies on are proved by their suites: the registries (Core's and ScrumMaster's), the subscriber's launch tests, and the engine's test of project registration (`setup/graphs/engine/test/config-init-cli.test.js`).
+- Running this procedure on a live install is a separate step. This document is its text. The offline pieces it relies on are proved by their suites: the registries (Core's and ScrumMaster's), the runtime's launch tests, and the engine's test of project registration (`setup/graphs/engine/test/config-init-cli.test.js`).
 - No command or screen performs a roster change. It is a file edit and the restarts above.

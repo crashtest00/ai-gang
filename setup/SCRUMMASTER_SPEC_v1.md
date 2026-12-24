@@ -129,7 +129,7 @@ ScrumMaster does not make decisions about work. It routes, fetches context, cons
 │  │                                                       │  │
 │  │  Each container runs:                                 │  │
 │  │   - Claude Code (invoked by ScrumMaster prompt)       │  │
-│  │   - Streams consumer (setup/subscriber.js), reading    │  │
+│  │   - Streams consumer (setup/runtime/main.ts), reading  │  │
 │  │     its project's explicit agent Stream(s)             │  │
 │  │   - /workspace (project codebase)                     │  │
 │  │   - /agent-docs (agent definitions, read-only)        │  │
@@ -572,14 +572,13 @@ The text Part is the full Claude Code prompt for this dispatch or
 continuation — ticket context, schema fields, comment thread, the Task's own
 `taskId`/`contextId`/`messageId` (for the agent to echo back in its replies),
 and instructions are all embedded in that prompt text. The container-side
-`subscriber.js` extracts the text Part(s) and pipes them to `claude --print
+the runtime (`setup/runtime/`) extracts the text Part(s) and pipes them to `claude --print
 --dangerously-skip-permissions -` via stdin; it parses nothing else of the
 message but the prompt's leading `## DISPATCH` block (see Dispatch
 Preparation), which it removes and applies to the session's launch: the
 agent id as `VERTAIR_AGENT_ID`, and the model, tools, skills and step limit
-through the binding (`setup/binding/`). On completion, `subscriber.js` durably publishes a terminal
-`task_status` envelope (`completed` or, after retries are exhausted,
-`failed`) back on the gateway stream; this is a
+through the binding (`setup/binding/`). On completion, the runtime durably publishes a terminal
+`task_status` envelope (`completed` or `failed`; a failed turn is not retried) back on the gateway stream; this is a
 Streams-level execution-outcome signal, not agent-authored A2A content.
 
 ### Outbound: Agent → ScrumMaster (`vertair:gateway:{project-name}`)
@@ -784,7 +783,7 @@ No prompt instructs an agent how to construct a submission, and none carries
 an identifier for an agent to copy into one. An agent submits through the
 constructor in the agent commons, which the `a2a-submit` skill describes; the
 task, the context and the chain reach it as environment variables the
-subscriber exports into the session (V5.0 Deterministic Gateway Message
+runtime exports into the session (V5.0 Deterministic Gateway Message
 Tooling REQ-04, Agent Commons REQ-02, REQ-03).
 
 ---
@@ -974,7 +973,7 @@ registered webhook. The instance webhook is registered on `core`, not here
 (V5.1 REQ-01).
 
 **On message delivery:**
-Redis Streams durably persist every accepted message. A project container does not need to be running when ScrumMaster dispatches work — the entry waits in its stream, pending in the container's consumer group, until that container's `subscriber.js` starts (or resumes after a restart) and consumes it. Redis persistence (AOF) must be enabled so this durability survives a Redis restart too — see Durable Agent Messaging with Redis Streams for retry, dead-letter, and retention behavior.
+Redis Streams durably persist every accepted message. A project container does not need to be running when ScrumMaster dispatches work — the entry waits in its stream, pending in the container's consumer group, until that container's runtime starts (or resumes after a restart) and consumes it. Redis persistence (AOF) must be enabled so this durability survives a Redis restart too — see Durable Agent Messaging with Redis Streams for retry, dead-letter, and retention behavior.
 
 ---
 

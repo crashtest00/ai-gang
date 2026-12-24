@@ -121,10 +121,24 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 
 // The commit a Pin names, present in the checkout's object store once this
 // resolves. A full commit id is fetched by itself when the checkout lacks it;
-// a branch or tag is resolved on the remote first. Neither writes a ref or
+// a full ref name (`refs/...`, such as a pull request's `refs/pull/<n>/head`,
+// Quality Engineer REQ-02) is resolved on the remote and fetched by that name;
+// a branch or tag is resolved on the remote first. None writes a ref or
 // FETCH_HEAD in the checkout, which a writer may be using.
 async function pinnedCommit(checkout: string, pin: string): Promise<string> {
   let commit = pin;
+  if (pin.startsWith('refs/')) {
+    const listed = await git(checkout, ['ls-remote', 'origin', pin]);
+    const match = listed.split('\n').filter(Boolean).map(line => line.split('\t')).find(([, ref]) => ref === pin);
+    if (!match) throw new Error(`the remote has no ref ${pin}`);
+    commit = match[0];
+    try {
+      await git(checkout, ['cat-file', '-e', `${commit}^{commit}`]);
+    } catch {
+      await git(checkout, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', pin]);
+    }
+    return git(checkout, ['rev-parse', '--verify', `${commit}^{commit}`]);
+  }
   if (!FULL_SHA.test(pin)) {
     const listed = await git(checkout, ['ls-remote', 'origin', `refs/heads/${pin}`, `refs/tags/${pin}^{}`, `refs/tags/${pin}`]);
     const lines = listed.split('\n').filter(Boolean).map(line => line.split('\t'));
