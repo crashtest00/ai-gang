@@ -51,6 +51,30 @@ export interface HandlerSide {
   subagents?: unknown[];
 }
 
+// One subagent relationship on a side (the specification's subagents page).
+// The runtime runs every property below except `hidden`,
+// `parentCommunication: 'explicit'` and hooks, which dispatch refuses
+// (Agent Runtime REQ-02's excluded table, REQ-08).
+export interface SubagentRelationship {
+  agent: string;
+  as?: string;
+  description?: string;
+  maxInstances?: number;
+  parentCommunication?: 'implicit' | 'explicit';
+  hidden?: boolean;
+}
+
+// A handler (the specification's handlers page): a function that takes one
+// side's turns, invoked once per inbound message with the thread's state and
+// that message. A module exports its handlers as a named record `handlers`,
+// from each handler's name to its definition, in its definition file beside
+// `agents` and `prompts`; a side's `handler` names an entry of its own
+// module's record (Agent Runtime REQ-06).
+export interface HandlerDefinition {
+  description?: string;
+  execute: (state: any, message: any) => Promise<void>;
+}
+
 export type SideConfig = HumanSide | PromptSide | HandlerSide;
 
 export interface AgentDefinition<N extends string = string> {
@@ -93,11 +117,16 @@ export interface PromptDefinition {
 // The properties of the types above that the harness binding accepts, by
 // name; every other property, declared above or not, makes dispatch refuse
 // the agent. `hooks` is accepted only when empty, and `stopOnResponse` only
-// when true. Re-read the specification's agents and prompts pages, and this
+// when true. A working side is prompt-backed (`workingSide`) or a handler
+// side (`handlerSide`), which carries no stop rule of its own: the agent's
+// `maxSessionTurns` is its stop rule (Agent Runtime REQ-06, REQ-08). A side's
+// `subagents` are accepted except a relationship that is `hidden`, sets
+// `parentCommunication` to `explicit` or declares hooks. Re-read the specification's agents and prompts pages, and this
 // list, whenever the pin above moves. ScrumMaster reads this list at dispatch.
 export const ACCEPTED_PROPERTIES = Object.freeze({
-  agent: Object.freeze(['name', 'title', 'description', 'sideA', 'sideB', 'hooks']),
-  workingSide: Object.freeze(['prompt', 'label', 'stopOnResponse', 'maxSteps']),
+  agent: Object.freeze(['name', 'title', 'description', 'sideA', 'sideB', 'hooks', 'maxSessionTurns']),
+  workingSide: Object.freeze(['prompt', 'label', 'stopOnResponse', 'maxSteps', 'subagents']),
+  handlerSide: Object.freeze(['handler', 'label', 'subagents']),
   humanSide: Object.freeze(['human', 'label']),
   prompt: Object.freeze(['name', 'toolDescription', 'prompt', 'model', 'tools', 'hooks', 'instructions', 'skills']),
 });
@@ -107,6 +136,10 @@ export function defineAgent<T extends AgentDefinition>(definition: T): T {
 }
 
 export function definePrompt<T extends PromptDefinition>(definition: T): T {
+  return definition;
+}
+
+export function defineHandler<T extends HandlerDefinition>(definition: T): T {
   return definition;
 }
 

@@ -18,6 +18,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const RUNTIME_DIR = path.join(here, '..');
 export const SETUP_DIR = path.join(RUNTIME_DIR, '..');
 export const MAIN = path.join(RUNTIME_DIR, 'main.ts');
+// The runtime's test module, whose backend-agent and frontend-agent are
+// handler sides running `harness_turn` (Agent Runtime REQ-06). The runtime
+// reads each dispatched agent's side from the modules this names.
+export const TEST_MODULES = path.join(here, 'fixtures', 'modules');
 
 // The platform's Node packages (redis) are a global install, as in the
 // containers, which set NODE_PATH to it.
@@ -171,6 +175,7 @@ export async function startRuntime({ home, project, token, core, suffix = 'backe
       VERTAIR_CORE_URL: core.url,
       VERTAIR_CORE_TOKEN: token,
       VERTAIR_RUNTIME_TIMINGS: JSON.stringify({ ...FAST_TIMINGS, ...timings }),
+      VERTAIR_MODULES_PATH: TEST_MODULES,
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

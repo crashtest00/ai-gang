@@ -128,8 +128,8 @@ export async function startFakeCore() {
       const thread = threadFor(decodeURIComponent(m[1]), project);
       const key = decodeURIComponent(m[2]);
       if (method === 'GET') return thread.values.has(key) ? thread.values.get(key) : null;
+      // The PUT body is the bare JSON value; a PUT of null deletes the key.
       if (method === 'PUT') {
-        // As Core's: the body is the JSON value itself, and null deletes the key.
         if (body === null) thread.values.delete(key);
         else thread.values.set(key, body);
         return body;
@@ -139,7 +139,11 @@ export async function startFakeCore() {
     if ((m = /^\/a2a\/tasks\/([^/]+)\/children$/.exec(path)) && method === 'POST') {
       const parent = threadFor(decodeURIComponent(m[1]), project);
       if (!body.as) throw new Refused(400, 'invalid', 'as is required');
-      const child = addThread(crypto.randomUUID(), parent.project, { parentId: parent.id, as: body.as, arguments: body.arguments ?? null });
+      // As T1's Core: a child thread has no work item, so its status and
+      // baseline are null, and it copies nothing from its parent.
+      const child = addThread(crypto.randomUUID(), parent.project, {
+        parentId: parent.id, as: body.as, arguments: body.arguments ?? null, status: null, baseline: null, createdAt: now(),
+      });
       parent.children.push(child);
       return { id: child.id, parentId: parent.id, as: child.as, project: child.project, arguments: child.arguments, createdAt: child.createdAt };
     }
@@ -175,7 +179,7 @@ export async function startFakeCore() {
         if (!project) throw new Refused(401, 'unauthenticated', 'a per-project token is required');
         // Core's views answer 201 to every POST that creates (a step, a lease, a
         // child thread, the checkout lock).
-        answer = route(req.method, path, project, raw ? JSON.parse(raw) : {});
+        answer = route(req.method, path, project, raw ? JSON.parse(raw) : (/\/values\//.test(path) ? null : {}));
         if (req.method === 'POST') status = 201;
       } catch (err) {
         if (!(err instanceof Refused)) throw err;

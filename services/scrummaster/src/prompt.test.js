@@ -336,3 +336,14 @@ test('each builder renders the retrieved section after the references block, and
     assert.match(withSection.slice(without.length), /\| prior fact/);
   }
 });
+
+// Agent Runtime REQ-08: the block's `Max session turns` field, written when
+// the dispatch carries a session turn cap, after `Max steps`, and absent
+// otherwise.
+test('the DISPATCH block carries Max session turns exactly when the dispatch sets one', () => {
+  const dispatch = { agentId: 'backend-agent', model: 'm', tools: ['read-file'], skills: [] };
+  const capped = buildTaskPrompt(baseIssue({ dispatch: { ...dispatch, maxSteps: 4, maxSessionTurns: 2 } }), AGENT, { task: TASK, message: MESSAGE });
+  assert.ok(capped.startsWith('## DISPATCH\nAgent id: backend-agent\nModel: m\nTools: read-file\nSkills: \nMax steps: 4\nMax session turns: 2\n\n'));
+  const uncapped = buildTaskPrompt(baseIssue({ dispatch }), AGENT, { task: TASK, message: MESSAGE });
+  assert.doesNotMatch(uncapped, /Max session turns/);
+});

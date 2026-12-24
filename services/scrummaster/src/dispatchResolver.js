@@ -41,7 +41,7 @@ function agentDocsPath() {
 // declare it or not.
 // `hooks` is accepted only when empty, and `stopOnResponse` only when true.
 // ---------------------------------------------------------------------------
-const ACCEPTED_KEYS = ['agent', 'workingSide', 'humanSide', 'prompt'];
+const ACCEPTED_KEYS = ['agent', 'workingSide', 'handlerSide', 'humanSide', 'prompt'];
 
 function acceptedProperties() {
   // The core module's directory, under the modules directory the registry
@@ -185,52 +185,123 @@ function refuseHooks(object, where, agentId) {
   }
 }
 
+// A positive whole number, or absent.
+function refuseCount(value, term, agentId) {
+  if (value !== undefined && !(Number.isInteger(value) && value > 0)) {
+    refuse(`the definition of ${agentId} declares \`${term}: ${JSON.stringify(value)}\`, which is not a positive whole number`);
+  }
+}
+
+// The subagent relationship properties the runtime runs (Agent Runtime
+// REQ-09). `hidden`, `parentCommunication: explicit` and hooks are the
+// excluded table's terms (REQ-02, REQ-08), and every other property the
+// specification declares is one the runtime does not apply: each is refused,
+// so no declared rule is dropped.
+const RELATIONSHIP_PROPERTIES = ['agent', 'as', 'description', 'maxInstances', 'parentCommunication', 'hidden'];
+
+function refuseRelationships(side, agentId) {
+  if (side.subagents === undefined) return;
+  if (!Array.isArray(side.subagents)) refuse(`the definition of ${agentId} declares \`subagents\` that is not a list`);
+  for (const rel of side.subagents) {
+    if (!rel || typeof rel !== 'object' || typeof rel.agent !== 'string' || !rel.agent) {
+      refuse(`the definition of ${agentId} declares a subagent relationship with no \`agent\` name`);
+    }
+    const name = rel.as || rel.agent;
+    if (rel.hidden !== undefined && rel.hidden !== false) {
+      refuse(`the definition of ${agentId} declares the subagent relationship "${name}" \`hidden\`, which this runtime cannot apply`);
+    }
+    if (rel.parentCommunication !== undefined && rel.parentCommunication !== 'implicit') {
+      refuse(`the definition of ${agentId} declares \`parentCommunication: ${JSON.stringify(rel.parentCommunication)}\` on the subagent relationship "${name}", which this runtime cannot apply`);
+    }
+    if (rel.hooks !== undefined && !(Array.isArray(rel.hooks) && rel.hooks.length === 0)) {
+      refuse(`the definition of ${agentId} declares hooks on the subagent relationship "${name}" (${JSON.stringify(rel.hooks)}), which this runtime cannot apply`);
+    }
+    for (const key of Object.keys(rel)) {
+      if (key !== 'hooks' && !RELATIONSHIP_PROPERTIES.includes(key)) {
+        refuse(`the definition of ${agentId} declares \`${key}\` on the subagent relationship "${name}", which this runtime cannot apply`);
+      }
+    }
+    refuseCount(rel.maxInstances, 'maxInstances', agentId);
+    if (!registry.getAgent(rel.agent)) {
+      refuse(`the definition of ${agentId} declares a subagent relationship to "${rel.agent}", which no installed module offers`);
+    }
+  }
+}
+
+const isSide = side => side && typeof side === 'object';
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+
 // The terms of a standard-form agent: its definition, working side and prompt,
-// each checked against what the binding accepts.
+// each checked against what the binding accepts. The working side is the one
+// side that carries `prompt` (prompt-backed) or `handler` (a handler side).
+// A handler side names no prompt, so the prompt it runs is the one its
+// manifest entry names in `prompt` (Agent Runtime REQ-06, coordinator
+// decision C11), and its handler resolves only in its own module's `handlers`
+// record.
 function standardTerms(agent) {
   const ACCEPTED = acceptedProperties();
   const id = agent.id;
   const definition = agent.agentDefinition;
   refuseUnaccepted(definition, ACCEPTED.agent, 'on the agent', id);
   refuseHooks(definition, 'on the agent', id);
+  refuseCount(definition.maxSessionTurns, 'maxSessionTurns', id);
 
   const sides = [definition.sideA, definition.sideB];
-  const working = sides.filter(s => s && typeof s === 'object' && Object.prototype.hasOwnProperty.call(s, 'prompt'));
-  const human = sides.filter(s => s && typeof s === 'object' && s.human === true);
   for (const side of sides) {
-    if (!side || typeof side !== 'object') refuse(`the definition of ${id} has a side that is not an object`);
-    if (Object.prototype.hasOwnProperty.call(side, 'handler')) {
-      refuse(`the definition of ${id} declares \`handler\` on a side, which this binding cannot apply`);
-    }
+    if (!isSide(side)) refuse(`the definition of ${id} has a side that is not an object`);
   }
+  // A side that is a human side is never the working side: a `prompt` or
+  // `handler` it carries is refused below by name, as any property a human
+  // side does not accept is.
+  const working = sides.filter(s => s.human !== true && (has(s, 'prompt') || has(s, 'handler')));
+  const human = sides.filter(s => s.human === true);
   if (working.length !== 1 || human.length !== 1) {
-    refuse(`the definition of ${id} must have one prompt-backed working side and one human side`);
+    refuse(`the definition of ${id} must have one working side, prompt-backed or a handler, and one human side`);
   }
   const side = working[0];
-  refuseUnaccepted(side, ACCEPTED.workingSide, 'on its working side', id);
+  const isHandler = has(side, 'handler');
   refuseUnaccepted(human[0], ACCEPTED.humanSide, 'on its human side', id);
-  if (side.stopOnResponse !== undefined && side.stopOnResponse !== true) {
-    refuse(`the definition of ${id} declares \`stopOnResponse: ${JSON.stringify(side.stopOnResponse)}\` on its working side, which this binding cannot apply`);
-  }
-  if (side.maxSteps !== undefined && !(Number.isInteger(side.maxSteps) && side.maxSteps > 0)) {
-    refuse(`the definition of ${id} declares \`maxSteps: ${JSON.stringify(side.maxSteps)}\`, which is not a positive whole number`);
-  }
 
-  const prompt = (agent.prompts || {})[side.prompt];
-  if (!prompt || typeof prompt !== 'object') {
-    refuse(`the definition of ${id} names the prompt "${side.prompt}", which its definition file does not export`);
+  let promptName;
+  if (isHandler) {
+    // Agent Runtime REQ-08: a handler side carries no stop rule of its own,
+    // so `stopOnResponse` and `maxSteps` are refused there by name.
+    refuseUnaccepted(side, ACCEPTED.handlerSide, 'on its handler side', id);
+    if (typeof side.handler !== 'string' || !side.handler) refuse(`the definition of ${id} names no handler on its handler side`);
+    // REQ-06: a handler of another module is never resolved.
+    if (!has(agent.handlers || {}, side.handler) || !agent.handlers[side.handler]) {
+      refuse(`the definition of ${id} names the handler "${side.handler}", which its own module's handlers record does not define`);
+    }
+    promptName = agent.workingPrompt;
+    if (!promptName || !isSide((agent.prompts || {})[promptName])) {
+      refuse(`${id} has a handler working side, and its manifest entry names no prompt its definition file exports`);
+    }
+  } else {
+    refuseUnaccepted(side, ACCEPTED.workingSide, 'on its working side', id);
+    if (side.stopOnResponse !== undefined && side.stopOnResponse !== true) {
+      refuse(`the definition of ${id} declares \`stopOnResponse: ${JSON.stringify(side.stopOnResponse)}\` on its working side, which this binding cannot apply`);
+    }
+    refuseCount(side.maxSteps, 'maxSteps', id);
+    promptName = side.prompt;
   }
-  refuseUnaccepted(prompt, ACCEPTED.prompt, `on its prompt "${side.prompt}"`, id);
-  refuseHooks(prompt, `on its prompt "${side.prompt}"`, id);
+  refuseRelationships(side, id);
+
+  const prompt = (agent.prompts || {})[promptName];
+  if (!prompt || typeof prompt !== 'object') {
+    refuse(`the definition of ${id} names the prompt "${promptName}", which its definition file does not export`);
+  }
+  refuseUnaccepted(prompt, ACCEPTED.prompt, `on its prompt "${promptName}"`, id);
+  refuseHooks(prompt, `on its prompt "${promptName}"`, id);
 
   // A profile-built prompt is named `<definition>.<profile>` (the core
   // module's convention); a prompt with no profile names its definition.
   const profile = agent.profile || null;
-  const definitionName = profile ? side.prompt.slice(0, -(profile.length + 1)) : side.prompt;
+  const definitionName = profile ? promptName.slice(0, -(profile.length + 1)) : promptName;
 
   const stopRules = {};
   if (side.stopOnResponse === true) stopRules.stopOnResponse = true;
   if (side.maxSteps !== undefined) stopRules.maxSteps = side.maxSteps;
+  if (definition.maxSessionTurns !== undefined) stopRules.maxSessionTurns = definition.maxSessionTurns;
 
   return {
     definition: definitionName,
@@ -240,20 +311,60 @@ function standardTerms(agent) {
     skills: Array.isArray(prompt.skills) ? prompt.skills : [],
     stopRules,
     maxSteps: side.maxSteps,
+    maxSessionTurns: definition.maxSessionTurns,
+    handlerSide: isHandler,
   };
 }
 
-// The terms of a non-standard agent, from its manifest entry (REQ-12).
+// The terms of a non-standard agent, from its manifest entry (REQ-12). Its
+// `maxSessionTurns`, when set, is its stop rule (Agent Runtime REQ-08).
 function nonStandardTerms(agent) {
+  refuseCount(agent.maxSessionTurns, 'maxSessionTurns', agent.id);
   return {
     definition: 'none',
     profile: 'none',
     modelReference: agent.model,
     tools: agent.tools,
     skills: agent.skills || [],
-    stopRules: 'none',
+    stopRules: agent.maxSessionTurns === undefined ? 'none' : { maxSessionTurns: agent.maxSessionTurns },
     maxSteps: undefined,
+    maxSessionTurns: agent.maxSessionTurns,
+    handlerSide: true,
   };
+}
+
+// The tools an installed module declares that the binding's tool table has no
+// row for (Agent Runtime REQ-07, REQ-08): function tools in a definition
+// file's `tools` record, prompt tools (a prompt in a definition file's
+// `prompts`) and agent handoff tools (an agent exposed as a tool). Each maps
+// to no harness argument, and the runtime offers it to a prompt-backed side
+// only. Name -> its kind.
+function declaredModuleTools() {
+  const declared = new Map();
+  for (const mod of registry.getModules()) {
+    let manifest;
+    try {
+      manifest = JSON.parse(fs.readFileSync(path.join(mod.dir, 'package.json'), 'utf8'));
+    } catch {
+      continue;
+    }
+    const entries = Object.values((manifest.vertair && manifest.vertair.agents) || {});
+    const files = new Set(entries.map(e => e && e.definition).filter(d => typeof d === 'string'));
+    for (const rel of files) {
+      let exported;
+      try {
+        exported = require(path.join(mod.dir, rel));
+      } catch {
+        continue;
+      }
+      for (const name of Object.keys(exported.tools || {})) if (!declared.has(name)) declared.set(name, 'function tool');
+      for (const name of Object.keys(exported.prompts || {})) if (!declared.has(name)) declared.set(name, 'prompt tool');
+      for (const [name, def] of Object.entries(exported.agents || {})) {
+        if (def && def.exposeAsTool === true && !declared.has(name)) declared.set(name, 'handoff tool');
+      }
+    }
+  }
+  return declared;
 }
 
 // ---------------------------------------------------------------------------
@@ -306,11 +417,20 @@ function resolveOrRefuse({ agent, projectName, description, stepModel }) {
   }
 
   // Requested tools (REQ-08): the definition's (or the manifest entry's),
-  // then each effective skill's `requests-tools`. Each must have a row.
+  // then each effective skill's `requests-tools`. Each must have a row, or,
+  // for a prompt-backed side, name a function, prompt or handoff tool an
+  // installed module declares (Agent Runtime REQ-08). A handler side's
+  // harness turn could not call such a tool, so it is refused there.
+  let moduleTools = null;
   for (const tool of terms.tools) {
-    if (!hasRow(tables, tool)) {
-      refuse(`the tool ${typeof tool === 'string' ? `"${tool}"` : JSON.stringify(tool)} requested by ${id} has no row in the binding's tool table`);
+    if (hasRow(tables, tool)) continue;
+    if (typeof tool === 'string') {
+      if (!moduleTools) moduleTools = declaredModuleTools();
+      const kind = moduleTools.get(tool);
+      if (kind && !terms.handlerSide) continue;
+      if (kind) refuse(`the tool "${tool}" requested by ${id} is a ${kind}, which its handler side's harness turn could not call`);
     }
+    refuse(`the tool ${typeof tool === 'string' ? `"${tool}"` : JSON.stringify(tool)} requested by ${id} has no row in the binding's tool table`);
   }
   const requested = [...terms.tools];
   for (const { name, dir } of skillDirs) {
@@ -366,6 +486,7 @@ function resolveOrRefuse({ agent, projectName, description, stepModel }) {
       tools: granted,
       skills,
       maxSteps: terms.maxSteps,
+      maxSessionTurns: terms.maxSessionTurns,
     },
     effectiveConfiguration: {
       agentId: id,

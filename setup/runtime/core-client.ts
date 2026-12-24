@@ -146,14 +146,14 @@ export function createCoreClient({ baseUrl, token, timeoutMs = 15000 }: CoreClie
     releaseLease(taskId: string, leaseId: string): Promise<any> {
       return call('DELETE', `${task(taskId)}/lease`, { leaseId });
     },
-    // REQ-11: a thread's own values. The body of a set and the answer of a get
-    // are the JSON value itself; Core answers `null` for an unset key, and a
-    // set of `null` deletes the key.
+    // REQ-11: a thread's own values. Core answers `null` for an unset key.
+    // A PUT's body is the bare JSON value, and a PUT of `null` deletes the
+    // key (Core interface, as T1 built it).
     getValue(threadId: string, key: string): Promise<any> {
       return call('GET', `${task(threadId)}/values/${enc(key)}`);
     },
     setValue(threadId: string, key: string, value: unknown): Promise<any> {
-      return call('PUT', `${task(threadId)}/values/${enc(key)}`, value);
+      return call('PUT', `${task(threadId)}/values/${enc(key)}`, value === undefined ? null : value);
     },
     deleteValue(threadId: string, key: string): Promise<any> {
       return call('DELETE', `${task(threadId)}/values/${enc(key)}`);

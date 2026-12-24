@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { startFakeCore } from './fake-core.js';
-import { dispatchPrompt, GLOBAL_MODULES, harnessHome, removeScratch, taskEnvelope } from './support.js';
+import { dispatchPrompt, GLOBAL_MODULES, harnessHome, removeScratch, taskEnvelope, TEST_MODULES } from './support.js';
 
 let core;
 before(async () => { core = await startFakeCore(); });
@@ -24,7 +24,7 @@ function drive(home, plan) {
       env: {
         ...process.env, NODE_PATH: GLOBAL_MODULES, PATH: `${home.bin}:${process.env.PATH}`,
         HOME: path.join(home.dir, 'home'), TMPDIR: path.join(home.dir, 'tmp'), TEST_RECORD: home.record,
-        VERTAIR_CORE_URL: core.url, PROJECT_NAME: plan.project,
+        VERTAIR_CORE_URL: core.url, PROJECT_NAME: plan.project, VERTAIR_MODULES_PATH: TEST_MODULES,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
