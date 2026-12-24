@@ -7,14 +7,16 @@ export interface BetaEntry {
   url: string;
   deployedSha: string;
   buildIdentifier: string;
-  buildUrl: string;
+  /** Null when Core recorded no build URL (Core's `build_url` is nullable). */
+  buildUrl: string | null;
   recordedAt: string;
 }
 
 /** One release candidate's preview, as GET /api/prototypes returns it. */
 export interface PreviewEntry {
   url: string;
-  candidateSha: string;
+  /** Null until the Release item's candidate is cut (Core's `candidate_sha` is nullable). */
+  candidateSha: string | null;
   id: string;
   display_name: string;
   status: string;
