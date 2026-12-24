@@ -953,6 +953,49 @@ ENVFILE
   fi
 fi
 
+# --- The project's token for Core's API (Agent Runtime REQ-03, C13) ---
+# The runtime reads the project's own token from VERTAIR_CORE_TOKEN in the
+# project's .env, and the PM Agents container reads the same token from
+# services/pm-agents/credentials/core-tokens/<project>, which its
+# copy-credentials copies to /run/secrets/core/<project>. Both are written
+# here, whether or not .env was just created: a project initialised before
+# the runtime has a .env and no token. A token is issued only when neither
+# place holds one, because the command prints it once. The value is never
+# echoed.
+CORE_TOKEN_DIR="${VERTAIR_CORE_TOKENS_DIR:-$REPO_ROOT/services/pm-agents/credentials/core-tokens}"
+CORE_TOKEN_FILE="$CORE_TOKEN_DIR/$PROJECT_NAME"
+env_token=""
+if [[ -f "$PROJECT_DIR/.env" ]]; then
+  env_token="$(sed -n 's/^VERTAIR_CORE_TOKEN=//p' "$PROJECT_DIR/.env" | tail -n 1)"
+fi
+file_token=""
+if [[ -f "$CORE_TOKEN_FILE" && ! -L "$CORE_TOKEN_FILE" ]]; then
+  file_token="$(head -n 1 "$CORE_TOKEN_FILE")"
+fi
+core_token="${env_token:-$file_token}"
+if [[ -z "$core_token" ]]; then
+  # The Core API container prints the token once on standard output.
+  core_token="$(docker exec core-api python manage.py issue_project_token --project "$PROJECT_NAME" 2>/dev/null | head -n 1 || true)"
+  if [[ -z "$core_token" ]]; then
+    echo "  ** No token for Core's API was issued for $PROJECT_NAME (is the core service running?)."
+    echo "     Re-run this script once it is; the project's runtime cannot reach Core without one."
+  fi
+fi
+if [[ -n "$core_token" ]]; then
+  if [[ -z "$env_token" ]]; then
+    ( umask 077; printf 'VERTAIR_CORE_TOKEN=%s\n' "$core_token" >> "$PROJECT_DIR/.env" )
+    chmod 600 "$PROJECT_DIR/.env"
+    echo "Wrote the project's Core token to $PROJECT_DIR/.env"
+  fi
+  if [[ -z "$file_token" ]]; then
+    mkdir -p "$CORE_TOKEN_DIR"
+    rm -f "$CORE_TOKEN_FILE"
+    ( umask 077; printf '%s\n' "$core_token" > "$CORE_TOKEN_FILE" )
+    echo "Wrote the project's Core token to $CORE_TOKEN_FILE"
+  fi
+fi
+unset core_token env_token file_token
+
 # --- Generate CLAUDE.md stub ---
 if [[ ! -f "$SRC_DIR/CLAUDE.md" ]]; then
   cat > "$SRC_DIR/CLAUDE.md" <<CLAUDEMD
@@ -1194,7 +1237,7 @@ if [[ -z "$CONFIG_FILE" ]]; then
 fi
 echo "  $next_step. docker compose build && docker compose up -d"
 next_step=$((next_step + 1))
-echo "  $next_step. docker compose exec dev node /agent-docs/subscriber.js &"
+echo "  $next_step. docker compose exec dev tini -s -- node /agent-docs/runtime/main.ts &"
 echo ""
 if [[ -z "${GITHUB_URL:-}" ]]; then
   echo "  Git: repository initialised locally. When you've created the GitHub repo:"

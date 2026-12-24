@@ -21,7 +21,7 @@ RUN : "${VERTAIR_UID:?build arg VERTAIR_UID (the uid that owns the project check
  && adduser -D -u "$VERTAIR_UID" -G "$group" vertair
 
 # Install Claude Code CLI globally
-# pm2 runs the Redis subscriber (and, if this project has one, its dev
+# pm2 runs the agent runtime (and, if this project has one, its dev
 # server) as an always-restarted process — see the ENTRYPOINT below.
 RUN npm install -g @anthropic-ai/claude-code redis pm2
 
@@ -34,7 +34,8 @@ RUN apk add --no-cache \
     curl \
     openssh-client \
     ripgrep \
-    github-cli
+    github-cli \
+    tini
 
 # Set working directory
 ENV NODE_PATH=/usr/local/lib/node_modules
@@ -56,7 +57,7 @@ USER vertair
 # its settings (Durable Agent Session Record REQ-01).
 RUN mkdir -p /home/vertair/.claude/projects
 
-# Always (re)start the pm2-managed Redis subscriber as part of the
+# Always (re)start the pm2-managed agent runtime, under tini, as part of the
 # container's actual startup, on every start — including a
 # `docker compose up -d --force-recreate` — instead of relying on a manual
 # post-startup `docker exec ... pm2 start ...`, which silently gets dropped
@@ -75,7 +76,7 @@ RUN mkdir -p /home/vertair/.claude/projects
 # `sh -c "gh auth setup-git && tail -f /dev/null"` example projects use —
 # still becomes the container's actual foreground process via the final
 # `exec "$@"`; this only adds pm2-managed processes ahead of it.
-ENTRYPOINT ["sh", "-c", "pm2 kill >/dev/null 2>&1; pm2 start /agent-docs/subscriber.js --name subscriber; exec \"$@\"", "sh"]
+ENTRYPOINT ["sh", "-c", "pm2 kill >/dev/null 2>&1; pm2 start tini --name subscriber --interpreter none -- -s -- node /agent-docs/runtime/main.ts; exec \"$@\"", "sh"]
 
 # Container stays running for interactive development
 CMD ["bash"]

@@ -319,3 +319,50 @@ for (const stopped of MEMORY_CONTAINERS) {
     assert.equal(record(env).services.memory, 'unhealthy');
   });
 }
+
+// ---- the PM Agents container (Agent Runtime REQ-16) ----
+
+test('REQ-16: step 9 starts the PM Agents container after the reload and the consumer check, and waits until it runs', () => {
+  const root = makeRoot();
+  const env = environment(root);
+  const result = runStep('start-project.sh', env);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+
+  const all = calls(env).map((c) => `${c.cwd}: ${c.command}`);
+  const starts = all.filter((line) => line.includes('pm-agents'));
+  assert.deepEqual(
+    starts.filter((line) => line.includes('compose')),
+    ['services/core: compose up -d --build --force-recreate pm-agents'],
+    'one start, recreated so that a later run reads the current project list'
+  );
+  const start = all.indexOf('services/core: compose up -d --build --force-recreate pm-agents');
+  const scrummasterRestart = all.indexOf('services/scrummaster: compose restart scrummaster');
+  const coreRestart = all.indexOf('services/core: compose restart api consumers');
+  const consumerCheck = all.findIndex((line) => line.includes('XINFO GROUPS'));
+  assert.ok(scrummasterRestart >= 0 && coreRestart >= 0 && consumerCheck >= 0, all.join('\n'));
+  assert.ok(start > scrummasterRestart && start > coreRestart && start > consumerCheck,
+    `the PM Agents container starts after both restarts and after Core consumes the project:\n${all.join('\n')}`);
+  assert.ok(all.some((line, i) => i > start && line.includes('inspect') && line.includes('pm-agents')),
+    'the step waits until the container is running');
+});
+
+test('REQ-16: step 9 fails, and records pm-agents unhealthy, when the PM Agents container does not run', () => {
+  const root = makeRoot();
+  const env = environment(root, { stoppedContainers: ['pm-agents'] });
+  const result = runStep('start-project.sh', env);
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}${result.stderr}`, /PM Agents container is not running/);
+  assert.equal(record(env).services['pm-agents'], 'unhealthy');
+});
+
+test('REQ-16: step 3 starts every service of Core\'s compose file except pm-agents, and the step list names the PM Agents at step 9', () => {
+  const compose = fs.readFileSync(path.join(REPO_ROOT, 'services', 'core', 'docker-compose.yml'), 'utf8');
+  const services = compose.slice(compose.indexOf('\nservices:\n'), compose.indexOf('\nnetworks:\n'))
+    .split('\n').map((line) => /^  ([a-z][a-z-]*):$/.exec(line)).filter(Boolean).map((m) => m[1]);
+  const startCore = fs.readFileSync(path.join(STARTUP_DIR, 'start-core.sh'), 'utf8');
+  const named = /up -d --build \\\n  ([a-z\- ]+) \\\n/.exec(startCore)[1].split(' ');
+  assert.deepEqual([...named].sort(), services.filter((name) => name !== 'pm-agents').sort(),
+    'step 3 names each service of the file but pm-agents');
+  const list = spawnSync('bash', [path.join(STARTUP_DIR, 'steps.sh'), 'list'], { encoding: 'utf8', timeout: 15000 });
+  assert.match(list.stdout.split('\n').find((line) => line.includes('|start-project|')), /PM Agents container/);
+});

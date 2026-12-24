@@ -4,17 +4,17 @@
 # Built as a project container's image is, from
 # `Docker Templates/Dockerfile-node.template`: the same base, the same
 # non-root agent user created from the VERTAIR_UID and VERTAIR_GID build args,
-# and the same agent runtime, subscriber packages and pm2, so an agent session
+# and the same agent runtime, Redis client and pm2, so an agent session
 # runs here as it does in a project container. Its departures from the
 # template:
 #
-# - Its own ENTRYPOINT (`entrypoint`): it starts one subscriber for each
+# - Its own ENTRYPOINT (`entrypoint`): it starts one runtime for each
 #   project whose `agents` list names a PM Agent, each consuming that
 #   project's PM Agent streams with its own home and temporary directories
-#   (REQ-02), not one subscriber for the container's own project.
+#   (REQ-02), not one runtime for the container's own project.
 # - One user per PM Agent (`agents`), and each session runs as its agent's
 #   user (`session`, through sudo), so a session can read its own library
-#   credential and no other agent's (REQ-23). The subscribers run as the
+#   credential and no other agent's (REQ-23). The runtimes run as the
 #   agent user `vertair`, which no session runs as.
 # - No project checkout at /workspace: the working directory is the
 #   library's working tree, which Core's docker-compose.yml mounts.
@@ -45,7 +45,7 @@ RUN : "${VERTAIR_UID:?build arg VERTAIR_UID (the uid the PM Agents container run
  && if [ -z "$group" ]; then addgroup -g "$VERTAIR_GID" vertair && group=vertair; fi \
  && adduser -D -u "$VERTAIR_UID" -G "$group" vertair
 
-# The agent runtime, the subscriber's Redis client and pm2, the global
+# The agent runtime, the runtime's Redis client and pm2, the global
 # install the template makes for them.
 RUN npm install -g @anthropic-ai/claude-code redis pm2
 
@@ -56,7 +56,8 @@ RUN apk add --no-cache \
     nano \
     curl \
     ripgrep \
-    sudo
+    sudo \
+    tini
 
 ENV NODE_PATH=/usr/local/lib/node_modules
 
@@ -71,9 +72,11 @@ COPY agents enabled-projects.js entrypoint install-credentials copy-credentials 
 # keeps its home and temporary directories. Then the sudo rules: the agent
 # user may run the credential install as root, with no argument, and
 # `session` as each agent's user, keeping its environment (the dispatch
-# context the subscriber gives the session). Each agent's user may run one
+# context the runtime gives the session). Each agent's user may run one
 # command, fetch-code, as root, with no argument (Shovel Ready Audit Story
-# REQ-05's precondition); no other rule names it.
+# REQ-05's precondition); no other rule names it. The runtime cancels a PM
+# Agent's turn through `sudo -u <agent> /bin/kill` (Agent Runtime REQ-13),
+# so the agent user may also run that one command as each agent's user.
 # /run/pm-agents-source holds the operator's credential directories, mounted
 # beneath it; only root can enter it.
 RUN set -eu \
@@ -93,6 +96,7 @@ RUN set -eu \
       mkdir "$state/sessions/$agent" && chown "$agent" "$state/sessions/$agent" && chmod 0700 "$state/sessions/$agent"; \
       printf 'Defaults>%s !env_reset\nvertair ALL=(%s) NOPASSWD: %s/session\n' "$agent" "$agent" "$lib" >> "$rules"; \
       printf '%s ALL=(root) NOPASSWD: %s/fetch-code ""\n' "$agent" "$lib" >> "$rules"; \
+      printf 'vertair ALL=(%s) NOPASSWD: /bin/kill\n' "$agent" >> "$rules"; \
     done < "$lib/agents" \
  && chmod 0440 "$rules" \
  && visudo -c -f "$rules"
@@ -103,9 +107,9 @@ WORKDIR /var/lib/vertair/library-work
 # pm2 create their folders under the directories the entrypoint gives them.
 USER vertair
 
-# Replaces the template's ENTRYPOINT, which starts one subscriber for the
-# container's own project: this one starts one per enabled project, then
-# runs the container's command.
+# Replaces the template's ENTRYPOINT, which starts one runtime for the
+# container's own project: this one starts one per enabled project, each under
+# `tini -s` (Agent Runtime REQ-13), then runs the container's command.
 ENTRYPOINT ["/usr/local/lib/pm-agents/entrypoint"]
 
 CMD ["tail", "-f", "/dev/null"]
