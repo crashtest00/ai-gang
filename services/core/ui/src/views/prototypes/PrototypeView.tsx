@@ -21,7 +21,8 @@ function RecordedUrl({ value, label }: { value: string; label?: string }) {
   );
 }
 
-const short = (sha: string) => (sha === '' ? '—' : sha.slice(0, 7));
+/** A commit shortened to seven characters; an empty or missing commit (a candidate not yet cut) shows as "—" (REQ-02). */
+const short = (sha: string | null) => (sha === null || sha === '' ? '—' : sha.slice(0, 7));
 
 function Empty() {
   return <p className="text-muted-foreground">This project has recorded none.</p>;
@@ -94,11 +95,16 @@ export function PrototypeView({ route, go }: { route: PrototypesRoute; go: (next
                       <span>
                         Time: <time data-field="time">{b.recordedAt}</time>
                       </span>
-                      {b.buildUrl !== '' && isWebUrl(b.buildUrl) && (
-                        <a href={b.buildUrl} target="_blank" rel="noopener noreferrer" data-field="build" className="text-primary">
-                          Build {b.buildIdentifier}
-                        </a>
-                      )}
+                      {b.buildUrl !== null && b.buildUrl !== '' &&
+                        (isWebUrl(b.buildUrl) ? (
+                          <a href={b.buildUrl} target="_blank" rel="noopener noreferrer" data-field="build" className="text-primary">
+                            Build {b.buildIdentifier}
+                          </a>
+                        ) : (
+                          <span data-field="build">
+                            Build {b.buildIdentifier}: {b.buildUrl}
+                          </span>
+                        ))}
                     </span>
                   </li>
                 ))}

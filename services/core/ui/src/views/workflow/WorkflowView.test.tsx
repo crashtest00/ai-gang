@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { mockApi, renderApp, type MockApi } from '../../testing/mockApi';
 import { LIFECYCLE_STEPS } from './lifecycleFixture';
 import { MINIMUM, mockWorkflow, type MockWorkflowOptions } from './mockWorkflow';
@@ -75,6 +75,66 @@ describe('the statuses tab (REQ-04)', () => {
     expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['alpha', 'beta']);
     await user.selectOptions(picker, 'beta');
     expect(window.location.hash).toBe('#/workflow?project=beta&tab=statuses');
+  });
+
+  test("after a quick project switch, the first project's late answer does not replace the second project's graph", async () => {
+    const api = mockApi({ workItems: ITEMS });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // Holds the first read of alpha's statuses until released, then lets mockWorkflow answer it.
+    let heldOnce = false;
+    api.on(async (req) => {
+      if (req.method === 'GET' && req.path === '/api/projects/alpha/statuses' && !heldOnce) {
+        heldOnce = true;
+        await held;
+      }
+      return undefined;
+    });
+    mockWorkflow(api, { custom: { alpha: [{ status: 'in-qa', baseline: 'in-review' }] }, items: ITEMS });
+    const user = renderApp('#/workflow?project=alpha&tab=statuses');
+    await screen.findByRole('heading', { name: 'Workflow' });
+    await waitFor(() => expect(heldOnce).toBe(true));
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Project' }), 'beta');
+    const g = await graph();
+    await waitFor(() => expect(countOf(g, 'ready')).toBe('1'));
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    const after = await graph();
+    expect(nodes(after)).toEqual(MINIMUM);
+    expect(countOf(after, 'ready')).toBe('1');
+  });
+
+  test("a write begun on one project does not redraw the tab after a switch to another project", async () => {
+    const api = mockApi({ workItems: ITEMS });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // Holds alpha's PUT until released, then lets mockWorkflow answer it.
+    let heldPut = false;
+    api.on(async (req) => {
+      if (req.method === 'PUT' && req.path === '/api/projects/alpha/statuses/in-uat') {
+        heldPut = true;
+        await held;
+      }
+      return undefined;
+    });
+    mockWorkflow(api, { custom: { alpha: [{ status: 'in-qa', baseline: 'in-review' }] }, items: ITEMS });
+    const user = renderApp('#/workflow?project=alpha&tab=statuses');
+    await screen.findByRole('heading', { name: 'Workflow' });
+    await graph();
+    await user.type(await screen.findByRole('textbox', { name: 'New status' }), 'in-uat');
+    await user.click(screen.getByRole('button', { name: 'Add status' }));
+    await waitFor(() => expect(heldPut).toBe(true));
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Project' }), 'beta');
+    await waitFor(async () => expect(countOf(await graph(), 'ready')).toBe('1'));
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    const after = await graph();
+    expect(nodes(after)).toEqual(MINIMUM);
+    expect(countOf(after, 'ready')).toBe('1');
   });
 
   test('clicking a count opens the task view filtered to the project and the status', async () => {

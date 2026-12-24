@@ -62,7 +62,8 @@ export function WorkflowView({ route, go }: { route: WorkflowRoute; go: (next: R
                   ))}
                 </select>
               </label>
-              <StatusesTab project={project} />
+              {/* Keyed by project, so a write begun on one project cannot redraw another project's tab after a switch. */}
+              <StatusesTab key={project} project={project} />
             </>
           )}
         </>

@@ -7,7 +7,7 @@ import { AIG, PAGE_SIZE } from './queries';
 /** A statement's category, as its metadata graph gives it (`aig:category`). */
 export type Category = 'derived' | 'open' | 'promoted' | 'other';
 
-export const CATEGORY_IRIS: Record<string, Category> = {
+const CATEGORY_IRIS: Record<string, Category> = {
   [`${AIG}DerivedFact`]: 'derived',
   [`${AIG}Assertion`]: 'open',
   [`${AIG}PromotedFact`]: 'promoted',

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { GateError } from '../../platform/api';
 import { refusalText } from '../../platform/library';
 import { deleteStatus, putStatus, readStatuses, type ProjectStatuses } from '../../platform/statuses';
@@ -40,8 +40,13 @@ export function StatusesTab({ project }: { project: string }) {
   const [name, setName] = useState('');
   const [baseline, setBaseline] = useState('ready');
 
+  const generation = useRef(0);
+
+  /** Reads the project's statuses and counts; an answer that a later read has overtaken (a quick project switch) is dropped. */
   const load = useCallback(async () => {
+    const mine = ++generation.current;
     const [s, items] = await Promise.all([readStatuses(project), readWorkItems({ project })]);
+    if (mine !== generation.current) return;
     const c: Record<string, number> = {};
     for (const i of items) c[i.status] = (c[i.status] ?? 0) + 1;
     setStatuses(s);
