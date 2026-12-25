@@ -419,15 +419,19 @@ test('REQ-02: a new head commit starts a new bound', async t => {
   assert.match(w.comments[0].body, /head commit head-2/);
 });
 
-test('REQ-02: a pull request that is closed ends its stall', async t => {
-  const w = world(t);
-  w.add('A', { pulls: [1] });
-  w.pull(1);
-  await w.check();
-  w.pull(1, null);
-  await w.check();
-  assert.deepEqual(w.records(), []);
-});
+for (const [name, reading] of [['is closed', null], ['conflicts', { mergeState: 'conflicting' }]]) {
+  test(`REQ-02: a pull request that ${name} ends its stall`, async t => {
+    const w = world(t);
+    w.add('A', { pulls: [1] });
+    w.hold('A', 'blocker');
+    w.pull(1);
+    await w.check();
+    assert.equal(w.records().length, 1);
+    w.pull(1, reading);
+    await w.check();
+    assert.deepEqual(w.records(), []);
+  });
+}
 
 for (const [name, reading] of [
   ['whether the pull request conflicts', { mergeState: 'unknown' }],
@@ -550,15 +554,23 @@ test('REQ-03: a hold that ends with its dispatch during the check does not repor
   w.add('V', { agent: QE });
   w.hold('V', 'blocker');
   w.now += 300 * MINUTE;
-  // The offer sends the held dispatch between two reads of the check.
-  const readHolds = admission.readHolds;
-  t.mock.method(admission, 'readHolds', async project => {
-    const holds = await readHolds(project);
-    w.dispatch('V', 'dispatch-2-of-V');
-    w.hold('V', null);
-    return holds;
-  });
   await w.check();
+  // The offer sends the held dispatch after the check's first read, whether
+  // that is of the holds or of the item in flight.
+  let sent = false;
+  const thenSend = read => async (...args) => {
+    const value = await read(...args);
+    if (!sent) {
+      sent = true;
+      w.dispatch('V', 'dispatch-2-of-V');
+      w.hold('V', null);
+    }
+    return value;
+  };
+  t.mock.method(admission, 'readHolds', thenSend(admission.readHolds));
+  t.mock.method(canonicalWorkItems, 'getWorkItem', thenSend(canonicalWorkItems.getWorkItem));
+  await w.check();
+  assert.equal(sent, true);
   assert.deepEqual(w.comments, []);
 });
 
@@ -581,15 +593,28 @@ test('REQ-03: a dispatch more than seven days old makes no record and leaves the
   assert.deepEqual(w.records(), []);
 });
 
-test('REQ-03: an in-review item with no Quality Engineer work item, and a flight with no latest dispatch, get no comment', async t => {
+test('REQ-03: an in-review item with no Quality Engineer work item, and a flight with no latest dispatch, get no comment and hide no other stall', async t => {
   const w = world(t);
   w.add('A', { status: 'in-review', pulls: [1] });
   w.pull(1, { hasBuild: true });
   w.add('V', { agent: QE });
+  w.add('W', { agent: QE });
   const key = admission.recordsKey('flights', 'acme');
   const flights = JSON.parse(w.redis.get(key));
   delete flights.V.latestDispatch;
   w.redis.set(key, JSON.stringify(flights));
   await long(w);
-  assert.deepEqual([w.commands, w.records()], [[], []]);
+  assert.deepEqual(w.commands.map(command => command.workItemId), ['W']);
 });
+
+for (const status of ['ready', 'needs-clarification']) {
+  test(`REQ-03: an item that returned to ${status} gets no comment, and its record ends`, async t => {
+    const w = world(t);
+    w.add('V', { agent: QE });
+    await w.check();
+    assert.equal(w.records().length, 1);
+    w.move('V', status);
+    await long(w);
+    assert.deepEqual([w.comments, w.records()], [[], []]);
+  });
+}
