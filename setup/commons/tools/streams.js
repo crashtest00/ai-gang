@@ -502,7 +502,19 @@ function createConsumer(client, {
       // up to blockMs for it to time out on its own — shutdown must be
       // prompt without abandoning work (the entry stays pending/reclaimable
       // either way, since nothing here acks it).
-      if (readClient) await readClient.disconnect().catch(() => {});
+      //
+      // A failed disconnect is ignored, and that has to include one thrown
+      // synchronously: on a client that is already closed (a second stop()),
+      // some `redis` releases' disconnect() throws ClientClosedError from
+      // destroy() before it returns a promise, so a `.catch()` on its result
+      // never sees it (BF-070). Awaiting inside try catches both.
+      if (readClient) {
+        try {
+          await readClient.disconnect();
+        } catch {
+          // already closed, or closing failed: either way it is not reading
+        }
+      }
       if (loopPromise) await loopPromise;
     },
   };
