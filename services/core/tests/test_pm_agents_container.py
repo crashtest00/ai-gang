@@ -607,10 +607,12 @@ node -e '
   const fs = require("fs");
   const [record, prompt, dispatchDir] = process.argv.slice(1);
   const mode = p => (fs.statSync(p).mode & 0o7777).toString(8);
+  const skills = dispatchDir + "/session-skills/.claude/skills";
   fs.appendFileSync(record, JSON.stringify({
     argv: process.argv.slice(4), prompt, env: process.env, umask: process.umask().toString(8),
     dispatchDirMode: mode(dispatchDir), stateMode: mode(dispatchDir + "/state"),
     definitionMode: mode(dispatchDir + "/modules/core/instructions/backend-agent.md"),
+    dispatchDir, skills: fs.readdirSync(skills).filter(name => fs.existsSync(`${skills}/${name}/SKILL.md`)).sort(),
   }) + "\\n");
 ' "$TEST_RECORD" "$prompt" "$dispatch_dir" "$@"
 """
@@ -815,7 +817,8 @@ def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_runtime
     """REQ-23 through the runtime's real dispatch path: each session is
     started through sudo as the user named for its agent, by the launcher,
     with a home and temporary directory under that agent's own directory,
-    the snapshot's skills installed there, and the harness's credential."""
+    its own dispatch's skills (Concurrent Sessions REQ-04), and the harness's
+    credential."""
     drafting = pm_runtime.dispatch('pm-drafting', _dispatch_prompt('pm-drafting-agent'))
     assert pm_runtime.status(drafting)['status'] == 'completed'
     adjudicating = pm_runtime.dispatch('pm-adjudicating', _dispatch_prompt('pm-adjudicating-agent'))
@@ -826,13 +829,13 @@ def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_runtime
     # every launch; the PM Agents are granted every tool the tool table maps,
     # so no harness tool is removed and no --disallowedTools is passed.
     model = _tables()['models']['standard']
-    base_args = f'--print --dangerously-skip-permissions --model {model} -'
+    calls = pm_runtime.harness_calls()
     assert pm_runtime.sudo_calls() == [
-        f'-n -u pm-drafting-agent -- {launcher} {HARNESS} {base_args}',
-        f'-n -u pm-adjudicating-agent -- {launcher} {HARNESS} {base_args}',
+        f'-n -u {agent} -- {launcher} {HARNESS} --print --dangerously-skip-permissions --model {model} '
+        f'--add-dir={call["dispatchDir"]}/session-skills -'
+        for call, agent in zip(calls, ['pm-drafting-agent', 'pm-adjudicating-agent'])
     ]
 
-    calls = pm_runtime.harness_calls()
     assert [call['env']['VERTAIR_AGENT_ID'] for call in calls] == ['pm-drafting-agent', 'pm-adjudicating-agent']
     homes = set()
     for call, agent in zip(calls, ['pm-drafting-agent', 'pm-adjudicating-agent']):
@@ -842,13 +845,12 @@ def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_runtime
         assert env['TMPDIR'] == str(own / 'tmp')
         assert env['HOME'] != str(pm_runtime.home)
         homes.add(env['HOME'])
-        # The dispatch's effective skills, kept in its snapshot and installed
-        # in the session's own home by the launcher: exactly the three Agent
-        # Migration REQ-04 names, one of them (requirements-first) from the
-        # core module's skills/ rather than the commons'.
-        skills = Path(env['HOME']) / '.claude' / 'skills'
-        assert sorted(p.name for p in skills.iterdir()) == PM_AGENT_SKILLS
-        assert (skills / 'requirements-first' / 'SKILL.md').is_file()
+        # The dispatch's effective skills, in the session's own dispatch
+        # directory and not in its home: exactly the three Agent Migration
+        # REQ-04 names, one of them (requirements-first) from the core
+        # module's skills/ rather than the commons'.
+        assert call['skills'] == PM_AGENT_SKILLS
+        assert not (Path(env['HOME']) / '.claude' / 'skills').exists()
         assert env['PATH'].split(':')[0] == env['VERTAIR_COMMONS_DIR'] + '/tools'
         assert env['HARNESS_CREDENTIAL'] == 'harness-value'
         assert call['umask'] == '2'
@@ -899,7 +901,8 @@ def test_a_project_container_starts_the_harness_directly_as_before(project_runti
     removed = list(dict.fromkeys(tool for tools in tables['tools'].values() for tool in tools))
     assert removed
     assert call['argv'] == ['--print', '--dangerously-skip-permissions', '--model', model,
-                            f'--disallowedTools={",".join(removed)}', '-']
+                            f'--disallowedTools={",".join(removed)}',
+                            f'--add-dir={call["dispatchDir"]}/session-skills', '-']
     assert call['env']['HOME'] == str(project_runtime.home)
     # The session's agent id is the block's.
     assert call['env']['VERTAIR_AGENT_ID'] == 'pm-drafting-agent'

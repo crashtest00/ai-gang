@@ -5,8 +5,10 @@
 // and `Pin`; each is accepted once, and a block that carries either twice is
 // refused as malformed, as every repeated field is.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SKILLS_PATH, skillsArgument } from '../binding/session-skills.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -89,7 +91,7 @@ export interface Launch {
 // The binding's launch (Agent Definitions REQ-09; Agent Migration REQ-12):
 // from the dispatch prompt, the prompt the session is given (the block
 // removed), the harness's arguments, the environment the block adds, and the
-// skills the session's snapshot installs. The model is passed on every
+// skills the session is given. The model is passed on every
 // launch; a tool the grant lacks is removed by the harness's removal flag, in
 // its `=` form so the list cannot swallow the arguments after it; a step
 // limit becomes the harness's turn flag. `Max session turns` counts the
@@ -161,6 +163,27 @@ export function structuredLaunch(base: Launch, schema: object): Launch {
     skills: [],
     maxSteps: null,
   };
+}
+
+// The launch of a session that finds its own dispatch's skills (Concurrent
+// Sessions REQ-04): the snapshot's effective skills are copied into a folder
+// of their own inside the dispatch directory, laid out and named to the
+// harness as the binding says (setup/binding/session-skills.ts). The folder is
+// no other session's and is removed with the dispatch directory.
+export function launchWithSkills(launch: Launch, snapshot: { dispatchDir: string; commonsDir: string }): Launch {
+  const folder = path.join(snapshot.dispatchDir, 'session-skills');
+  const to = path.join(folder, SKILLS_PATH);
+  const from = path.join(snapshot.commonsDir, 'skills');
+  fs.mkdirSync(to, { recursive: true });
+  if (fs.existsSync(from)) fs.cpSync(from, to, { recursive: true, dereference: true });
+  return { ...launch, args: [...launch.args.slice(0, -1), skillsArgument(folder), ...launch.args.slice(-1)] };
+}
+
+// Removes the skills an earlier version kept in this user's home, where the
+// harness would show them to every session beside the session's own. The
+// runtime calls it once, at start-up.
+export function removeHomeSkills(home: string = os.homedir()): void {
+  fs.rmSync(path.join(home, SKILLS_PATH), { recursive: true, force: true });
 }
 
 // PM Agents REQ-23. In the PM Agents container every agent has a user of its

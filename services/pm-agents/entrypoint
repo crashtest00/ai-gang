@@ -13,8 +13,8 @@
 #      - PROJECT_NAME, the project;
 #      - AGENT_CHANNEL_SUFFIXES, every suffix in the agents list
 #        (pm-drafting,pm-adjudicating);
-#      - its own HOME and TMPDIR, since a runtime assumes it alone writes
-#        its snapshot root and skills directory (setup/dispatch-snapshot.js);
+#      - its own HOME and TMPDIR, so its dispatch directories and its
+#        threads' files are apart from every other project's;
 #      - VERTAIR_SESSION_LAUNCHER, so it runs each session as the session's
 #        agent's own user through `session` (setup/runtime/turn.ts).
 #    A runtime reads its project's token for Core's API from

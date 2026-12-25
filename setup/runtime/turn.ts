@@ -5,9 +5,13 @@
 // The checkout (setup/runtime/checkout.ts): a writer's turn holds the
 // project's checkout lock in Core for the whole turn and runs in the
 // checkout; a verifier's turn runs in a snapshot of it, with no remote and no
-// repository credential. Turns of one runtime process still run one at a
-// time, as the subscriber's did, because each installs its skills into the
-// process's one home directory.
+// repository credential.
+//
+// What a turn reads and writes is its own (Concurrent Sessions REQ-04 to
+// REQ-06): its dispatch directory holds its skills and the record of its
+// processes, its step has its own output file, and an error in one turn is
+// that turn's `failed` result. Turns of one runtime process still run one at
+// a time, through oneTurnAtATime below, which nothing in a turn relies on.
 //
 // The cancel (setup/runtime/cancel.ts): each turn runs under the init program
 // in its subreaper mode, `tini -s`, as the root of a process session of its
@@ -16,16 +20,22 @@
 // tree until none of it is left. A writer whose processes cannot be confirmed
 // ended keeps the checkout lock, so the next writer does not start until an
 // operator removes it. Output the turn writes after its cancel is not kept.
+//
+// Out of memory (Concurrent Sessions REQ-08): every process of a turn has the
+// kernel's highest out-of-memory score adjustment, so one of them is killed
+// before the runtime is. A turn whose harness or root is killed is reported
+// `failed` once the rest of its processes are ended, and is not started again.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 import { killTree } from './cancel.ts';
 import type { KillResult, SignalName } from './cancel.ts';
 import { checkoutRole, makeSnapshot, takeCheckoutLock, verifierEnv } from './checkout.ts';
 import type { CheckoutLock, Snapshot } from './checkout.ts';
-import { sessionCommand } from './launch.ts';
+import { launchWithSkills, sessionCommand } from './launch.ts';
 import type { Launch } from './launch.ts';
 
 const require = createRequire(import.meta.url);
@@ -51,8 +61,23 @@ function oneTurnAtATime(): Promise<() => void> {
 // The turn's root and its cancel (REQ-13)
 // ---------------------------------------------------------------------------
 
-// The init program each turn runs under, in its subreaper mode.
-const INIT = ['tini', '-s', '--'];
+// What starts each turn: a shell that raises its own out-of-memory score
+// adjustment to the highest value, writes its process id, start time and
+// process session to the dispatch directory's `turn.root` ($1), and then
+// becomes the init program, in its subreaper mode. The process keeps its id
+// and start time through `exec`, and everything below it inherits the
+// adjustment. The harness does not start when either step fails, nor when the
+// record is gone again, because a sweep took the directory (pruneSnapshotRoot
+// in setup/dispatch-snapshot.js).
+const START = [
+  'fail() { echo "the turn could not be started: $1" >&2; exit 126; }',
+  'record=$1; shift',
+  'echo 1000 > /proc/self/oom_score_adj || fail "its out-of-memory score adjustment could not be set"',
+  'read -r stat < /proc/self/stat',
+  'root() { echo "$1 ${22} $6" > "$record"; }',
+  'root $stat && [ -s "$record" ] || fail "its process could not be recorded"',
+  'exec tini -s -- "$@"',
+].join('\n');
 
 // How long a cancelled turn whose processes are all gone waits for its
 // output streams to close.
@@ -68,6 +93,74 @@ function signalAsSessionUser(user: string) {
   return async (pids: number[], signal: SignalName) => {
     await runFile('sudo', ['-n', '-u', user, '--', KILL_AS_USER, `-${signal.slice(3)}`, ...pids.map(String)], { timeout: 5000 });
   };
+}
+
+// The processes started from one dispatch directory, found by the
+// VERTAIR_COMMONS_DIR every process of its turn inherits. The process tree
+// cannot find these once the turn's root is gone: a process in a session of
+// its own is then re-parented away from the turn. Another user's environment
+// is unreadable, so a PM Agent's processes are looked for as the agent's
+// user, through the launcher, with the image's BusyBox tools.
+const FIND_AS_USER = [
+  'for file in /proc/[0-9]*/environ; do',
+  '  { tr "\\0" "\\n" < "$file"; } 2>/dev/null | grep -qxF -- "$1" && echo "$file"',
+  'done',
+  'exit 0',
+].join('\n');
+
+async function processesOf(dispatchDir: string, agentId: string | undefined, launcher: string): Promise<number[]> {
+  const variable = `VERTAIR_COMMONS_DIR=${path.join(dispatchDir, 'commons')}`;
+  const found: number[] = [];
+  for (const name of fs.readdirSync('/proc')) {
+    if (!/^[0-9]+$/.test(name) || Number(name) === process.pid) continue;
+    try {
+      if (fs.readFileSync(`/proc/${name}/environ`, 'utf8').split('\0').includes(variable)) found.push(Number(name));
+    } catch { /* gone, or another user's */ }
+  }
+  if (launcher && agentId) {
+    const { stdout } = await runFile('sudo', ['-n', '-u', agentId, '--', launcher, 'sh', '-c', FIND_AS_USER, 'sh', variable], {
+      timeout: 5000,
+      // The search itself is no process of the turn.
+      env: { ...process.env, VERTAIR_COMMONS_DIR: path.dirname(dispatchDir) },
+    });
+    for (const match of stdout.matchAll(/^\/proc\/(\d+)\//gm)) if (!found.includes(Number(match[1]))) found.push(Number(match[1]));
+  }
+  return found;
+}
+
+// Ends every process of a turn: those in its root's tree, when `rootPid` is
+// given, then any the tree no longer reaches.
+async function endProcesses(rootPid: number | null, dispatchDir: string, agentId: string | undefined, graceMs: number): Promise<KillResult> {
+  const launcher = process.env.VERTAIR_SESSION_LAUNCHER || '';
+  const options = { graceMs, signalAs: launcher && agentId ? signalAsSessionUser(agentId) : undefined };
+  const started = Date.now();
+  let found = 0;
+  let pids = rootPid === null ? await processesOf(dispatchDir, agentId, launcher) : [rootPid];
+  while (pids.length) {
+    const ends = await Promise.all(pids.map(pid => killTree(pid, options)));
+    found += Math.max(...ends.map(end => end.found));
+    const survivors = [...new Set(ends.flatMap(end => end.survivors))];
+    if (survivors.length) return { confirmed: false, found, survivors, elapsedMs: Date.now() - started };
+    pids = await processesOf(dispatchDir, agentId, launcher);
+  }
+  return { confirmed: true, found, survivors: [], elapsedMs: Date.now() - started };
+}
+
+// Ends what is left of a turn whose runtime is gone, for the start-up sweep
+// (pruneSnapshotRoot in setup/dispatch-snapshot.js). The recorded root is
+// signalled only while the process id still names the process that wrote the
+// record.
+export async function endLeftTurn(
+  left: { dispatchDir: string; agentId?: string; threadId?: string; root: { pid: number; start: string } | null },
+  graceMs: number,
+): Promise<KillResult> {
+  const running = left.root !== null && snapshots.processStart(left.root.pid) === left.root.start;
+  const end = await endProcesses(running ? left.root!.pid : null, left.dispatchDir, left.agentId, graceMs);
+  if (end.found) {
+    console.log(`[runtime] Thread ${left.threadId ?? 'unknown'} had a turn left running by an earlier runtime: `
+      + `${end.found} processes found, ${end.survivors.length} still running after ${end.elapsedMs} ms`);
+  }
+  return end;
 }
 
 // ---------------------------------------------------------------------------
@@ -132,15 +225,24 @@ export interface Turn {
 // in the thread directory's file.
 const RECORD_OUTPUT_LIMIT = 64 * 1024;
 
+// The part of a failed turn's output that becomes its diagnostic.
+const DIAGNOSTIC_LIMIT = 500;
+
+// The exit status the init program gives for a harness that SIGKILL ended.
+const KILLED = 137;
+
 export function runTurn(spec: TurnSpec): Turn {
   const launcher = process.env.VERTAIR_SESSION_LAUNCHER || '';
   let cancelled: string | null = null;
   let ended = false;
+  // Set once the runtime has begun to end the turn's processes, for whatever
+  // reason: that reason decides the result.
+  let ending = false;
   // Set once the turn's root is started: begins the cancel's process walk.
   let onCancel: (() => void) | null = null;
 
   const cancel = (reason: string) => {
-    if (ended || cancelled) return;
+    if (ended || ending || cancelled) return;
     cancelled = reason;
     console.log(`[runtime] Cancelling the turn on ${spec.threadId}: ${reason}`);
     if (onCancel) onCancel();
@@ -175,10 +277,12 @@ export function runTurn(spec: TurnSpec): Turn {
           }
           if (cancelled) return cancelledResult();
         }
-        const command = sessionCommand(spec.launch, launcher);
+        let command: { file: string; args: string[] };
+        let rootRecord: string;
         try {
           snapshot = snapshots.createSnapshot({ skills: spec.launch.skills });
-          snapshots.installSkills(snapshot);
+          command = sessionCommand(launchWithSkills(spec.launch, snapshot), launcher);
+          rootRecord = snapshots.recordTurn(snapshot, { agentId: spec.launch.agentId, threadId: spec.threadId, outputFile: spec.outputFile });
           if (launcher) shareSnapshotWithSession(snapshot);
         } catch (err: any) {
           if (snapshot) { try { snapshots.removeSnapshot(snapshot); } catch { /* best effort */ } }
@@ -217,75 +321,131 @@ export function runTurn(spec: TurnSpec): Turn {
           + (launcher ? `, as that agent's own user through ${launcher}` : ''),
         );
         const ran = await new Promise<{ result: TurnResult; confirmed: boolean }>(resolve => {
-          const out = fs.openSync(spec.outputFile, 'a', 0o640);
           let output = '';
           let stderr = '';
           let dropped = 0;
+          let outputError: any = null;
           let wallTimer: NodeJS.Timeout | null = null;
+          let out: number | null = null;
           let markClosed!: () => void;
           const closed = new Promise<void>(r => { markClosed = r; });
           const finish = (r: TurnResult, sure = true) => {
             if (ended) return;
             ended = true;
             if (wallTimer) clearTimeout(wallTimer);
-            if (dropped) {
-              try { fs.writeSync(out, `[runtime] ${dropped} bytes of output after the cancel were not kept\n`); } catch { /* closed */ }
+            if (out !== null) {
+              if (dropped) note(`${dropped} bytes of output after the turn was ended were not kept`);
+              try { fs.closeSync(out); } catch { /* closed */ }
             }
-            try { fs.closeSync(out); } catch { /* closed */ }
             resolve({ result: r, confirmed: sure });
           };
-          // REQ-13: what the turn writes after its cancel is not kept.
-          const keep = (chunk: Buffer, isErr: boolean) => {
-            if (cancelled) { dropped += chunk.length; return; }
-            fs.writeSync(out, chunk);
-            if (isErr) { if (stderr.length < 500) stderr += chunk.toString(); }
-            else output = (output + chunk.toString()).slice(-RECORD_OUTPUT_LIMIT);
+          const note = (line: string) => {
+            try { fs.writeFileSync(out as number, `[runtime] ${line}\n`); } catch { /* the file refuses writes */ }
           };
+          const outputFailed = (err: any): TurnResult => ({
+            outcome: 'failed', reason: 'output_write_failed',
+            diagnostic: `the turn's output file ${spec.outputFile} cannot be written: ${err.message}`, output, pid,
+          });
+          const startFailed = (err: any): TurnResult => (
+            { outcome: 'failed', reason: `exit_code_${err.code ?? 'unknown'}`, diagnostic: err.message, output, pid }
+          );
+          let pid: number | undefined;
+
+          // Ends the turn's processes, then the turn with the result
+          // `resultOf` gives, whose diagnostic is replaced when their end
+          // cannot be confirmed.
+          const endWith = (what: string, resultOf: () => TurnResult) => {
+            if (ended || ending || pid === undefined) return;
+            ending = true;
+            endProcesses(pid, snapshot.dispatchDir, spec.launch.agentId, spec.graceMs).then(async (k: KillResult) => {
+              if (!k.confirmed) {
+                console.error(`[runtime] The ${what} turn on ${spec.threadId} still has processes ${k.survivors.join(', ')} `
+                  + `after ${k.elapsedMs} ms; their end cannot be confirmed`);
+                finish({ ...resultOf(), diagnostic: `processes ${k.survivors.join(', ')} could not be confirmed ended` }, false);
+                return;
+              }
+              console.log(`[runtime] The ${what} turn on ${spec.threadId} ended: ${k.found} processes gone in ${k.elapsedMs} ms`);
+              await Promise.race([closed, new Promise(r => setTimeout(r, CLOSE_WAIT_MS))]);
+              finish(resultOf());
+            }).catch((err: any) => {
+              console.error(`[runtime] The ${what} turn's process walk failed on ${spec.threadId}: ${err.message}`);
+              finish({ ...resultOf(), diagnostic: `the process walk failed: ${err.message}` }, false);
+            });
+          };
+
+          // Agent Runtime REQ-13: what the turn writes after its cancel is
+          // not kept. A write that fails ends the turn as a cancel does.
+          const keep = (chunk: Buffer, isErr: boolean) => {
+            if (ended) return;
+            if (cancelled || outputError) { dropped += chunk.length; return; }
+            if (isErr) { if (stderr.length < DIAGNOSTIC_LIMIT) stderr += chunk.toString(); }
+            else output = (output + chunk.toString()).slice(-RECORD_OUTPUT_LIMIT);
+            try {
+              fs.writeFileSync(out as number, chunk);
+            } catch (err: any) {
+              outputError = err;
+              console.error(`[runtime] Ending the turn on ${spec.threadId}: its output cannot be written: ${err.message}`);
+              endWith('unwritable', () => outputFailed(err));
+            }
+          };
+          // The harness's own message: its standard error, or the end of its
+          // standard output when it wrote none.
+          const lastWords = () => (stderr ? stderr.slice(0, DIAGNOSTIC_LIMIT) : output.slice(-DIAGNOSTIC_LIMIT)) || undefined;
+
+          try {
+            out = fs.openSync(spec.outputFile, 'a', 0o640);
+          } catch (err: any) {
+            finish(outputFailed(err));
+            return;
+          }
           // The init program is the turn's root, the leader of a process
           // session of its own, and the subreaper of every process the turn
           // starts.
-          const child = spawn(INIT[0], [...INIT.slice(1), command.file, ...command.args], {
-            env, cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
-          });
-          const pid = child.pid;
-          child.stdout!.on('data', (chunk: Buffer) => keep(chunk, false));
-          child.stderr!.on('data', (chunk: Buffer) => keep(chunk, true));
+          let child: ChildProcess;
+          try {
+            child = spawn('/bin/sh', ['-c', START, 'sh', rootRecord, command.file, ...command.args], {
+              env, cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
+            });
+          } catch (err: any) {
+            finish(startFailed(err));
+            return;
+          }
           child.on('error', (err: any) => {
             markClosed();
-            finish({ outcome: 'failed', reason: `exit_code_${err.code ?? 'unknown'}`, diagnostic: err.message, output, pid });
+            finish(startFailed(err));
           });
-          child.on('close', (code: number | null, signal: string | null) => {
+          pid = child.pid;
+          // A process that could not be started has no id, and no streams
+          // either when open files ran out: its `error` event ends the turn.
+          if (pid === undefined) return;
+          child.stdout!.on('data', (chunk: Buffer) => keep(chunk, false));
+          child.stderr!.on('data', (chunk: Buffer) => keep(chunk, true));
+          // A SIGKILL the runtime did not send. What the turn started may
+          // still run and hold its output open, so this does not wait for
+          // `close`.
+          child.on('exit', (code: number | null, signal: string | null) => {
+            if (cancelled || outputError || (code !== KILLED && signal === null)) return;
+            endWith('killed', () => {
+              const said = lastWords();
+              const killed = signal === null || signal === 'SIGKILL';
+              return {
+                outcome: 'failed', reason: `exit_code_${code ?? signal}`, output, pid,
+                diagnostic: (killed ? 'the session was killed (SIGKILL); exhausted memory is the usual cause' : `the session was ended by ${signal}`)
+                  + (said ? `. It last wrote: ${said}` : ''),
+              };
+            });
+          });
+          child.on('close', (code: number | null) => {
             markClosed();
-            if (cancelled) return; // the cancel's process walk ends the turn
-            const diagnostic = stderr ? stderr.slice(0, 500) : undefined;
+            if (cancelled || ending) return; // the process walk ends the turn
             if (code === 0) finish({ outcome: 'completed', output, pid });
-            else finish({ outcome: 'failed', reason: `exit_code_${code ?? signal ?? 'unknown'}`, diagnostic, output, pid });
+            else finish({ outcome: 'failed', reason: `exit_code_${code ?? 'unknown'}`, diagnostic: lastWords(), output, pid });
           });
           onCancel = () => {
-            try { fs.writeSync(out, `[runtime] Cancelled (${cancelled}); output after this point is not kept\n`); } catch { /* closed */ }
-            if (pid === undefined) return;
-            const reason = cancelled as string;
-            killTree(pid, {
-              graceMs: spec.graceMs,
-              signalAs: launcher ? signalAsSessionUser(spec.launch.agentId) : undefined,
-            }).then(async (k: KillResult) => {
-              const diagnostic = stderr ? stderr.slice(0, 500) : undefined;
-              if (!k.confirmed) {
-                console.error(`[runtime] The cancelled turn on ${spec.threadId} still has processes ${k.survivors.join(', ')} `
-                  + `after ${k.elapsedMs} ms; their end cannot be confirmed`);
-                finish({
-                  outcome: 'cancelled', reason, output, pid,
-                  diagnostic: `processes ${k.survivors.join(', ')} could not be confirmed ended`,
-                }, false);
-                return;
-              }
-              console.log(`[runtime] The cancelled turn on ${spec.threadId} ended: ${k.found} processes gone in ${k.elapsedMs} ms`);
-              await Promise.race([closed, new Promise(r => setTimeout(r, CLOSE_WAIT_MS))]);
-              finish({ outcome: 'cancelled', reason, diagnostic, output, pid });
-            }, (err: any) => {
-              console.error(`[runtime] The cancel's process walk failed on ${spec.threadId}: ${err.message}`);
-              finish({ outcome: 'cancelled', reason, output, pid, diagnostic: `the process walk failed: ${err.message}` }, false);
-            });
+            note(`Cancelled (${cancelled}); output after this point is not kept`);
+            endWith('cancelled', () => (
+              { outcome: 'cancelled', reason: cancelled as string, diagnostic: stderr ? stderr.slice(0, DIAGNOSTIC_LIMIT) : undefined, output, pid }
+            ));
           };
           // A cancel that arrived while the turn was being prepared.
           if (cancelled) onCancel();
@@ -300,7 +460,9 @@ export function runTurn(spec: TurnSpec): Turn {
         confirmed = ran.confirmed;
         return ran.result;
       } finally {
-        if (snapshot) {
+        // With processes that may still run, the directory and its record
+        // stay for the next start-up's sweep to end them.
+        if (snapshot && confirmed) {
           try { snapshots.removeSnapshot(snapshot); } catch (err: any) {
             console.error(`[runtime] Could not remove snapshot ${snapshot.dispatchDir}: ${err.message}`);
           }
@@ -314,7 +476,13 @@ export function runTurn(spec: TurnSpec): Turn {
         else console.error(`[runtime] ${spec.threadId} keeps the checkout lock ${lock.lockId}: an operator must remove it once its processes are gone`);
       }
     }
-  })();
+  })().catch((err: any): TurnResult => {
+    // Concurrent Sessions REQ-06: whatever else goes wrong in a turn is that
+    // turn's failure, reported at once.
+    ended = true;
+    console.error(`[runtime] The turn on ${spec.threadId} failed: ${err.message}`);
+    return { outcome: 'failed', reason: 'turn_error', diagnostic: err.message, output: '' };
+  });
 
   return { result, cancel };
 }
