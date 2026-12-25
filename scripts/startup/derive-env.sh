@@ -82,6 +82,16 @@
 #     searches for BLOCKED markers nor the agent definitions it validates
 #     paths against.
 #
+#     JENKINS_URL is the address ScrumMaster triggers the release-flow jobs
+#     at, and ScrumMaster refuses to start without it. This flow fills it in
+#     only when the file has no value for it (the line is missing, empty or
+#     only blanks), with http://vertair-jenkins:8080: Jenkins' container name
+#     on the shared vertair network (jenkins/docker-compose.yml). It is never
+#     copied from the platform .env, whose JENKINS_URL is Jenkins' public
+#     address, the one GitHub's webhook calls. A value already there, set by
+#     hand for a Jenkins at another address, is left exactly as it is and is
+#     never printed, since it may carry a token.
+#
 # Every derived file carries secrets copied from .env, and all three
 # (services/core/.env, services/memory/.env, services/scrummaster/.env) are
 # ignored by git (the repository's .gitignore ignores .env at every level). They
@@ -287,6 +297,14 @@ set_env_var "$SM_ENV" REDIS_HOST vertair-redis
 set_env_var "$SM_ENV" REDIS_PORT 6379
 set_env_var "$SM_ENV" PORT 9000
 log "set VERTAIR_HOME=$VERTAIR_ROOT in $SM_ENV"
+
+# ScrumMaster refuses to start without JENKINS_URL. Filled in only when the
+# file has no value for it; an existing value is kept and never printed.
+SM_JENKINS_URL="http://vertair-jenkins:8080"
+if ! grep -qE '^[[:space:]]*JENKINS_URL=[[:space:]]*[^[:space:]]' "$SM_ENV"; then
+  set_env_var "$SM_ENV" JENKINS_URL "$SM_JENKINS_URL"
+  log "set JENKINS_URL=$SM_JENKINS_URL in $SM_ENV"
+fi
 
 # --- PM Agents' harness credential ------------------------------------
 # The configured method, through the same validator that gated the run (the
