@@ -318,15 +318,17 @@ function startConflictChecks() {
 // Repair marks (REQ-09)
 // ---------------------------------------------------------------------------
 
-// The job path of the integration branch's build. A pull request's build has
-// its own, such as `/job/PR-7/`.
-const isIntegrationBuild = buildUrl => typeof buildUrl === 'string' && buildUrl.includes('/job/dev/');
+// Whether the last job in the URL is the integration branch's. A pull request's
+// build ends in its own, such as `/job/PR-7/`, also below a folder or a
+// pipeline that is itself called `dev`.
+const isIntegrationBuild = buildUrl => typeof buildUrl === 'string' && /\/job\/dev(?!.*\/job\/)\//.test(buildUrl);
 
 // Run a pipeline retry's redispatch with its item marked as the repair of the
 // failed integration build. The mark comes first, so a hold carries it, and an
 // arrival waits for the repair from its first moment. It is taken back when the
-// redispatch throws or dispatches nobody, except when the gate holds it. An
-// earlier build's mark then comes back. A redelivery keeps the mark's time.
+// redispatch throws or dispatches nobody, except when the gate holds it or an
+// earlier delivery of the same dispatch already sent it. An earlier build's mark
+// then comes back. A redelivery keeps the mark's time.
 async function withRepairMark({ project, workItemId, buildUrl, dispatchId }, redispatch) {
   if (!isIntegrationBuild(buildUrl)) return redispatch();
   let before = null;
@@ -335,8 +337,11 @@ async function withRepairMark({ project, workItemId, buildUrl, dispatchId }, red
     before = current || null;
     return { workItemId, buildUrl, markedAt: new Date().toISOString() };
   });
-  const takeBack = () => updateRecord('repairs', project, workItemId, current =>
-    (current && current.buildUrl === buildUrl ? before : current));
+  const takeBack = async () => {
+    if (await admission.wasSent(dispatchId)) return;
+    await updateRecord('repairs', project, workItemId, current =>
+      (current && current.buildUrl === buildUrl ? before : current));
+  };
   let result;
   try {
     result = await redispatch();

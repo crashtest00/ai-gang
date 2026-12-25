@@ -735,6 +735,7 @@ async function runOfferPass(projectName) {
       if (full) await admission.clarifyForStoppedBlockers(full);
     });
   }
+  await tryOne('the flight records', () => admission.dropEndedFlights(projectName));
   await tryOne('the repair marks', () => admission.dropEndedRepairs(projectName));
 
   const priorities = new Map(listed.map(item => [String(item.id), item.priority]));

@@ -1932,3 +1932,102 @@ test('REQ-11: a mark set after its item finished survives a pass, and one that f
   await offerHeldWork(PROJECT);
   assert.deepEqual(Object.keys(w.records('repairs')), ['S']);
 });
+
+// ---------------------------------------------------------------------------
+// Two attempts for one item, and records that no admission cleans up
+// ---------------------------------------------------------------------------
+
+// A, whose offer and whose cleared block are both waiting inside their send.
+// `sends[0]` ends the offer's send and `sends[1]` the cleared block's.
+async function sentTwiceAtOnce(t) {
+  const w = world(t);
+  w.add('blocker');
+  w.add('A', { files: ['src/a/'] });
+  w.block('A', 'blocker');
+  await arrive('A', 'ev-1');
+  w.items.blocker.history = [];
+  w.move('blocker', 'done');
+  const sends = [];
+  const send = handlers.dispatchTask;
+  const gate = t.mock.method(handlers, 'dispatchTask', async (...args) => {
+    await new Promise((resolve, reject) => sends.push({ resolve, reject }));
+    return send(...args);
+  });
+  const until = async count => { while (sends.length < count) await new Promise(resolve => setTimeout(resolve, 5)); };
+  const offer = offerHeldWork(PROJECT);
+  await until(1);
+  const cleared = clearBlock('A', 'ev-2').then(() => null, err => err);
+  await until(2);
+  return { w, sends, offer, cleared, open: () => gate.mock.restore() };
+}
+
+for (const failsFirst of [0, 1]) {
+  test(`REQ-01: a send that fails leaves the flight to the other attempt that is still sending (attempt ${failsFirst + 1} fails)`, async t => {
+    const { w, sends, offer, cleared, open } = await sentTwiceAtOnce(t);
+    const ends = [offer, cleared];
+    sends[failsFirst].reject(new Error('Redis went away'));
+    await ends[failsFirst];
+    assert.ok(w.records('flights').A, 'the other attempt is still sending');
+    sends[1 - failsFirst].resolve();
+    await ends[1 - failsFirst];
+    open();
+    assert.equal(w.sentTo('A'), 1);
+    assert.ok(w.records('flights').A.publishedAt);
+    w.add('Y', { files: ['src/a/'] });
+    await arrive('Y');
+    assert.equal(w.sentTo('Y'), 0);
+  });
+
+  test(`REQ-01: when both attempts fail, the last one frees the item (attempt ${failsFirst + 1} fails first)`, async t => {
+    const { w, sends, offer, cleared, open } = await sentTwiceAtOnce(t);
+    const ends = [offer, cleared];
+    for (const n of [failsFirst, 1 - failsFirst]) {
+      sends[n].reject(new Error('Redis went away'));
+      await ends[n];
+    }
+    open();
+    assert.deepEqual(w.records('flights'), {});
+    w.add('Y', { files: ['src/a/'] });
+    await arrive('Y');
+    assert.equal(w.sentTo('Y'), 1);
+  });
+}
+
+test('REQ-09: a redelivered retry that throws keeps its mark when its dispatch already went out', async t => {
+  const w = world(t);
+  w.add('R', { files: ['src/r/'], status: 'done' });
+  // Later than its merge, by the clock of this world.
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const deliver = () => handlePipelineRetry(
+    { type: 'pipeline_retry', workItemId: 'R', build_url: 'http://j/job/acme/job/dev/7/', build_number: 7 },
+    { messageId: 'ev-R', project: PROJECT }, PROJECT);
+  await deliver();
+  const mark = w.records('repairs').R;
+  // The process stopped before the event was acknowledged, and Core is not up yet.
+  w.restart();
+  w.reachable = false;
+  await assert.rejects(deliver());
+  w.reachable = true;
+  assert.deepEqual(w.records('repairs').R, mark);
+  w.add('Z', { files: ['src/z/'] });
+  await arrive('Z');
+  assert.equal(w.sentTo('Z'), 0);
+});
+
+test('REQ-01: an offer pass removes the flight of an item that finished, also when it was moved back since', async t => {
+  const w = world(t);
+  for (const id of ['D', 'M', 'W']) {
+    w.add(id, { files: [`src/${id}/`] });
+    await arrive(id);
+  }
+  w.add('N', { type: 'story' });
+  w.items.N.assignee_agent_id = 'refinement-agent';
+  await arrive('N');
+  assert.deepEqual(Object.keys(w.records('flights')).sort(), ['D', 'M', 'N', 'W']);
+  w.move('D', 'done');
+  w.move('N', 'done');
+  w.move('M', 'done');
+  w.move('M', 'in-progress');
+  await offerHeldWork(PROJECT);
+  assert.deepEqual(Object.keys(w.records('flights')), ['W']);
+});

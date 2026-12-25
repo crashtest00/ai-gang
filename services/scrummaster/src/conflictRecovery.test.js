@@ -741,6 +741,7 @@ test('REQ-09: a failed integration build dispatches the owner and marks the item
 test('REQ-09: a pull request\'s build, no build, a person\'s task, a refused owner and an unpromoted failure leave no mark', async t => {
   const cases = {
     'pull request': w => retry('A', PR_BUILD),
+    'pull request of a job called dev': w => retry('A', 'https://jenkins.example.com/job/dev/job/PR-7/3/'),
     'no build url': w => retry('A', undefined),
     person: w => { Object.assign(w.items.A, { assignee_agent_id: null, assignee_user: 'jane' }); return retry('A', DEV_BUILD); },
     refused: w => { w.items.A.assignee_agent_id = 'gone-agent'; return retry('A', DEV_BUILD); },

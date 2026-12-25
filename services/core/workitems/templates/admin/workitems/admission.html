@@ -45,7 +45,7 @@ default autoescaping; nothing here is marked safe.
   {% for row in flights %}
   <tr class="admission-flight" data-work-item="{{ row.id }}">
     <td>{% if row.item %}<a href="{% url 'admin:workitems_workitem_change' row.item.pk %}">{{ row.item.display_name }}</a> <code>{{ row.id }}</code>{% else %}<code>{{ row.id }}</code>{% endif %}
-      {% if row.missing %}<br><em>Core has no such item.</em>{% elif row.finished %}<br><em>It has finished ({{ row.item.status }}); the record stays until the next admission removes it.</em>{% endif %}
+      {% if row.missing %}<br><em>Core has no such item.</em>{% elif row.finished %}<br><em>It has finished ({{ row.item.status }}); the record stays until the next offer of held work, within five minutes, removes it.</em>{% endif %}
     </td>
     <td>{% if row.item %}{{ row.item.status }}{% else %}&mdash;{% endif %}</td>
     <td>{% if row.item and row.item.assignee_agent_id %}{{ row.item.assignee_agent_id }}{% elif row.item %}<em>none</em>{% else %}&mdash;{% endif %}</td>
