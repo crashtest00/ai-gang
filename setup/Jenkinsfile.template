@@ -23,18 +23,28 @@
 //   2. dev build (BRANCH_NAME = dev), triggered by the push that merge makes
 //      Install -> Test -> Build again on the merged tip (the only build that
 //      ever sees the real post-merge `dev`), then fast-forward `beta` to
-//      exactly this commit, deploy it to the Beta VM, and publish ONE
-//      canonical `beta_deployed` event naming the pull requests that landed
-//      since `beta` was last promoted. The platform decides what follows
-//      from it -- the evidence comment and the move into review are made by
-//      the core service, not here.
+//      exactly this commit, deploy it to the Beta VM, record the deployed
+//      commit in `refs/vertair/beta-deployed`, and publish ONE canonical
+//      `beta_deployed` event naming the pull requests that landed since the
+//      last recorded successful Beta deploy. The platform decides what
+//      follows from it -- the evidence comment and the move into review are
+//      made by the core service, not here.
+//
+//      `refs/vertair/beta-deployed` is the record of the last commit whose
+//      Beta deploy succeeded (BF-056). It is neither a branch nor a tag, so
+//      no build, release or cleanup acts on it. The promote-and-deploy gate
+//      and the range of promoted commits both key on it, not on `beta`'s
+//      position: a build that pushed `beta` and then failed to deploy leaves
+//      the record behind, so a rebuild of the same commit deploys again and
+//      still names its pull requests. Until the ref exists (the first build
+//      after this template is adopted), `origin/beta` stands in for it.
 //
 // This pipeline identifies work by **pull request**, never by a tracker key.
 // GitHub's own commit -> pull-request association gives the merged PR for
-// each first-parent commit `beta` does not have yet, and its `html_url` is
+// each first-parent commit since the last recorded Beta deploy, and its `html_url` is
 // the reference the platform resolves (V5.2 Canonical Delivery State REQ-01,
 // REQ-02); an agent records the same url when it opens the PR, which is what
-// makes it resolvable. `origin/beta..dev` is the unit of work, so nothing is
+// makes it resolvable. `<recorded deploy>..dev` is the unit of work, so nothing is
 // skipped or double-counted, and a promoted commit with no merged PR is
 // carried as its SHA and resolves to nothing, which the platform records
 // rather than drops.
@@ -110,14 +120,39 @@ pipeline {
             env.PIPELINE_KIND = 'dev'
             // Multibranch checkouts fetch only their own branch, so bring in
             // beta explicitly. Credentials are needed for private repos.
+            //
+            // BF-056: then the record of the last successful Beta deploy,
+            // `refs/vertair/beta-deployed`, which the deploy stage below
+            // pushes. DEPLOYED_BASE is the commit it names. `ls-remote
+            // --exit-code` exits 2 when the ref does not exist -- the first
+            // build after this template is adopted -- and `origin/beta` is
+            // then used in its place, which is the behaviour before the
+            // record existed. Any other failure (an unreachable remote, bad
+            // credentials) fails the build here, rather than guessing a base.
             withCredentials([gitUsernamePassword(credentialsId: 'github-token', gitToolName: 'Default')]) {
               sh 'git fetch origin +refs/heads/beta:refs/remotes/origin/beta'
+              env.DEPLOYED_BASE = sh(returnStdout: true, script: '''
+                found=0
+                git ls-remote --exit-code origin refs/vertair/beta-deployed >/dev/null || found=$?
+                if [ "$found" -eq 0 ]; then
+                  git fetch origin +refs/vertair/beta-deployed:refs/vertair/beta-deployed >&2
+                  git rev-parse --verify refs/vertair/beta-deployed^{commit}
+                elif [ "$found" -eq 2 ]; then
+                  echo "refs/vertair/beta-deployed does not exist yet -- using origin/beta as the last Beta deploy" >&2
+                  git rev-parse --verify origin/beta^{commit}
+                else
+                  echo "ERROR: could not read refs/vertair/beta-deployed from origin (git ls-remote exited $found)" >&2
+                  exit "$found"
+                fi
+              ''').trim()
             }
             // Promote exactly the commit this build tested, not whatever
             // `dev` points at by the time we get to pushing.
             env.PROMOTE_SHA = env.GIT_COMMIT
-            env.BETA_SHA = sh(returnStdout: true, script: 'git rev-parse origin/beta').trim()
-            // Every first-parent commit beta doesn't have yet -> its merged
+            // Every first-parent commit since the last recorded Beta deploy
+            // (DEPLOYED_BASE, not `origin/beta`: a rebuild after a failed
+            // deploy finds `beta` already at PROMOTE_SHA, and an
+            // `origin/beta..` range would then be empty) -> its merged
             // PR (GitHub associates squash *and* merge commits with the PR
             // that produced them) -> that PR's web url, which is the form
             // `gh pr create` prints, an agent passes as --pull-request, and
@@ -138,7 +173,7 @@ pipeline {
             // can record which commit each pull request's merge put on the
             // branch. PROMOTE_PRS is derived from the pairs, unchanged in form.
             env.PROMOTE_MERGED = sh(returnStdout: true, script: '''
-              for sha in $(git rev-list --first-parent --reverse "origin/beta..$PROMOTE_SHA"); do
+              for sha in $(git rev-list --first-parent --reverse "$DEPLOYED_BASE..$PROMOTE_SHA"); do
                 url=$(
                   gh api "repos/{owner}/{repo}/commits/$sha/pulls" \
                     --jq '.[] | select(.merged_at != null and .base.ref == "dev") | .html_url' \
@@ -156,10 +191,10 @@ pipeline {
                 esac
               done | awk '!seen[$0]++' | tr '\\n' ' '
             ''').trim()
-            if (env.PROMOTE_SHA == env.BETA_SHA) {
-              echo "beta is already at ${env.PROMOTE_SHA} -- nothing to promote"
+            if (env.PROMOTE_SHA == env.DEPLOYED_BASE) {
+              echo "${env.PROMOTE_SHA} is already the last successful Beta deploy -- nothing to promote"
             } else {
-              echo "Promoting origin/beta..${env.PROMOTE_SHA} (pull requests: ${env.PROMOTE_PRS ?: '(none)'})"
+              echo "Promoting ${env.DEPLOYED_BASE}..${env.PROMOTE_SHA} (pull requests: ${env.PROMOTE_PRS ?: '(none)'})"
             }
           } else {
             // beta / prod / anything else: build-verify only.
@@ -248,13 +283,17 @@ pipeline {
     // ---- dev build only ------------------------------------------------
 
     stage('Promote to beta and deploy') {
-      when { expression { env.PIPELINE_KIND == 'dev' && env.PROMOTE_SHA != env.BETA_SHA } }
+      // BF-056: gated on the recorded last successful deploy, not on
+      // `beta`'s position. A build that pushed `beta` and then failed to
+      // deploy did not move the record, so its rebuild runs this stage again.
+      when { expression { env.PIPELINE_KIND == 'dev' && env.PROMOTE_SHA != env.DEPLOYED_BASE } }
       steps {
         script { env.CURRENT_STAGE = 'Promote to beta and deploy' }
         // Branches make batching free: this is a fast-forward of exactly
         // the tested commit, not a rebuild -- beta always mirrors dev. It's
         // rejected (and this build fails loudly) if beta has somehow
-        // diverged, since beta requires linear history.
+        // diverged, since beta requires linear history. On a rebuild after
+        // a failed deploy `beta` is already here, and the push does nothing.
         //
         // A plain `git push` has no credentials -- the checkout step's
         // GIT_ASKPASS is scoped to that one operation. gitUsernamePassword
@@ -293,6 +332,20 @@ pipeline {
             error('The Beta deploy reported no BETA_URL line, so there is no Beta link to publish.')
           }
           env.BETA_URL = reported.substring('BETA_URL='.length())
+        }
+
+        // BF-056: record the successful deploy, before anything is
+        // published. The record may move in any direction (a revert on dev,
+        // a rebuild of an older commit), so this one ref is force-pushed --
+        // `+` on its refspec, never on `beta`. If the push fails the build
+        // fails, BETA_DEPLOYED is never set and nothing is published, and a
+        // rebuild deploys again: the record only ever names a commit whose
+        // deploy succeeded.
+        withCredentials([gitUsernamePassword(credentialsId: 'github-token', gitToolName: 'Default')]) {
+          sh 'git push origin "+$PROMOTE_SHA:refs/vertair/beta-deployed"'
+        }
+
+        script {
           env.DEPLOYED_SHA = env.PROMOTE_SHA
           env.BUILD_IDENTIFIER = "${env.PROJECT_NAME}-${env.PROMOTE_SHA.take(7)}-${env.BUILD_NUMBER}"
           env.BETA_DEPLOYED = 'true'
