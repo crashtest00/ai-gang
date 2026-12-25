@@ -387,6 +387,19 @@ Two things must exist before `init-project.sh` can finish:
 1. **Memory's shared harness volume**, `vertair-harness` — platform startup creates it; by hand, see `docs/ClaudeInstructions.md` "2.6 Memory". The script checks for it before asking anything and refuses, naming Memory, without it.
 2. **GitHub repository** — create it on GitHub first (empty is fine). The script will prompt for its HTTPS URL, your `GH_TOKEN` (fine-grained PAT — entered securely, not echoed to the terminal), and will push the initial commit automatically. No deploy key setup required.
 
+> **A repository that already has commits must be cloned first**
+>
+> The script never fetches from GitHub. If `projects/<project-name>/src/.git` does not exist, it runs `git init` there, makes a fresh initial commit and pushes it. That commit shares no history with your repository, so GitHub rejects the push as non-fast-forward and the script stops with `could not push '<branch>'`.
+>
+> To keep the existing history, clone the repository into place before running the script:
+>
+> ```bash
+> mkdir -p ~/vertair/projects/<project-name>
+> git clone https://github.com/org/repo.git ~/vertair/projects/<project-name>/src
+> ```
+>
+> Then check out the branch you want pushed, since the script pushes whichever branch `src/` has checked out and refuses a detached HEAD. Run the script with the same project name and the same URL. It then reports `Git repository already exists — skipping init.` and keeps your history.
+
 ### The fast path: ask Claude
 
 The easiest way to create a new project is to ask Claude Code to do it. Claude will run `scripts/init-project.sh` on your behalf and prompt you through the steps:
