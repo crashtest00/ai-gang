@@ -270,7 +270,7 @@ test('no job names a host path; every script a job runs is mounted where the job
     }
   }
   assert.deepEqual([...used].sort(), ['checkout-project.sh', 'close-release-pr.sh', 'disk-usage-sweep.js', 'prune-docker-cache.js',
-    'prune-workspaces.js', 'tag-desktop-release.sh', 'trigger-native-build.sh']);
+    'prune-workspaces.js', 'publish-rebuild-failure.js', 'tag-desktop-release.sh', 'trigger-native-build.sh']);
   for (const file of used) assert.ok(fs.existsSync(path.join(JENKINS_DIR, 'scripts', file)), file);
 });
 
@@ -284,4 +284,26 @@ test('both release jobs clone into their own workspace with the github-token cre
     assert.equal(checkout.length, 1, name);
     assert.equal(checkout[0].path[0], p.stages[0], `${name} clones in its first stage`);
   }
+});
+
+test("pull-request-rebuild starts the pull request's build without waiting, or publishes its failure (Delivery Monitoring REQ-07)", async () => {
+  const out = await renderedJobs();
+  const p = pipelineOf(out, 'pull-request-rebuild');
+  const script = 'node /opt/vertair/jenkins/scripts/publish-rebuild-failure.js';
+  assert.deepEqual(p.sh, [
+    { path: ['Start the build'], options: { returnStdout: true }, strings: [`${script} --job-path`], values: [] },
+    { path: ['post', 'unsuccessful'], options: {}, strings: [script], values: [] },
+  ], 'no value of the trigger is written into a command');
+  assert.deepEqual(p.builds, [{ path: ['Start the build'], arguments: { job: 'jobPath', wait: 'false' } }]);
+  assert.match(p.script, /def jobPath = sh\(/, 'the build started is the one the script names');
+
+  // The trigger's variables are the script's environment, and its fields are
+  // those of ScrumMaster's triggerPullRequestRebuild.
+  const { xml } = out.jobs.find((j) => j.name === 'pull-request-rebuild');
+  assert.match(xml, /<token>pull-request-rebuild<\/token>/);
+  const variables = [...xml.matchAll(/<key>([^<]+)<\/key>\s*<value>\$\.([^<]+)<\/value>/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(variables, [['PROJECT_NAME', 'projectName'], ['CHANGE_ID', 'changeId'], ['CHANGE_URL', 'changeUrl'],
+    ['HEAD_COMMIT', 'headCommit'], ['FAILED_BUILD_URL', 'buildUrl'], ['FAILED_STAGE', 'failedStage']]);
+  const source = fs.readFileSync(path.join(JENKINS_DIR, 'scripts', 'publish-rebuild-failure.js'), 'utf8');
+  for (const [name] of variables) assert.ok(source.includes(`env.${name}`), `the script reads ${name}`);
 });

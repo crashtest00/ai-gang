@@ -8,14 +8,16 @@
 //
 // <scripts.json> is a JSON array of Job DSL script texts, each already
 // through JCasC's own substitution (`^${` -> `${`). Prints one JSON object:
-//   { jobs: [ { name, xml, pipeline: null | { script, compileError, stages, sh: [...] } } ],
+//   { jobs: [ { name, xml, pipeline: null | { script, compileError, stages, sh: [...], builds: [...] } } ],
 //     errors: [ { index, message } ] }
 // where `stages` lists the pipeline's stage names in source order and each
 // `sh` entry is one `sh` step of the compiled pipeline:
 //   { path: [stage or post-condition names], options: {returnStatus: true, …},
 //     strings: [GString constant parts],
 //     values: [GString interpolated expressions, as source text] }
-// A plain-string `sh` has one constant part and no values.
+// A plain-string `sh` has one constant part and no values. `builds` lists the
+// pipeline's `build` steps:
+//   { path: [as above], arguments: {argument name: its source text} }
 //
 // Job DSL standalone has no plugins, so dynamic-DSL methods (the generic
 // webhook trigger, GitHub branch sources and their traits) resolve through
@@ -83,6 +85,7 @@ class ShVisitor extends CodeVisitorSupport {
         'failure', 'success', 'unstable', 'unsuccessful', 'cleanup'] as Set
     final List<String> path = []
     final List<Map> sh = []
+    final List<Map> builds = []
     final List<String> stages = []
 
     private static List<Expression> argList(MethodCallExpression call) {
@@ -124,6 +127,13 @@ class ShVisitor extends CodeVisitorSupport {
             }
             sh << step
         }
+        if (name == 'build' && args && args[0] instanceof MapExpression) {
+            Map<String, String> arguments = [:]
+            ((MapExpression) args[0]).mapEntryExpressions.each {
+                arguments[it.keyExpression.text] = it.valueExpression.text
+            }
+            builds << [path: new ArrayList(path), arguments: arguments]
+        }
         if (label != null) path.add(label)
         super.visitMethodCallExpression(call)
         if (label != null) path.remove(path.size() - 1)
@@ -136,12 +146,12 @@ Map compilePipeline(String name, String script) {
     try {
         unit.compile(Phases.CLASS_GENERATION)
     } catch (CompilationFailedException e) {
-        return [script: script, compileError: e.message, sh: [], stages: []]
+        return [script: script, compileError: e.message, sh: [], builds: [], stages: []]
     }
     ShVisitor visitor = new ShVisitor()
     // After class generation the script's statements live in its run() method.
     unit.AST.modules[0].scriptClassDummy.getMethods('run')*.code*.visit(visitor)
-    [script: script, compileError: null, sh: visitor.sh, stages: visitor.stages]
+    [script: script, compileError: null, sh: visitor.sh, builds: visitor.builds, stages: visitor.stages]
 }
 
 List<String> scripts = (List<String>) new JsonSlurper().parse(new File(args[0]), 'UTF-8')
