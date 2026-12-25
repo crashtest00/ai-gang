@@ -17,7 +17,7 @@ import logging
 import os
 from typing import Any
 
-from . import assignment, beta_deployment, store, write_gate
+from . import assignment, beta_deployment, late_push, store, write_gate
 from .materialize import (
     REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT, MaterializationUnknownBlockerError, materialize_decomposition,
 )
@@ -58,7 +58,9 @@ def handle_command(envelope: dict[str, Any]) -> Any:
     the only write path for these two references; see that spec's REQ-03),
     from v5.2 recordBetaDeployment and recordPipelineFailure, the two
     commands the gateway relays Jenkins' own payloads to
-    (canonical-delivery-state.md REQ-01), and from v6.0 recordA2AVerdict
+    (canonical-delivery-state.md REQ-01), recordLateBranchPush, which it
+    relays the same way (repository-hygiene.md REQ-04), and from v6.0
+    recordA2AVerdict
     (durable-a2a-message-record.md REQ-04), which is not routed either, and
     from v8.0 recordDecision (decision-records.md REQ-07), likewise unrouted.
 
@@ -147,6 +149,11 @@ def handle_command(envelope: dict[str, Any]) -> Any:
             payload, envelope['project'],
             source_message_id=payload.get('sourceMessageId') or message_id,
         )
+    if command == 'recordLateBranchPush':
+        # repository-hygiene.md REQ-04 — no source_message_id: every build
+        # that finds the same commit sends a new message, so the comment's
+        # key comes from what the message says.
+        return late_push.record_late_branch_push(payload)
     if command == 'recordA2AVerdict':
         # durable-a2a-message-record.md REQ-04 — ScrumMaster's verdict on one
         # A2A submission, or an outcome update for it. Not routed, like

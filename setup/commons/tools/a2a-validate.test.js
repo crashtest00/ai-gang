@@ -675,10 +675,40 @@ test('V5.2 REQ-07 (AC-04): a well-formed beta_deployed publishes and a malformed
   assert.equal(await client.xLen(STREAM), 1, 'no rejected message reached the stream');
 });
 
+test('Hygiene REQ-04: a well-formed late_branch_push publishes, and a broken one is refused with the field named', async () => {
+  const payload = {
+    type: 'late_branch_push',
+    pull_request: 'https://github.com/org/repo/pull/7',
+    branch: 'feature/a',
+    head_commit: '0123456789abcdef0123456789abcdef01234567',
+  };
+  const ok = await publish(payload);
+  assert.equal(ok.code, 0, ok.stderr);
+  const entries = await client.xRange(STREAM, '-', '+');
+  assert.equal(entries.length, 1);
+  const envelope = fromStreamFields(entries[0].message);
+  assert.equal(envelope.kind, 'gateway_operation');
+  assert.deepEqual(envelope.payload, payload);
+
+  for (const field of ['pull_request', 'branch', 'head_commit']) {
+    for (const value of [undefined, '', 7]) {
+      const result = await publish({ ...payload, [field]: value });
+      assert.notEqual(result.code, 0, `${field} ${value} must be refused`);
+      assert.match(result.stderr, new RegExp(`${field} must be a non-empty string for a "late_branch_push" message`));
+    }
+  }
+  for (const head_commit of ['0123456', `${payload.head_commit}0`, 'g'.repeat(40)]) {
+    const result = await publish({ ...payload, head_commit });
+    assert.notEqual(result.code, 0, `${head_commit} must be refused`);
+    assert.match(result.stderr, /head_commit must be a full commit hash of 40 hexadecimal characters/);
+  }
+  assert.equal(await client.xLen(STREAM), 1, 'no refused message reached the stream');
+});
+
 test('V5.2 REQ-07: beta_deployed is a routing-table entry alone — no second checker and no change to the validator', () => {
   const source = fs.readFileSync(path.join(__dirname, 'a2a-validate.js'), 'utf8');
   const definitionIds = [...source.matchAll(/^\s*id: '([^']+)',$/gm)].map(m => m[1]);
-  assert.deepEqual(definitionIds, ['materializeDecomposition', 'beta_deployed', 'pipeline_retry', 'a2a_submission'],
+  assert.deepEqual(definitionIds, ['materializeDecomposition', 'beta_deployed', 'pipeline_retry', 'late_branch_push', 'a2a_submission'],
     'in the order gateway.js dispatchGatewayOperation tests them');
   // `validateGatewayPayload` and `definitionFor` are the whole dispatch: the
   // new type added no branch to either.

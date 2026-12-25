@@ -1367,6 +1367,33 @@ test('a beta_deployed entry is relayed to core as recordBetaDeployment, carrying
   assert.equal('ticket_key' in calls[0].payload, false);
 });
 
+test('Hygiene REQ-04: a late_branch_push entry is relayed to core once as recordLateBranchPush, and does nothing else', async (t) => {
+  const calls = [];
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload) => {
+    calls.push({ project, payload });
+    return { deduped: false };
+  });
+  let published = false;
+  t.mock.method(streams, 'publish', async () => { published = true; });
+
+  const fields = {
+    pull_request: 'https://github.com/org/repo/pull/7', branch: 'feature/a',
+    head_commit: '0123456789abcdef0123456789abcdef01234567',
+  };
+  const env = retryEnvelope({ type: 'late_branch_push', ...fields });
+  const result = await dispatchGatewayOperation(env, PROJECT_NAME);
+
+  assert.deepEqual(result, { relayed: 'recordLateBranchPush', sourceMessageId: env.messageId });
+  assert.deepEqual(calls, [{
+    project: PROJECT_NAME,
+    payload: {
+      command: 'recordLateBranchPush', actor: 'jenkins', type: 'late_branch_push',
+      sourceMessageId: env.messageId, ...fields,
+    },
+  }]);
+  assert.equal(published, false, 'nobody is dispatched');
+});
+
 test('a relay whose publishCommand fails raises, so the gateway entry stays pending', async (t) => {
   t.mock.method(canonicalWorkItems, 'publishCommand', async () => { throw new Error('Redis unavailable'); });
   const errors = [];
