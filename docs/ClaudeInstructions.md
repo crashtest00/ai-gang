@@ -509,9 +509,10 @@ platform startup:
    cd ~/vertair/services/memory && docker compose up -d --build
    ```
 
-The volume must exist before any project is initialised: `init-project.sh`
-(3.1) refuses without it. Memory's compose file and every project's name it
-`external`, so no `docker compose down -v` deletes it.
+Neither Memory nor a project has to come first: `init-project.sh` (3.1)
+creates the volume when it is absent, and `docker volume create` here leaves
+one it already made as it is. Memory's compose file and every project's name
+it `external`, so no `docker compose down -v` deletes it.
 
 Memory runs 9 containers: `memory-postgres` (its own database),
 `migrate` (one-shot), `memory-copier` (copies sessions, as root, because the
@@ -751,9 +752,10 @@ the file has validated. A runnable example is
 values are published in `setup/graphs/engine/lib/config/catalog.js`.
 `GitHub HTTPS URL` and `GH_TOKEN` are still prompted for either way.
 
-**Before running this**: Memory's shared harness volume, `vertair-harness`,
-must exist — see 2.6 Memory. The script checks for it before asking
-anything, and refuses, naming Memory, without it.
+**Before running this**: `docker` must be on the path; the script checks
+for it before asking anything. Memory need not have run: the script creates
+the shared harness volume, `vertair-harness` (see 2.6 Memory), when it is
+absent, and stops if `docker volume create` fails.
 
 Without `--config`, the alternative is the fully interactive flow:
 

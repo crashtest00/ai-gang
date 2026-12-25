@@ -154,18 +154,15 @@ fi
 # Every project container mounts its own subdirectory of one shared named
 # volume at the agent harness's `projects/` directory, so the sessions its
 # agents write survive a recreate and Memory can copy them (Durable Agent
-# Session Record REQ-01). Memory's platform-startup step creates the volume
-# (scripts/startup/start-memory.sh); this script never does — a project
-# generated without it would start against a volume nobody copies from.
-# Like the platform configuration above, this runs ahead of every prompt
-# and every write.
+# Session Record REQ-01). This script creates the volume when it is absent,
+# just before it makes the project's subdirectory below, and Memory's
+# platform-startup step (scripts/startup/start-memory.sh) does the same, so
+# neither has to come first and project generation never waits on Memory.
+# Only the check that `docker` is present runs here, like the platform
+# configuration above, ahead of every prompt and every write.
 HARNESS_VOLUME=vertair-harness
 if ! command -v docker &> /dev/null; then
-  echo "Error: this script checks for Memory's shared harness volume with 'docker', but it was not found on PATH." >&2
-  exit 1
-fi
-if ! docker volume inspect "$HARNESS_VOLUME" > /dev/null 2>&1; then
-  echo "Error: the shared harness volume '$HARNESS_VOLUME' does not exist. Start Memory first — platform startup's start-memory step (scripts/startup/start-memory.sh), or docs/ClaudeInstructions.md \"2.6 Memory\" by hand — then re-run this script." >&2
+  echo "Error: this script creates the shared harness volume '$HARNESS_VOLUME' and the project's subdirectory of it with 'docker', but it was not found on PATH." >&2
   exit 1
 fi
 
@@ -917,11 +914,20 @@ fi
 # start a container whose volume subpath is missing, and with a subpath
 # mount it is this directory, not the image, that carries the ownership of
 # what the harness writes: the agent user's UID and GID above, which the
-# project image creates its `vertair` user with (REQ-01). Made with Memory's
-# own image, which is present wherever Memory's stack has been brought up.
-if ! docker run --rm --user 0:0 --entrypoint sh -v "$HARNESS_VOLUME:/harness" vertair-memory \
+# project image creates its `vertair` user with (REQ-01).
+#
+# The volume is created first when it is absent; `docker volume create`
+# leaves an existing one, and what it holds, as it is. The subdirectory is
+# made with redis:7-alpine, the image Vertair's own Redis runs
+# (services/redis/), so it is present on every install and Memory need not
+# have run.
+if ! docker volume create "$HARNESS_VOLUME" > /dev/null; then
+  echo "Error: could not create the shared harness volume '$HARNESS_VOLUME' with 'docker volume create'. Check that the Docker daemon is running and this user may use it, then re-run this script." >&2
+  exit 1
+fi
+if ! docker run --rm --user 0:0 --entrypoint sh -v "$HARNESS_VOLUME:/harness" redis:7-alpine \
     -c "mkdir -p \"/harness/\$1\" && chown $AGENT_UID:$AGENT_GID \"/harness/\$1\"" sh "$PROJECT_NAME" > /dev/null; then
-  echo "Error: could not create $PROJECT_NAME's subdirectory of the shared harness volume '$HARNESS_VOLUME' (with Memory's image, vertair-memory — start Memory first)." >&2
+  echo "Error: could not create $PROJECT_NAME's subdirectory of the shared harness volume '$HARNESS_VOLUME' (with the image redis:7-alpine)." >&2
   exit 1
 fi
 echo "Harness volume: $HARNESS_VOLUME/$PROJECT_NAME (owned by $AGENT_UID:$AGENT_GID)"
