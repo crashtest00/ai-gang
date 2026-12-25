@@ -31,7 +31,7 @@ const admission = require('./admission');
 const conflictRecovery = require('./conflictRecovery');
 const { handleWorkItemEventEnvelope, offerHeldWork, _resetOffers } = require('./dispatchConsumer');
 const { buildArtifact, buildMessage, buildTextPart } = require('./a2a/parts');
-const { _handlePipelineRetry: handlePipelineRetry, _handleA2ASubmission: handleA2ASubmission } = require('./gateway');
+const { _handlePipelineRetry: handlePipelineRetry, _handleTaskStatus: handleTaskStatus, _handleA2ASubmission: handleA2ASubmission } = require('./gateway');
 
 // ---------------------------------------------------------------------------
 // The world
@@ -151,7 +151,11 @@ function world(t) {
     w.open = w.open.filter(request => request.url !== url(n));
     if (mergeState) w.open.push({ url: url(n), headCommit, mergeState });
   };
+  // How long after everything before it a check runs. By default the report of
+  // each session that has ended had its two minutes (REQ-07).
+  w.checkedAfter = 2 * 60 * 1000;
   w.check = () => conflictRecovery.checkProject(PROJECT, {
+    now: () => Date.now() + w.checkedAfter,
     read: async () => (w.sourceDown ? { ok: false, failure: 'network', cause: 'down' }
       : { ok: true, integrationHead: w.integrationHead, changeRequests: structuredClone(w.open) }),
   });
@@ -316,6 +320,21 @@ test('REQ-06: a hold that ends without a dispatch is finished by the next check'
   w.redis.delete(admission.recordsKey('holds', PROJECT));
   await w.checks(2);
   assert.deepEqual([w.got('A'), w.record(1).dispatches], [[1, 1], 1]);
+});
+
+test('REQ-06: a dispatch that was recorded and not published is sent once at a later check, also when the pull request has a new head commit', async t => {
+  for (const head of ['head-1', 'head-2']) {
+    const w = await conflicting(t);
+    w.failSend = true;
+    await w.check();
+    assert.deepEqual([w.got('A'), w.record(1).dispatched], [[0, 1], false]);
+    w.failSend = false;
+    w.restart();
+    w.reads(1, 'conflicting', head);
+    await w.checks(3);
+    // Each head commit is a conflict with a comment of its own (REQ-06).
+    assert.deepEqual([w.got('A'), w.stops('A')], [[1, head === 'head-1' ? 1 : 2], 0]);
+  }
 });
 
 test('REQ-06: the record ends when the pull request is no longer open, and when its item finishes or fails', async t => {
@@ -1006,3 +1025,40 @@ for (const file of ['setup/Jenkinsfile.template', 'Jenkinsfile']) {
     assert.doesNotMatch(code, /abortPrevious|milestone\s*[({]/);
   });
 }
+
+// ---------------------------------------------------------------------------
+// Delivery Monitoring REQ-04 — a conflict session that submits nothing
+// ---------------------------------------------------------------------------
+
+const silentReport = (w, id = 'A') => ({
+  kind: 'task_status', project: PROJECT, messageId: nextId(), taskId: id, contextId: 'ctx',
+  correlationId: w.archive[id].at(-1).envelope.messageId, payload: { status: 'completed', ticket_key: id, agent_name: 'backend-agent' },
+});
+
+test('Delivery Monitoring REQ-04: a conflict check within two minutes after a step ended dispatches nothing and posts nothing', async t => {
+  const w = await conflicting(t);
+  await w.check();
+  w.turn('A');
+  w.checkedAfter = 0;
+  await w.checks(3);
+  assert.deepEqual([w.got('A'), w.stops('A'), w.moves('A', 'needs-clarification')], [[1, 1], 0, 0]);
+  w.checkedAfter = 2 * 60 * 1000;
+  await w.check();
+  assert.deepEqual([w.got('A'), w.stops('A'), w.moves('A', 'needs-clarification')], [[1, 1], 1, 1]);
+});
+
+test('Delivery Monitoring REQ-04: a silent conflict session is re-prompted with its conflict, and its pull request keeps its attempts', async t => {
+  const w = await conflicting(t);
+  await w.check();
+  w.turn('A');
+  w.checkedAfter = 0;
+  await handleTaskStatus(silentReport(w), PROJECT);
+  assert.deepEqual(w.got('A'), [2, 1]);
+  assert.match(w.sent.at(-1).prompt, /pull\/1[\s\S]*## YOUR LAST SESSION DID NOT REPORT/);
+  assert.equal(w.record(1).dispatches, 1);
+  // The re-prompted session runs, so a check leaves the pull request alone.
+  w.startTurn('A');
+  w.checkedAfter = 2 * 60 * 1000;
+  await w.checks(3);
+  assert.deepEqual([w.got('A'), w.record(1).dispatches, w.stops('A')], [[2, 1], 1, 0]);
+});

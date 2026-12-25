@@ -268,8 +268,10 @@ test('REQ-01: a flight record holds the item, the dispatch, the time, the writer
   w.add('A', { files: ['src/a/'] });
   const row = w.items.A.history.at(-1).id;
   await arrive('A');
-  const { admittedAt, publishedAt, ...rest } = w.records('flights').A;
+  const { admittedAt, publishedAt, latestDispatch: { at, ...latest }, ...rest } = w.records('flights').A;
   assert.deepEqual(rest, { workItemId: 'A', dispatchId: `ready:A:${row}`, writer: true, fromReview: false, statusRowId: row });
+  assert.deepEqual(latest, { dispatchId: `ready:A:${row}`, path: 'arrival', evidence: null });
+  assert.equal(at, admittedAt);
   assert.ok(Date.parse(admittedAt) <= Date.parse(publishedAt));
 });
 
@@ -402,6 +404,42 @@ test('REQ-01: an arrival at ready of an item already in flight is dispatched and
   assert.equal(w.sentTo('A'), 2);
   assert.deepEqual(w.moves('A'), ['in-progress']);
   assert.equal(await inFlight(w, 'A'), true);
+});
+
+for (const name of Object.keys(PATHS)) {
+  test(`Delivery Monitoring REQ-04: the ${name} path writes the latest dispatch, on a new flight and on one that is held already`, async t => {
+    for (const inFlightFirst of [false, true]) {
+      const w = world(t);
+      addOn(w, name, 'A', { files: ['src/a/'] });
+      if (inFlightFirst) {
+        await clearBlock('A', 'first');
+        assert.equal(w.records('flights').A.latestDispatch.dispatchId, 'first');
+        if (name === 'arrival') { w.move('A', 'waiting-on-dependency'); w.move('A', 'ready'); }
+        if (name === 'rework') { w.move('A', 'in-review'); w.move('A', 'in-progress'); }
+      }
+      const before = new Date().toISOString();
+      await PATHS[name].run('A');
+      const { latestDispatch } = w.records('flights').A;
+      assert.equal(w.sentTo('A'), inFlightFirst ? 2 : 1);
+      assert.equal(latestDispatch.path, name);
+      assert.notEqual(latestDispatch.dispatchId, 'first');
+      assert.ok(latestDispatch.at >= before);
+    }
+  });
+}
+
+test('Delivery Monitoring REQ-04: a redelivered dispatch leaves the latest dispatch and its time as they are', async t => {
+  const w = world(t);
+  w.add('A', { files: ['src/a/'], status: 'in-progress' });
+  await clearBlock('A', 'one');
+  const first = w.records('flights').A.latestDispatch;
+  await clearBlock('A', 'one');
+  assert.deepEqual(w.records('flights').A.latestDispatch, first);
+  await retry('A', 7, 'two');
+  const second = w.records('flights').A.latestDispatch;
+  await clearBlock('A', 'one');
+  assert.deepEqual(w.records('flights').A.latestDispatch, second, 'an older one that was sent does not displace it');
+  assert.equal(w.sentTo('A'), 2);
 });
 
 test('REQ-01: a pipeline retry of an in-flight item at in-review changes no status', async t => {
@@ -798,7 +836,7 @@ test('REQ-05: a second retry message for the same item and build sends none, and
   assert.equal(w.sentTo('A'), 2);
 });
 
-test('REQ-05: dispatchTask is called in dispatchConsumer.js three times and in gateway.js once, and nowhere else', () => {
+test('REQ-05: dispatchTask is called in dispatchConsumer.js four times and in gateway.js once, and nowhere else', () => {
   const found = {};
   for (const dir of ['src', 'scripts']) {
     const root = path.join(__dirname, '..', dir);
@@ -808,7 +846,7 @@ test('REQ-05: dispatchTask is called in dispatchConsumer.js three times and in g
       if (count) found[`${dir}/${file}`] = count;
     }
   }
-  assert.deepEqual(found, { 'src/dispatchConsumer.js': 3, 'src/gateway.js': 1, 'src/handlers.js': 1 });
+  assert.deepEqual(found, { 'src/dispatchConsumer.js': 4, 'src/gateway.js': 1, 'src/handlers.js': 1 });
 });
 
 // ---------------------------------------------------------------------------
