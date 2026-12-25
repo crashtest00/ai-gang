@@ -62,6 +62,40 @@ test('triggerPreviewTeardown posts to the release-preview-teardown webhook with 
   assert.deepEqual(call.config, { params: { token: 'release-preview-teardown' }, timeout: 30000 });
 });
 
+test('triggerPullRequestRebuild posts to the pull-request-rebuild webhook with the pull request and the failed build', async (t) => {
+  const calls = [];
+  t.mock.method(axios, 'post', async (url, payload, config) => { calls.push({ url, payload, config }); });
+  const pullRequest = { projectName: 'hello-world', changeId: '7', changeUrl: 'https://github.com/org/repo/pull/7' };
+
+  await withJenkinsUrl('https://jenkins.example.com', async () => {
+    await jenkins.triggerPullRequestRebuild({
+      ...pullRequest, headCommit: 'a'.repeat(40), buildUrl: 'http://localhost:8080/job/p/job/PR-7/3/', failedStage: 'Resolve',
+    });
+    await jenkins.triggerPullRequestRebuild({ ...pullRequest, headCommit: null });
+  });
+
+  assert.equal(calls[0].url, 'https://jenkins.example.com/generic-webhook-trigger/invoke');
+  assert.deepEqual(calls[0].payload, {
+    ...pullRequest, headCommit: 'a'.repeat(40), buildUrl: 'http://localhost:8080/job/p/job/PR-7/3/', failedStage: 'Resolve',
+  });
+  assert.deepEqual(calls[0].config, { params: { token: 'pull-request-rebuild' }, timeout: 30000 });
+  assert.deepEqual(calls[1].payload, { ...pullRequest, headCommit: '', buildUrl: '', failedStage: '' },
+    'an unknown value is an empty string');
+});
+
+test('triggerPullRequestRebuild rejects when Jenkins refuses it or no address is set, and logs no trigger', async (t) => {
+  const pullRequest = { projectName: 'hello-world', changeId: '7', changeUrl: 'https://github.com/org/repo/pull/7' };
+  const logs = [];
+  t.mock.method(console, 'log', (...args) => { logs.push(args.join(' ')); });
+  t.mock.method(axios, 'post', async () => { throw new Error('Request failed with status code 404'); });
+
+  await withJenkinsUrl('https://jenkins.example.com', () =>
+    assert.rejects(() => jenkins.triggerPullRequestRebuild(pullRequest), /404/));
+  await withJenkinsUrl(undefined, () =>
+    assert.rejects(() => jenkins.triggerPullRequestRebuild(pullRequest), /JENKINS_URL is not set/));
+  assert.deepEqual(logs, []);
+});
+
 test('a trailing slash on JENKINS_URL is stripped before appending the webhook path', async (t) => {
   let seenUrl = null;
   t.mock.method(axios, 'post', async (url) => { seenUrl = url; });

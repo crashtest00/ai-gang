@@ -74,12 +74,14 @@ jobs:
   # dev → beta promotion is no longer a separate job triggered off a
   # tracker-status transition — it happens automatically inside each
   # project's own per-project Jenkinsfile (see setup/Jenkinsfile.template)
-  # on every merge to `dev`. The three jobs below implement the batched,
+  # on every merge to `dev`. The first three jobs below implement the batched,
   # deliberate release flow instead: cutting a candidate, promoting it to
   # production, and tearing down its preview if abandoned. Each is
   # triggered by ScrumMaster with the Release's canonical work-item id
   # alone, in every mode (V5.2 Canonical Delivery State REQ-08) — no
   # external tracker key reaches this file.
+  # The fourth, `pull-request-rebuild`, belongs to no release: it builds a
+  # pull request again whose build the infrastructure failed.
 
   - script: |
       pipelineJob('release-candidate') {
@@ -438,6 +440,56 @@ jobs:
                         sh '/opt/vertair/jenkins/scripts/close-release-pr.sh "$WORK_ITEM_ID"'
                       }
                     }
+                  }
+                }
+              }
+            ''')
+            sandbox(true)
+          }
+        }
+      }
+
+  - script: |
+      pipelineJob('pull-request-rebuild') {
+        description('Triggered by ScrumMaster when the infrastructure, not the project, failed a pull request\'s build. Starts that pull request\'s build again and does not wait for it. When the build cannot be started, tells the platform so.')
+        triggers {
+          genericTrigger {
+            token('pull-request-rebuild')
+            genericVariables {
+              genericVariable { key('PROJECT_NAME'); value('$.projectName') }
+              genericVariable { key('CHANGE_ID'); value('$.changeId') }
+              genericVariable { key('CHANGE_URL'); value('$.changeUrl') }
+              genericVariable { key('HEAD_COMMIT'); value('$.headCommit') }
+              genericVariable { key('FAILED_BUILD_URL'); value('$.buildUrl') }
+              genericVariable { key('FAILED_STAGE'); value('$.failedStage') }
+            }
+            causeString('Re-run of $CHANGE_URL for $PROJECT_NAME')
+            printContributedVariables(true)
+            printPostContent(false)
+          }
+        }
+        definition {
+          cps {
+            script('''
+              pipeline {
+                agent any
+                stages {
+                  stage('Start the build') {
+                    steps {
+                      // The trigger's values reach the script through the
+                      // environment alone: none is written into a command.
+                      script {
+                        def jobPath = sh(script: 'node /opt/vertair/jenkins/scripts/publish-rebuild-failure.js --job-path', returnStdout: true).trim()
+                        build job: jobPath, wait: false
+                      }
+                    }
+                  }
+                }
+                post {
+                  // Also when a person stopped this job. ScrumMaster's trigger was
+                  // accepted before the job ran, so only this message reports it.
+                  unsuccessful {
+                    sh 'node /opt/vertair/jenkins/scripts/publish-rebuild-failure.js'
                   }
                 }
               }
