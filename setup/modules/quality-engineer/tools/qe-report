@@ -19,10 +19,13 @@
 // not in the field, or a criterion of the field left out. A report it accepts
 // it posts as one comment on the work item through the gateway's `comment`
 // operation (commons `a2a-submit.js`), with the derived overall verdict on its
-// first line, then records that verdict on the thread as `qe-verdict`
-// (commons `thread-state.js`), which the agent's `qe_turn` handler checks. The
-// overall verdict is derived, never read from the report: `fail` if any
-// criterion fails, otherwise `pass`.
+// first line. It then records two values on the thread (commons
+// `thread-state.js`): first the report it accepted, unchanged, as `qe-report`,
+// then the verdict as `qe-verdict`, which the agent's `qe_turn` handler checks
+// and ScrumMaster reads from Core (Verdict Check and Rework REQ-01). The order
+// matters: a stop between the two leaves no verdict, and a failure to record
+// the report records no verdict either. The overall verdict is derived, never
+// read from the report: `fail` if any criterion fails, otherwise `pass`.
 //
 // This file has no extension and so takes its module type from the nearest
 // package.json, which differs between the source tree and a dispatch snapshot.
@@ -32,6 +35,7 @@
 const TOOL = 'qe-report';
 const VERDICTS = ['pass', 'fail', 'ambiguous', 'unverifiable'];
 const DEFAULT_CORE_URL = 'http://core:9100';
+const REPORT_KEY = 'qe-report';
 const VERDICT_KEY = 'qe-verdict';
 const LIST_MARKER = /^(?:[-*]|\d+\.)(?:\s+|$)/;
 
@@ -167,6 +171,15 @@ async function main() {
     process.exit(posted.status || 1);
   }
   process.stdout.write(posted.stdout || '');
+
+  // The report as accepted, before the verdict: a verdict on the thread always
+  // has its report beside it.
+  const kept = spawnSync(process.execPath, [commonsTool('thread-state.js'), 'set', REPORT_KEY, JSON.stringify(report)], { env, encoding: 'utf8' });
+  if (kept.status !== 0) {
+    process.stderr.write(kept.stderr || '');
+    process.stderr.write(`${TOOL}: the report was posted, but recording it on the thread failed; the verdict was not recorded.\n`);
+    process.exit(kept.status || 1);
+  }
 
   const recorded = spawnSync(process.execPath, [commonsTool('thread-state.js'), 'set', VERDICT_KEY, JSON.stringify(overall)], { env, encoding: 'utf8' });
   if (recorded.status !== 0) {
