@@ -184,7 +184,7 @@ leaves out, and `.vertair/agent.log` for the part of it the agent wrote.
 
 Included, performed by the steps above: **2.1** (Redis), **2.2**
 (ScrumMaster), **2.6** (Memory), **3.1** (project initialisation), **3.2** (container
-setup), **3.3** (the project map stub `init-project.sh` writes — filling
+setup), **3.3** (the project notes stub `init-project.sh` writes — filling
 it in is still the operator's), **3.4** (Claude Code and git access in the
 project container, exercised by the end-to-end test below) and **3.5**
 (the agent runtime, which the project container's own entrypoint
@@ -773,7 +773,7 @@ Creates:
 - `projects/<name>/docker-compose.yml` — network, env file, build args (`VERTAIR_UID`, `VERTAIR_GID`), agent-docs mount (which carries the module manifests at `/agent-docs/modules`), and the harness mount: the project's subdirectory of `vertair-harness` at `/home/vertair/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
 - `vertair-harness:/<name>/` — the project's subdirectory of the shared harness volume, owned by the harness user; created on every run, so a re-created volume gets it back
 - `projects/<name>/.env` — `PROJECT_NAME`, `REDIS_HOST`, the Claude credential (`ANTHROPIC_API_KEY` for `authMethod` `api-key`, `CLAUDE_CODE_OAUTH_TOKEN` for `oauth-token`), `GITHUB_URL`, `GH_TOKEN`
-- `projects/<name>/src/CLAUDE.md` — project map stub
+- `projects/<name>/src/CLAUDE.md` — project notes stub
 - GitHub branches `dev`, `beta`, `prod` with branch protection rules
 
 Pass `--connect-jira` to additionally prompt for a Jira project key and
@@ -817,19 +817,16 @@ docker ps  # verify running
 
 The container needs the `../../setup:/agent-docs:ro` mount, from which the runtime reads the module manifests under `/agent-docs/modules` to resolve its roles — the whole-directory mount, not a per-file selection: the runtime requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the runtime at all.
 
-### 3.3 Project Map (CLAUDE.md)
+### 3.3 Project Notes (CLAUDE.md)
 
-`init-project.sh` generates a stub at `projects/<name>/src/CLAUDE.md` (visible inside the container as `/workspace/CLAUDE.md`). Fill it in before the first agent run.
+`init-project.sh` generates a stub at `projects/<name>/src/CLAUDE.md` (visible inside the container as `/workspace/CLAUDE.md`). Fill it in before the first agent run. The file holds only what the code cannot tell an agent. Agents find the project's layout by listing and searching the tree, so the file has no list of directories, entry points or agents.
 
 - `[HUMAN]` Complete each section:
   - **Framework / Runtime** — e.g. `Node 22 + Express`, `plain HTML/CSS`, `React + Vite`
-  - **Key Directories** — what lives where
-  - **Entry Points** — e.g. `src/index.html`, `src/index.js`, `app.py`
   - **Conventions** — anything non-obvious: CSS modules, naming patterns, auth approach
   - **Test Framework** — what's configured, or `none`
-  - **Available Agents** — list the agent roles and container suffixes active in this project (e.g. `frontend (suffix: frontend)`, `backend (suffix: backend)`). The Refinement Agent uses this list to know which subtask types to create — it will not create subtasks for agents that don't exist.
 
-**TODO**: Formalise the "Available Agents" field in the CLAUDE.md template in `init-project.sh`. Until then, add it manually.
+The Refinement Agent learns which agents it may use from the `## ALLOWED AGENTS` list in each dispatch, which comes from the project's enabled modules. Do not list agents in this file.
 
 ### 3.4 Verify Claude Code and Git Access
 

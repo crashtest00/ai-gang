@@ -164,6 +164,8 @@ cat /workspace/CLAUDE.md   # if it exists — read it before anything else
 git log --oneline -5       # understand recent history
 ```
 
+A list of folders, start files or agents in that file may be out of date. Check the tree, and do not update such a list.
+
 Read the handbook section your task names (see `## How to Look Things Up`), then
 only the files you are about to modify.
 

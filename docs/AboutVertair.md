@@ -81,7 +81,7 @@ The platform automates code → test → PR → merge → deploy. Humans handle 
 - Writing stories (the PM's job — Vertair doesn't write requirements)
 - One-time setup, if you connect Jira: Jira service account and custom fields (done once per Jira instance)
 - Per-project setup: Cloudflare tunnel, infrastructure services, containers (guided by `ClaudeInstructions.md`)
-- Filling in `/workspace/CLAUDE.md` — the project map agents use to navigate the codebase
+- Filling in `/workspace/CLAUDE.md` — the project notes: framework, conventions and test framework
 - Reviewing in the `dev` environment and accepting the work item
 - Approving the final `beta → prod` pull request
 

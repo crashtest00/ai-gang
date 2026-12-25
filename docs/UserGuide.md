@@ -484,7 +484,7 @@ It creates:
 
 - `projects/hello-world/docker-compose.yml` — pre-configured with the `vertair` network, env file, agent-docs mount (the runtime reads the module manifests under `/agent-docs/modules` to resolve its roles), and the harness mount (the project's subdirectory of Memory's shared `vertair-harness` volume at `/home/vertair/.claude/projects`, so agent sessions survive a recreate); container startup runs `gh auth setup-git` using `GH_TOKEN`
 - `projects/hello-world/.env` — with `PROJECT_NAME`, `REDIS_HOST`, the Claude credential for the platform's `authMethod` (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`), `GITHUB_URL`, and `GH_TOKEN`
-- `projects/hello-world/src/CLAUDE.md` — project map stub; fill in before the first agent run
+- `projects/hello-world/src/CLAUDE.md` — project notes stub; fill in before the first agent run
 - The Jira project (company-managed Kanban) with all custom fields applied to every screen
 
 ---
