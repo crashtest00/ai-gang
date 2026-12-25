@@ -39,14 +39,17 @@ from .streams import classify_health, health as stream_health, publish
 
 CLIENT_ERROR_CODES = {
     'VALIDATION_ERROR', 'ASSIGNMENT_REJECTED', 'DEPENDENCY_GATE_REJECTED', 'WRITE_GATE_REJECTED',
-    'RELEASE_GATE_REJECTED',
+    'RELEASE_GATE_REJECTED', 'EXPECTED_STATUS_MISMATCH',
 }
+# The client errors that are a conflict with the present state: answered 409,
+# where every other one is answered 400.
+CONFLICT_CODES = {'WRITE_GATE_REJECTED', 'EXPECTED_STATUS_MISMATCH'}
 
 
 def _error_response(err: Exception):
     code = getattr(err, 'code', None)
     if code in CLIENT_ERROR_CODES:
-        status = 409 if code == 'WRITE_GATE_REJECTED' else 400
+        status = 409 if code in CONFLICT_CODES else 400
         return JsonResponse({'error': code, 'message': str(err)}, status=status)
     print(f'[views] unexpected error: {err!r}')
     return JsonResponse({'error': 'INTERNAL_ERROR'}, status=500)
@@ -440,15 +443,21 @@ def admin_transition_work_item(request, work_item_id):
     work-item row, and this returns 202: the canonical row has not changed
     and will not until Jira's webhook returns. It passes no
     `completion_key`, so the write is not deduplicated — as in local
-    mode."""
+    mode.
+
+    The body's optional `expectedStatus` refuses the transition with 409 when
+    the item is at another status (projection-integrity.md REQ-08). A
+    recorded transition's answer carries `statusChanged`, false when the item
+    was already at the requested status (REQ-09); a pushed one's does not."""
     try:
         actor = request.headers.get('X-Actor', 'external-api')
         body = json.loads(request.body or b'{}')
         result = store.transition_status(work_item_id, body.get('status'), actor=actor,
-                                          origin=write_gate.Origins.EXTERNAL_API)
+                                          origin=write_gate.Origins.EXTERNAL_API,
+                                          expected_status=body.get('expectedStatus'))
         if isinstance(result, dict):
             return JsonResponse(result, status=202)
-        return JsonResponse(serialize_work_item(result))
+        return JsonResponse({**serialize_work_item(result), 'statusChanged': result.status_changed})
     except Exception as err:
         return _error_response(err)
 

@@ -1108,3 +1108,26 @@ docker compose exec dev pm2 logs subscriber
 # Jenkins build history
 open https://jenkins.yourdomain.com
 ```
+
+### Changing a work item's status safely
+
+A status change reaches Core in one of two ways: the HTTP request `POST /admin/work-items/<id>/transition`, or a `transitionStatus` command on the project's command stream. Both accept an optional `expectedStatus` beside `status`. Send it when the change is right only if nobody else has moved the item first.
+
+```json
+{"status": "done", "expectedStatus": "in-review"}
+```
+
+Core decides in this order:
+
+| The item's present status | What happens |
+|---|---|
+| Already the requested `status` | Nothing changes, whatever was expected |
+| Neither the requested nor the expected status | The change is refused with the code `EXPECTED_STATUS_MISMATCH` |
+| The expected status | The change goes ahead, and every other check still applies |
+
+- **Without `expectedStatus`**, or with `null`, the present status is not compared.
+- **Status names are compared exactly as Core stores them**, a project's custom statuses included. An expected status that does not exist never matches.
+- **A refused HTTP request** is answered 409. The message names the present status and the expected one. The item gets no history entry and no comment. Read the item again before you decide whether to repeat the request.
+- **A refused command** is not retried. It goes to the dead-letter stream, and the item gets one comment with the same message, even when the command is delivered again.
+- **A repeated status is reported as no change.** The HTTP answer carries `statusChanged`: `true` when this request changed the status, and `false` when the item was already there. A command writes one line to Core's log, which names the item and ends with `no change`.
+- **In a project that Jira tracks**, Core compares the expected status with its own record once, before it sends the change to Jira. A person can still move the issue in Jira in between. The answer is 202 and carries no `statusChanged`, and a status the item already has is still sent.
