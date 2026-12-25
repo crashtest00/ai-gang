@@ -123,6 +123,27 @@ def _passage(rank_number: int, candidate: ranking.Candidate, status: Optional[di
     }
 
 
+def _check(candidate: ranking.Candidate, core: sources.CoreReads) -> tuple:
+    """``(source status, None)`` for a candidate that may be returned, or
+    ``(None, its withheld entry)``. A document that is both superseded and out
+    of date is withheld as superseded: its entry names the replacement."""
+    if not sources.resolvable(candidate.source_class, candidate.reference):
+        return None, {'unitId': candidate.unit_id, 'reason': 'its reference does not resolve to a source'}
+    entry = {'unitId': candidate.unit_id, 'class': candidate.source_class, 'reference': candidate.reference}
+    superseded = sources.superseded_by(candidate.source_class, candidate.reference, core)
+    if superseded is not None:
+        reason = 'its document is superseded: read the document that replaced it (supersededBy)'
+        if superseded.unread:
+            reason += f"; the status of {', '.join(superseded.unread)} could not be read"
+        return None, {**entry, 'reason': reason, 'supersededBy': superseded.by}
+    status = sources.source_status(candidate.source_class, candidate.reference, core)
+    if status is not None and status.get('current') is False:
+        return None, {**entry, 'reason': 'the passage is from an extraction that is not current against the '
+                                         "artifact's present record" if status['state'] == 'known'
+                                         else 'its source no longer exists'}
+    return status, None
+
+
 def _seeds(parsed: dict, mode: str, v6: list) -> list:
     """The seeds of a request, best first (``retrieval.seeds``)."""
     if mode == 'degraded':
@@ -178,16 +199,9 @@ def answer(request: dict, *, core: Optional[sources.CoreReads] = None) -> dict:
     for candidate in candidates:
         if len(passages) == parsed['limit']:
             break
-        if not sources.resolvable(candidate.source_class, candidate.reference):
-            withheld.append({'unitId': candidate.unit_id, 'reason': 'its reference does not resolve to a source'})
-            continue
-        status = sources.source_status(candidate.source_class, candidate.reference, core)
-        if status is not None and status.get('current') is False:
-            withheld.append({'unitId': candidate.unit_id, 'class': candidate.source_class,
-                             'reference': candidate.reference,
-                             'reason': 'the passage is from an extraction that is not current against the '
-                                       "artifact's present record" if status['state'] == 'known'
-                                       else 'its source no longer exists'})
+        status, entry = _check(candidate, core)
+        if entry is not None:
+            withheld.append(entry)
             continue
         passage = _passage(len(passages) + 1, candidate, status, now)
         if semantic is not None:

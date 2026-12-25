@@ -34,7 +34,9 @@ record and are not repeated there.
 ``source_status`` is read from Core when the query runs, never from the
 index (REQ-05): a work item's current status, an A2A message's ScrumMaster
 verdict and reason (or that it has none yet), a library file's currency
-against the artifact's present record. These reads use the actor
+against the artifact's present record. ``superseded_by`` reads from the same
+record whether another document supersedes this one (Supersession-aware
+Retrieval REQ-01, REQ-02). These reads use the actor
 ``memory-retrieval`` and are the only thing retrieval does to Core; Core logs
 each as it logs any read (watch-list I-25), and a query makes one read per
 distinct source, not one per passage.
@@ -46,6 +48,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
@@ -167,6 +170,10 @@ def _same_instant(a: str, b: str) -> bool:
         return a == b
 
 
+def _artifact_record(artifact_id: str) -> str:
+    return f'/artifacts/{artifact_id}?record=true'
+
+
 def source_status(source_class: str, reference: dict, core: CoreReads) -> Optional[dict]:
     """The source record's current status where it has one, as Core returns
     it now; ``None`` where the class has none (sessions, the platform
@@ -193,7 +200,7 @@ def source_status(source_class: str, reference: dict, core: CoreReads) -> Option
                 'reason': (message or {}).get('reason'), 'outcome': (message or {}).get('outcome'),
                 'note': None if verdict is not None else 'ScrumMaster has not yet recorded a verdict on this message'}
     if source_class in (CLASS_LIBRARY, CLASS_SPECIFICATION):
-        status, body = core.get(f"/artifacts/{reference['artifactId']}?record=true")
+        status, body = core.get(_artifact_record(reference['artifactId']))
         if status is None:
             return {'kind': 'library_file', 'state': 'unavailable', 'current': None, 'reason': body}
         if status == 404:
@@ -202,3 +209,43 @@ def source_status(source_class: str, reference: dict, core: CoreReads) -> Option
         return {'kind': 'library_file', 'state': 'known', 'current': current, 'artifactUpdatedAt': body.get('updatedAt'),
                 'extractionUpdatedAt': reference['stamp'].get('updatedAt')}
     return None
+
+
+# --- Supersession (Supersession-aware Retrieval REQ-01, REQ-02) --------------------
+#
+# A superseding document whose status is one of these is unfinished, so its
+# link does not count and the document it would replace is still returned.
+# Every other status counts, and so does none: Core keeps a status only on its
+# specification types.
+_UNFINISHED = ('Draft', 'WIP')
+
+
+@dataclass(frozen=True)
+class Supersession:
+    """The documents that supersede one: ``by`` holds the artifact id of each
+    whose link counts, in the order Core returns the links, and ``unread``
+    those of them whose own record could not be read."""
+    by: list
+    unread: list
+
+
+def superseded_by(source_class: str, reference: dict, core: CoreReads) -> Optional[Supersession]:
+    """What supersedes a library passage's document, as Core records it now,
+    or ``None``: nothing does, only an unfinished document does, or the
+    document's own record cannot be read, so its links are unknown."""
+    if source_class not in (CLASS_LIBRARY, CLASS_SPECIFICATION):
+        return None
+    status, body = core.get(_artifact_record(reference['artifactId']))
+    if status is None or status == 404:
+        return None
+    by, unread = [], []
+    for other in dict.fromkeys(link['artifactId'] for link in body.get('supersededBy') or []):
+        if other == reference['artifactId']:
+            continue
+        status, record = core.get(_artifact_record(other))
+        if status is None or status == 404:
+            unread.append(other)
+        elif record.get('status') in _UNFINISHED:
+            continue
+        by.append(other)
+    return Supersession(by, unread) if by else None
