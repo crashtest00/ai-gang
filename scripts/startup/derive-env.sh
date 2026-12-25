@@ -16,6 +16,12 @@
 #     librarian's `user:` interpolates both, so it writes into a project's
 #     checkout as the user who owns it, on any host.
 #
+#     Alongside that, it checks every projects/*/src against projects/'s
+#     owner. Where one differs, it prints a WARNING to stderr naming the
+#     project and the chown that fixes it, and carries on: that project's
+#     agent image runs as its src/ owner, so the librarian's deliveries into
+#     it would fail or leave files the agent cannot edit.
+#
 #     It also carries every configured JIRA_*_FIELD_ID (workitems/
 #     jira_interpret.py and workitems/webhook_consumer.py both read these
 #     via os.environ — Story schema fields, the five-field Release schema
