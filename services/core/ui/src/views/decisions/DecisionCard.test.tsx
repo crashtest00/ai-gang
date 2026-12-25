@@ -64,7 +64,8 @@ describe('REQ-04: the card shows the decision', () => {
   it('is read-only text: typing in the description changes nothing', async () => {
     const { user } = setup(decision('d1'));
     const text = within(await card()).getByRole('region', { name: 'Description' });
-    await waitFor(() => expect(text.querySelector('.cm-content')).not.toBeNull());
+    // The editor draws the options table after its first text, so wait for it.
+    await waitFor(() => expect(text.querySelector('.cm-content table')).not.toBeNull());
     const before = text.textContent;
     await user.click(text.querySelector('.cm-content')!);
     await user.keyboard('typed');
