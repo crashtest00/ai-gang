@@ -191,9 +191,9 @@ async function assemble(spec: PromptSideSpec, prompt: any, offered: Map<string, 
   // 4. filter_messages, once, over the snapshot.
   parts.push('filter_messages');
   const filtered = snapshot;
-  // 5. The provider's messages.  parts.push('provider_messages');
-  // A tool's result is one line of JSON, so
-  // no text in it can start a line of the request.
+  // 5. The provider's messages. A tool's result is one line of JSON, so no
+  // text in it can start a line of the request.
+  parts.push('provider_messages');
   const messages = filtered.map(({ message, result }) => (result
     ? { role: 'tool', text: JSON.stringify({ name: result.name, status: result.status, result: result.result }) }
     : { role: message.role === 'agent' ? 'assistant' : (message.role || 'user'), text: text(message) }));
