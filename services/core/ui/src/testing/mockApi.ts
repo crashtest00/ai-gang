@@ -27,7 +27,7 @@ export interface MockOptions {
   repos?: string[];
   artifacts?: { id: string; originalFilename: string; bytes: Uint8Array }[];
   workItems?: WorkItem[];
-  /** What `GET /api/work-items/<id>` adds to a listed item (Work Item Modal REQ-03), by id; the default is a plain item, commentable, with no comments. */
+  /** What `GET /api/work-items/<id>` adds to a listed item (Work Item Modal REQ-03), by id; the default is a plain item, commentable, with no comments and the null that Core sends for no description. */
   details?: Record<string, Partial<Pick<WorkItemDetail, 'description' | 'comments' | 'decision' | 'commentable'>>>;
   unmerged?: Record<string, number>;
 }
@@ -117,11 +117,11 @@ export function mockApi(options: MockOptions = {}) {
     if (one) {
       const id = decodeURIComponent(one[1]);
       const listed = (options.workItems ?? []).find((i) => i.id === id);
-      if (listed === undefined) return { status: 404, body: { error: 'No such work item.' } };
+      if (listed === undefined) return { status: 404, body: { error: 'no such work item' } };
       const extra = (comments[id] ??= [...(options.details?.[id]?.comments ?? [])]);
       if (one[2] === undefined) {
         const d = options.details?.[id] ?? {};
-        const detail: WorkItemDetail = { description: '', decision: null, commentable: true, ...d, ...listed, comments: extra } as WorkItemDetail;
+        const detail: WorkItemDetail = { description: null, decision: null, commentable: true, ...d, ...listed, comments: extra } as WorkItemDetail;
         return { status: 200, body: detail };
       }
       if (method !== 'POST') return { status: 405, body: { error: 'POST only.' } };
@@ -134,6 +134,7 @@ export function mockApi(options: MockOptions = {}) {
         reference_file: null,
         reference_function: null,
         source_message_id: null,
+        relayed_by: null,
         created_at: '2026-12-24T10:00:00Z',
       };
       extra.push(comment);

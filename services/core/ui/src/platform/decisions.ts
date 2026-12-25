@@ -16,7 +16,7 @@ export interface DecisionAnswer {
 
 /** A decision as GET /api/decisions and GET /api/decisions/<id> return it: the work item's fields and these. */
 export interface Decision extends WorkItem {
-  description: string;
+  description: string | null;
   created_at: string;
   /** Oldest first. */
   comments: WorkItemComment[];

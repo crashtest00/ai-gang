@@ -25,7 +25,7 @@ async function readRows(project: string | undefined, mine: boolean, closed: bool
   const openIds = new Set(open.map((d) => d.id));
   return [...(all ?? open)]
     .sort((a, b) => rank(a) - rank(b))
-    .map((decision) => ({ decision, outcome: outcomeWords(decision, readOptions(withoutMarkers(decision.description)), !openIds.has(decision.id)) }));
+    .map((decision) => ({ decision, outcome: outcomeWords(decision, readOptions(withoutMarkers(decision.description ?? '')), !openIds.has(decision.id)) }));
 }
 
 /**

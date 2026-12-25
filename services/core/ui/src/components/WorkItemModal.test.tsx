@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createElement } from 'react';
-import { mockApi, renderApp, type MockApi } from '../testing/mockApi';
+import { caretAt, docText, type as typeText } from '../testing/editor';
+import { mockApi, openDocument, renderApp, type MockApi } from '../testing/mockApi';
 import { mockSemantics } from '../views/ontology/mockSemantics';
 import { FILES, semanticsOptions, SPEC } from '../views/ontology/ontologyFixture';
 import type { WorkItem, WorkItemDetail } from '../platform/workItems';
@@ -39,6 +40,7 @@ const COMMENT = (id: string, author: string, body: string) => ({
   reference_file: null,
   reference_function: null,
   source_message_id: null,
+  relayed_by: null,
   created_at: '2026-12-20T09:30:00Z',
 });
 
@@ -191,6 +193,65 @@ describe('REQ-01: the open work item is part of the fragment', () => {
   });
 });
 
+describe('REQ-01: the document behind the modal', () => {
+  /** An open document with an unsaved edit, and the modal over it. */
+  async function overAnEdit() {
+    const doc = await openDocument('first line', { workItems: ITEMS, details: DETAILS });
+    caretAt('first line');
+    typeText(' edited');
+    const hash = window.location.hash;
+    const open = async () => {
+      act(() => {
+        window.location.hash = `${hash}&item=a1`;
+      });
+      return within(await dialog()).findByRole('textbox', { name: 'Comment' });
+    };
+    const close = async () => {
+      await doc.user.click(screen.getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    };
+    return { ...doc, open, close };
+  }
+
+  it('keeps its unsaved edit and its scroll position, in the same editor, when the modal opens and closes', async () => {
+    const { api, open, close } = await overAnEdit();
+    const scroller = document.querySelector('.cm-scroller')!;
+    // jsdom lays nothing out, but it keeps a scroll position for as long as the element lives.
+    scroller.scrollTop = 120;
+    await open();
+    expect(document.querySelector('.cm-scroller')).toBe(scroller);
+    await close();
+    expect(document.querySelector('.cm-scroller')).toBe(scroller);
+    expect(scroller.scrollTop).toBe(120);
+    expect(docText()).toBe('first line edited');
+    expect(screen.getAllByLabelText('unsaved changes').length).toBeGreaterThan(0);
+    expect(api.requests.filter((r) => r.method === 'PUT')).toHaveLength(0);
+  });
+
+  it('gets none of its shortcuts while the modal is open, and all of them again after it closes', async () => {
+    const { api, user, open, close } = await overAnEdit();
+    await user.click(await open());
+    await user.keyboard('{Control>}s{/Control}');
+    expect(api.requests.filter((r) => r.method === 'PUT')).toHaveLength(0);
+    screen.getByRole('button', { name: 'Close' }).focus();
+    await user.keyboard('{Control>}z{/Control}');
+    expect(docText()).toBe('first line edited');
+    // One undo with the modal closed, so that there is something to redo.
+    await close();
+    act(() => (document.activeElement as HTMLElement).blur());
+    await user.keyboard('{Control>}z{/Control}');
+    expect(docText()).toBe('first line');
+    await open();
+    screen.getByRole('button', { name: 'Close' }).focus();
+    await user.keyboard('{Control>}y{/Control}{Control>}{Shift>}z{/Shift}{/Control}');
+    expect(docText()).toBe('first line');
+    await close();
+    act(() => (document.activeElement as HTMLElement).blur());
+    await user.keyboard('{Control>}y{/Control}{Control>}s{/Control}');
+    await waitFor(() => expect(api.lastSave()).toBe('first line edited'));
+  });
+});
+
 describe('REQ-02: the three links open the modal and nothing asks for an admin path', () => {
   it('a task card opens the modal and no request names the admin', async () => {
     const { api, user } = setup('#/tasks?project=alpha');
@@ -213,12 +274,12 @@ describe('REQ-02: the three links open the modal and nothing asks for an admin p
   });
 
   it("an ontology work item source opens the modal", async () => {
-    const api = mockApi({ files: FILES, workItems: ITEMS, details: DETAILS });
+    const api = mockApi({ files: FILES, workItems: [...ITEMS, item('w-7', { display_name: 'Gamma source' })] });
     mockSemantics(api, semanticsOptions());
     const user = renderApp(`#/graph?node=${encodeURIComponent('urn:vertair:work-item:w-7')}`);
     const link = await screen.findByRole('link', { name: 'Work item w-7' });
     await user.click(link);
-    expect(await dialog()).toBeInTheDocument();
+    expect(await dialog()).toHaveAccessibleName('Gamma source');
     expect(api.requests.some((r) => r.path.includes(ADMIN))).toBe(false);
   });
 });
@@ -248,6 +309,16 @@ describe('REQ-04: the modal shows the work item', () => {
     expect(within(d).getByText('No comments.')).toBeInTheDocument();
     expect(d.querySelector('[data-field="assignee"]')).toHaveTextContent('unassigned');
     expect(d.querySelector('[data-field="priority"]')).toHaveTextContent('none');
+  });
+
+  it('says the same for an empty and for a blank description', async () => {
+    setup('#/tasks?project=alpha&item=a1', { details: { a1: { description: '' }, a2: { description: ' \n' } } });
+    expect(await within(await dialog()).findByText('No description.')).toBeInTheDocument();
+    act(() => {
+      window.location.hash = '#/tasks?project=alpha&item=a2';
+    });
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveAccessibleName('Alpha task'));
+    expect(within(await dialog()).getByText('No description.')).toBeInTheDocument();
   });
 
   it('renders a description holding **bold** as bold text, and runs nothing for a script tag', async () => {

@@ -48,12 +48,15 @@ export interface WorkItemComment {
   reference_file: string | null;
   reference_function: string | null;
   source_message_id: string | null;
+  /** The username that passed on an answer given in chat (Decision Card REQ-10), or null. */
+  relayed_by: string | null;
   created_at: string;
 }
 
 /** One work item as GET /api/work-items/<id> returns it (Work Item Modal REQ-03). */
 export interface WorkItemDetail extends WorkItem {
-  description: string;
+  /** Null when the item was written with none. */
+  description: string | null;
   comments: WorkItemComment[];
   /** `open` or `closed` for a decision, null for any other item. */
   decision: 'open' | 'closed' | null;
