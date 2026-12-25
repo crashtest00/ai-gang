@@ -28,7 +28,7 @@ const DEFAULTS = Object.freeze({
   leaseMs: 35 * 60 * 1000,      // default: 35 minutes
   // How long an entry whose last attempt failed transiently waits before it
   // is retried, measured the same way. Applies only to entries whose handler
-  // has returned (see the retryable hSet in runEntry); an entry whose handler
+  // has returned (see the retryable hSet in settle); an entry whose handler
   // is still running, or never returned, is reclaimable only once leaseMs has
   // passed since its consumer's last heartbeat.
   retryDelayMs: 10 * 60 * 1000,

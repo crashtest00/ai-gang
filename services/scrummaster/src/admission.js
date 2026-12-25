@@ -27,7 +27,8 @@
 //                  admission, or null when it had none. The flight ends when a
 //                  later row moves the item to `done` or `cancelled`. A reader
 //                  other than the gate may therefore see a record whose item
-//                  has just finished, until the next admission removes it.
+//                  has just finished, until an admission or the next offer
+//                  pass removes it.
 //
 //   vertair:dispatch:holds:{project}     held work (REQ-07)
 //     workItemId     the held item's id
@@ -493,6 +494,29 @@ function repairHasEnded(repair, full) {
   return statusRows(full).some(row => row.finished && row.at > Date.parse(repair.markedAt));
 }
 
+// The repair mark an unfinished item carries, or null.
+async function repairOf(full) {
+  const repair = (await readRepairs(full.project))[String(full.id)];
+  return repair && !repairHasEnded(repair, full) ? repair : null;
+}
+
+// Remove the flight of each item that has finished, or that Core no longer
+// holds. An admission removes such a record too, but only when it meets it: a
+// flight of an agent that delivers no file change is compared with no item.
+function dropEndedFlights(project) {
+  return inProjectQueue(project, async () => {
+    const flights = await readFlights(project);
+    let ended = false;
+    for (const flight of Object.values(flights)) {
+      const item = await canonicalWorkItems.getWorkItem(flight.workItemId, { full: true });
+      if (item && !hasEnded(flight, item)) continue;
+      delete flights[flight.workItemId];
+      ended = true;
+    }
+    if (ended) await writeRecords('flights', project, flights);
+  });
+}
+
 function dropEndedRepairs(project) {
   return inProjectQueue(project, async () => {
     const repairs = await readRepairs(project);
@@ -683,21 +707,27 @@ async function hold(full, attempt, reasons) {
 const publishClaim = dispatchId => `vertair:idem:publish:dispatch:${dispatchId}`;
 const PUBLISH_CLAIM_MS = 7 * 24 * 60 * 60 * 1000;
 
+async function wasSent(dispatchId) {
+  return Boolean(await redis.getClient().get(publishClaim(dispatchId)));
+}
+
 // A preparation or a send that failed, or was refused or held, frees its item:
 // remove the flight this dispatch started, unless the agent's message went out.
 // An earlier delivery of the same dispatch may have sent it and stopped before
 // it recorded that, so the claim decides, and the record catches up with it. A
-// record older than the claim's life cannot be judged, and stays. So does one
-// whose dispatch another attempt is still sending.
+// record older than the claim's life cannot be judged, and stays. While another
+// attempt for the item is still sending, the flight is that attempt's too, and
+// stays. The last of them to fail removes it, whichever of them started it.
 function release(full, attempt) {
-  const { dispatchId } = attempt;
+  const wasSending = attemptsSending(full.id).has(attempt);
   stopSending(full.id, attempt);
   return inProjectQueue(full.project, async () => {
-    if ([...attemptsSending(full.id)].some(other => other.dispatchId === dispatchId)) return;
+    if (attemptsSending(full.id).size > 0) return;
     const flights = await readFlights(full.project);
     const own = flights[String(full.id)];
-    if (!own || own.dispatchId !== dispatchId || own.publishedAt) return;
-    if (await redis.getClient().get(publishClaim(dispatchId))) own.publishedAt = new Date().toISOString();
+    if (!own || own.publishedAt) return;
+    if (own.dispatchId !== attempt.dispatchId && !wasSending) return;
+    if (await wasSent(own.dispatchId) || await wasSent(attempt.dispatchId)) own.publishedAt = new Date().toISOString();
     else if (Date.now() - Date.parse(own.admittedAt) < PUBLISH_CLAIM_MS) delete flights[String(full.id)];
     else return;
     await writeRecords('flights', full.project, flights);
@@ -804,8 +834,11 @@ module.exports = {
   clarifyForStoppedBlockers,
   holdForBlockers,
   holdForRepairs,
+  repairOf,
+  dropEndedFlights,
   dropEndedRepairs,
   admit,
+  wasSent,
   release,
   dispatchAdmitted,
   isOwnMove,

@@ -23,6 +23,7 @@ function dispatchModules() {
     dispatchConsumer: require('./dispatchConsumer'),
     buildRetryPrompt: require('./prompt').buildRetryPrompt,
     conflictRecovery: require('./conflictRecovery'),
+    admission: require('./admission'),
   };
 }
 
@@ -331,7 +332,8 @@ async function handleTaskStatus(envelope, projectName) {
   if (status === 'failed') {
     const key = ticket_key || taskId;
     const label = agent_name || 'Agent';
-    let comment = `[${label}] Execution failed for this task and retries were exhausted.\n\nReason: ${reason || '(no reason provided)'}`;
+    const outcome = reason === 'retries_exhausted' ? ' and retries were exhausted' : '';
+    let comment = `[${label}] Execution failed for this task${outcome}.\n\nReason: ${reason || '(no reason provided)'}`;
     if (diagnostic) comment += `\n\nDiagnostic: ${diagnostic}`;
     comment += `\nTicket: ${key}`;
 
@@ -484,6 +486,68 @@ async function redispatchImplementationOwner(workItemId, evidence, { dispatchId,
   return { workItemId, agentId: agent.id };
 }
 
+// The Task a submission names, or null when Core has no such work item or no
+// dispatch for it. After a restart this process holds no Task, so the record is
+// built from Core's work item and Core's A2A record of the Task. Core is also
+// read when the Task is held and the message its report refers to is not, or
+// has no outcome here: that message may be from before the restart, and Core
+// archives a message and its outcome a moment after the fact.
+//
+// A failed read raises, so the entry is redelivered and the report is not lost.
+// For a held Task it is logged, and the lineage check decides, which defers a
+// message whose predecessor is still in work without using up an attempt.
+async function findTask(taskId, referenceMessageId) {
+  const held = taskStore.getTaskById(taskId);
+  if (held && (!referenceMessageId || taskStore.hasSettled(taskId, referenceMessageId))) return held;
+
+  const item = held ? null : await canonicalWorkItems.getWorkItem(taskId);
+  if (!held && !item) return null;
+  let archived;
+  try {
+    archived = await canonicalWorkItems.getA2ATask(taskId);
+  } catch (err) {
+    if (!held) throw err;
+    console.warn(`[gateway] Could not read Core's A2A record of task ${taskId}: ${err.message}`);
+    return held;
+  }
+  const rows = archived?.messages || [];
+  const lastDispatch = rows.findLastIndex(row => row.direction === 'dispatch');
+  // A dispatch may have registered the Task during the reads.
+  if (lastDispatch < 0) return taskStore.getTaskById(taskId);
+
+  const messages = [];
+  const artifacts = [];
+  let state = 'working';
+  rows.forEach((row, i) => {
+    const { messageId, message } = row;
+    if (row.direction === 'dispatch') messages.push({ messageId, message, outcome: 'succeeded' });
+    else if (row.verdict === 'applied') {
+      // A dispatch supersedes the failures before it, as handlers.js's reopen does.
+      const outcome = row.outcome === 'failed' && i < lastDispatch ? 'superseded' : row.outcome;
+      messages.push({ messageId, message, outcome });
+      artifacts.push(...(row.artifacts || []).map(({ artifact }) => artifact));
+      if (i > lastDispatch) state = row.state;
+    } else if (row.reason === 'dead_lettered') {
+      messages.push({ messageId, outcome: i < lastDispatch ? 'superseded' : 'failed' });
+    }
+  });
+  // A reference Core does not hold may be a newer dispatch it has not archived
+  // yet, so the Task is not taken as finished.
+  if (referenceMessageId && !messages.some(m => m.messageId === referenceMessageId)) state = 'working';
+
+  return taskStore.restore({
+    id: taskId,
+    contextId: archived.contextId || item?.parent_id || taskId,
+    metadata: {
+      projectName: item?.project || archived.project,
+      agentId: rows[lastDispatch].metadata?.effectiveConfiguration?.agentId || item?.assignee_agent_id,
+    },
+    state,
+    messages,
+    artifacts,
+  });
+}
+
 // Apply an incoming agent submission to the stored A2A Task, then translate
 // the resulting state/message/artifacts into canonical-state side effects
 // (comment, needs-clarification, assign, create_subtask, open_pr), routed
@@ -536,7 +600,7 @@ async function handleA2ASubmission(envelope, projectName) {
   }
 
   const taskId = envelope.taskId;
-  const record = taskStore.getTaskById(taskId);
+  const record = await findTask(taskId, msg.message.referenceMessageId);
   if (!record) {
     console.warn(`[gateway] Unknown task ${taskId} on ${registry.gatewayStreamName(projectName)} — dropping`);
     await refuse('unknown_task');
@@ -638,8 +702,12 @@ async function handleA2ASubmission(envelope, projectName) {
       outcome = { ticket_key: workItemId };
     } else if (msg.state === 'completed') {
       const closedByPr = await handleCompleted(workItemId, agentName, body, msg.artifacts, ctx);
-      if (pmActor && !closedByPr) await closeCompletedPmTask(workItemId, current.type, pmActor, ctx);
-      else if (!closedByPr) await closeCompletedSubtask(workItemId, agentName, ctx);
+      if (!closedByPr) {
+        const closed = pmActor
+          ? await closeCompletedPmTask(workItemId, current.type, pmActor, ctx)
+          : await closeCompletedSubtask(workItemId, agentName, ctx);
+        if (!closed) await reportUnchangedRepair(workItemId, ctx);
+      }
       outcome = { ticket_key: workItemId };
     } else if (msg.state === 'failed' || msg.state === 'canceled' || msg.state === 'rejected') {
       await handleTerminalFailure(workItemId, agentName, msg.state, body, ctx);
@@ -859,9 +927,9 @@ async function handleTerminalFailure(ticketKey, agentName, state, body, ctx) {
 }
 
 // Read the work item's own persisted status. Only for reporting: the
-// gateway's in-memory Task state is not the work item's status, and nothing
-// in the completion path transitions it, so a log line that names a status
-// has to go and look rather than assert one. A failed read must never turn a
+// gateway's in-memory Task state is not the work item's status, and a report
+// with a pull request does not change that status, so a log line that names a
+// status has to go and look rather than assert one. A failed read must never turn a
 // successful projection into a retry, so it degrades to "not known" and says
 // so.
 async function persistedStatus(ticketKey, ctx) {
@@ -877,9 +945,11 @@ async function persistedStatus(ticketKey, ctx) {
 // Handle a completed Task. A "pull-request" Artifact means the agent opened
 // a PR — record the association and post a comment. Opening a PR must not
 // move the work item out of whatever status it is in, or change its recorded
-// owner: the platform owns the transition into review, firing only after
-// tests pass, merge and beta deploy succeed, so there is no status
-// transition to make here.
+// owner: Core moves it once tests pass and the merge and the beta deploy
+// succeed, a subtask of a story to `done` and any other item into review
+// (Subtask Completion). So there is no status transition to make here. An item
+// completed with no pull request is moved, when it may be, by
+// closeCompletedPmTask or closeCompletedSubtask after this.
 //
 // **The association is V5.2 REQ-03.** The PR url was already parsed out of
 // the Artifact and used only to compose the comment; it is now ALSO recorded
@@ -1273,7 +1343,12 @@ function isNameableSessionId(sessionId) {
 }
 
 // The ids of the subtasks a task's own create_subtask requests published, per
-// work item, kept as long as the idempotency records are.
+// work item. An id is needed only until Core has created the subtask, which
+// takes seconds: from then on Core's own list of children has it. Core creates
+// nothing for a request it refuses, and the id of such a request would keep its
+// parent open, so the ids are kept for one hour after the newest request.
+const PUBLISHED_SUBTASKS_SECONDS = 60 * 60;
+
 function publishedSubtasksKey(workItemId) {
   return `vertair:gateway:task-subtasks:${workItemId}`;
 }
@@ -1281,7 +1356,7 @@ function publishedSubtasksKey(workItemId) {
 async function recordPublishedSubtask(client, workItemId, subtaskId) {
   const key = publishedSubtasksKey(workItemId);
   await client.sAdd(key, String(subtaskId));
-  await client.expire(key, idempotency.DEFAULT_TTL_SECONDS);
+  await client.expire(key, PUBLISHED_SUBTASKS_SECONDS);
 }
 
 // Why the children of an item keep it from closing, as one text, or null when
@@ -1355,6 +1430,23 @@ async function closeCompletedSubtask(workItemId, agentName, ctx) {
   }, { dedupeKey: `${ctx.messageId}:subtask-completed-done` });
   console.log(`[gateway] ${workItemId} reported completed by ${agentName} — moved to done`);
   return true;
+}
+
+// Conflict Recovery REQ-09: a repair of a failed integration build that is
+// reported `completed` with no pull request starts no new build, so nothing
+// would end its mark, and the mark holds the project's new work. Only a person
+// can go on from there, so one comment says what to do. The mark stays. Raises
+// on a failed read, so the entry is redelivered; the comment is posted once
+// (its sourceMessageId).
+async function reportUnchangedRepair(workItemId, ctx) {
+  const { admission } = dispatchModules();
+  const item = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
+  const repair = item && await admission.repairOf(item);
+  if (!repair) return;
+  await postComment(workItemId, { ...ctx, messageId: `${ctx.messageId}:unchanged-repair` }, 'system',
+    `[system] This item repairs the failed integration build ${repair.buildUrl}, and its agent finished without a new pull request, ` +
+    'so no new build starts by itself. New work in this project waits for this item. ' +
+    `A person must run the integration build again, or move this item by hand to \`done\` or \`cancelled\`.\nTicket: ${workItemId}`, null);
 }
 
 function nonEmpty(value) {

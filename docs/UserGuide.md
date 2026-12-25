@@ -261,6 +261,8 @@ list tells you at a glance which pieces are being worked on right now. A
 work item still sitting at `ready` has not been picked up; open it and
 read its comments, which is where anything that refused to run says why.
 
+A comment that starts with "Held, not dispatched yet" means that the work item waits for other work: a work item that blocks it, a repair of the project's failed integration build, or work in progress on the same files. You need not do anything, because Vertair starts a held work item by itself once nothing holds it. The page `/django-admin/workitems/workitem/admission/` lists the work in flight and the work held for the project you choose, with the reasons.
+
 ### Changing your mind later
 
 The configuration is recorded the first time it succeeds, in

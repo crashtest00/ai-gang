@@ -441,7 +441,7 @@ test('I-10/I-17: the precedence notice, the incomplete flag with reasons, and th
   const { prompt, metadata } = sent(published);
   assert.match(prompt, /Memory's notice: Where a passage and the source record disagree, the source record governs\./);
   assert.match(prompt, /relevant material may be missing \(embedding model unavailable\)/);
-  assert.match(prompt, /Memory withheld 2 passage\(s\)/);
+  assert.match(prompt, /Memory withheld 2 passage\(s\) because their source is gone, no longer current or superseded\./);
   assert.match(prompt, /written: time not recorded/);
   assert.match(prompt, /source status: \{"kind":"library_file","state":"unavailable","current":null\}/);
   assert.equal(metadata.memoryRetrieval.incomplete, true);

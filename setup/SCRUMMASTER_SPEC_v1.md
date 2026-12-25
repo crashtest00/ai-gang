@@ -249,7 +249,8 @@ whose status is `ready` and which has an assigned agent (`dispatchConsumer.js`'s
    item's own canonical fields — behavior, acceptance criteria, comment
    thread, parent, external key if any — opened by the `## DISPATCH` block
 5. Durably dispatch prompt to `vertair:agent:{project}:{suffix}`, with the
-   effective configuration in the dispatch message's `metadata`
+   effective configuration in the dispatch message's `metadata`, unless the
+   admission gate holds the item (see Dispatch Preparation)
 6. Log event
 
 **A person's task.** A work item with a User Assignee (`assignee_user`, a
@@ -343,6 +344,14 @@ comment, keyed on the dispatch (the arrival at `ready`, the triggering
 event's `messageId`, or `pipeline-retry:<id>:<build>`) so a redelivery posts
 it once; its status is left as it is, and nothing reaches an agent stream.
 
+**Admission.** The admission gate (`admission.js`, Dispatch Admission) decides whether a dispatch is sent now or held. It checks the first two cases below before the agent's definition is resolved, and the third after it. It holds the work item in three cases, checked in this order:
+
+1. **A blocker is not `done`.** This rule applies on every dispatch path. An item at `ready` that is not in flight, and whose blocker is `cancelled` or `failed`, is not held: it moves to `needs-clarification`, with one comment that says so.
+2. **A repair of a failed integration build is in flight in the project.** This rule applies only to an item that arrives at `ready`. It does not apply to the repair itself or to the repair's own subtasks.
+3. **The item's agent writes files, and its declared write set overlaps that of a writer in flight.** An item that declares no files overlaps every writer. This rule does not apply to an item that is already in flight.
+
+A held item keeps its status, and nothing reaches an agent stream. One `[system] Held, not dispatched yet:` comment gives the reasons, and a later comment is posted only when the item waits for another item that no comment has named. A hold ends without a person's action: ScrumMaster offers the project's held work again when a work item finishes, when ScrumMaster starts, and every five minutes, and each offer goes through the same checks. A hold also ends, with no dispatch, when the item leaves the status it was held in. The admin page `/django-admin/workitems/workitem/admission/?project=<name>` lists the work in flight and the work held, with the reasons. When a dispatch is admitted and sent, the gate moves the item to `in-progress`, unless the item was already in flight and not `failed`.
+
 Every prompt opens with the resolved terms, before anything taken from a work
 item and ended by the first blank line. One `Name: value` line per field;
 lists are comma-separated with no spaces, and an empty list is the field's
@@ -378,7 +387,9 @@ record that a dev-agent ticket's block was lifted (`dispatchConsumer.js`'s
    the work item's own canonical id, to identify the resume point
 4. Construct Claude Code prompt (see Prompt Construction) including the
    comment thread and the marker's file/line, if found
-5. Durably dispatch prompt to `vertair:agent:{project}:{suffix}`
+5. Durably dispatch prompt to `vertair:agent:{project}:{suffix}`, unless the
+   admission gate holds the item (see Dispatch Preparation). An item that was
+   `failed` or not in flight then moves to `in-progress`
 6. Log event
 
 ---

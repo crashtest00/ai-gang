@@ -250,7 +250,7 @@ def test_records_naming_a_missing_or_finished_item_show_the_id_and_say_so(clean_
     html = resp.content.decode()
     assert str(gone) in html and str(held) in html
     assert 'Core has no such item.' in html
-    assert 'It has finished (done)' in html
+    assert 'It has finished (done); the record stays until the next offer of held work, within five minutes, removes it.' in html
 
 
 def test_a_record_id_that_is_not_a_uuid_does_not_fail_the_page(clean_db, stand_in):
