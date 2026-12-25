@@ -171,7 +171,8 @@ after that build has ended:
    GitHub squash-merges into `dev` the moment the build's final status lands.
    Nothing beta-related happens here; the work item's status is left as it
    is.
-2. **`dev` build**, triggered by the push that merge makes: Install → Test →
+2. **`dev` build**, triggered by the push that merge makes: delete the merged
+   pull requests' branches (see below), Install → Test →
    Build on the merged tip, fast-forward `beta` to exactly that commit,
    deploy it to the Beta VM, record the deployed commit in
    `refs/vertair/beta-deployed`, then publish a canonical event naming every
@@ -210,6 +211,19 @@ release or cleanup acts on it.
   read it fails the build.
 - The `github-token` credential must be allowed to push the ref. A
   branch-protection or ruleset rule on `refs/vertair/*` would refuse it.
+
+#### Merged branches
+
+The `dev` build deletes the branch of each pull request that it finds merged since the last recorded Beta deploy. Its `Delete merged branches` stage runs `jenkins/scripts/merged-branches.sh` directly after `Resolve`, so a failing test does not delay a deletion.
+
+- **Which branches go.** Only a branch whose name starts with `feature/`, `bugfix/` or `chore/`, whose pull request merged into `dev`, and which is in this repository, not in a fork. `release/<sha>`, `dev`, `beta`, `prod` and every other name are never deleted. Neither is the branch of a pull request that was closed without merging.
+- **A later push is safe.** The delete is one conditional push that names the merged head commit, so the remote refuses it when the branch has moved. The branch then stays, and the log names its present commit.
+- **A deletion that fails is only a warning.** A refusal, a remote that does not answer or a missing script prints a line that starts with `WARN:` and leaves the build's result alone. Every later `dev` build tries again, up to and including the one that deploys the merge to Beta. After that, the branch stays until a person removes it.
+- **Branches that merged before a project had this stage stay too.** An existing project gets the stage when its own copy of `setup/Jenkinsfile.template` is updated.
+- **To bring a deleted branch back,** take the pull request's number and the branch from the log line `Deleted <branch> at <commit>, merged by <url>`, then run `git fetch origin refs/pull/<n>/head && git push origin FETCH_HEAD:refs/heads/<branch>`.
+- **What it needs.** The `github-token` credential's Contents: Read and write (§3), and no ruleset or branch protection that restricts deletions of `feature/*`, `bugfix/*` or `chore/*` for that token.
+
+Leave the repository setting **Automatically delete head branches** off (§7). The pipeline does this work instead.
 
 The Beta deploy runs `deploy.sh` on the Beta VM over the `deploy-ssh-key` credential (§3). `deploy.sh` reports success only once the app answers through Traefik, within a bounded wait, and its last line is `BETA_URL=<url>`. That URL is the Beta link the event carries: `https://<project>.<BETA_DOMAIN>` when the Beta VM's `BETA_TUNNEL_INGRESS` is `yes`, and `http://<project>.<BETA_DOMAIN>:<BETA_VM_TRAEFIK_PORT>` otherwise. The `beta_deployed` event is published only when that deploy step ran and succeeded.
 
@@ -401,6 +415,7 @@ details that are easy to get wrong:
   tip anyway, which is the guarantee `strict` was meant to give.
 - The repo needs **Allow auto-merge** enabled (Settings → General), or
   `gh pr merge --auto` is rejected outright.
+- **Automatically delete head branches** (Settings → General) must stay **off**. It would also delete `release/<sha>`, which the release jobs own, and it would delete an agent's branch before the pipeline can compare its head with the merged commit. The `dev` build deletes merged agent branches itself (§6).
 
 ```bash
 gh api -X PUT repos/OWNER/REPO/branches/dev/protection \
@@ -411,6 +426,7 @@ gh api -X PATCH repos/OWNER/REPO -F allow_auto_merge=true
 ```
 
 - [ ] `dev` branch protection configured
+- [ ] "Automatically delete head branches" is off
 
 ### `beta`
 
@@ -490,6 +506,7 @@ End-to-end verification after setup is complete.
 - [ ] Confirm Jenkins pipeline triggers and runs
 - [ ] Confirm test pass → PR auto-merges to `dev`, `beta` fast-forwards, and the
       Beta VM redeploys automatically — no Jira transition involved
+- [ ] Confirm `feature/jenkins-smoke` is gone from the repository
 - [ ] Confirm the work item receives a comment with the Beta VM URL and commit SHA
 - [ ] Move the work item to `done` → confirm nothing fires (acceptance only)
 - [ ] Create a release work item targeting this project and request it
