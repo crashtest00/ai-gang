@@ -647,6 +647,28 @@ def test_req06_a_call_that_waited_for_a_retype_reads_the_new_type_and_keeps_it(
         str(world.other_prd.id if waiting == 'governingPrd' else world.prd.id))
 
 
+def test_req06_an_admin_save_that_waited_keeps_what_was_set_meanwhile(committed_lib):  # noqa: F811
+    """Two real transactions: the admin form is loaded with the old status and
+    commit, and waits on the record's row until a change of both commits. The
+    form names neither, so its save changes neither."""
+    world = _world(committed_lib)
+    spec = added_spec(world)
+    fields = {'original_filename': 'renamed.md', 'document_type': FEATURE, 'governing_prd': str(world.prd.id)}
+
+    with transaction.atomic():
+        apply_metadata(spec.id, actor='one', status='Ready for Audit')
+        Artifact.objects.filter(pk=spec.pk).update(latest_commit='f' * 40)
+        thread, outcome = in_thread(lambda: world.admin.post(change_url(spec.id), fields).status_code)
+        wait_for_a_blocked_backend()
+        assert outcome == {}
+
+    assert finish(thread, outcome) == 302
+    stored = record(spec.id)
+    assert (stored['originalFilename'], stored['status'], stored['latestCommit']) == (
+        'renamed.md', 'Ready for Audit', 'f' * 40)
+    assert stored['statusHistory'][-1]['newStatus'] == stored['status']
+
+
 # ------------------------------------------------------------------- REQ-07
 
 def _entries(listing: dict) -> dict[str, dict]:
