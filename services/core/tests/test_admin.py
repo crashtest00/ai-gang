@@ -604,3 +604,21 @@ def test_one_admin_save_with_status_assignee_and_description_applies_all_three(c
     assert WorkItemHistory.objects.filter(work_item_id=item_id, field='assignee_agent_id',
                                           new_value='backend-agent').count() == 1
     assert WorkItemHistory.objects.filter(work_item_id=item_id, field='status', new_value='ready').count() == 1
+
+
+def test_clearing_the_agent_assignee_alone_is_refused_with_a_form_error_not_dropped(clean_db):
+    """BF-065: `save_model` applied the agent assignee only when the new
+    value was non-empty, so a save that cleared it alone was skipped and
+    still reported success. The store has no operation that clears an
+    agent assignee, so the save is refused with an error on the field."""
+    client = _admin_client(clean_db)
+    item_id = _make_item(project='test-project', assigneeAgentId='backend-agent')
+
+    resp = client.post(f'/django-admin/workitems/workitem/{item_id}/change/',
+                       _work_item_form(item_id, {'assignee_agent_id': ''}))
+
+    assert resp.status_code == 200
+    assert resp.context['adminform'].form.errors['assignee_agent_id'] == [
+        'An agent assignee can be changed here but not cleared.']
+    assert WorkItem.objects.get(id=item_id).assignee_agent_id == 'backend-agent'
+    assert not OutboxEvent.objects.filter(work_item_id=item_id, event_type='work_item.updated').exists()
