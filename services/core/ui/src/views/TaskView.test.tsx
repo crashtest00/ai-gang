@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
 import { mockApi, renderApp } from '../testing/mockApi';
 import type { WorkItem } from '../platform/workItems';
 
@@ -29,10 +29,10 @@ test('defaults: the first project, all types, not only mine, every column; the t
   expect(cards().sort()).toEqual(['Alpha loose', 'Alpha story', 'Alpha task']);
 });
 
-test("a card shows its name, type, assignee and priority, and opens the item's admin page", async () => {
+test("a card shows its name, type, assignee and priority, and opens the item's modal", async () => {
   await open();
   const story = screen.getByRole('link', { name: 'Alpha story' });
-  expect(story).toHaveAttribute('href', '/django-admin/workitems/workitem/a1/change/');
+  expect(story).toHaveAttribute('href', '#/tasks?item=a1');
   expect(story.querySelector('[data-field="type"]')).toHaveTextContent('story');
   expect(story.querySelector('[data-field="assignee"]')).toHaveTextContent('alice');
   expect(story.querySelector('[data-field="priority"]')).toHaveTextContent('3');
@@ -149,4 +149,171 @@ test('setting all the filters through the controls narrows the board to exactly 
   await user.selectOptions(screen.getByRole('combobox', { name: 'Type' }), 'task');
   await vi.waitFor(() => expect(cards().sort()).toEqual(['Card m3']));
   expect(columns()).not.toContain('done');
+});
+
+// The PRD and Feature filters (Work Item Modal REQ-07).
+const doc = (id: string, name: string) => ({ id, name });
+const PRD1 = doc('prd1', 'p1/PRD.md');
+const PRD2 = doc('prd2', 'p2/PRD.md');
+const FEAT_A = doc('fa', 'p1/a.md');
+const FEAT_B = doc('fb', 'p2/b.md');
+const FEAT_C = doc('fc', 'p1/c.md');
+const governed = (id: string, type: string, feature: WorkItem['feature'], prd: WorkItem['prd']): WorkItem => ({
+  id,
+  project: 'alpha',
+  type,
+  status: 'ready',
+  display_name: `Gov ${id}`,
+  assignee_user: null,
+  assignee_agent_id: null,
+  priority: 1,
+  feature,
+  prd,
+});
+const GOVERNED: WorkItem[] = [
+  governed('sA', 'story', FEAT_A, PRD1),
+  governed('tA', 'task', FEAT_A, PRD1),
+  governed('sB', 'story', FEAT_B, PRD2),
+  governed('tB', 'task', FEAT_B, PRD2),
+  governed('sU', 'story', null, null),
+  governed('tU', 'task', null, null),
+  governed('sP', 'story', null, PRD1),
+  governed('bC', 'bug', FEAT_C, null),
+];
+type User = ReturnType<typeof renderApp>;
+const optionsOf = (name: string) => within(screen.getByRole('combobox', { name })).getAllByRole('option').map((o) => o.textContent);
+const names = () => cards().sort();
+
+async function openGoverned(hash: string, items = GOVERNED) {
+  const api = mockApi({ username: 'alice', workItems: items });
+  const user = renderApp(hash);
+  await screen.findByRole('list', { name: 'Board' });
+  await vi.waitFor(() => expect(cards().length).toBeGreaterThan(0));
+  return { api, user };
+}
+
+test('Feature offers each feature of the loaded items and "No feature"; choosing one shows its items and makes no read', async () => {
+  const { api, user } = await openGoverned('#/tasks?project=alpha&type=story');
+  expect(optionsOf('PRD')).toEqual(['All', 'p1/PRD.md', 'p2/PRD.md', 'No PRD']);
+  expect(optionsOf('Feature')).toEqual(['All', 'p1/a.md', 'p2/b.md', 'No feature']);
+  const before = api.requests.length;
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Feature' }), 'p1/a.md');
+  expect(names()).toEqual(['Gov sA']);
+  expect(api.requests.length).toBe(before);
+  expect(window.location.hash).toBe('#/tasks?project=alpha&type=story&feature=fa');
+});
+
+test('a new load that includes a story linked to another specification also offers that feature', async () => {
+  const { user } = await openGoverned('#/tasks?project=alpha&type=story');
+  expect(optionsOf('Feature')).not.toContain('p1/c.md');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Type' }), '');
+  await vi.waitFor(() => expect(optionsOf('Feature')).toContain('p1/c.md'));
+});
+
+test('with the type set to task the choices still name the features of the subtasks', async () => {
+  await openGoverned('#/tasks?project=alpha&type=task');
+  expect(optionsOf('Feature')).toEqual(['All', 'p1/a.md', 'p2/b.md', 'No feature']);
+  expect(names()).toEqual(['Gov tA', 'Gov tB', 'Gov tU']);
+});
+
+test('choosing a PRD narrows the Feature choices and the board, and keeps a feature that is still a choice', async () => {
+  const { user } = await openGoverned('#/tasks?project=alpha');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'PRD' }), 'p1/PRD.md');
+  expect(optionsOf('Feature')).toEqual(['All', 'p1/a.md', 'No feature']);
+  expect(names()).toEqual(['Gov sA', 'Gov sP', 'Gov tA']);
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Feature' }), 'p1/a.md');
+  expect(names()).toEqual(['Gov sA', 'Gov tA']);
+  await user.selectOptions(screen.getByRole('combobox', { name: 'PRD' }), 'All');
+  expect(screen.getByRole('combobox', { name: 'Feature' })).toHaveValue('fa');
+  expect(window.location.hash).toBe('#/tasks?project=alpha&feature=fa');
+});
+
+test('changing the PRD clears a chosen feature that is not a choice under the new PRD', async () => {
+  const { user } = await openGoverned('#/tasks?project=alpha&prd=prd1&feature=fa');
+  expect(names()).toEqual(['Gov sA', 'Gov tA']);
+  await user.selectOptions(screen.getByRole('combobox', { name: 'PRD' }), 'p2/PRD.md');
+  expect(screen.getByRole('combobox', { name: 'Feature' })).toHaveValue('');
+  expect(names()).toEqual(['Gov sB', 'Gov tB']);
+  expect(window.location.hash).toBe('#/tasks?project=alpha&prd=prd2');
+});
+
+test('a story linked straight to a PRD shows under that PRD and "No feature"; "No PRD" shows items without one', async () => {
+  const { user } = await openGoverned('#/tasks?project=alpha&prd=prd1&feature=none');
+  expect(names()).toEqual(['Gov sP']);
+  await user.selectOptions(screen.getByRole('combobox', { name: 'PRD' }), 'No PRD');
+  expect(optionsOf('Feature')).toEqual(['All', 'p1/c.md', 'No feature']);
+  // "No feature" is still a choice under "No PRD", so it stays chosen.
+  expect(names()).toEqual(['Gov sU', 'Gov tU']);
+  expect(window.location.hash).toBe('#/tasks?project=alpha&prd=none&feature=none');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Feature' }), 'All');
+  expect(names()).toEqual(['Gov bC', 'Gov sU', 'Gov tU']);
+});
+
+test('two PRDs with the same label show each its id after the label', async () => {
+  const twin = (id: string) => doc(id, 'strategy/PRD.md');
+  await openGoverned('#/tasks?project=alpha', [governed('x1', 'story', null, twin('t1')), governed('x2', 'story', null, twin('t2')), governed('x3', 'story', null, PRD1)]);
+  expect(optionsOf('PRD')).toEqual(['All', 'p1/PRD.md', 'strategy/PRD.md (t1)', 'strategy/PRD.md (t2)']);
+});
+
+test('a fragment with both parameters restores both filters; an id no loaded item has shows "All" and stays in the fragment', async () => {
+  await openGoverned('#/tasks?project=alpha&prd=prd2&feature=fb');
+  expect(screen.getByRole('combobox', { name: 'PRD' })).toHaveValue('prd2');
+  expect(screen.getByRole('combobox', { name: 'Feature' })).toHaveValue('fb');
+  expect(names()).toEqual(['Gov sB', 'Gov tB']);
+  cleanup();
+  await openGoverned('#/tasks?project=alpha&prd=gone&feature=lost');
+  expect(screen.getByRole('combobox', { name: 'PRD' })).toHaveValue('');
+  expect(screen.getByRole('combobox', { name: 'Feature' })).toHaveValue('');
+  expect(names()).toHaveLength(GOVERNED.length);
+  expect(window.location.hash).toBe('#/tasks?project=alpha&prd=gone&feature=lost');
+});
+
+test.each([
+  ['the type', (user: User) => user.selectOptions(screen.getByRole('combobox', { name: 'Type' }), 'story'), '&type=story'],
+  ['"Assigned to me"', (user: User) => user.click(screen.getByRole('checkbox', { name: 'Assigned to me' })), '&mine=1'],
+  ['a status', (user: User) => user.click(screen.getByRole('checkbox', { name: 'parked' })), '&status=proposed&status=ready&status=waiting-on-dependency&status=assigned&status=in-progress&status=needs-clarification&status=in-review&status=done&status=cancelled&status=failed'],
+  ['the feature', (user: User) => user.selectOptions(screen.getByRole('combobox', { name: 'Feature' }), 'p1/a.md'), '&feature=fa'],
+  ['the PRD', (user: User) => user.selectOptions(screen.getByRole('combobox', { name: 'PRD' }), 'p1/PRD.md'), '&prd=prd1'],
+])('changing %s drops from the fragment a PRD and a feature that no loaded item has', async (_name, change, added) => {
+  const { user } = await openGoverned('#/tasks?project=alpha&prd=gone&feature=lost', [...GOVERNED, { ...governed('pA', 'story', FEAT_A, PRD1), status: 'parked' }]);
+  await change(user);
+  expect(window.location.hash).toBe(`#/tasks?project=alpha${added}`);
+});
+
+test('changing the type keeps a PRD and a feature that the loaded items have', async () => {
+  const { user } = await openGoverned('#/tasks?project=alpha&prd=prd1&feature=fa');
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Type' }), 'task');
+  expect(window.location.hash).toBe('#/tasks?project=alpha&type=task&prd=prd1&feature=fa');
+});
+
+test('a filter change while the board loads keeps a PRD and a feature that are not known yet', async () => {
+  const api = mockApi({ username: 'alice', workItems: GOVERNED });
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  api.on(async (req) => {
+    if (req.path === '/api/work-items?project=alpha&assignee=me') await held;
+    return undefined;
+  });
+  const user = renderApp('#/tasks?project=alpha&mine=1&prd=prd1&feature=fa');
+  await user.click(await screen.findByRole('checkbox', { name: 'Assigned to me' }));
+  expect(window.location.hash).toBe('#/tasks?project=alpha&prd=prd1&feature=fa');
+  release();
+  await vi.waitFor(() => expect(names()).toEqual(['Gov sA', 'Gov tA']));
+});
+
+test('the status boxes stay those of the loaded items and each count is the number of cards shown', async () => {
+  const items = [...GOVERNED, { ...governed('dA', 'story', FEAT_A, PRD1), status: 'done' }];
+  const { user } = await openGoverned('#/tasks?project=alpha', items);
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Feature' }), 'p2/b.md');
+  expect(within(screen.getByRole('group', { name: 'Status' })).getByRole('checkbox', { name: 'done' })).toBeInTheDocument();
+  expect(within(screen.getByRole('listitem', { name: 'Column done' })).queryAllByRole('link')).toHaveLength(0);
+  expect(screen.getByRole('listitem', { name: 'Column ready' })).toHaveTextContent('ready2');
+});
+
+test('changing the project clears both filters', async () => {
+  const other = { ...governed('z1', 'story', null, null), project: 'beta' };
+  const { user } = await openGoverned('#/tasks?project=alpha&prd=prd1&feature=fa', [...GOVERNED, other]);
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), 'beta');
+  expect(await screen.findByRole('link', { name: 'Gov z1' })).toBeInTheDocument();
+  expect(window.location.hash).toBe('#/tasks?project=beta');
 });

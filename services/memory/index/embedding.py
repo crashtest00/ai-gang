@@ -29,7 +29,8 @@ tokens, each within the limit, scoring as its best window
 **The stored form.** A unit's vector is its windows' L2-normalised float32
 vectors, one after another, packed as bytes in ``IndexUnit.embedding``
 (``pack``/``unpack``). Cosine similarity is then a dot product, computed in
-process with numpy: no PostgreSQL extension.
+process with numpy: no PostgreSQL extension. ``IndexUnit.embedding_model``
+names the model beside it (``pinned``).
 """
 
 from __future__ import annotations
@@ -90,7 +91,9 @@ MARKER = 'MODEL'
 
 
 def pinned() -> str:
-    """The marker a model directory must hold: ``MODEL``'s repo and revision."""
+    """The running model's id, ``MODEL``'s repo and revision: the marker a
+    model directory must hold, and what a unit stores with the vector this
+    model made (``IndexUnit.embedding_model``)."""
     return f'{MODEL.name}@{MODEL.revision}'
 
 

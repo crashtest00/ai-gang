@@ -73,6 +73,9 @@ def test_record_flag_returns_identity_and_nothing_else(artifact_env):
         'latestCommit': None,
         'supersedes': [],
         'supersededBy': [],
+        # Governing PRD Link REQ-07: only a Feature Specification has one.
+        'governingPrd': None,
+        'governingPrdHistory': [],
     }
 
 

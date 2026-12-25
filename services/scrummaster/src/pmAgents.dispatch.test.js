@@ -493,6 +493,23 @@ test('REQ-17: a record task\'s prompt holds the open decision\'s menu text and e
   assert.match(decision, /Comments \(most recent last\):\n\[2026-12-21T09:00:00Z\] someone-else: I like 1\n\[2026-12-21T10:00:00Z\] owner: 2 because B is cheaper/);
 });
 
+test('Decision Card REQ-11: the prompt shows relayed by <username> beside a relayed comment and nothing beside another', async (t) => {
+  const items = world();
+  items['decision-1'].comments = [
+    { author: 'owner', body: '2 because B is cheaper', created_at: '2026-12-21T10:00:00Z', relayed_by: 'managing-session' },
+    { author: 'someone-else', body: 'I like 1', created_at: '2026-12-21T09:00:00Z', relayed_by: null },
+    { author: 'owner', body: 'plain', created_at: '2026-12-21T11:00:00Z' },
+  ];
+  const out = harness(t, { items });
+  await maybeDispatch('record-1', ready('record-1'));
+  const decision = section(out.dispatched[0].prompt, '## OPEN DECISION THIS TASK RECORDS');
+  assert.match(decision, /^\[2026-12-21T10:00:00Z, relayed by managing-session\] owner: 2 because B is cheaper$/m);
+  assert.match(decision, /^\[2026-12-21T09:00:00Z\] someone-else: I like 1$/m);
+  assert.match(decision, /^\[2026-12-21T11:00:00Z\] owner: plain$/m);
+  assert.equal((decision.match(/relayed by/g) || []).length, 1, 'only the relayed comment carries the mark');
+  assert.equal(items['decision-1'].comments[0].author, 'owner', 'the author stays the owner');
+});
+
 test('REQ-17: a record task redispatched after a cleared block, and after rework, still carries the open decision', async (t) => {
   const items = world();
   items['record-1'].status = 'in-progress';

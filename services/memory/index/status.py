@@ -17,7 +17,10 @@ is stopped. The index is incomplete when any of these holds:
   yet, or an extraction record differs from what the index built from it. A
   failed extraction is not lag (REQ-05; brief I-22): it stays the
   extraction feature's failure;
-- a record failed to index (REQ-09).
+- a record failed to index (REQ-09);
+- a unit's vector was made by another embedding model than the running one,
+  so similarity does not consider it until ``memory-indexer`` has embedded
+  it again (Projection Integrity REQ-04).
 
 A record whose announcement was never read (for example one Redis lost in
 a hard crash first) is not counted: nothing announces it (REQ-05; §4).
@@ -26,14 +29,14 @@ a hard crash first) is not counted: nothing announces it (REQ-05; §4).
 from __future__ import annotations
 
 from django.conf import settings
-from django.db.models import Max
+from django.db.models import Count, Max
 from django.utils import timezone
 
 from archive.models import ArchiveEpoch, Note, Session
 
-from . import follow
+from . import embedding, follow
 from .events import ARTIFACT_STREAM, GROUP, WORK_ITEM_STREAMS
-from .models import IndexCursor, IndexFailure, IndexState, PendingArtifact
+from .models import IndexCursor, IndexFailure, IndexState, IndexUnit, PendingArtifact
 
 
 def _archive_behind(name: str, model) -> bool:
@@ -91,6 +94,11 @@ def index_status(redis_client=None) -> dict:
     failures = list(IndexFailure.objects.order_by('source_key').values_list('source_key', 'reason'))
     if failures:
         reasons.append(f'{len(failures)} record(s) failed to index')
+
+    running = embedding.pinned()
+    for model, count in (IndexUnit.objects.exclude(embedding_model=running).values_list('embedding_model')
+                         .annotate(Count('id')).order_by('embedding_model')):
+        reasons.append(f'{count} unit(s) embedded by {model}, not by the running model {running}')
 
     streams = {}
     try:

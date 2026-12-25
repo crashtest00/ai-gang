@@ -62,11 +62,11 @@ describe('the prototype view (REQ-02)', () => {
     expect(entries('preview')[0].querySelector('[data-field="url"]')).toHaveTextContent('https://rc-c.example.test/');
   });
 
-  test('a preview shows the Release item name and status, linked to its admin page; a beta with a buildUrl links to the build', async () => {
+  test('a preview shows the Release item name and status, linked to its modal; a beta with a buildUrl links to the build', async () => {
     await setup('#/prototypes?project=alpha');
     await waitFor(() => expect(entries('preview')).toHaveLength(2));
     const p = entries('preview')[0];
-    expect(within(p).getByRole('link', { name: 'Release 2' })).toHaveAttribute('href', '/django-admin/workitems/workitem/r2/change/');
+    expect(within(p).getByRole('link', { name: 'Release 2' })).toHaveAttribute('href', '#/prototypes?project=alpha&item=r2');
     expect(p.querySelector('[data-field="status"]')).toHaveTextContent('in-review');
     const [b1, b2] = entries('beta');
     expect(b1.querySelector('[data-field="build"]')).toHaveAttribute('href', 'https://ci.example.test/job/42');

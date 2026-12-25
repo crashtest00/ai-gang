@@ -512,3 +512,57 @@ test('stop() mid-batch leaves the batch entries not yet started pending', async 
     await cleanup(stream, group);
   }
 });
+
+// BF-070. Uses a stand-in client rather than the test Redis, because the
+// failure depends on the `redis` release: in some (6.2.1 among them),
+// disconnect() on an already-closed client throws ClientClosedError
+// synchronously, before any promise exists, and others return quietly. The
+// stand-in's read connection does what the throwing releases do, so this
+// test fails on a stop() that only `.catch()`es disconnect()'s promise.
+function closedClientError() {
+  const err = new Error('The client is closed');
+  err.name = 'ClientClosedError';
+  return err;
+}
+
+function standInClient() {
+  return {
+    async xGroupCreate() { return 'OK'; },
+    duplicate() {
+      let open = false;
+      let interrupt = null;
+      return {
+        on() { return this; },
+        async connect() { open = true; },
+        xReadGroup() {
+          if (!open) return Promise.reject(closedClientError());
+          return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => { interrupt = null; resolve(null); }, 50);
+            interrupt = () => { clearTimeout(timer); reject(new Error('Disconnects client')); };
+          });
+        },
+        disconnect() {
+          if (!open) throw closedClientError();   // synchronous, as in 6.2.1
+          open = false;
+          if (interrupt) interrupt();
+          return Promise.resolve();
+        },
+        quit() {
+          return open ? Promise.resolve('OK') : Promise.reject(closedClientError());
+        },
+      };
+    },
+  };
+}
+
+test('stop() called twice on one consumer returns without error the second time', async () => {
+  const consumer = createConsumer(standInClient(), {
+    stream: 'vertair:test:streams-second-stop', group: 'second-stop', consumerName: 'c',
+    leaseMs: 60000, retryDelayMs: 60000, reclaimIntervalMs: 60000, blockMs: 50,
+    handler: async () => {},
+  });
+  await consumer.start();
+  await sleep(20);
+  await consumer.stop();
+  await assert.doesNotReject(() => consumer.stop());
+});

@@ -984,12 +984,14 @@ nothing is dispatched before that.
 **Core service leg** — the write was recorded and published:
 
 ```bash
-docker logs core-relay --tail 50     # the outbox row was published
-docker exec vertair-redis redis-cli XLEN vertair:workitems:<project>:events
+docker logs core-relay --tail 50     # the relay is running
+docker exec vertair-redis redis-cli XLEN vertair:workitems:<project>:events   # the outbox row was published
 ```
 
-The stream length increases by at least one when the story reaches
-`ready`.
+The relay's log shows `[relay] starting outbox relay loop` once per start
+and nothing per row, so it confirms only that the relay is up. Publication
+is confirmed by the stream: its length increases by at least one when the
+story reaches `ready`.
 
 **ScrumMaster leg** — the event was consumed and dispatched:
 

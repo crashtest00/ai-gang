@@ -111,3 +111,32 @@ test('a project with no checkout under the mount fails, naming the path', (t) =>
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /no checkout of 'missing' at .*\/projects\/missing\/src/);
 });
+
+// BF-061: a host umask of 027 or 077 leaves the agents' .git/config
+// unreadable to Jenkins' uid. That is a permission error naming the file and
+// the uid, not a missing origin remote.
+test('an unreadable .git/config fails as a permission error naming the file and the uid', (t) => {
+  const f = fixture(t);
+  const config = path.join(f.agents, '.git', 'config');
+  fs.chmodSync(config, 0o000);
+  // root reads a mode-000 file anyway, so the condition cannot arise there.
+  if (process.getuid && process.getuid() === 0) {
+    t.skip('running as root, which can read a mode-000 file');
+    return;
+  }
+  const r = checkout(f, 'origin/beta');
+  assert.notEqual(r.status, 0);
+  const uid = String(process.getuid());
+  assert.match(r.stderr, new RegExp(`cannot read ${config.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} as uid ${uid}: permission denied`));
+  assert.doesNotMatch(r.stderr, /has no origin remote/);
+  assert.ok(!fs.existsSync(path.join(f.workspace, 'project')));
+});
+
+test('a readable .git/config with no origin still reports no origin remote', (t) => {
+  const f = fixture(t);
+  git(f.agents, ['remote', 'remove', 'origin']);
+  const r = checkout(f, 'origin/beta');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /\/projects\/demo\/src has no origin remote/);
+  assert.doesNotMatch(r.stderr, /cannot read|could not read/);
+});

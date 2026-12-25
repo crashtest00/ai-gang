@@ -21,14 +21,18 @@ from types import SimpleNamespace
 
 import pytest
 from django.core.management import call_command
+from django.db import transaction
 
 from artifacts import in_progress
 from artifacts.definition_steps import STEP_NAMESPACE, step_items
-from artifacts.models import Artifact, ArtifactSupersession
+from artifacts.models import Artifact, ArtifactSupersession, apply_metadata
 from library.management.commands import library_reconcile
 from tests.artifacts_support import admin_client
-from tests.test_library_access_support import AGENT, issue, record, register, status_call, write_incoming
-from tests.test_library_app_support import csrf, import_folder, lib, merge, person, record_for  # noqa: F401
+from tests.test_library_access_support import AGENT, issue, record, register, status_call, typed_as, write_incoming
+from tests.test_library_app_support import (  # noqa: F401 - lib and committed_lib are fixtures
+    committed_lib, csrf, import_folder, lib, merge, person, record_for,
+)
+from tests.test_library_work_item_comment import finish, in_thread, wait_for_a_blocked_backend
 from workitems import store
 
 PROJECT = 'test-project'
@@ -45,11 +49,15 @@ FILES = {'brief.md': b'# Brief\n', 'a.md': b'# A\n', 'b.md': b'# B\n', 'prd.md':
 def world(lib):  # noqa: F811
     """A library with a brief, two feature specifications, a PRD and an
     untyped file, all registered and typed through Core's status call."""
+    return _world(lib)
+
+
+def _world(lib):  # noqa: F811
     import_folder(lib, FILES)
     admin = admin_client('typist')
     docs = {name: record_for(f'strategy/{name}') for name in ('brief.md', 'a.md', 'b.md', 'prd.md', 'plain.md')}
     for name, type_name in (('brief.md', BRIEF), ('a.md', FEATURE), ('b.md', FEATURE), ('prd.md', PRD)):
-        assert status_call(docs[name].id, {'type': type_name}, client=admin).status_code == 200
+        assert status_call(docs[name].id, typed_as(type_name), client=admin).status_code == 200
     lib.docs = docs
     return lib
 
@@ -116,6 +124,21 @@ def test_a_merge_of_the_brief_sets_a_ready_for_audit_specification_in_progress_a
     row = last(a)
     assert (row['actor'], row['previousStatus'], row['newStatus']) == ('platform:core', 'Ready for Audit',
                                                                          'In Progress')
+
+
+def test_a_specification_retyped_while_the_trigger_waits_for_it_is_left_as_it_is(committed_lib):  # noqa: F811
+    """Two real transactions: the specification was selected by its type, and
+    a retype commits while the trigger waits for its row."""
+    a = _world(committed_lib).docs['a.md']
+
+    with transaction.atomic():
+        apply_metadata(a.id, actor='one', document_type=PRD, status='Draft')
+        thread, outcome = in_thread(lambda: in_progress._set_in_progress(a.pk))
+        wait_for_a_blocked_backend()
+        assert outcome == {}
+
+    assert finish(thread, outcome) is False
+    assert (record(a.id)['documentType'], record(a.id)['status']) == (PRD, 'Draft')
 
 
 def test_every_unset_or_earlier_status_and_audited_is_set_and_the_other_types_are_ignored(world):

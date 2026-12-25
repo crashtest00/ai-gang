@@ -75,6 +75,18 @@ if ! pull_proposer; then
     || die "memory-proposer's image did not build"
 fi
 
+# On an upgrade, the memory-indexer of the version being replaced is still
+# running, and it keeps running until step 9 starts the new one. The `up`
+# below runs Memory's migrations; once `index` 0005 makes `embedding_model`
+# required, every insert by the old indexer fails, and its failure handler
+# deletes the units of the source that changed. So it is stopped first.
+# `compose stop` stops nothing and succeeds when there is no such container,
+# as on a first install. A stop by hand also keeps `restart: unless-stopped`
+# from bringing it back. Step 9 starts the new indexer.
+compose_in services/memory stop memory-indexer \
+  || die "could not stop the running memory-indexer; Memory's migrations were not run, because the old indexer would delete index units once they had"
+log "memory-indexer is stopped until step 9, so no old indexer runs against the migrated schema"
+
 # Every service in services/memory/docker-compose.yml except memory-indexer,
 # memory-proposer and memory-semantics.
 compose_in services/memory up -d --build \

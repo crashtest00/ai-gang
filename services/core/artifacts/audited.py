@@ -64,8 +64,8 @@ class AuditedOutcome:
 def _set_one(document: AuditedDocument) -> AuditedOutcome:
     try:
         with transaction.atomic():
-            artifact = (Artifact.objects.select_for_update(of=('self',)).select_related('document_type')
-                        .filter(pk=document.artifact_id).first())
+            # The type is read after the lock, not joined (``lock_records``).
+            artifact = Artifact.objects.select_for_update().filter(pk=document.artifact_id).first()
             if artifact is None:
                 raise MetadataRefused(f'no artifact {document.artifact_id}', code=ERROR_DOCUMENT_NOT_FOUND,
                                       http_status=404)

@@ -18,7 +18,7 @@ from django.test import Client
 from artifacts.models import LibraryCredential
 from tests.artifacts_support import MARKDOWN_BYTES, admin_client, give_second_factor, upload
 from tests.test_library_access_support import (  # noqa: F401 - library_env is a fixture
-    AGENT, agent_client, issue, library_env, record, status_call,
+    AGENT, agent_client, issue, library_env, new_prd, record, status_call,
 )
 
 
@@ -30,7 +30,8 @@ def document(library_env):
 def test_an_agent_token_carrying_actor_alice_records_the_agent_and_its_session(document):
     issued = issue(AGENT)
 
-    response = status_call(document.id, {'type': 'Feature Specification', 'status': 'Draft', 'actor': 'alice',
+    response = status_call(document.id, {'type': 'Feature Specification', 'governingPrd': new_prd(),
+                                         'status': 'Draft', 'actor': 'alice',
                                          'sessionId': 'sess-7'}, token=issued.token)
 
     assert response.status_code == 200
@@ -52,7 +53,8 @@ def test_an_x_actor_header_is_ignored_too(document):
 
 def test_a_misspelled_status_is_refused_400_and_changes_nothing(document):
     issued = issue(AGENT)
-    assert status_call(document.id, {'type': 'Feature Specification', 'status': 'Draft', 'sessionId': 's1'},
+    assert status_call(document.id, {'type': 'Feature Specification', 'governingPrd': new_prd(),
+                                     'status': 'Draft', 'sessionId': 's1'},
                        token=issued.token).status_code == 200
 
     response = status_call(document.id, {'status': 'Ready for Audti', 'sessionId': 's1'}, token=issued.token)
@@ -102,7 +104,8 @@ def test_an_agent_call_must_carry_its_session_id(document):
 
 
 def test_without_a_session_or_a_token_a_status_set_naming_alice_is_401_and_changes_nothing(document):
-    response = status_call(document.id, {'type': 'Feature Specification', 'status': 'Draft', 'actor': 'alice'},
+    response = status_call(document.id, {'type': 'Feature Specification', 'governingPrd': new_prd(),
+                                         'status': 'Draft', 'actor': 'alice'},
                            client=Client(enforce_csrf_checks=True))
 
     assert response.status_code == 401
@@ -156,7 +159,8 @@ def test_a_session_call_with_the_csrf_token_records_the_session_user_not_the_bod
     csrf = client.cookies['csrftoken'].value
 
     response = client.post(f'/artifacts/{document.id}/metadata',
-                           data=json.dumps({'type': 'Feature Specification', 'status': 'Draft', 'actor': 'bob',
+                           data=json.dumps({'type': 'Feature Specification', 'governingPrd': new_prd(),
+                                            'status': 'Draft', 'actor': 'bob',
                                             'sessionId': 'ignored'}),
                            content_type='application/json', headers={'X-CSRFToken': csrf})
 

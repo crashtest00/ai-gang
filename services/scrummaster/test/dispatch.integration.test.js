@@ -333,12 +333,18 @@ test('BF-053: a retry of the event that dispatched does not dispatch again, and 
     assert.equal((await client.xPending(eventStream, registry.DISPATCH_GROUP)).pending, 1,
       'the failed attempt left the event pending for a retry');
 
+    // retryDelayMs is XAUTOCLAIM's min-idle time, and reclaim ticks do not
+    // wait for each other. At 0, a tick 50 ms later reclaims the entry the
+    // previous tick is still handling, and the transition is published twice.
+    // 1000 ms is far longer than the handler takes, yet the failed first
+    // attempt's entry becomes reclaimable about a second in, well inside
+    // waitFor's 5 s.
     const retrier = streams.createConsumer(client, {
       stream: eventStream,
       group: registry.DISPATCH_GROUP,
       consumerName: 'retrier',
       handler: envelope => dispatchConsumer.handleWorkItemEventEnvelope(envelope, PROJECT),
-      retryDelayMs: 0,
+      retryDelayMs: 1000,
       reclaimIntervalMs: 50,
       blockMs: 50,
     });

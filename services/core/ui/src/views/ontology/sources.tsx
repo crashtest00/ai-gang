@@ -1,9 +1,9 @@
 // Source references, and where each opens (Ontology View REQ-05). A library reference opens its document in the
 // document view, found by its artifact id in GET /api/documents, with its lines named beside the link. A Core work
-// item's record opens the item's admin page, as the task view's cards do. Any other reference is text.
+// item's record opens the item in the modal, as the task view's cards do. Any other reference is text.
 import type { Listing, TreeEntry } from '../../platform/library';
 import type { Evidence, Row } from '../../platform/semantics';
-import { formatRoute } from '../../route';
+import { formatRoute, itemHref } from '../../route';
 
 export type SourceRef =
   | { kind: 'library'; artifactId: string; lineStart?: number; lineEnd?: number }
@@ -33,11 +33,12 @@ export function listedDocuments(listing: Listing): ListedDocument[] {
 
 const num = (row: Row, name: string) => (row[name] === undefined ? undefined : Number(row[name]!.value));
 
-/** The source reference one row of the sources query names, or null for a statement with none. */
+/** The source reference one row of the sources query names, or null for a statement with none. A record's row carries an
+ *  empty artifact id. */
 export function sourceOfRow(row: Row): SourceRef | null {
   const v = (name: string) => row[name]?.value;
   const artifact = v('artifact');
-  if (artifact !== undefined) return { kind: 'library', artifactId: artifact, lineStart: num(row, 'lineStart'), lineEnd: num(row, 'lineEnd') };
+  if (artifact !== undefined && artifact !== '') return { kind: 'library', artifactId: artifact, lineStart: num(row, 'lineStart'), lineEnd: num(row, 'lineEnd') };
   const owner = v('sourceOwner');
   const recordClass = v('recordClass');
   const recordId = v('recordId');
@@ -51,8 +52,6 @@ export function sourceOfEvidence(e: Evidence): SourceRef {
     ? { kind: 'library', artifactId: e.artifactId, lineStart: e.lineStart, lineEnd: e.lineEnd }
     : { kind: 'record', owner: e.owner, recordClass: e.recordClass, recordId: e.recordId, recordField: e.recordField };
 }
-
-const adminItemHref = (id: string) => `/django-admin/workitems/workitem/${encodeURIComponent(id)}/change/`;
 
 function lines(ref: { lineStart?: number; lineEnd?: number }): string | null {
   if (ref.lineStart === undefined) return null;
@@ -79,7 +78,7 @@ function SourceLink({ source, documents }: { source: SourceRef; documents: Liste
   if (source.kind === 'record' && source.owner === 'core' && source.recordClass === 'work_item') {
     return (
       <span data-source="work-item">
-        <a href={adminItemHref(source.recordId)} className="text-primary">
+        <a href={itemHref(source.recordId)} className="text-primary">
           Work item {source.recordId}
         </a>
         {source.recordField !== undefined && <span className="text-muted-foreground">, {source.recordField}</span>}

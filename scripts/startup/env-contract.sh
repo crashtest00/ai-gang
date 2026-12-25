@@ -13,9 +13,11 @@
 # entry. A variable startup copies through when the operator set it and omits
 # when they did not is neither required nor defaulted, so there is nothing for
 # validate-env.sh to refuse and no default for derive-env.sh to substitute.
-# Those are defined at the place that copies them — WEBHOOK_SECRET and the
-# JIRA_*_FIELD_ID set, in scripts/startup/derive-env.sh (JIRA_FIELD_ID_VARS and
-# the two env_file_get blocks that write services/core/.env) — and documented,
+# Those are defined at the place that copies them, in
+# scripts/startup/derive-env.sh: the `env_file_get` calls in the blocks that
+# write services/core/.env (WEBHOOK_SECRET, the CORE_* reverse-proxy settings,
+# and the JIRA_CREDENTIAL_VARS and JIRA_FIELD_ID_VARS arrays) and
+# services/memory/.env (the MEMORY_INDEXER_VARS array) — and documented,
 # blank, in .env.template beside them.
 #
 # Output, one variable per line:

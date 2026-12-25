@@ -174,6 +174,21 @@ def delivered_keys(body: dict):
     return task_id, basis
 
 
+def governing_prd_key(body: dict, key: str = 'governingPrd'):
+    """The governing PRD a body names (Governing PRD Link REQ-04, REQ-05): an
+    artifact id, ``None`` for ``null``, or ``UNSET`` when the key is absent.
+    Raises ``ValueError`` on anything else."""
+    value = body.get(key, UNSET)
+    if value is UNSET or value is None:
+        return value
+    try:
+        if not isinstance(value, str):
+            raise ValueError
+        return uuid.UUID(value)
+    except ValueError:
+        raise ValueError(f"{key} must be the PRD's artifact id") from None
+
+
 def refusal_response(err: MetadataRefused) -> JsonResponse:
     """The answer to a refused metadata call: a coded refusal's ``error`` is
     its code (REQ-09, REQ-10); any other keeps its reason as ``error``."""
@@ -186,8 +201,9 @@ def refusal_response(err: MetadataRefused) -> JsonResponse:
 @require_http_methods(['POST'])
 def set_metadata(request, artifact_id):
     """``POST /artifacts/<id>/metadata`` — Core's authenticated call to set a
-    document's type, status and supersession links (Document Declarations
-    REQ-04, REQ-05, REQ-08): Core's status call.
+    document's type, status, supersession links and governing PRD (Document
+    Declarations REQ-04, REQ-05, REQ-08; Governing PRD Link REQ-05): Core's
+    status call.
 
     Two callers (Agent Document Access REQ-12):
 
@@ -209,6 +225,8 @@ def set_metadata(request, artifact_id):
     Body (JSON, every key optional but ``sessionId`` for an agent): ``type``
     (a type name, or null to remove the type), ``status`` (one of the six),
     ``supersedes`` (a list of artifact ids this artifact supersedes),
+    ``governingPrd`` (the artifact id of a Feature Specification's PRD,
+    required when ``type`` makes the document one),
     ``sessionId`` (an agent's session), ``taskId`` (the delivery-check task,
     for an agent's Delivered), ``basis`` (the artifact ids that decide
     Delivered), ``actor`` (ignored). A type and a
@@ -240,9 +258,11 @@ def set_metadata(request, artifact_id):
             raise ValueError('supersedes must be a list of artifact ids')
         supersedes = [uuid.UUID(str(i)) for i in supersedes]
         task_id, basis = delivered_keys(body)
+        governing_prd = governing_prd_key(body)
     except ValueError as err:
         return JsonResponse({'error': str(err)}, status=400)
-    unknown = set(body) - {'type', 'status', 'supersedes', 'sessionId', 'taskId', 'basis', IGNORED_ACTOR_KEY}
+    unknown = set(body) - {'type', 'status', 'supersedes', 'governingPrd', 'sessionId', 'taskId', 'basis',
+                           IGNORED_ACTOR_KEY}
     if unknown:
         return JsonResponse({'error': f'unknown keys: {sorted(unknown)}'}, status=400)
     for key in ('type', 'status'):
@@ -271,14 +291,14 @@ def set_metadata(request, artifact_id):
             document_type=body['type'] if 'type' in body else UNSET,
             status=body['status'] if 'status' in body else UNSET,
             supersedes=supersedes, agent_id=credential.name if credential is not None else None,
-            task_id=task_id, basis=basis,
+            task_id=task_id, basis=basis, governing_prd=governing_prd,
         )
     except MetadataRefused as err:
         return refusal_response(err)
     return JsonResponse(_serialize(Artifact.objects.get(pk=artifact_id)))
 
 
-REGISTER_KEYS = {'incomingPath', 'originalFilename', 'sessionId', 'documentType', IGNORED_ACTOR_KEY}
+REGISTER_KEYS = {'incomingPath', 'originalFilename', 'sessionId', 'documentType', 'governingPrd', IGNORED_ACTOR_KEY}
 
 
 @csrf_exempt
@@ -291,8 +311,10 @@ def register(request):
     the credential's agent.
 
     Body: ``{"incomingPath": "_incoming/<agentId>/<file>", "originalFilename":
-    "<name>", "sessionId": "<id>", "documentType": "<type>"}``, the type
-    optional. Responds ``201 {"id", "path", "uploadedBy"}``.
+    "<name>", "sessionId": "<id>", "documentType": "<type>", "governingPrd":
+    "<artifact id>"}``. The type is optional; the PRD is required with the
+    type Feature Specification and refused with any other (Governing PRD Link
+    REQ-04). Responds ``201 {"id", "path", "uploadedBy"}``.
     """
     credential = credentials.authenticate(request)
     if credential is None:
@@ -301,6 +323,7 @@ def register(request):
         return JsonResponse({'error': f'this credential lacks the {SCOPE_REGISTER} scope'}, status=403)
     try:
         body = _json_object(request)
+        governing_prd = governing_prd_key(body)
     except ValueError as err:
         return JsonResponse({'error': str(err)}, status=400)
     unknown = set(body) - REGISTER_KEYS
@@ -321,7 +344,7 @@ def register(request):
     try:
         artifact = register_incoming(
             agent_id=credential.name, session_id=session_id, incoming_path=incoming_path,
-            original_filename=original_filename, document_type=document_type,
+            original_filename=original_filename, document_type=document_type, governing_prd=governing_prd,
         )
     except RegistrationRefused as err:
         return JsonResponse({'error': err.reason}, status=err.status)

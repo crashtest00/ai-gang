@@ -16,7 +16,8 @@
 #
 #   - the core service does the same from the same file — its
 #     consumers process creates each project's command and webhook
-#     consumer groups, and one `core-a2a-archive` consumer per gateway
+#     consumer groups and the work-tracker writer's event-stream group
+#     (`jira-writer`), and one `core-a2a-archive` consumer per gateway
 #     and agent-channel stream, as it starts, and its API process caches the
 #     project list the first time it is asked for it, which step 3's own
 #     health check already did.

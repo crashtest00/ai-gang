@@ -45,11 +45,11 @@ Atlassian Cloud API tokens have **no scope selection** — they always inherit t
 
 ### GitHub Fine-Grained PAT
 
-Do not use classic GitHub PATs — they are poorly scoped and can grant broad access to all your repositories. Use a **fine-grained PAT** for each project:
+Do not use classic GitHub PATs — they are poorly scoped and can grant broad access to all your repositories. Use one **fine-grained PAT**, shared by the agents, `init-project.sh` and Jenkins. It is the same token value as `GITHUB_TOKEN` in `.env.template`, because Jenkins wires a single GitHub credential, so its permissions are the union of what each needs:
 
 1. GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**
 2. **Resource owner**: your org or personal account
-3. **Repository access**: this repo only
+3. **Repository access**: the project repository, plus every other project repository Jenkins builds, since the token is shared
 4. **Permissions required**:
    - Contents: Read and Write (agents push branches; Jenkins pushes release tags)
    - Pull requests: Read and Write (agents create PRs; Jenkins merges them)
@@ -77,7 +77,7 @@ If the repository cannot be selected, check the documented fine-grained-token
 limitations for outside/repository collaborators; another collaborator grant
 alone will not resolve that limitation.
 
-The same token is used by FE/BE agents (push branches + open PRs) and by Jenkins (auto-merge to `dev` on test pass). Jenkins is the merge authority for `dev` — agents never merge directly. Branch protection on `dev`, `beta`, and `prod` with **"Do not allow bypassing the above settings"** enforces the full flow: agents push feature branches → Jenkins merges to `dev` on green tests → Jenkins promotes `dev` to `beta` on every merge → a human requests a release, reviews its preview and moves the Release ticket to Done → Jenkins merges the frozen `release/<sha>` → `prod` PR. In local mode the Release is a work item in the core admin panel and Done is set there; in Jira mode it is a Jira ticket. No code reaches `prod` without that human sign-off, and a person never opens the `prod` PR by hand.
+The same token is used by FE/BE agents (push branches + open PRs) and by Jenkins (auto-merge to `dev` on test pass). Jenkins is the merge authority for `dev` — agents never merge directly. Branch protection on `dev`, `beta`, and `prod` with **"Do not allow bypassing the above settings"** enforces the full flow: agents push feature branches → Jenkins merges to `dev` on green tests → Jenkins promotes `dev` to `beta` on every merge → a human requests a release, and Jenkins's `release-candidate` job opens the frozen `release/<sha>` → `prod` PR and deploys its preview → the human reviews the preview and moves the Release ticket to Done → Jenkins's `production-promote` job merges that PR and deploys `prod`. In local mode the Release is a work item in the core admin panel and Done is set there; in Jira mode it is a Jira ticket. No code reaches `prod` without that human sign-off, and a person never opens the `prod` PR by hand.
 
 ---
 
@@ -259,8 +259,49 @@ renamed one. To build something else, start from a fresh checkout.
 
 ### Upgrading
 
-Pulling a later version and running `docker compose up --exit-code-from
-vertair` again is all an upgrade takes.
+Back up first. An upgrade changes both databases, and only a backup brings
+back data that is lost. These commands write Core's database, its stored
+files with the library, Memory's database and its session archive to the
+folder you run them in. Keep that folder outside the checkout:
+
+```bash
+docker exec core-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > core.dump
+docker exec core-api tar -C /var/lib/vertair/artifacts -cf - . > artifacts.tar
+docker exec memory-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > memory.dump
+docker exec memory-api tar -C /var/lib/vertair/memory/archive -cf - . > memory-archive.tar
+```
+
+Then pull a later version and run `docker compose up --exit-code-from
+vertair` again.
+
+One upgrade takes one more step. The version that stores each Feature
+Specification's PRD needs this command run once, after the upgrade
+finishes:
+
+```bash
+docker exec core-api python manage.py fill_governing_prds
+```
+
+It fills in the PRD of each specification where the PRD can be
+determined. It lists the specifications that still need a PRD, with the
+reason for each, so that a person can set it. It never replaces a PRD
+that is already set, so running it again is safe.
+
+To go back from that version to the one before it, undo one change to
+Memory's database first, while the new version is still checked out:
+
+```bash
+docker stop memory-indexer pm-agents
+docker exec memory-api python manage.py migrate index 0004
+```
+
+Then check out the earlier version and run `docker compose up
+--exit-code-from vertair`. Without the `migrate`, the earlier
+`memory-indexer` cannot write to the index, and it removes each changed
+document from it. Core's database needs no such step: the earlier version
+runs with the added column. It cannot delete a PRD that a Feature
+Specification still names, or change the type of a specification that names
+one.
 
 ---
 
@@ -386,6 +427,19 @@ Two things must exist before `init-project.sh` can finish:
 
 1. **Memory's shared harness volume**, `vertair-harness` — platform startup creates it; by hand, see `docs/ClaudeInstructions.md` "2.6 Memory". The script checks for it before asking anything and refuses, naming Memory, without it.
 2. **GitHub repository** — create it on GitHub first (empty is fine). The script will prompt for its HTTPS URL, your `GH_TOKEN` (fine-grained PAT — entered securely, not echoed to the terminal), and will push the initial commit automatically. No deploy key setup required.
+
+> **A repository that already has commits must be cloned first**
+>
+> The script never fetches from GitHub. If `projects/<project-name>/src/.git` does not exist, it runs `git init` there, makes a fresh initial commit and pushes it. That commit shares no history with your repository, so GitHub rejects the push as non-fast-forward and the script stops with `could not push '<branch>'`.
+>
+> To keep the existing history, clone the repository into place before running the script:
+>
+> ```bash
+> mkdir -p ~/vertair/projects/<project-name>
+> git clone https://github.com/org/repo.git ~/vertair/projects/<project-name>/src
+> ```
+>
+> Then check out the branch you want pushed, since the script pushes whichever branch `src/` has checked out and refuses a detached HEAD. Run the script with the same project name and the same URL. It then reports `Git repository already exists — skipping init.` and keeps your history.
 
 ### The fast path: ask Claude
 

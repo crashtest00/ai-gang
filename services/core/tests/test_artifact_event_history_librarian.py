@@ -392,6 +392,9 @@ def test_a_failure_answer_the_database_cannot_take_dead_letters_the_request_unan
     _reclaim_promptly(librarian_env.consumers[0])
     _until(lambda: librarian_env.redis.xlen(f'{REQUEST_STREAM}:dead') == 1, timeout=30,
            what='the third failed attempt to dead-letter the request')
+    # dead_letter writes the dead letter first and acknowledges the request
+    # after it, so the dead letter alone does not mean the request is acked.
+    _until(lambda: _pending(librarian_env) == 0, what='the dead-lettered request to be acknowledged')
 
     assert len(attempts) == 3
     dead = json.loads(librarian_env.redis.xrange(f'{REQUEST_STREAM}:dead')[0][1]['data'])

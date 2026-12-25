@@ -1,12 +1,12 @@
 """URL routing for the library API (``library/views.py`` lists every route,
-naming the modules that list the work-item and chat routes in detail).
+naming the modules that list the work-item, decision and chat routes in detail).
 
 The last route takes every other path under ``/api``, so a request there
 with neither a session nor a token is answered 401, not 404 (REQ-11)."""
 
 from django.urls import path, re_path
 
-from . import chat, prototypes, semantics, statuses, views, work_items
+from . import chat, decisions, prototypes, semantics, statuses, views, work_items
 
 urlpatterns = [
     path('api/me', views.me),
@@ -15,6 +15,11 @@ urlpatterns = [
     path('api/documents/<path:ref>', views.document),
     path('api/merge', views.merge),
     path('api/work-items', work_items.list_work_items),
+    path('api/work-items/<uuid:work_item_id>', work_items.work_item),
+    path('api/work-items/<str:work_item_id>/comments', work_items.comment_on_work_item),
+    path('api/decisions', decisions.decisions),
+    path('api/decisions/<uuid:decision_id>', decisions.decision),
+    path('api/decisions/<uuid:decision_id>/answer', decisions.answer),
     path('api/chat/sessions', chat.sessions),
     path('api/chat/sessions/<uuid:session_id>', chat.session),
     path('api/chat/sessions/<uuid:session_id>/messages', chat.messages),

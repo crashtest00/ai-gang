@@ -61,10 +61,15 @@ def _link(link: ArtifactSupersession, other_id) -> dict:
     return {'id': link.id, 'artifactId': str(other_id), 'actor': link.actor, 'addedAt': link.added_at.isoformat()}
 
 
+def _id(value) -> Optional[str]:
+    return str(value) if value is not None else None
+
+
 def artifact_metadata(artifact: Artifact) -> dict:
     """The metadata half of the artifact record (REQ-01, REQ-04, REQ-05,
-    REQ-08): type, status with its history, the latest-commit field, and the
-    supersession links in both directions. A link carries the id of the link
+    REQ-08): type, status with its history, the latest-commit field, the
+    supersession links in both directions, and the governing PRD with its
+    history (Governing PRD Link REQ-07). A link carries the id of the link
     record it was read from, so a consumer can cite it (REQ-07)."""
     return {
         'documentType': artifact.document_type_id,
@@ -77,4 +82,10 @@ def artifact_metadata(artifact: Artifact) -> dict:
         'latestCommit': artifact.latest_commit,
         'supersedes': [_link(l, l.superseded_id) for l in artifact.supersedes_links.order_by('id')],
         'supersededBy': [_link(l, l.superseding_id) for l in artifact.superseded_by_links.order_by('id')],
+        'governingPrd': _id(artifact.governing_prd_id),
+        'governingPrdHistory': [
+            {'previousPrd': _id(c.previous_prd_id), 'newPrd': _id(c.new_prd_id), 'actor': c.actor,
+             'changedAt': c.changed_at.isoformat()}
+            for c in artifact.governing_prd_changes.order_by('id')
+        ],
     }

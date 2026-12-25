@@ -166,6 +166,8 @@ export function mockSemantics(api: MockApi, options: MockSemanticsOptions) {
         if ('artifactId' in src) Object.assign(row, { artifact: lit(src.artifactId), lineStart: int(src.lineStart), lineEnd: int(src.lineEnd) });
         else
           Object.assign(row, {
+            // Memory states every source reference's artifact id, and a record's is the empty string.
+            artifact: lit(''),
             sourceOwner: lit(src.owner),
             recordClass: lit(src.recordClass),
             recordId: lit(src.recordId),

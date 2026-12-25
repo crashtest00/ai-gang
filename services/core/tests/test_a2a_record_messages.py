@@ -265,6 +265,11 @@ def test_req01_context_id_from_the_message_and_no_state_for_an_empty_one(a2a_db,
         publish_verdict(redis_client, {'taskId': task_id, 'messageId': message['messageId'], 'verdict': 'applied'})
     wait_reading(task_id, first['messageId'], verdict='applied')
     wait_reading(task_id, second['messageId'], verdict='applied')
+    # wait_reading also matches a verdict REQ-06 still lists as unarchived, so it
+    # can return before core-a2a-archive commits the message row. Wait until this
+    # connection sees both rows before reading them (BF-043).
+    wait_stored(first['messageId'])
+    wait_stored(second['messageId'])
 
     assert A2ATask.objects.get(id=task_id).context_id == 'ctx-from-message'
     assert A2AMessage.objects.get(message_id=second['messageId']).state is None

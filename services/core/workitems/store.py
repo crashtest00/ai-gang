@@ -1435,6 +1435,7 @@ def _row_to_comment(row: WorkItemComment) -> dict:
 
 def append_comment(work_item_id, author: str, body: str, *, reference_file: Optional[str] = None,
                     reference_function: Optional[str] = None, source_message_id: Optional[str] = None,
+                    relayed_by: Optional[str] = None,
                     origin: str = write_gate.Origins.DIRECT) -> dict:
     """**The one comment path, in every mode** (REQ-09, "One comment path,
     in every mode"). Every comment on a work item from any caller — the
@@ -1461,7 +1462,12 @@ def append_comment(work_item_id, author: str, body: str, *, reference_file: Opti
     caller already holds one (`connection.in_atomic_block`) — registers the
     post with `transaction.on_commit` and returns at once, so the caller
     keeps its own ordering (REQ-05's evidence-before-transition) and no Jira
-    call is ever made inside an open transaction."""
+    call is ever made inside an open transaction.
+
+    `relayed_by` (decision-card.md REQ-10) is the username of the person who
+    passes on an answer that `author` gave in chat. It is stored with the
+    recorded row; only the library API's relay passes it, with an origin that
+    is never pushed."""
     item = get_work_item(work_item_id)
     if not item:
         raise ValidationError(f'appendComment: no work item {work_item_id}')
@@ -1474,14 +1480,15 @@ def append_comment(work_item_id, author: str, body: str, *, reference_file: Opti
 
     return _append_comment_core(
         work_item_id, author, body, reference_file=reference_file,
-        reference_function=reference_function, source_message_id=source_message_id,
+        reference_function=reference_function, source_message_id=source_message_id, relayed_by=relayed_by,
     )
 
 
 @transaction.atomic
 def _append_comment_core(work_item_id, author: str, body: str, *, reference_file: Optional[str] = None,
                           reference_function: Optional[str] = None,
-                          source_message_id: Optional[str] = None) -> dict:
+                          source_message_id: Optional[str] = None,
+                          relayed_by: Optional[str] = None) -> dict:
     item = get_work_item(work_item_id)
     if not item:
         raise ValidationError(f'appendComment: no work item {work_item_id}')
@@ -1494,7 +1501,7 @@ def _append_comment_core(work_item_id, author: str, body: str, *, reference_file
 
     comment = WorkItemComment.objects.create(
         work_item=item, author=author, body=body, reference_file=reference_file,
-        reference_function=reference_function, source_message_id=source_message_id,
+        reference_function=reference_function, source_message_id=source_message_id, relayed_by=relayed_by,
         created_at=timezone.now(),
     )
     _write_outbox_event(
