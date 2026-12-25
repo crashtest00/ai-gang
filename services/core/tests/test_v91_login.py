@@ -175,6 +175,20 @@ def test_req01_the_admin_login_redirects_to_accounts_login_and_a_login_there_rea
     assert b'Site administration' in final.content
 
 
+def test_req01_a_login_with_no_next_address_opens_vertairs_page_not_the_admin(db, clock):
+    # BF-085: the login page opened directly, with no `next`, used to land
+    # in Django's admin after the second factor.
+    secret = give_second_factor(make_user())
+    client = client_at('10.1.0.2')
+    response = post_password(client)
+    assert response.status_code == 302 and response['Location'].startswith(AUTHENTICATE), response
+    response = post_code(client, totp(secret, clock.now))
+    assert response.status_code == 302 and response['Location'] == '/', response
+    final = client.get(response['Location'])
+    assert final.status_code == 200
+    assert b'Site administration' not in final.content
+
+
 def test_req01_djangos_own_login_form_is_never_served(db):
     for path in ('/django-admin/login/', '/django-admin/', '/django-admin/artifacts/artifact/'):
         response = Client().get(path, follow=True)

@@ -210,7 +210,9 @@ AUTHENTICATION_BACKENDS = [
     'allauth.account.auth_backends.AuthenticationBackend',
 ]
 LOGIN_URL = 'account_login'
-LOGIN_REDIRECT_URL = '/django-admin/'
+# A login with no `next` address opens Vertair's own page (BF-085); one that
+# carries `next`, as a login started at the admin does, still goes there.
+LOGIN_REDIRECT_URL = '/'
 ACCOUNT_LOGIN_METHODS = {'username'}
 ACCOUNT_EMAIL_VERIFICATION = 'none'
 # REQ-04: failed logins (wrong passwords and wrong codes) are counted per
