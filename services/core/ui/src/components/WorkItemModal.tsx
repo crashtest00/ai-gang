@@ -7,27 +7,26 @@ import { MarkdownView } from './MarkdownView';
 /** Everything the modal can focus, for the Tab trap. */
 const FOCUSABLE = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-const button = 'h-8 rounded-control border border-border bg-transparent px-3 text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
+export const button = 'h-8 rounded-control border border-border bg-transparent px-3 text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 
-const when = (iso: string) => {
+export const when = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 };
 
 /**
- * The place for the decision card (Work Item Modal REQ-04, Decision Card REQ-04). The modal renders it for every item whose
+ * What the modal gives the decision card (Work Item Modal REQ-04, Decision Card REQ-04), which it renders for every item whose
  * `decision` is `open` or `closed`, above the comment form. The card reads `GET /api/decisions/<id>` itself; `onRefresh` makes
  * the modal read the item again, so that `commentable` is current, and `version` counts the comments added through the
- * modal's form, after each of which the card reads the decision again.
+ * modal's form, after each of which the card reads the decision again. `onAnswered` tells the shell that the decision has an answer.
  */
 export interface DecisionCardProps {
   item: WorkItemDetail;
+  /** The signed-in person. */
+  username: string;
   version: number;
   onRefresh: () => Promise<void>;
-}
-
-export function DecisionCardSlot(_props: DecisionCardProps) {
-  return <section data-slot="decision-card" aria-label="Decision" />;
+  onAnswered: () => void;
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -65,10 +64,10 @@ function Details({ item }: { item: WorkItemDetail }) {
   );
 }
 
-function Comments({ comments }: { comments: WorkItemComment[] }) {
+export function Comments({ comments, title = 'Comments' }: { comments: WorkItemComment[]; title?: string }) {
   return (
-    <section aria-label="Comments" className="flex flex-col gap-2">
-      <h3 className="score-label m-0 uppercase text-muted-foreground">Comments</h3>
+    <section aria-label={title} className="flex flex-col gap-2">
+      <h3 className="score-label m-0 uppercase text-muted-foreground">{title}</h3>
       {comments.length === 0 && <p className="m-0 text-muted-foreground">No comments.</p>}
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {comments.map((c) => (
@@ -136,14 +135,30 @@ function CommentForm({ itemId, onAdded, onUnsure }: { itemId: string; onAdded: (
   );
 }
 
-type Read = { state: 'loading' } | { state: 'ok'; item: WorkItemDetail } | { state: 'missing' } | { state: 'failed'; message: string };
+/** `stale` is why a later read of a shown item failed; the item stays, so that text typed over it is not lost. */
+type Read = { state: 'loading' } | { state: 'ok'; item: WorkItemDetail; stale?: string } | { state: 'missing' } | { state: 'failed'; message: string };
+
+/** The link that opened the modal. The shell shows one modal at a time, and a link inside it opens the next one. */
+let opener: HTMLElement | null = null;
 
 /**
  * The work item modal (Work Item Modal REQ-01, REQ-04, REQ-05): one dialog over the current view, for the fragment's `item`.
  * The shell renders it with `key={itemId}`, so a change of item starts from nothing and a late answer for the earlier item
  * cannot reach it. It closes by its button and by Escape, never by a click outside.
  */
-export function WorkItemModal({ itemId, onClose, card: Card = DecisionCardSlot }: { itemId: string; onClose: () => void; card?: ComponentType<DecisionCardProps> }) {
+export function WorkItemModal({
+  itemId,
+  username,
+  onClose,
+  onAnswered,
+  card: Card,
+}: {
+  itemId: string;
+  username: string;
+  onClose: () => void;
+  onAnswered: () => void;
+  card: ComponentType<DecisionCardProps>;
+}) {
   const [read, setRead] = useState<Read>({ state: 'loading' });
   const [version, setVersion] = useState(0);
   const dialog = useRef<HTMLDivElement>(null);
@@ -157,7 +172,9 @@ export function WorkItemModal({ itemId, onClose, card: Card = DecisionCardSlot }
       if (live.current && mine === latest.current) setRead({ state: 'ok', item });
     } catch (e) {
       if (!live.current || mine !== latest.current || e instanceof GateError) return;
-      setRead(e instanceof ApiError && e.status === 404 ? { state: 'missing' } : { state: 'failed', message: refusalText(e) });
+      if (e instanceof ApiError && e.status === 404) return setRead({ state: 'missing' });
+      const message = refusalText(e);
+      setRead((r) => (r.state === 'ok' ? { ...r, stale: message } : { state: 'failed', message }));
     }
   }, [itemId]);
 
@@ -171,15 +188,17 @@ export function WorkItemModal({ itemId, onClose, card: Card = DecisionCardSlot }
 
   // Focus moves in when the modal opens, and back to the link that opened it, if the page still has it, when it closes.
   // A browser refuses focus inside an inert view. App changes `inert` in a layout effect, so the opener is read in an earlier one and gets focus in a later, passive cleanup.
-  const opener = useRef<HTMLElement | null>(null);
+  // A link inside the modal replaces it with another item's: the view behind is then still inert, and the first opener is kept for the last close.
   useLayoutEffect(() => {
     const active = document.activeElement;
-    opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    if (active instanceof HTMLElement && active !== document.body && !dialog.current!.contains(active)) opener = active;
     dialog.current?.focus();
   }, []);
   useEffect(
     () => () => {
-      if (opener.current?.isConnected) opener.current.focus();
+      if (opener?.isConnected && opener.closest('[inert]') !== null) return;
+      if (opener?.isConnected) opener.focus();
+      opener = null;
     },
     [],
   );
@@ -224,7 +243,7 @@ export function WorkItemModal({ itemId, onClose, card: Card = DecisionCardSlot }
         aria-labelledby="work-item-title"
         tabIndex={-1}
         onKeyDown={trap}
-        className="flex max-h-full w-full max-w-[760px] flex-col gap-4 overflow-y-auto rounded-container border border-border bg-surface p-4 outline-none [box-shadow:var(--shadow-dialog)] sm:p-5"
+        className={`flex max-h-full w-full ${item !== null && item.decision !== null ? 'max-w-[960px]' : 'max-w-[760px]'} flex-col gap-4 overflow-y-auto rounded-container border border-border bg-surface p-4 outline-none [box-shadow:var(--shadow-dialog)] sm:p-5`}
       >
         <div className="flex items-start justify-between gap-4">
           <h2 id="work-item-title" className="score-title m-0 break-words">
@@ -235,10 +254,10 @@ export function WorkItemModal({ itemId, onClose, card: Card = DecisionCardSlot }
           </button>
         </div>
         {read.state === 'loading' && <p className="m-0 text-muted-foreground">Loading…</p>}
-        {read.state === 'failed' && (
+        {(read.state === 'failed' || (read.state === 'ok' && read.stale !== undefined)) && (
           <div className="flex items-center gap-3">
             <p role="alert" className="m-0 text-destructive">
-              {read.message}
+              {read.state === 'failed' ? read.message : read.stale}
             </p>
             <button type="button" onClick={() => void load()} className={button}>
               Read again
@@ -248,13 +267,13 @@ export function WorkItemModal({ itemId, onClose, card: Card = DecisionCardSlot }
         {item !== null && (
           <>
             <Details item={item} />
-            {item.decision !== null && <Card item={item} version={version} onRefresh={load} />}
+            {item.decision !== null && <Card item={item} username={username} version={version} onRefresh={load} onAnswered={onAnswered} />}
             {item.decision === null && <Comments comments={item.comments} />}
             {item.commentable && (
               <CommentForm
                 itemId={item.id}
                 onAdded={(c) => {
-                  setRead((r) => (r.state === 'ok' ? { state: 'ok', item: { ...r.item, comments: [...r.item.comments, c] } } : r));
+                  setRead((r) => (r.state === 'ok' ? { ...r, item: { ...r.item, comments: [...r.item.comments, c] } } : r));
                   setVersion((v) => v + 1);
                 }}
                 onUnsure={() => void load()}

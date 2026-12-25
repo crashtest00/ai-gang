@@ -295,7 +295,7 @@ describe('REQ-04: the modal shows the work item', () => {
     }
     const onClose = () => undefined;
     const user = userEvent.setup();
-    render(createElement(WorkItemModal, { itemId: 'd3', onClose, card: TestCard }));
+    render(createElement(WorkItemModal, { itemId: 'd3', username: 'alice', onClose, onAnswered: onClose, card: TestCard }));
     await screen.findByRole('button', { name: 'Refresh' });
     expect(screen.queryByRole('form', { name: 'Add a comment' })).toBeNull();
     const reads = api.requests.filter((r) => r.path === '/api/work-items/d3').length;
