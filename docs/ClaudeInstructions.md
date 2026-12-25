@@ -776,7 +776,8 @@ target reaches that graph's remediation node (or this script's own
 equivalent guidance) rather than an empty, unexplained repository.
 
 Creates:
-- `projects/<name>/docker-compose.yml` — network, env file, build args (`VERTAIR_UID`, `VERTAIR_GID`), agent-docs mount (which carries the module manifests at `/agent-docs/modules`), and the harness mount: the project's subdirectory of `vertair-harness` at `/home/vertair/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
+- `projects/<name>/docker-compose.yml` — network, env file, build args (`VERTAIR_UID`, `VERTAIR_GID`), the `./src:/workspace` mount (the project's checkout, which agents read), the `./trees:/trees` mount (where each agent that writes code works in its own directory), agent-docs mount (which carries the module manifests at `/agent-docs/modules`), and the harness mount: the project's subdirectory of `vertair-harness` at `/home/vertair/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
+- `projects/<name>/trees/` — the writers' working directories, owned by the owner of `src`; a re-run adds the `/trees` mount to a compose file that lacks it
 - `vertair-harness:/<name>/` — the project's subdirectory of the shared harness volume, owned by the harness user; created on every run, so a re-created volume gets it back
 - `projects/<name>/.env` — `PROJECT_NAME`, `REDIS_HOST`, the Claude credential (`ANTHROPIC_API_KEY` for `authMethod` `api-key`, `CLAUDE_CODE_OAUTH_TOKEN` for `oauth-token`), `GITHUB_URL`, `GH_TOKEN`
 - `projects/<name>/src/CLAUDE.md` — project notes stub
@@ -933,7 +934,7 @@ webhook — `canonical-delivery-state.md` REQ-09):
 **Dev agent leg** (repeat for each subtask):
 - Verify ScrumMaster dispatches to the correct agent channel
 - Verify subtask transitions to In Progress
-- Verify agent reads the correct definition from `/agent-docs` and works within `/workspace`
+- Verify agent reads the correct definition from `/agent-docs` and works in its own directory under `/trees`, not in `/workspace`
 - Verify subtask transitions to Done with a completion comment, and that its story waits at In Review once every subtask is Done
 
 **Jenkins leg**:

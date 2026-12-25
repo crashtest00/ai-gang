@@ -124,3 +124,49 @@ test('the compose template mounts ./trees at /trees', () => {
   const text = fs.readFileSync(TEMPLATE_PATH, 'utf8');
   assert.equal((text.match(MOUNT) || []).length, 1);
 });
+
+// BF-087: the sample projects ship with the mount, and the check for an
+// existing mount reads list items only — a commented-out line is not a
+// mount, and a mount followed by a comment is one.
+
+test('every tracked projects/*/docker-compose.yml mounts ./trees at /trees, and ships its trees directory', () => {
+  const listed = spawnSync('git', ['ls-files', '-z', '--', ':(glob)projects/*/docker-compose.yml'], {
+    cwd: REPO_ROOT, encoding: 'utf8',
+  });
+  assert.equal(listed.status, 0, listed.stderr);
+  const files = listed.stdout.split('\0').filter(Boolean);
+  assert.ok(files.length > 0, 'git lists at least one sample project compose file');
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    assert.equal((text.match(MOUNT) || []).length, 1, `${file} mounts ./trees at /trees once`);
+    const ignore = path.join(path.dirname(file), 'trees', '.gitignore');
+    const tracked = spawnSync('git', ['ls-files', '--error-unmatch', '--', ignore], { cwd: REPO_ROOT, encoding: 'utf8' });
+    assert.equal(tracked.status, 0, `${ignore} is tracked, so Docker does not create trees as root`);
+  }
+});
+
+test('a compose file whose only trees line is commented out gets one mount added', () => {
+  const t = makeEnv();
+  runSetup(t);
+  const commented = fs.readFileSync(t.compose, 'utf8').replace('- ./trees:/trees', '# - ./trees:/trees');
+  assert.equal((commented.match(MOUNT) || []).length, 0);
+  assert.ok(commented.includes('# - ./trees:/trees'));
+  fs.writeFileSync(t.compose, commented);
+
+  runSetup(t);
+  const after = fs.readFileSync(t.compose, 'utf8');
+  assert.equal((after.match(MOUNT) || []).length, 1);
+  assert.ok(after.includes('# - ./trees:/trees'), 'the commented line is kept');
+  const withoutLine = after.split('\n').filter((l) => !/^\s*-\s+\.\/trees:\/trees\s*$/.test(l)).join('\n');
+  assert.equal(withoutLine, commented, 'only the mount line was added');
+});
+
+test('a compose file whose mount line ends with a comment is left as it is', () => {
+  const t = makeEnv();
+  runSetup(t);
+  const annotated = fs.readFileSync(t.compose, 'utf8').replace('- ./trees:/trees', '- ./trees:/trees # mine');
+  assert.ok(annotated.includes('- ./trees:/trees # mine'));
+  fs.writeFileSync(t.compose, annotated);
+  runSetup(t);
+  assert.equal(fs.readFileSync(t.compose, 'utf8'), annotated);
+});
