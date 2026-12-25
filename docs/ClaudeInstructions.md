@@ -609,6 +609,10 @@ evidence and, for a promoted fact, its promoter and whether its evidence
 changed since promotion; a rejected assertion is in no query, and
 `GET /assertions/<id>` returns it. `get` and `trace` return the claims about
 each entity they reach, with direction (`get`) or relation (`trace`) `about`.
+`trace` on a work item also returns the rows of its direct children, one
+level down and never further, each naming the child it came through in
+`?through`, which is unbound on the item's own rows; it follows no parent,
+links or informing artifacts.
 For example, on the host, from the Source checkout:
 
 ```bash

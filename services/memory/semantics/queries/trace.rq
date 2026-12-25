@@ -18,6 +18,16 @@
 # anything it reaches beyond those. It does not follow a work item's parent,
 # links or informing artifacts, which reach other work items.
 #
+# It also takes one step down, to the work item's direct children (each work
+# item whose aig:parentWorkItem is it), and returns every row trace on that
+# child would return for the child itself: its relations above and the claims
+# about it and what they reach. ?through holds the child's IRI on such a row
+# and is unbound on a row of the work item itself; ?node is the work item
+# asked about on every row. The step is one level, never more, and the parent
+# relation is a step, not a result: no row carries aig:parentWorkItem. A thing
+# reached both from the work item and through a child, or through two
+# children, gives one row for each way.
+#
 # ?linkType and ?ambiguous come from the relation's own node, when it has
 # one: ?ambiguous is "true" on a commit's session relation that more than one
 # session matches. A source reference of a record names ?sourceOwner (core or
@@ -35,15 +45,19 @@
 PREFIX aig: <urn:vertair:ontology:>
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
 
-SELECT DISTINCT ?node ?from ?fromIdentity ?relation ?to ?toClass ?toIdentity ?linkType ?ambiguous ?category
+SELECT DISTINCT ?node ?through ?from ?fromIdentity ?relation ?to ?toClass ?toIdentity ?linkType ?ambiguous ?category
        ?claimText ?inferredBy ?source ?artifact ?sourceUpdatedAt ?sourceSha256 ?lineStart ?lineEnd ?coreRecord
        ?sourceOwner ?recordClass ?recordId ?recordField
 WHERE {
   { BIND($entity AS ?node) FILTER(isIRI(?node)) }
   UNION { ?node aig:identity $entity }
   ?node rdf:type aig:WorkItem .
+  # ?item is the work item whose relations are followed: ?node itself, or one
+  # of its direct children, which ?through then names.
+  ?node ^aig:parentWorkItem? ?item .
+  OPTIONAL { ?item aig:parentWorkItem ?node . BIND(?item AS ?through) }
   {
-    ?node ((aig:hasTask|aig:produced)/(aig:hasMessage|aig:mergedAs)?)? ?from .
+    ?item ((aig:hasTask|aig:produced)/(aig:hasMessage|aig:mergedAs)?)? ?from .
     GRAPH ?g { ?from ?relation ?to }
     FILTER(?relation IN (aig:implements, aig:specificationArtifact, aig:hasComment, aig:hasTask, aig:produced,
                          aig:hasMessage, aig:mergedAs, aig:sentBySession, aig:openedBySession,
@@ -61,8 +75,8 @@ WHERE {
       OPTIONAL { ?rel aig:ambiguous ?ambiguous }
     }
   } UNION {
-    # The work item and every entity the relations above reach.
-    ?node (((aig:hasTask|aig:produced)/(aig:hasMessage|aig:mergedAs)?)?/(aig:implements|aig:specificationArtifact
+    # The work item (or child) and every entity the relations above reach.
+    ?item (((aig:hasTask|aig:produced)/(aig:hasMessage|aig:mergedAs)?)?/(aig:implements|aig:specificationArtifact
            |aig:hasComment|aig:hasTask|aig:produced|aig:hasMessage|aig:mergedAs|aig:sentBySession
            |aig:openedBySession|aig:committedBySession)?) ?from .
     GRAPH ?g { ?to rdf:type aig:Claim ; aig:about ?from ; aig:claimText ?claimText }
@@ -84,4 +98,4 @@ WHERE {
     OPTIONAL { ?source aig:recordField ?recordField }
   }
 }
-ORDER BY ?node ?from ?relation ?to ?source
+ORDER BY ?node ?through ?from ?relation ?to ?source
