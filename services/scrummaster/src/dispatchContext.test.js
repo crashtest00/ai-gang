@@ -43,12 +43,17 @@ const BASELINE_BF0DFB5 = require('../test/fixtures/prompt-baseline-bf0dfb5.json'
 // fixture's paths were regenerated for Agent Migration REQ-08), and the
 // `## DISPATCH` block every prompt now opens with (§4, REQ-09), here the core
 // module's terms under the fixture tables, with its `Max session turns: 1` (Agent
-// Runtime REQ-14). Everything else is byte for byte.
+// Runtime REQ-14). The pipeline-failure prompt also asks for a report on a pull
+// request that is still open (Delivery Monitoring REQ-04). Everything else is
+// byte for byte.
 const CORE_TOOLS = 'read-file,edit-file,write-file,search-files,run-shell,fetch-web,search-web,a2a-submit,request-artifact,thread-state,memory-query';
 const BASELINE = Object.fromEntries(CASES.map(c => {
   const agentId = c.full.assignee_agent_id;
   const block = `## DISPATCH\nAgent id: ${agentId}\nModel: fixture-model-1\nTools: ${CORE_TOOLS}\nSkills: a2a-submit,comment-threads,memory-query\nMax session turns: 1\n\n`;
-  return [c.name, block + BASELINE_BF0DFB5[c.name]];
+  const prompt = c.name === 'pipeline-failure'
+    ? BASELINE_BF0DFB5[c.name].replace('push the fix to the same branch/PR.', 'push the fix to the same branch/PR, and report `completed` with that PR through a2a-submit when you are done.')
+    : BASELINE_BF0DFB5[c.name];
+  return [c.name, block + prompt];
 }));
 
 const BEGIN = '<<<BEGIN RETRIEVED REFERENCE MATERIAL>>>';

@@ -29,6 +29,18 @@
 //                  other than the gate may therefore see a record whose item
 //                  has just finished, until an admission or the next offer
 //                  pass removes it.
+//     latestDispatch  the newest dispatch the gate admitted for the item
+//                  (Delivery Monitoring REQ-04): { dispatchId, at, path,
+//                  evidence }. `at` is when it was admitted, `path` is one of
+//                  the hold's paths below, and `evidence` is as there. Written
+//                  with the flight, before the message goes out, so it does not
+//                  prove that the message did. Absent on a rebuilt record until
+//                  its next dispatch
+//     submitted    true when an agent's message for the item has been handled
+//                  since the last session's report, or absent (reprompt.js)
+//     reports      the latest 20 session reports that were judged, oldest
+//                  first: [{ id, silent }]. Absent before the first
+//                  (reprompt.js)
 //
 //   vertair:dispatch:holds:{project}     held work (REQ-07)
 //     workItemId     the held item's id
@@ -37,10 +49,12 @@
 //                    none. Another status, or another newest row, means that
 //                    the item has left the status it was held in
 //     path           'arrival' | 'rework' | 'cleared-block' | 'pipeline-retry'
-//                    | 'conflict'
+//                    | 'conflict' | 're-prompt'
 //     dispatchId     the dispatch id the release will use
-//     evidence       the retry's evidence object, as buildRetryPrompt takes it,
-//                    or null
+//     evidence       the retry's evidence object, as buildRetryPrompt takes it;
+//                    for a re-prompt, { kind: 're_prompt', endedDispatchId,
+//                    path, evidence }, which names the dispatch whose session
+//                    reported nothing and holds its path and evidence; or null
 //     firstHeldAt    the time of the first hold
 //     reasons        every current reason, a non-empty list. Each has `kind`,
 //                    `workItemId` (the item waited for) and `text` (one
@@ -89,6 +103,7 @@ const PATHS = Object.freeze({
   CLEARED_BLOCK: 'cleared-block',
   PIPELINE_RETRY: 'pipeline-retry',
   CONFLICT: 'conflict',
+  RE_PROMPT: 're-prompt',
 });
 
 // Bounds the walk up an item's parents, as dispatchConsumer.js's walk is.
@@ -114,6 +129,7 @@ async function writeRecords(kind, project, records) {
 const readFlights = project => readRecords('flights', project);
 const readHolds = project => readRecords('holds', project);
 const readRepairs = project => readRecords('repairs', project);
+const writeFlights = (project, flights) => writeRecords('flights', project, flights);
 
 // One section at a time for each project (REQ-06): each `fn` starts when the
 // one before it has settled. In-process is enough, because one ScrumMaster
@@ -266,7 +282,7 @@ async function rebuildFlights(project) {
       statusRowId: newestStatusRowId(full),
     };
   }
-  await writeRecords('flights', project, flights);
+  await writeFlights(project, flights);
 }
 
 // ---------------------------------------------------------------------------
@@ -326,6 +342,14 @@ function stopSending(id, attempt) {
 function offerIsOver(full, attempt, current) {
   return isOffer(full, attempt)
     && (!current || current.dispatchId !== attempt.dispatchId || attemptsSending(full.id).size > 0);
+}
+
+// So has a repeat of a dispatch that went out already, once a later dispatch of
+// the item is held: it would send nothing, and the later one would be lost with
+// the hold it took over.
+async function attemptIsOver(full, attempt, current) {
+  return offerIsOver(full, attempt, current)
+    || Boolean(current && current.dispatchId !== attempt.dispatchId && await wasSent(attempt.dispatchId));
 }
 
 // A read without the held status row is older than the hold, and says nothing
@@ -429,10 +453,27 @@ async function clarifyForStoppedBlockers(full) {
   return inProjectQueue(full.project, () => clarify(full, blockers));
 }
 
+// The item to go on with: `full`, or for a re-prompt the item read again,
+// because it may have changed since the attempt began. Null for a re-prompt
+// that its item no longer needs (Delivery Monitoring REQ-04). Decides inside
+// the project's queue only: outside it, the answer is a first look.
+async function itemStillWanting(full, attempt) {
+  if (attempt.path !== PATHS.RE_PROMPT) return full;
+  const current = await canonicalWorkItems.getWorkItem(full.id, { full: true });
+  const flight = (await readFlights(full.project))[String(full.id)];
+  const held = (await readHolds(full.project))[String(full.id)];
+  // Required here, because reprompt.js requires this module.
+  const { isWanted } = require('./reprompt');
+  if (isWanted(current, flight, held, [attempt.evidence.endedDispatchId, attempt.dispatchId])) return current;
+  console.log(`[admission] ${full.id} does not need the re-prompt ${attempt.dispatchId} — not dispatched`);
+  return null;
+}
+
 // REQ-05 step 2: hold the item while a blocker is not `done`. The status is
 // read literally, as Core's own `ready` gate reads it. Returns `{ held }`,
 // `{ clarified: true }` for an item at `ready` that goes to a person instead
-// (REQ-09), or null when nothing blocks.
+// (REQ-09), `{ unwanted: true }` for a re-prompt that its item no longer needs,
+// or null when nothing blocks.
 async function holdForBlockers(full, attempt) {
   const blockers = await readBlockers(full);
   const reasons = [];
@@ -446,8 +487,10 @@ async function holdForBlockers(full, attempt) {
   }
   if (reasons.length === 0) return null;
   return inProjectQueue(full.project, async () => {
-    if (full.status === 'ready' && await clarify(full, blockers)) return { clarified: true };
-    return { held: await hold(full, attempt, reasons) };
+    const item = await itemStillWanting(full, attempt);
+    if (!item) return { unwanted: true };
+    if (item.status === 'ready' && await clarify(item, blockers)) return { clarified: true };
+    return { held: await hold(item, attempt, reasons) };
   });
 }
 
@@ -513,7 +556,7 @@ function dropEndedFlights(project) {
       delete flights[flight.workItemId];
       ended = true;
     }
-    if (ended) await writeRecords('flights', project, flights);
+    if (ended) await writeFlights(project, flights);
   });
 }
 
@@ -533,30 +576,42 @@ function dropEndedRepairs(project) {
 
 // REQ-05 step 5, one item at a time for each project: hold the item behind
 // the writers in flight that its write set overlaps, or record its flight. An
-// item already in flight is not compared again. Returns `{ held }`, or
+// item already in flight is not compared again. Returns `{ held }`,
+// `{ unwanted: true }` for a re-prompt that its item no longer needs, or
 // `{ move }`: whether its status must move to `in-progress` after the dispatch.
-function admit(full, grantedTools, attempt) {
-  return inProjectQueue(full.project, async () => {
-    await ensureRebuilt(full.project);
-    const flights = await readFlights(full.project);
-    const id = String(full.id);
-    const holds = await readHolds(full.project);
-    if (offerIsOver(full, attempt, holds[id])) return { held: holds[id] || attempt };
+// A re-prompt has no move of its own.
+function admit(requested, grantedTools, attempt) {
+  return inProjectQueue(requested.project, async () => {
+    await ensureRebuilt(requested.project);
+    const flights = await readFlights(requested.project);
+    const id = String(requested.id);
+    const holds = await readHolds(requested.project);
+    if (await attemptIsOver(requested, attempt, holds[id])) return { held: holds[id] || attempt };
+    const full = await itemStillWanting(requested, attempt);
+    if (!full) return { unwanted: true };
+    const isRePrompt = attempt.path === PATHS.RE_PROMPT;
     const writer = isWriter(full.assignee_agent_id, grantedTools);
     const failed = baselineStatus(full) === 'failed';
 
     const own = flights[id];
     if (own && !hasEnded(own, full)) {
-      if (writer && !own.writer) {
-        own.writer = true;
-        await writeRecords('flights', full.project, flights);
+      const latestDispatch = await latestDispatchOf(own, attempt);
+      if ((writer && !own.writer) || latestDispatch !== own.latestDispatch) {
+        Object.assign(own, { writer: writer || own.writer, latestDispatch });
+        await writeFlights(full.project, flights);
       }
       await startAdmitted(full, attempt, holds);
       // A redelivery that finds its own flight still owes the move that its
       // first delivery did not reach.
-      const unmoved = own.dispatchId === attempt.dispatchId && newestStatusRowId(full) === own.statusRowId;
-      return { move: failed || unmoved };
+      const unmoved = newestStatusRowId(full) === own.statusRowId;
+      if (isRePrompt) {
+        // So does the re-prompt of the dispatch that began the flight.
+        return { move: unmoved && own.dispatchId === attempt.evidence.endedDispatchId && baselineStatus(full) !== 'in-progress' };
+      }
+      return { move: failed || (unmoved && own.dispatchId === attempt.dispatchId) };
     }
+    // Put back when nothing goes out: it holds the verdict on each report.
+    attempt.replaced = own;
     delete flights[id];
 
     if (writer) {
@@ -569,13 +624,28 @@ function admit(full, grantedTools, attempt) {
       admittedAt: new Date().toISOString(),
       publishedAt: null,
       writer,
-      fromReview: baselineStatus(full) === 'in-review',
+      fromReview: !isRePrompt && baselineStatus(full) === 'in-review',
       statusRowId: newestStatusRowId(full),
+      latestDispatch: await latestDispatchOf(own, attempt),
+      // What a session submitted, and which reports were judged, belong to the
+      // item's sessions and not to one flight.
+      ...(own && own.submitted ? { submitted: true } : {}),
+      ...(own && own.reports ? { reports: own.reports } : {}),
     };
-    await writeRecords('flights', full.project, flights);
+    await writeFlights(full.project, flights);
     await startAdmitted(full, attempt, holds);
-    return { move: true };
+    return { move: !isRePrompt };
   });
+}
+
+// The latest-dispatch fields of an item once this attempt is admitted. An
+// attempt that repeats the dispatch they name changes nothing. Neither does a
+// repeat of an older one that has gone out already: it sends nothing, so the
+// newer dispatch is still the item's latest.
+async function latestDispatchOf(flight, { dispatchId, path, evidence }) {
+  const latest = flight && flight.latestDispatch;
+  if (latest && (latest.dispatchId === dispatchId || await wasSent(dispatchId))) return latest;
+  return { dispatchId, at: new Date().toISOString(), path, evidence: evidence || null };
 }
 
 // An event admitted while an older dispatch of its item is held takes the hold
@@ -654,14 +724,14 @@ function heldStatus(full, before) {
 // Write the hold record, then the comment that shows it (REQ-07). Runs inside
 // the project's queue. The record comes first, so a stop between the two
 // leaves a hold whose next offer posts the comment. The comment is posted only
-// for an item that no comment has named, and its key repeats with it. An offer
-// that is over writes nothing.
+// for an item that no comment has named, and its key repeats with it. An
+// attempt that is over writes nothing.
 async function hold(full, attempt, reasons) {
   const holds = await readHolds(full.project);
   const repairs = await readRepairs(full.project);
   const id = String(full.id);
   const before = holds[id];
-  if (offerIsOver(full, attempt, before)) return before || attempt;
+  if (await attemptIsOver(full, attempt, before)) return before || attempt;
   const record = {
     workItemId: id,
     ...heldStatus(full, before),
@@ -712,7 +782,8 @@ async function wasSent(dispatchId) {
 }
 
 // A preparation or a send that failed, or was refused or held, frees its item:
-// remove the flight this dispatch started, unless the agent's message went out.
+// remove the flight this dispatch started, unless the agent's message went out,
+// and put back the ended one it replaced, which holds nothing.
 // An earlier delivery of the same dispatch may have sent it and stopped before
 // it recorded that, so the claim decides, and the record catches up with it. A
 // record older than the claim's life cannot be judged, and stays. While another
@@ -728,9 +799,10 @@ function release(full, attempt) {
     if (!own || own.publishedAt) return;
     if (own.dispatchId !== attempt.dispatchId && !wasSending) return;
     if (await wasSent(own.dispatchId) || await wasSent(attempt.dispatchId)) own.publishedAt = new Date().toISOString();
-    else if (Date.now() - Date.parse(own.admittedAt) < PUBLISH_CLAIM_MS) delete flights[String(full.id)];
-    else return;
-    await writeRecords('flights', full.project, flights);
+    else if (Date.now() - Date.parse(own.admittedAt) >= PUBLISH_CLAIM_MS) return;
+    else if (attempt.replaced) flights[String(full.id)] = attempt.replaced;
+    else delete flights[String(full.id)];
+    await writeFlights(full.project, flights);
   });
 }
 
@@ -779,7 +851,7 @@ async function finishDispatch(full, attempt, move) {
     const flights = await readFlights(full.project);
     if (flights[id] && !flights[id].publishedAt) {
       flights[id].publishedAt = new Date().toISOString();
-      await writeRecords('flights', full.project, flights);
+      await writeFlights(full.project, flights);
     }
   });
   const arrival = attempt.path === PATHS.ARRIVAL;
@@ -819,10 +891,12 @@ module.exports = {
   readFlights,
   readHolds,
   readRepairs,
+  writeFlights,
   inProjectQueue,
   requireRebuild,
   rebuildNow,
   listProjectWorkItems,
+  baselineStatus,
   isCancelled,
   isFinished,
   hasEnded,
@@ -832,12 +906,14 @@ module.exports = {
   dropHold,
   settleOldHold,
   clarifyForStoppedBlockers,
+  itemStillWanting,
   holdForBlockers,
   holdForRepairs,
   repairOf,
   dropEndedFlights,
   dropEndedRepairs,
   admit,
+  publishClaim,
   wasSent,
   release,
   dispatchAdmitted,

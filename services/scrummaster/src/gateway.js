@@ -9,6 +9,7 @@ const dependencies = require('./dependencies');
 const canonicalWorkItems = require('./canonicalWorkItems');
 const dispatchContext = require('./dispatchContext');
 const admission = require('./admission');
+const reprompt = require('./reprompt');
 const { deriveAgentFromSummary } = require('./summaryAgent');
 const taskStore = require('./a2a/taskStore');
 const schema = require('./a2a/schema');
@@ -201,6 +202,11 @@ async function handleGatewayEnvelope(envelope, projectName) {
 //    create_subtask, blocked, and completed (with an optional pull-request
 //    Artifact) all arrive here as one canonical
 //    `{ state, message, artifacts? }` submission.
+//
+// The two kinds an agent sends, the decomposition and the submission, mark
+// their item as submitted for before anything decides whether to accept them
+// (Delivery Monitoring REQ-04). Jenkins' messages are no agent's, and mark
+// nothing.
 async function dispatchGatewayOperation(envelope, projectName) {
   if (envelope.kind === KIND.TASK_STATUS) {
     return handleTaskStatus(envelope, projectName);
@@ -209,6 +215,7 @@ async function dispatchGatewayOperation(envelope, projectName) {
   const msg = envelope.payload || {};
 
   if (msg.operation === 'materializeDecomposition') {
+    await reprompt.markSubmitted(projectName, msg.parentWorkItemId);
     return handleMaterializeDecomposition(msg, projectName);
   }
 
@@ -224,6 +231,7 @@ async function dispatchGatewayOperation(envelope, projectName) {
     return relayToCore('recordLateBranchPush', msg, envelope, projectName);
   }
 
+  if (envelope.taskId) await reprompt.markSubmitted(projectName, envelope.taskId);
   return handleA2ASubmission(envelope, projectName);
 }
 
@@ -296,6 +304,12 @@ async function handleMaterializeDecomposition(msg, projectName) {
 // where one exists — best-effort: a process restart or a race with the
 // agent's own completion report can mean there's nothing (or an
 // already-terminal record) to update, which is not itself an error.
+//
+// Every report is also judged once (Delivery Monitoring REQ-04): a session that
+// completed and submitted nothing is dispatched again, or a person is asked.
+// That comes last, because it reopens the Task this report ends. A repeat of
+// the report leaves the Task alone, which may be the re-prompted session's by
+// then.
 async function handleTaskStatus(envelope, projectName) {
   const { status, ticket_key, agent_name, reason, diagnostic } = envelope.payload || {};
   const taskId = envelope.taskId;
@@ -304,6 +318,8 @@ async function handleTaskStatus(envelope, projectName) {
     console.warn('[gateway] task_status envelope missing taskId — dropping');
     return null;
   }
+
+  const { silent, repeated } = await reprompt.judgeReport(projectName, envelope);
 
   // A container's subscriber reports only whether the agent process exited
   // cleanly. It cannot see that one of the submissions that process sent was
@@ -315,7 +331,7 @@ async function handleTaskStatus(envelope, projectName) {
   const failedMessages = status === 'completed' ? taskStore.failedMessageIds(taskId) : [];
   const effectiveStatus = failedMessages.length > 0 ? 'failed' : status;
 
-  if (effectiveStatus === 'completed' || effectiveStatus === 'failed') {
+  if (!repeated && (effectiveStatus === 'completed' || effectiveStatus === 'failed')) {
     try {
       taskStore.applyTransition(taskId, { state: effectiveStatus });
     } catch (err) {
@@ -330,9 +346,11 @@ async function handleTaskStatus(envelope, projectName) {
         `[gateway] Task ${taskId} reported completed by its container (agent=${agent_name || 'unknown'}) ` +
         `but ${failedMessages.length} of its gateway submission(s) failed (${failedMessages.join(', ')}) — recording it as failed`
       );
+      if (silent) await reprompt.answerSilentSession(projectName, envelope);
       return { taskId, status: 'failed', failedMessageIds: failedMessages };
     }
     console.log(`[gateway] Task ${taskId} completed (agent=${agent_name || 'unknown'})`);
+    if (silent) await reprompt.answerSilentSession(projectName, envelope);
     return { taskId, status };
   }
 
