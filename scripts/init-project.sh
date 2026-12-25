@@ -52,7 +52,9 @@
 #     no terminal, so an EOF on stdin cannot be read as a refusal. Every
 #     decision it covers came from the file and was validated first.
 # The "next steps" list printed at the end likewise leaves out the steps
-# --config's caller performs itself.
+# --config's caller performs itself, except restarting pm-agents: a hand
+# run with --config cannot be told apart from the full install's, so that
+# step is always printed and says the full install does it by itself.
 #
 # A runnable example lives at scripts/init-project.example.json — copy it
 # and edit "name" to try --config directly:
@@ -1370,6 +1372,18 @@ fi
 echo "  $next_step. docker compose build && docker compose up -d"
 next_step=$((next_step + 1))
 echo "  $next_step. docker compose exec dev tini -s -- node /agent-docs/runtime/main.ts &"
+next_step=$((next_step + 1))
+# The PM Agents container reads projects.json and the Core tokens under
+# services/pm-agents/credentials/ once, when it starts, so a project added
+# here has no PM Agent until it restarts. This script does not restart it:
+# that would end the work the container has in hand, and only a person knows
+# whether that is acceptable. The full install restarts it in its own step
+# (scripts/startup/start-project.sh), but a hand run with --config looks the
+# same from here, so the step is printed in every mode.
+echo "  $next_step. docker restart pm-agents"
+echo "     pm-agents reads the project list and Core tokens only when it starts, so"
+echo "     $PROJECT_NAME has no PM Agent until it restarts. A restart ends the work it has"
+echo "     in hand. The full install (scripts/startup/) does this restart by itself."
 echo ""
 if [[ -z "${GITHUB_URL:-}" ]]; then
   LOCAL_BRANCH=$(git -C "$SRC_DIR" symbolic-ref --quiet --short HEAD) || LOCAL_BRANCH="<branch>"
