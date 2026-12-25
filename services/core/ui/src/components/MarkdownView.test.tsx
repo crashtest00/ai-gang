@@ -74,6 +74,13 @@ describe('MarkdownView', () => {
     expect(content(container).textContent).toContain('<img src=x onerror=alert(1)>');
   });
 
+  test('an insertion tag shows as characters too, with no insertion mark, in text and in a table', () => {
+    const { container } = render(<MarkdownView text={'a <ins>b</ins> c\n\n| x |\n|---|\n| <ins>y</ins> |\n'} />);
+    expect(content(container).textContent).toContain('a <ins>b</ins> c');
+    expect(content(container).textContent).toContain('<ins>y</ins>');
+    expect(container.querySelector('.cm-ins, ins')).toBeNull();
+  });
+
   test('new text replaces the old text', () => {
     const { container, rerender } = render(<MarkdownView text="first" />);
     rerender(<MarkdownView text="second" />);
