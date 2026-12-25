@@ -17,7 +17,7 @@ import logging
 import os
 from typing import Any
 
-from . import assignment, beta_deployment, late_push, store, write_gate
+from . import activity, assignment, beta_deployment, late_push, store, write_gate
 from .materialize import (
     REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT, MaterializationUnknownBlockerError, materialize_decomposition,
 )
@@ -59,7 +59,9 @@ def handle_command(envelope: dict[str, Any]) -> Any:
     from v5.2 recordBetaDeployment and recordPipelineFailure, the two
     commands the gateway relays Jenkins' own payloads to
     (canonical-delivery-state.md REQ-01), recordLateBranchPush, which it
-    relays the same way (repository-hygiene.md REQ-04), and from v6.0
+    relays the same way (repository-hygiene.md REQ-04), recordActivity
+    (quota-aware-dispatch.md REQ-07), which writes one row of the project's
+    activity and is not routed, and from v6.0
     recordA2AVerdict
     (durable-a2a-message-record.md REQ-04), which is not routed either, and
     from v8.0 recordDecision (decision-records.md REQ-07), likewise unrouted.
@@ -154,6 +156,15 @@ def handle_command(envelope: dict[str, Any]) -> Any:
         # that finds the same commit sends a new message, so the comment's
         # key comes from what the message says.
         return late_push.record_late_branch_push(payload)
+    if command == 'recordActivity':
+        # quota-aware-dispatch.md REQ-07. Not routed: the work tracker has no
+        # surface for a project's activity. A malformed one raises
+        # ValidationError, dead-lettered at once with no rejection comment,
+        # since it names no work item.
+        return activity.record_activity_command(
+            payload, envelope['project'],
+            source_message_id=payload.get('sourceMessageId') or message_id,
+        )
     if command == 'recordA2AVerdict':
         # durable-a2a-message-record.md REQ-04 — ScrumMaster's verdict on one
         # A2A submission, or an outcome update for it. Not routed, like
