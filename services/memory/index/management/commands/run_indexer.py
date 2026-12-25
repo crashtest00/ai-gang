@@ -19,10 +19,18 @@ it loops:
   MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS.
 
 ``--once`` runs each of those once, after draining every event, and exits.
+
+SIGTERM (``docker compose stop``) lets the step in hand finish, so an
+in-flight unit write completes, skips the rest of that pass and returns, so
+the process exits 0 inside the stop grace period. The handler is installed
+only on the main thread: the tests run the command in a thread, where
+``signal.signal`` is refused.
 """
 
 import logging
+import signal
 import socket
+import threading
 import time
 
 import redis
@@ -72,6 +80,25 @@ def _reembed():
     return None
 
 
+class _Stop:
+    """Set by SIGTERM. The handler only records it: logging from a signal
+    handler can deadlock on a lock the interrupted code holds."""
+
+    def __init__(self):
+        self.requested = False
+
+    def __call__(self, signum, frame):
+        self.requested = True
+
+
+def _on_sigterm(stop):
+    """Install ``stop`` for SIGTERM; return the handler it replaced, or None
+    when this is not the main thread (left as it was)."""
+    if threading.current_thread() is not threading.main_thread():
+        return None
+    return signal.signal(signal.SIGTERM, stop)
+
+
 class Command(BaseCommand):
     help = 'Keep the corpus index current (corpus-indexing.md).'
 
@@ -80,6 +107,17 @@ class Command(BaseCommand):
         parser.add_argument('--max-seconds', type=float, default=None, help='Stop after this long.')
 
     def handle(self, *args, once=False, max_seconds=None, **options):
+        stop = _Stop()
+        previous = _on_sigterm(stop)
+        try:
+            self._run(stop, once, max_seconds)
+        finally:
+            if previous is not None:
+                signal.signal(signal.SIGTERM, previous)
+        if stop.requested:
+            log.info('memory-indexer stopped on SIGTERM')
+
+    def _run(self, stop, once, max_seconds):
         consumer = EventConsumer(settings.MEMORY_REDIS_URL, settings.MEMORY_INDEX_CONSUMER or socket.gethostname())
         for name in reads.CORE_ENUMERATIONS:
             store.request_catch_up(name)
@@ -89,7 +127,7 @@ class Command(BaseCommand):
                'status': 0.0}
         started, idle = time.monotonic(), False
         log.info('memory-indexer started (consumer %s)', consumer.consumer)
-        while max_seconds is None or time.monotonic() - started < max_seconds:
+        while not stop.requested and (max_seconds is None or time.monotonic() - started < max_seconds):
             close_old_connections()
             _heartbeat()
             now = time.monotonic()
@@ -106,17 +144,27 @@ class Command(BaseCommand):
             except redis.RedisError as err:
                 log.warning('event streams unavailable (%s); the followed reads continue', err)
                 time.sleep(1)
+            if stop.requested:
+                return
             with store.index_lock():
                 work = _core_catch_ups()
+                if stop.requested:
+                    return
                 if once or now >= due['archive']:
                     work += _attempt('sessions', follow.follow_sessions) + _attempt('notes', follow.follow_notes)
                     due['archive'] = now + settings.MEMORY_INDEX_ARCHIVE_FOLLOW_SECONDS
+                if stop.requested:
+                    return
                 if once or now >= due['library']:
                     work += follow.follow_library()
                     due['library'] = now + settings.MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS
+                if stop.requested:
+                    return
                 if once or now >= due['retry']:
                     _attempt('retry', follow.retry_failures)
                     due['retry'] = now + settings.MEMORY_INDEX_RETRY_SECONDS
+                if stop.requested:
+                    return
                 if once or now >= due['reembed']:
                     taken = _reembed()
                     work += taken or 0
