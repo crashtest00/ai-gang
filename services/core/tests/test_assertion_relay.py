@@ -255,3 +255,17 @@ def test_core_is_served_with_threaded_workers_and_a_timeout_the_relay_never_outl
     timeout = int(re.search(r'--timeout (\d+)', command).group(1))
     assert timeout == 3600
     assert timeout >= settings.ASSERTION_RELAY_TIMEOUT_SECONDS == 3600
+
+
+def test_core_keeps_an_idle_connection_longer_than_any_client_does():
+    """core-api's gunicorn command keeps an idle connection open for at least
+    60 s (BF-081). gunicorn's default is 2 s, but Node's fetch keeps a
+    connection for about 4 s and reuses it. A client polling every 2 s
+    (setup/runtime/checkout.ts's LOCK_WAIT_MS) then sometimes sends on a
+    connection Core is closing, and fails with "fetch failed". When the server
+    keeps the connection longer than the client, the client closes first."""
+    compose = (Path(__file__).resolve().parents[1] / 'docker-compose.yml').read_text()
+    command = re.search(r'^\s*command: (gunicorn core\.wsgi:application .*)$', compose, re.M).group(1)
+    keep_alive = re.search(r'--keep-alive (\d+)', command)
+    assert keep_alive, command
+    assert int(keep_alive.group(1)) >= 60
