@@ -894,6 +894,21 @@ if [[ -n "$DESKTOP_FRAMEWORK" ]]; then
 fi
 bash "$SCRIPT_DIR/init-repo.sh" "${INIT_REPO_ARGS[@]}"
 
+# --- The project's trees directory (Writer Working Trees REQ-13) ---
+# Each writer's own repository lives in /trees/<thread id>, a bind mount of
+# this directory beside src. Created on every run, so a project set up before
+# trees existed gets it, and left owned by whoever owns src, so the agent
+# user can write in it. Never made by Docker, as root, at the first `up`.
+TREES_DIR="$PROJECT_DIR/trees"
+mkdir -p "$TREES_DIR"
+if [[ "$(stat -c %u "$TREES_DIR" 2>/dev/null || stat -f %u "$TREES_DIR")" != "$AGENT_UID" \
+   || "$(stat -c %g "$TREES_DIR" 2>/dev/null || stat -f %g "$TREES_DIR")" != "$AGENT_GID" ]]; then
+  if ! chown "$AGENT_UID:$AGENT_GID" "$TREES_DIR"; then
+    echo "Error: could not give $TREES_DIR to $AGENT_UID:$AGENT_GID, the owner of $SRC_DIR." >&2
+    exit 1
+  fi
+fi
+
 # --- This project's subdirectory of the shared harness volume ---
 # Created whether or not docker-compose.yml already exists, so a volume
 # deleted and re-created empty gets it back on a re-run. Docker refuses to
@@ -927,6 +942,8 @@ services:
     env_file: .env
     volumes:
       - ./src:/workspace
+      # Each writer's own repository, /trees/<thread id>, beside src.
+      - ./trees:/trees
       - ../../setup:/agent-docs:ro
       # The agent harness's session folder, and nothing else of its
       # configuration: this project's subdirectory of the shared harness
@@ -951,6 +968,30 @@ volumes:
     name: ${HARNESS_VOLUME}
 COMPOSE
   echo "Created: $PROJECT_DIR/docker-compose.yml"
+fi
+
+# A compose file written before trees existed has no /trees mount. Add that one
+# line, after the src mount and with its indentation, when it is missing, and
+# change nothing else in the file, which an operator may have edited. A file
+# that already mounts /trees, or has no src mount to anchor on, is left alone.
+if ! grep -Eq ':/trees(:[A-Za-z,]+)?["'"'"']?[[:space:]]*$' "$PROJECT_DIR/docker-compose.yml"; then
+  if grep -Eq '^[[:space:]]*-[[:space:]]+["'"'"']?\./src:/workspace' "$PROJECT_DIR/docker-compose.yml"; then
+    trees_tmp="$(mktemp "$PROJECT_DIR/.docker-compose.yml.XXXXXX")"
+    awk '
+      { print }
+      !done && /^[[:space:]]*-[[:space:]]+["'"'"']?\.\/src:\/workspace/ {
+        match($0, /^[[:space:]]*/)
+        print substr($0, 1, RLENGTH) "- ./trees:/trees"
+        done = 1
+      }
+    ' "$PROJECT_DIR/docker-compose.yml" > "$trees_tmp"
+    cat "$trees_tmp" > "$PROJECT_DIR/docker-compose.yml"
+    rm -f "$trees_tmp"
+    echo "Updated: $PROJECT_DIR/docker-compose.yml (added the /trees mount; recreate the container to apply it)"
+  else
+    echo "  ** $PROJECT_DIR/docker-compose.yml has no ./src:/workspace mount to add /trees after;" >&2
+    echo "     add '- ./trees:/trees' to the dev service's volumes by hand." >&2
+  fi
 fi
 
 if [[ ! -f "$PROJECT_DIR/.env" ]]; then

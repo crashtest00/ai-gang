@@ -23,6 +23,11 @@ services:
       # compose file this way).
       - ./src:/workspace
 
+      # Each writer's own repository, /trees/<thread id>, beside src/. Create
+      # the directory next to this file, owned by the same user as src/
+      # (scripts/init-project.sh does both).
+      - ./trees:/trees
+
       # Mount shared agent definitions (read-only)
       # All containers can see these best practices
       - ../../setup:/agent-docs:ro

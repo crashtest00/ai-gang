@@ -71,6 +71,10 @@ def run_init_project(tmp_path, checkout_owner, projects_owner=None, extra_env=No
         'exit 0\n'
     )
     (bin_dir / 'docker').chmod(0o755)
+    # chown: the trees directory goes to the checkout's owner, which these
+    # tests make up, so the real one would refuse.
+    (bin_dir / 'chown').write_text('#!/usr/bin/env bash\nexit 0\n')
+    (bin_dir / 'chown').chmod(0o755)
     checkout = projects / PROJECT / 'src'
     owners = {checkout: checkout_owner}
     if projects_owner is not None:
