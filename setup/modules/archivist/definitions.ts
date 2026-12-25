@@ -20,8 +20,8 @@ export const handlers = {
 
 const STANDARD_MODEL = 'standard';
 
-// The capabilities the Archivist requests, then the commons submission tool,
-// then its four fetch tools. It requests neither `search-web` nor
+// The capabilities the Archivist requests, then the commons submission
+// and memory tools, then its four fetch tools. It requests neither `search-web` nor
 // `request-artifact` nor `thread-state`.
 const REQUESTED_TOOLS = [
   'read-file',
@@ -31,6 +31,7 @@ const REQUESTED_TOOLS = [
   'run-shell',
   'fetch-web',
   'a2a-submit',
+  'memory-query',
   ...scriptTools.map((tool) => tool.name),
 ];
 
@@ -46,7 +47,7 @@ const archivistPrompt = definePrompt({
   tools: REQUESTED_TOOLS,
   hooks: [],
   instructions: ['./archivist.md'],
-  skills: ['a2a-submit'],
+  skills: ['a2a-submit', 'memory-query'],
 });
 
 export const prompts: Record<string, PromptDefinition> = {

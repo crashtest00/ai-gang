@@ -138,7 +138,7 @@ test('manifest: a non-standard entry holds exception, instructions, model, tools
     assert.ok(fs.existsSync(path.join(moduleDir, entry.instructions)), `${id} instructions`);
     assert.equal(entry.model, 'standard');
     assert.deepEqual(entry.tools, defs.prompts['refinement'].tools, `${id} requests every tool the standard agents do`);
-    assert.deepEqual(entry.skills, ['a2a-submit', 'comment-threads', 'requirements-first']);
+    assert.deepEqual(entry.skills, ['a2a-submit', 'comment-threads', 'memory-query', 'requirements-first']);
     assert.equal(entry.assignableByRefinement, false);
   }
 });
@@ -233,7 +233,7 @@ test('definitions: Backend, Frontend and DevOps are three profiles of software-e
   });
   assert.deepEqual(resolved[1], resolved[0]);
   assert.deepEqual(resolved[2], resolved[0]);
-  assert.deepEqual(resolved[0].skills, ['a2a-submit', 'comment-threads']);
+  assert.deepEqual(resolved[0].skills, ['a2a-submit', 'comment-threads', 'memory-query']);
   const instr = three.map((id) => promptOf(id).instructions);
   assert.deepEqual(instr, [
     ['./instructions/backend-agent.md'],
@@ -242,9 +242,9 @@ test('definitions: Backend, Frontend and DevOps are three profiles of software-e
   ]);
 });
 
-test('definitions: Refinement is one definition with the two commons skills (Migration REQ-04)', () => {
+test('definitions: Refinement is one definition with the commons skills (Migration REQ-04)', () => {
   const prompt = promptOf('refinement-agent');
-  assert.deepEqual(prompt.skills, ['a2a-submit', 'comment-threads']);
+  assert.deepEqual(prompt.skills, ['a2a-submit', 'comment-threads', 'memory-query']);
   assert.deepEqual(prompt.instructions, ['./instructions/refinement-agent.md']);
 });
 
@@ -325,17 +325,77 @@ test('definitions: every prompt names a model reference (Definitions REQ-11)', (
 
 // ---- Tool Suite REQ-03
 
-test('tools: tools.ts declares exactly a2a-submit, request-artifact and thread-state, each with an existing script; no definition lists gateway-publish (Tool Suite REQ-03)', () => {
-  assert.deepEqual(tools.scriptTools.map((t) => t.name), ['a2a-submit', 'request-artifact', 'thread-state']);
+test('tools: tools.ts declares exactly a2a-submit, request-artifact, thread-state and memory-query, each with an existing script; no definition lists gateway-publish (Tool Suite REQ-03)', () => {
+  assert.deepEqual(tools.scriptTools.map((t) => t.name), ['a2a-submit', 'request-artifact', 'thread-state', 'memory-query']);
   for (const t of tools.scriptTools) {
     assert.ok(t.description.length > 0);
     assert.ok(fs.existsSync(path.join(repoRoot, t.script)), t.script);
   }
   for (const p of Object.values(defs.prompts)) {
-    assert.ok(['a2a-submit', 'request-artifact', 'thread-state'].every((n) => p.tools.includes(n)));
+    assert.ok(['a2a-submit', 'request-artifact', 'thread-state', 'memory-query'].every((n) => p.tools.includes(n)));
     assert.equal(p.tools.includes('gateway-publish'), false);
   }
   assert.equal(JSON.stringify(manifest).includes('gateway-publish'), false);
+});
+
+// ---- Agent Memory Query REQ-01, REQ-13
+
+test('memory-query: every agent of every installed module is granted the tool and its skill (Agent Memory Query REQ-13)', async () => {
+  const seen = [];
+  for (const e of fs.readdirSync(modulesDir, { withFileTypes: true }).filter((d) => d.isDirectory())) {
+    const m = JSON.parse(fs.readFileSync(path.join(modulesDir, e.name, 'package.json'), 'utf8'));
+    for (const [id, entry] of Object.entries(m.vertair.agents)) {
+      const grant = entry.exception ? entry : (await import(path.join(modulesDir, e.name, entry.definition))).prompts[entry.prompt];
+      assert.ok(grant.tools.includes('memory-query'), `${id} has the tool`);
+      assert.ok(grant.skills.includes('memory-query'), `${id} has the skill`);
+      seen.push(id);
+    }
+  }
+  for (const id of [...SIX, 'archivist-agent', 'quality-engineer-agent']) assert.ok(seen.includes(id), id);
+});
+
+test('memory-query: the skill has the six headings, the description the same six points, and neither names an address or a route (Agent Memory Query REQ-13)', () => {
+  const skill = fs.readFileSync(path.join(repoRoot, 'setup', 'commons', 'skills', 'memory-query', 'SKILL.md'), 'utf8');
+  const { description } = defs.tools['memory-query'];
+  const points = ['When to ask', 'How to ask', 'How to weigh the answer', 'What a passage is', 'What not to repeat', 'When there is no answer'];
+  assert.match(skill, /^---\nname: memory-query\n/);
+  assert.deepEqual([...skill.matchAll(/^## (.+)$/gm)].map((h) => h[1]), points);
+  assert.deepEqual(points.filter((p) => !description.includes(`${p}: `)), []);
+  assert.equal(tools.scriptTools.find((t) => t.name === 'memory-query').description, description);
+  const address = /:\/\/|:\d{2,5}\b|localhost|MEMORY_API_URL|\b(GET|POST)\b|(^|[\s`"'(])\/[a-z]/m;
+  assert.match('ask http://memory', address);
+  assert.match('read `/retrieve/queries`', address);
+  for (const text of [skill, description]) {
+    assert.doesNotMatch(text, address);
+    assert.doesNotMatch(text, /\bretrieve\b/);
+  }
+});
+
+test('memory-query: the runtime\'s catalog finds the function form in the core module, and it sends the caller of its context (Agent Memory Query REQ-01, REQ-02)', async (t) => {
+  const { catalog } = await import('../../../runtime/tools.ts');
+  const { memoryAnswer, startMemory } = await import('../../../runtime/test/stand-in-memory.js');
+  const found = (await catalog(modulesDir)).tool('memory-query');
+  assert.equal(found.kind, 'function');
+  assert.equal(found.module.name, 'core');
+  assert.equal(found.description, defs.tools['memory-query'].description);
+  const ITEM = '0b6f6f0e-3c1d-4c39-9d0a-5a8f1f6d2b11';
+  const body = memoryAnswer('a passage');
+  const server = await startMemory(() => ({ body }));
+  const credentials = fs.mkdtempSync(path.join(os.tmpdir(), 'memory-credentials-'));
+  fs.writeFileSync(path.join(credentials, 'backend-agent'), 'made-up-token');
+  process.env.MEMORY_API_URL = server.url;
+  process.env.VERTAIR_MEMORY_TOKEN_DIR = credentials;
+  t.after(async () => {
+    delete process.env.MEMORY_API_URL;
+    delete process.env.VERTAIR_MEMORY_TOKEN_DIR;
+    fs.rmSync(credentials, { recursive: true, force: true });
+    await server.close();
+  });
+  const answer = await found.definition.execute({}, { question: 'q' }, { agentId: 'backend-agent', threadId: ITEM, session: 'session-1' });
+  assert.deepEqual(answer, { status: 'success', result: body });
+  assert.deepEqual(server.requests.map((r) => r.body), [
+    { question: 'q', caller: { kind: 'agent', sessionId: 'session-1', workItemId: ITEM } },
+  ]);
 });
 
 // ---- Migration REQ-04: requirements-first

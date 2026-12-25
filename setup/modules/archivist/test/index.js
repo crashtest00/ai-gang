@@ -25,7 +25,7 @@ const core = await import('../../core/handlers.ts');
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 const FETCH_TOOLS = ['tweet', 'xarticle', 'html2md', 'alphaxiv'];
-const REQUESTED = ['read-file', 'search-files', 'edit-file', 'write-file', 'run-shell', 'fetch-web', 'a2a-submit', ...FETCH_TOOLS];
+const REQUESTED = ['read-file', 'search-files', 'edit-file', 'write-file', 'run-shell', 'fetch-web', 'a2a-submit', 'memory-query', ...FETCH_TOOLS];
 
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -94,7 +94,7 @@ function withRegistry(fn) {
   fs.cpSync(path.join(SETUP, 'modules', 'core'), path.join(modules, 'core'), { recursive: true });
   fs.cpSync(moduleDir, path.join(modules, 'archivist'), { recursive: true });
   const tables = { ...FIXTURE_TABLES, tools: { ...FIXTURE_TABLES.tools } };
-  for (const name of FETCH_TOOLS) tables.tools[name] = [];
+  for (const name of ['memory-query', ...FETCH_TOOLS]) tables.tools[name] = [];
   const saved = { ...process.env };
   try {
     const root = useAgentDocs({ tables, modules });
@@ -132,7 +132,7 @@ test('discovery and dispatch: the registry indexes archivist-agent, refinement i
     assert.equal(dispatch.model, 'fixture-model-1');
     assert.deepEqual(dispatch.tools, REQUESTED);
     assert.deepEqual(effectiveConfiguration.tools.requested, REQUESTED);
-    assert.deepEqual(dispatch.skills, ['a2a-submit']);
+    assert.deepEqual(dispatch.skills, ['a2a-submit', 'memory-query']);
     assert.equal(dispatch.maxSessionTurns, 3);
     assert.equal(dispatch.maxSteps, undefined);
     assert.deepEqual(effectiveConfiguration.stopRules, { maxSessionTurns: 3 });

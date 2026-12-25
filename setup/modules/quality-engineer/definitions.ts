@@ -20,7 +20,7 @@ const INSTRUCTIONS = ['./instructions/quality-engineer-agent.md'];
 // Its step runs as a verifier in a snapshot with no remote and no repository
 // credential (Agent Runtime REQ-12), which is what keeps it from changing the
 // code; run-shell runs the project's tests and its script tool.
-const TOOLS = ['read-file', 'search-files', 'run-shell', 'fetch-web', ...scriptTools.map((tool) => tool.name)];
+const TOOLS = ['read-file', 'search-files', 'run-shell', 'fetch-web', 'memory-query', ...scriptTools.map((tool) => tool.name)];
 
 const qualityEngineerPrompt = definePrompt({
   name: 'quality-engineer',
@@ -31,7 +31,8 @@ const qualityEngineerPrompt = definePrompt({
   hooks: [],
   instructions: INSTRUCTIONS,
   // REQ-06: the method is a skill, versioned with the dispatch's other parts.
-  skills: ['quality-engineer'],
+  // `memory-query` is the commons skill every agent has (Agent Memory Query REQ-13).
+  skills: ['quality-engineer', 'memory-query'],
 });
 
 export const prompts: Record<string, PromptDefinition> = {

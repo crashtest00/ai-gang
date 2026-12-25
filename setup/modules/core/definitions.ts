@@ -7,7 +7,8 @@
 //   agents   - each entry agent's id to its defineAgent object;
 //   prompts  - each prompt's name to its definePrompt object. An agent's
 //              manifest entry names its prompt (`prompt`, decision C11).
-//   handlers - each handler's name to its defineHandler object (handlers.ts).
+//   handlers - each handler's name to its defineHandler object (handlers.ts);
+//   tools    - each function tool's name to its description and `execute`.
 // A profile-built prompt is named `<definition>.<profile>`, so the part before
 //              the dot is the definition and the part after is the profile.
 import {
@@ -18,9 +19,23 @@ import {
 } from './define.ts';
 import type { AgentDefinition, PromptBase, PromptDefinition } from './define.ts';
 import { HARNESS_TURN, handlers } from './handlers.ts';
-import { scriptTools } from './tools.ts';
+import { MEMORY_QUERY, scriptTools } from './tools.ts';
 
 export { handlers };
+
+// The function-tool form of `memory-query`, for a prompt-backed side of any
+// module (Agent Memory Query REQ-01). A session runs the same implementation as
+// a command. It is loaded at the call, so that a definition can be read where
+// the commons are not.
+export const tools = {
+  'memory-query': {
+    description: MEMORY_QUERY,
+    async execute(state: any, args: any, context: any) {
+      const { execute } = (await import('../../commons/tools/memory-query.js')).default;
+      return execute(state, args, context);
+    },
+  },
+};
 
 // The model reference every migrated definition names. The binding's model
 // table resolves it to a harness model.
@@ -39,8 +54,8 @@ const CAPABILITY_TOOLS = [
 ];
 const REQUESTED_TOOLS = [...CAPABILITY_TOOLS, ...scriptTools.map((tool) => tool.name)];
 
-// The two commons skills every session installs today.
-const COMMONS_SKILLS = ['a2a-submit', 'comment-threads'];
+// The commons skills every session of these agents installs.
+const COMMONS_SKILLS = ['a2a-submit', 'comment-threads', 'memory-query'];
 
 // Every migrated agent's working side runs its prompt as one harness turn
 // (Agent Runtime REQ-06, REQ-14). The side names no prompt: the manifest
