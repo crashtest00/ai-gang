@@ -29,6 +29,7 @@ QUESTION = 'Does the gateway retry each delivery with an idempotency key, like a
 UNITS = 480
 # The database refuses a unit without whole vectors; no embedding is read here.
 EMBEDDING = bytes(EMBEDDING_BYTES)
+MODEL = 'example/model@1'
 # The keys the database asks of these three classes' references.
 REFERENCE = dict.fromkeys(('sessionId', 'file', 'turn', 'lines', 'artifactId', 'commit', 'path', 'lineStart', 'lineEnd',
                            'offset', 'end'), 0) | {'stamp': {'updatedAt': '', 'sha256': ''}}
@@ -60,12 +61,13 @@ def corpus():
     for n in range(UNITS):
         source_class, scope = classes[n % 3]
         rows.append(IndexUnit(source_class=source_class, scope=scope, source_key=f'bf045:{n}',
-                              reference=REFERENCE | {'n': n}, text=_text(n), indexed_at=now, embedding=EMBEDDING))
+                              reference=REFERENCE | {'n': n}, text=_text(n), indexed_at=now, embedding=EMBEDDING,
+                              embedding_model=MODEL))
     for n in range(6):
         source_class, scope = classes[n % 3]
         rows.append(IndexUnit(source_class=source_class, scope=scope, source_key=f'bf045:old:{n}',
                               reference=REFERENCE | {'n': n}, text='gateway retry delivery key idempotency zebra.',
-                              indexed_at=now, embedding=EMBEDDING, current=False))
+                              indexed_at=now, embedding=EMBEDDING, embedding_model=MODEL, current=False))
     IndexUnit.objects.bulk_create(rows)
 
 
