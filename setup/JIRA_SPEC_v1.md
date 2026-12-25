@@ -155,8 +155,8 @@ themselves are `backlog`, `ready`, `in-progress`, `in-review` and `done`.
 | `Backlog` | Ticket created, not yet refined |
 | `Shovel Ready` | Ready for an agent to take (canonical `ready`) |
 | `In Progress` | Agent actively working |
-| `In Review` | Delivered to beta (canonical `in-review`), awaiting human review; set by `core` when it records a beta deployment |
-| `Done` | Accepted after review on beta; a human's move |
+| `In Review` | A story whose subtasks are all delivered, or any other item delivered to beta (canonical `in-review`), awaiting human review; set by `core` when it records a beta deployment or the last subtask's delivery |
+| `Done` | A subtask delivered to beta (set by `core` on the deployment report), or any other item accepted after review on beta (a human's move) |
 | `Abandoned` | A ticket abandoned without shipping (status category Done; `core` maps it to canonical `cancelled`, and writes it for a `cancelled` item; offered from every status, and `Done` is not offered from it) (release-mode-parity.md REQ-14) |
 
 `Blocked` is a field state (the Blocked custom field set to `Yes`), not a standalone workflow status. A ticket can be `In Progress` and blocked simultaneously.
@@ -176,7 +176,8 @@ who makes each:
 |---|---|---|
 | `Backlog` → `Shovel Ready` | Refinement Agent, via the ScrumMaster gateway, through `core`'s writer | Yes |
 | `Shovel Ready` → `In Progress` | ScrumMaster, on dispatch, as a canonical command to `core`, through the writer | Yes |
-| `In Progress` → `In Review` | `core`, on a beta deployment Jenkins reports as a canonical event, through the writer | Yes |
+| `In Progress` → `In Review` | `core`, on a beta deployment Jenkins reports as a canonical event, for any delivered item that is not a subtask of a story, through the writer | Yes |
+| `In Progress` → `Done` | `core`, on the same event, for a delivered subtask of a story; its story then moves to `In Review` and waits for a person | Yes |
 | `In Review` → `Done` | A human, in Jira — moving a ticket to Done is no longer any automation rule's action | By the human directly |
 
 A human may of course move a ticket in Jira directly; `core` interprets the
@@ -184,7 +185,7 @@ resulting webhook for a project in Jira mode. From v5.2 no component moves a
 ticket back out of `In Review` on a failed build: Jenkins' pipeline-failure
 handler appends the failure comment through `core`'s comment path and
 leaves the ticket's status as it is (REQ-01); only a human, or a later
-beta deployment reaching `In Review` again, changes it further.
+beta deployment reaching `In Review` (or `Done`, for a subtask of a story) again, changes it further.
 
 ---
 

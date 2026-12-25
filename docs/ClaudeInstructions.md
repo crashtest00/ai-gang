@@ -920,7 +920,7 @@ webhook — `canonical-delivery-state.md` REQ-09):
 - Verify ScrumMaster dispatches to the correct agent channel
 - Verify subtask transitions to In Progress
 - Verify agent reads the correct definition from `/agent-docs` and works within `/workspace`
-- Verify subtask transitions to In Review with a completion comment
+- Verify subtask transitions to Done with a completion comment, and that its story waits at In Review once every subtask is Done
 
 **Jenkins leg**:
 - Verify Jenkins detects the PR

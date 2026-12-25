@@ -360,6 +360,49 @@ test('in-review -> in-progress redispatches with the retry prompt (rework)', asy
   assert.match(dispatched[0], /^Work item id: wi-6$/m);
 });
 
+// Subtask Completion REQ-12 — a rejected story is refined again.
+test('REQ-12: in-review -> in-progress on a story of the Refinement Agent sends the ready prompt with the allowed agents and the comment', async (t) => {
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
+    id: 'wi-ref-1', project: PROJECT, type: 'story', status: 'in-progress', assignee_agent_id: 'refinement-agent',
+    external_key: null, parent_id: null, display_name: 'Story', description: 'desc',
+    storyDetail: { behavior: 'b', acceptance_criteria: 'ac', constraints: 'c', edge_cases: 'e', out_of_scope: 'oos' },
+    comments: [{ timestamp: '2026-12-24T10:00:00Z', author: 'Pat', body: 'The export button is missing.' }],
+    history: [
+      { field: 'status', old_value: 'in-progress', new_value: 'in-review' },
+      { field: 'status', old_value: 'in-review', new_value: 'in-progress' },
+    ],
+  }));
+  t.mock.method(canonicalWorkItems, 'getMode', async () => ({ mode: 'local', jiraProjectKey: null }));
+  const dispatched = [];
+  t.mock.method(handlers, 'dispatchTask', async (issue, agent, opts) => {
+    dispatched.push(opts.promptFactory({ id: issue.key, contextId: issue.key }, { messageId: 'm-r1' }));
+  });
+
+  await maybeRedispatchForRework('wi-ref-1', { messageId: 'env-ref-1' });
+
+  assert.equal(dispatched.length, 1);
+  assert.match(dispatched[0], /## ALLOWED AGENTS/);
+  assert.match(dispatched[0], /The export button is missing\./);
+  assert.doesNotMatch(dispatched[0], /human reviewer requested rework/);
+  assert.doesNotMatch(dispatched[0], /open a (new )?pull request/i);
+});
+
+test('REQ-12: a repeated event for the same rejection dispatches once, as before', async (t) => {
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
+    id: 'wi-ref-2', project: PROJECT, type: 'story', status: 'in-progress', assignee_agent_id: 'refinement-agent',
+    external_key: null, parent_id: null, display_name: 'Story', description: 'desc', comments: [],
+    history: [{ field: 'status', old_value: 'in-review', new_value: 'in-progress' }],
+  }));
+  t.mock.method(canonicalWorkItems, 'getMode', async () => ({ mode: 'local', jiraProjectKey: null }));
+  const dispatchIds = [];
+  t.mock.method(handlers, 'dispatchTask', async (issue, agent, opts) => { dispatchIds.push(opts.dispatchId); });
+
+  await maybeRedispatchForRework('wi-ref-2', { messageId: 'env-ref-2' });
+  await maybeRedispatchForRework('wi-ref-2', { messageId: 'env-ref-2' });
+
+  assert.deepEqual(dispatchIds, ['env-ref-2', 'env-ref-2'], 'same dispatch id both times, so the publish dedupes exactly as for a coding agent');
+});
+
 test('a plain ready -> in-progress transition (post-dispatch echo) does not trigger a rework redispatch', async (t) => {
   t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
     id: 'wi-7', project: PROJECT, type: 'task', status: 'in-progress', assignee_agent_id: 'backend-agent',

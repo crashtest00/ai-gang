@@ -588,9 +588,16 @@ async function maybeRedispatchForRework(workItemId, envelope) {
   const { agent, effectiveConfiguration } = prepared;
   const issueLike = await preparedIssueLike(full, prepared);
   const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
+  // A rejected story assigned to the Refinement Agent gets the prompt of its
+  // arrival at ready: the rework prompt says a pull request has merged and
+  // tells the agent to open another, and it lacks the allowed-agent set the
+  // Refinement Agent needs to create subtasks (Subtask Completion REQ-12).
+  const promptFactory = full.assignee_agent_id === 'refinement-agent'
+    ? (task, message) => buildTaskPrompt(issueLike, agent, { allowedAgents: registry.getRefinementAssignableAgents(full.project), task, message, retrieved })
+    : (task, message) => buildRetryPrompt(issueLike, agent, { kind: 'human_rework' }, task, message, retrieved);
   await handlers.dispatchTask(issueLike, agent, {
     dispatchId: envelope.messageId,
-    promptFactory: (task, message) => buildRetryPrompt(issueLike, agent, { kind: 'human_rework' }, task, message, retrieved),
+    promptFactory,
     memoryRecord,
     effectiveConfiguration,
   });
