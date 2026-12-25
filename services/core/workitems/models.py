@@ -415,6 +415,63 @@ class WorkItemComment(models.Model):
         return f'{self.author}: {self.body[:40]}'
 
 
+class WorkItemParking(models.Model):
+    """Verdict Check and Rework REQ-08: one time that a work item was parked.
+    The row whose `cleared_at` is null is the item's marker. A cleared row
+    stays, because it says when and how the marker was cleared, and because
+    its `cause_key` must never park the item a second time. Written only by
+    `workitems/parking.py`.
+
+    Two rules are the database's: an item has at most one open marker, and at
+    most one row for each cause key."""
+
+    REWORK_EXHAUSTED = 'rework-exhausted'
+    NO_VERDICT = 'no-verdict'
+    UNREPORTED_PULL_REQUEST = 'unreported-pull-request'
+    STORY_CHECK = 'story-check'
+    CAUSES = (REWORK_EXHAUSTED, NO_VERDICT, UNREPORTED_PULL_REQUEST, STORY_CHECK)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    work_item = models.ForeignKey(
+        WorkItem, on_delete=models.CASCADE, db_column='work_item_id', related_name='parkings',
+    )
+    cause = models.TextField()
+    cause_key = models.TextField()
+    reason = models.TextField()
+    verification = models.ForeignKey(
+        WorkItem, null=True, on_delete=models.SET_NULL, db_column='verification_id', related_name='+',
+    )
+    pull_request = models.TextField(null=True)
+    # The status that parking gave the item, null when it changed none.
+    moved_to = models.TextField(null=True)
+    parked_at = models.DateTimeField(default=timezone.now)
+    cleared_at = models.DateTimeField(null=True)
+    cleared_how = models.TextField(null=True)
+    cleared_by = models.TextField(null=True)
+    # The `messageId` of the `unpark` command that cleared the marker.
+    cleared_message_id = models.TextField(null=True)
+
+    class Meta:
+        db_table = 'work_item_parking'
+        constraints = [
+            models.CheckConstraint(
+                check=models.Q(cause__in=['rework-exhausted', 'no-verdict', 'unreported-pull-request', 'story-check']),
+                name='ck_work_item_parking_cause',
+            ),
+            models.CheckConstraint(
+                check=(models.Q(cleared_at__isnull=True, cleared_how__isnull=True, cleared_by__isnull=True)
+                       | models.Q(cleared_at__isnull=False, cleared_how__isnull=False, cleared_by__isnull=False)),
+                name='ck_work_item_parking_cleared',
+            ),
+            models.UniqueConstraint(fields=['work_item'], condition=models.Q(cleared_at__isnull=True),
+                                    name='uq_work_item_parking_one_open'),
+            models.UniqueConstraint(fields=['work_item', 'cause_key'], name='uq_work_item_parking_cause_key'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.work_item_id}: {self.cause}'
+
+
 class ProjectConfig(models.Model):
     """Explicit, reversible, per-project
     mode selection. local mode is the unconditional default (a project
