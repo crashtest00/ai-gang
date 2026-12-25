@@ -15,6 +15,8 @@ urlpatterns = [
     path('api/documents/<path:ref>', views.document),
     path('api/merge', views.merge),
     path('api/work-items', work_items.list_work_items),
+    path('api/work-items/<uuid:work_item_id>', work_items.work_item),
+    path('api/work-items/<str:work_item_id>/comments', work_items.comment_on_work_item),
     path('api/chat/sessions', chat.sessions),
     path('api/chat/sessions/<uuid:session_id>', chat.session),
     path('api/chat/sessions/<uuid:session_id>/messages', chat.messages),
