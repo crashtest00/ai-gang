@@ -81,16 +81,17 @@ def test_scale(client, redis_client, closed_core):  # noqa: F811
     build_seconds = time.perf_counter() - t0
     chars = sum(len(t) for t in texts)
 
-    seeds = list(IndexUnit.objects.order_by('id').values_list('text', 'embedding'))
+    seeds = list(IndexUnit.objects.order_by('id').values_list('text', 'embedding', 'embedding_model'))
     rows = []
     from django.utils import timezone
     now = timezone.now()
     for n in range(embedded, TOTAL):
-        text, vector = seeds[n % len(seeds)]
+        text, vector, model = seeds[n % len(seeds)]
         key = f'bench:{n}'
         session = n % 3 == 0
         rows.append(IndexUnit(source_class=CLASS_SESSION if session else CLASS_LIBRARY, scope='project',
-                              source_key=key, text=text, embedding=bytes(vector), indexed_at=now,
+                              source_key=key, text=text, embedding=bytes(vector), embedding_model=model,
+                              indexed_at=now,
                               reference=(_session_reference if session else _library_reference)(key, text)))
     IndexUnit.objects.bulk_create(rows, batch_size=2000)
     assert IndexUnit.objects.count() == TOTAL

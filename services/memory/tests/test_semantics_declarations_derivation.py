@@ -6,6 +6,7 @@ import pytest
 from pyoxigraph import Literal, NamedNode
 
 from extraction.models import OUTCOME_FAILED
+from index.embedding import pinned
 from index.models import CLASS_PLATFORM, SCOPE_PLATFORM, IndexUnit
 from index.models import EMBEDDING_BYTES
 from semantics.vocabulary import AIG
@@ -120,7 +121,7 @@ def test_nothing_is_derived_from_a_platform_scope_document(meta_core, layer):
         source_class=CLASS_PLATFORM, scope=SCOPE_PLATFORM, source_key='platform:strategy/x.md',
         reference={'commit': 'abc', 'path': 'strategy/x.md', 'lineStart': 1, 'lineEnd': 9, 'offset': 0, 'end': 99},
         text=HEADER.format(title='Platform', identifier='PLATFORM-ID', version='7.0'),
-        indexed_at=later(), embedding=b'\0' * EMBEDDING_BYTES)
+        indexed_at=later(), embedding=b'\0' * EMBEDDING_BYTES, embedding_model=pinned())
     layer.cache.catch_up()
     layer.settle()
     assert not any('PLATFORM' in s[2] or 'Platform' in s[2] for s in statements(layer.store))

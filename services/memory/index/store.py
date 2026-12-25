@@ -34,6 +34,10 @@ from .models import (
 
 _WORK_ITEM_CLASSES = (CLASS_WORK_ITEM, CLASS_COMMENT, CLASS_DELIVERY)
 
+# The most units one pass of memory-indexer's loop embeds again
+# (``reembed_units``), so events and followed reads continue between passes.
+REEMBED_UNITS = 16
+
 
 def scope_for(source_class: str) -> str:
     return SCOPE_PLATFORM if source_class == CLASS_PLATFORM else SCOPE_PROJECT
@@ -56,9 +60,9 @@ def replace_units(source_key: str, source_class: str, stamp: dict, units: Iterab
 
     Each unit's text is embedded here, before the transaction, unless the
     source already holds a unit of byte-identical text: that unit's stored
-    vector is the same model's vector of the same text (``embedding``
-    refuses a model directory that is not ``MODEL``), so it is kept, and
-    only new or changed text is embedded. A source that grows, such as an
+    vector is kept, with the id of the model that made it, which after a
+    change of model is not the running one (Projection Integrity REQ-01;
+    ``reembed_units`` rebuilds it). Only new or changed text is embedded. A source that grows, such as an
     active session's transcript or a work item's history, is re-indexed
     without embedding its unchanged units again, which the freshness bound
     depends on (REQ-04). A rebuild empties the index first, so it embeds
@@ -69,15 +73,15 @@ def replace_units(source_key: str, source_class: str, stamp: dict, units: Iterab
     known = _stored_vectors(source_key, texts)
     new = [text for text in dict.fromkeys(texts) if text not in known]
     if new:
-        known.update(zip(new, embedding.embed_units(new)))
-    vectors = [known[text] for text in texts]
+        running = embedding.pinned()
+        known.update((text, (vector, running)) for text, vector in zip(new, embedding.embed_units(new)))
     now = timezone.now()
     scope = scope_for(source_class)
     rows = [IndexUnit(source_class=source_class, scope=scope, source_key=source_key, work_item_id=work_item_id,
                       reference=unit['reference'], text=unit['text'], position=position,
                       current=unit.get('current', True), written_at=unit.get('written_at'), indexed_at=now,
-                      embedding=vector)
-            for position, (unit, vector) in enumerate(zip(units, vectors))]
+                      embedding=known[unit['text']][0], embedding_model=known[unit['text']][1])
+            for position, unit in enumerate(units)]
     with transaction.atomic():
         IndexUnit.objects.filter(source_key=source_key).delete()
         IndexUnit.objects.bulk_create(rows)
@@ -89,12 +93,37 @@ def replace_units(source_key: str, source_class: str, stamp: dict, units: Iterab
 
 def _stored_vectors(source_key: str, texts: Iterable[str]) -> dict:
     """The stored embedding of each of ``texts`` that a unit of the source
-    already holds, by text."""
+    already holds, and the id of the model that made it, by text. Where the
+    source holds a text under two models, the running model's is the one."""
     wanted = set(texts)
     if not wanted:
         return {}
-    return {text: bytes(vector) for text, vector in IndexUnit.objects.filter(
-        source_key=source_key, text__in=wanted).values_list('text', 'embedding')}
+    running = embedding.pinned()
+    found = {}
+    for text, vector, model in IndexUnit.objects.filter(
+            source_key=source_key, text__in=wanted).values_list('text', 'embedding', 'embedding_model'):
+        if text not in found or model == running:
+            found[text] = (bytes(vector), model)
+    return found
+
+
+def reembed_units() -> int:
+    """Embed again, from their stored text, up to ``REEMBED_UNITS`` units
+    whose vector another model made, writing each unit's vector and model id
+    in one update (Projection Integrity REQ-05). Returns how many such units
+    it took, so 0 means that none is left. The stored id is the only record
+    of progress. A model that cannot run raises ``ModelUnavailable`` before
+    anything is written, and no failure is recorded: ``record_failure``
+    would delete the source's units."""
+    running = embedding.pinned()
+    found = list(IndexUnit.objects.exclude(embedding_model=running).order_by('id')
+                 .values_list('id', 'text')[:REEMBED_UNITS])
+    if not found:
+        return 0
+    vectors = embedding.embed_units([text for _, text in found])
+    for (unit_id, _), vector in zip(found, vectors):
+        IndexUnit.objects.filter(pk=unit_id).update(embedding=vector, embedding_model=running)
+    return len(found)
 
 
 def remove_source(source_key: str) -> None:
