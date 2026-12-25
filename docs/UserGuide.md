@@ -259,7 +259,19 @@ renamed one. To build something else, start from a fresh checkout.
 
 ### Upgrading
 
-To upgrade, pull a later version and run `docker compose up --exit-code-from
+Back up first. An upgrade changes both databases, and only a backup brings
+back data that is lost. These commands write Core's database, its stored
+files with the library, Memory's database and its session archive to the
+folder you run them in. Keep that folder outside the checkout:
+
+```bash
+docker exec core-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > core.dump
+docker exec core-api tar -C /var/lib/vertair/artifacts -cf - . > artifacts.tar
+docker exec memory-postgres sh -c 'exec pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > memory.dump
+docker exec memory-api tar -C /var/lib/vertair/memory/archive -cf - . > memory-archive.tar
+```
+
+Then pull a later version and run `docker compose up --exit-code-from
 vertair` again.
 
 One upgrade takes one more step. The version that stores each Feature
@@ -274,6 +286,22 @@ It fills in the PRD of each specification where the PRD can be
 determined. It lists the specifications that still need a PRD, with the
 reason for each, so that a person can set it. It never replaces a PRD
 that is already set, so running it again is safe.
+
+To go back from that version to the one before it, undo one change to
+Memory's database first, while the new version is still checked out:
+
+```bash
+docker stop memory-indexer pm-agents
+docker exec memory-api python manage.py migrate index 0004
+```
+
+Then check out the earlier version and run `docker compose up
+--exit-code-from vertair`. Without the `migrate`, the earlier
+`memory-indexer` cannot write to the index, and it removes each changed
+document from it. Core's database needs no such step: the earlier version
+runs with the added column. It cannot delete a PRD that a Feature
+Specification still names, or change the type of a specification that names
+one.
 
 ---
 
