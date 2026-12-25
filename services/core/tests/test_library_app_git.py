@@ -82,6 +82,42 @@ def test_import_commits_the_folder_once_and_registers_each_file(lib):
     assert Artifact.objects.filter(source='git').count() == 3
 
 
+@pytest.fixture
+def one_project(settings, tmp_path):
+    """The registry names one project, ``acme``; none is named ``library``."""
+    from workitems import registry
+    (tmp_path / 'projects.json').write_text(json.dumps({'projects': [
+        {'name': 'acme', 'jiraProjectKey': 'AC', 'agents': []}]}))
+    settings.PROJECTS_CONFIG_PATH = str(tmp_path / 'projects.json')
+    registry.load(force=True)
+    yield
+    registry.load(force=True)
+
+
+NO_PROJECT = 'will belong to no project'
+
+
+def test_import_into_a_repository_no_project_is_named_says_so_first_and_goes_on(lib, one_project):
+    output = _three(lib)
+    line = next(line for line in output.splitlines() if NO_PROJECT in line)
+    assert 'library' in line and '--repo' in line
+    assert output.index(NO_PROJECT) < output.index('will register 3 file(s)')
+    assert record_for('strategy/a.md') is not None
+
+
+def test_import_into_a_registered_project_s_repository_does_not_say_so(lib, one_project):
+    from django.core.management import call_command
+    import io
+    source = lib.tmp / 'acme-source'
+    source.mkdir()
+    (source / 'a.md').write_bytes(A)
+    out = io.StringIO()
+    call_command('library_import', '--folder', 'strategy/', '--from', str(source), '--repo', 'acme', stdout=out)
+    output = out.getvalue()
+    assert 'will register 1 file(s) in acme' in output
+    assert NO_PROJECT not in output
+
+
 # --------------------------------------------------------------------- REQ-13
 
 def test_the_repository_has_main_and_work_and_nothing_else(lib):

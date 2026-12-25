@@ -570,6 +570,34 @@ docker compose exec dev tini -s -- node /agent-docs/runtime/main.ts &
 
 ---
 
+## Import an existing folder of documents
+
+Core's library can take in a folder of documents you already have, such as a `strategy/` folder.
+The import commits the files to the library and registers each one.
+
+The files go into a repository, and a repository belongs to the project of the same name.
+So pass your project's name as `--repo`.
+Without it the files go into the repository `library`, which belongs to no project.
+The command then prints a line saying so, and imports anyway.
+
+Run this in `services/core`:
+
+```bash
+cd ~/vertair/services/core
+docker compose run --rm -v <absolute path>:/import:ro api python manage.py library_import --from /import --folder <folder>/ --repo <project>
+```
+
+- `<absolute path>` is the folder on the host. It is mounted read-only, for this one run only.
+- `<folder>/` is where the files land inside the repository, for example `strategy/`.
+- `<project>` is the name of a registered project.
+
+The command lists every file it will register before it writes anything.
+It skips symbolic links and anything under a `.git` directory.
+
+Running it a second time on an unchanged folder changes nothing: no commit and no new record.
+
+---
+
 ## Connecting VS Code (Optional)
 
 If you want to develop interactively inside the container:

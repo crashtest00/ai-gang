@@ -30,6 +30,9 @@ Run in Core's ``api`` container with the source folder mounted there. It:
    on ``main``; a listed file that has a record keeps it, and is announced
    (REQ-18) if its latest commit is not the recorded one.
 
+Before anything is written it says so when no registered project has the
+repository's name: the files then belong to no project. The import goes on.
+
 It registers only the files it listed. Running it again on an unchanged
 folder makes no commit and no record.
 """
@@ -48,6 +51,7 @@ from django.db import transaction
 from artifacts import storage
 
 from library import announce, gitrepo
+from workitems import registry
 
 ACTOR = 'library-import'
 DEFAULT_REPO = 'library'
@@ -209,7 +213,9 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--folder', required=True, help='The folder inside the repository, e.g. strategy/.')
         parser.add_argument('--from', dest='source', required=True, help='The folder to import, as mounted here.')
-        parser.add_argument('--repo', default=DEFAULT_REPO, help=f'The repository (default {DEFAULT_REPO}).')
+        parser.add_argument('--repo', default=DEFAULT_REPO,
+                            help="The repository: give the project's name, since a repository belongs to the "
+                                 f'project of the same name (default {DEFAULT_REPO}).')
 
     def handle(self, *args, folder, source, repo, **options):
         try:
@@ -231,6 +237,12 @@ class Command(BaseCommand):
             os.close(source_fd)
 
     def _import(self, repo: gitrepo.Repo, folder: str, source: str, source_fd: int) -> None:
+        # A repository belongs to the project of the same name; one no
+        # project is named still imports, since an install may want a
+        # library without a project, but says so before anything is written.
+        if registry.get_project(repo.name) is None:
+            self.stdout.write(f'[library_import] no project is named {repo.name}, so these files will belong to no '
+                              f'project; name the project with --repo <project>')
         files = [f'{folder}/{relative}' for relative in _source_files(source_fd)]
         if not files:
             raise CommandError(f'--from {source} holds no file to import')
