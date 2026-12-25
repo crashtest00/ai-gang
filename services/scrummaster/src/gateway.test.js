@@ -960,7 +960,7 @@ test('an invalid submission (bad state) is dropped without writing anything', as
 // promoted pull requests and no canonical id and is RELAYED to core, and
 // core's, which carries the canonical workItemId it resolved and is the one
 // this service acts on. Nothing here derives a Redis key, or anything else,
-// from a tracker key — `acquireOnce`'s key is built from the canonical id.
+// from a tracker key — the duplicate check's key is built from the canonical id.
 
 function retryEnvelope(payload) {
   return {
@@ -997,14 +997,25 @@ test("Jenkins' pipeline_retry carries pull requests, dispatches nobody here, and
   assert.equal(dispatched, false, 'ScrumMaster takes no action on Jenkins\' message itself');
 });
 
+// Redis as a retry's dispatch uses it: the duplicate check, the flight records
+// and the holds, from a Map. Nothing a retry publishes to Core is applied.
+function useRetryRedis(t) {
+  const keys = new Map();
+  t.mock.method(redis, 'getClient', () => ({
+    async set(key, value, opts = {}) {
+      if (opts.NX && keys.has(key)) return null;
+      keys.set(key, value);
+      return 'OK';
+    },
+    async get(key) { return keys.has(key) ? keys.get(key) : null; },
+  }));
+  t.mock.method(redis, 'releaseOnce', async key => { keys.delete(key); });
+  t.mock.method(canonicalWorkItems, 'publishCommand', async () => ({ deduped: false }));
+  return keys;
+}
+
 test("core's pipeline_retry redispatches the canonical work item's owner, once per (work item, build)", async (t) => {
-  const keys = [];
-  t.mock.method(redis, 'getClient', () => ({}));
-  t.mock.method(redis, 'acquireOnce', async (key) => {
-    const first = !keys.includes(key);
-    keys.push(key);
-    return first;
-  });
+  const keys = useRetryRedis(t);
   t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
     id: WORK_ITEM_ID, project: PROJECT_NAME, status: 'in-review', assignee_agent_id: 'backend-agent',
     display_name: 'A task', comments: [], history: [], artifacts: [],
@@ -1030,15 +1041,13 @@ test("core's pipeline_retry redispatches the canonical work item's owner, once p
   assert.equal(dispatched[0].key, WORK_ITEM_ID);
   assert.match(dispatched[0].prompt, /pipeline failed/i);
   assert.match(dispatched[0].prompt, /jenkins\.example\.com\/job\/hello-world\/17/);
-  assert.deepEqual(keys, [
-    `retry-dispatch:${WORK_ITEM_ID}:https://jenkins.example.com/job/hello-world/17/`,
+  assert.deepEqual([...keys.keys()].filter(key => key.startsWith('retry-dispatch:')), [
     `retry-dispatch:${WORK_ITEM_ID}:https://jenkins.example.com/job/hello-world/17/`,
   ], 'the dedupe key is built from the canonical id, never from a tracker key');
 });
 
 test("core's pipeline_retry carries the failing stage and log tail into the dispatched prompt", async (t) => {
-  t.mock.method(redis, 'getClient', () => ({}));
-  t.mock.method(redis, 'acquireOnce', async () => true);
+  useRetryRedis(t);
   t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
     id: WORK_ITEM_ID, project: PROJECT_NAME, status: 'in-progress', assignee_agent_id: 'backend-agent',
     display_name: 'A task', comments: [], history: [], artifacts: [],
@@ -1061,14 +1070,7 @@ test("core's pipeline_retry carries the failing stage and log tail into the disp
 });
 
 test("core's pipeline_retry whose redispatch throws gives its dedupe key back, so the redelivery dispatches the owner", async (t) => {
-  const held = new Set();
-  t.mock.method(redis, 'getClient', () => ({}));
-  t.mock.method(redis, 'acquireOnce', async (key) => {
-    if (held.has(key)) return false;
-    held.add(key);
-    return true;
-  });
-  t.mock.method(redis, 'releaseOnce', async (key) => { held.delete(key); });
+  useRetryRedis(t);
   t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
     id: WORK_ITEM_ID, project: PROJECT_NAME, status: 'in-review', assignee_agent_id: 'backend-agent',
     display_name: 'A task', comments: [], history: [], artifacts: [],
@@ -1091,8 +1093,7 @@ test("core's pipeline_retry whose redispatch throws gives its dedupe key back, s
 });
 
 test("core's pipeline_retry for a work item with no assignee dispatches nobody and logs it as unresolved", async (t) => {
-  t.mock.method(redis, 'getClient', () => ({}));
-  t.mock.method(redis, 'acquireOnce', async () => true);
+  useRetryRedis(t);
   t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
     id: WORK_ITEM_ID, project: PROJECT_NAME, status: 'in-review', assignee_agent_id: null,
   }));
@@ -1114,8 +1115,7 @@ test("core's pipeline_retry for a work item with no assignee dispatches nobody a
 // and writes one person's-task line, in place of the unresolved error, which
 // stays for an item with neither assignee (the test above).
 test("core's pipeline_retry for a person's task dispatches nobody and logs one person's-task line", async (t) => {
-  t.mock.method(redis, 'getClient', () => ({}));
-  t.mock.method(redis, 'acquireOnce', async () => true);
+  useRetryRedis(t);
   t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
     id: WORK_ITEM_ID, project: PROJECT_NAME, status: 'in-review', assignee_agent_id: null, assignee_user: 'pat',
   }));
@@ -1145,8 +1145,7 @@ test("core's pipeline_retry for a person's task dispatches nobody and logs one p
 // Agent Discovery REQ-07: the retry is refused through the not-dispatched
 // report, keyed by the retry, instead of only logged.
 test("core's pipeline_retry naming an agent no installed module offers dispatches nobody and is refused, naming it", async (t) => {
-  t.mock.method(redis, 'getClient', () => ({}));
-  t.mock.method(redis, 'acquireOnce', async () => true);
+  useRetryRedis(t);
   t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
     id: WORK_ITEM_ID, project: PROJECT_NAME, status: 'in-review', assignee_agent_id: 'ghost-agent',
   }));

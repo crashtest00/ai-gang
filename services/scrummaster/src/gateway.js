@@ -8,6 +8,7 @@ const idempotency = require('./idempotency');
 const dependencies = require('./dependencies');
 const canonicalWorkItems = require('./canonicalWorkItems');
 const dispatchContext = require('./dispatchContext');
+const admission = require('./admission');
 const { deriveAgentFromSummary } = require('./summaryAgent');
 const taskStore = require('./a2a/taskStore');
 const schema = require('./a2a/schema');
@@ -135,6 +136,9 @@ async function startGatewaySubscriber() {
   const consumerName = process.env.SCRUMMASTER_CONSUMER_ID || require('os').hostname();
 
   for (const projectName of registry.getProjectNames()) {
+    // A retry admitted here waits for the project's flight records to be
+    // corrected from Core (Dispatch Admission REQ-01).
+    admission.requireRebuild(projectName);
     const stream = registry.gatewayStreamName(projectName);
     const consumer = streams.createConsumer(client, {
       stream,
@@ -371,9 +375,14 @@ async function handlePipelineRetry(msg, envelope, projectName) {
   // the same build must not dispatch the owner twice. Keyed on the CANONICAL
   // id, never on a tracker key — which is the whole reason v5.1 deleted the
   // helper this calls.
+  //
+  // The key holds the message id of the retry that took it, as an arrival's
+  // claim does. A redelivery of that message, after a stop between the flight
+  // record and the agent's message, continues (Dispatch Admission REQ-05).
   const dedupeKey = `retry-dispatch:${workItemId}:${build_url || build_number || 'unknown'}`;
-  const acquired = await redis.acquireOnce(dedupeKey, 3600);
-  if (!acquired) {
+  const client = redis.getClient();
+  const taken = await client.set(dedupeKey, envelope.messageId, { NX: true, EX: 3600 });
+  if (taken !== 'OK' && (await client.get(dedupeKey)) !== envelope.messageId) {
     console.log(`[gateway] Duplicate pipeline_retry for ${workItemId} (build ${build_number || build_url}) — skipping`);
     return { workItemId, skipped: true };
   }
@@ -389,7 +398,7 @@ async function handlePipelineRetry(msg, envelope, projectName) {
       // when the build message carried them.
       failed_stage: failed_stage || null,
       failure_log: failure_log || null,
-    });
+    }, { dispatchId: envelope.messageId });
   } catch (err) {
     await redis.releaseOnce(dedupeKey);
     throw err;
@@ -412,7 +421,12 @@ async function handlePipelineRetry(msg, envelope, projectName) {
 // unresolved reference takes in core (REQ-02). An assignee no installed
 // module offers is refused with a not-dispatched comment keyed by this retry
 // (Agent Discovery REQ-07).
-async function redispatchImplementationOwner(workItemId, evidence) {
+//
+// `dispatchId` names this dispatch: the retry's message id, or Conflict
+// Recovery's own with `path` 'conflict'. The item may be held instead of
+// dispatched, and the hold then carries the evidence (Dispatch Admission
+// REQ-05, REQ-07).
+async function redispatchImplementationOwner(workItemId, evidence, { dispatchId, path = 'pipeline-retry' }) {
   const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
   if (!full) {
     console.error(
@@ -444,15 +458,18 @@ async function redispatchImplementationOwner(workItemId, evidence) {
   // identity, model and lifecycle entry (PM Agents REQ-20 to REQ-22), and the
   // definition is resolved or refused (Agent Definitions REQ-06 to REQ-12),
   // each refusal keyed by this retry.
-  const prepared = await dispatchConsumer.prepareDispatch(full, `pipeline-retry:${workItemId}:${evidence?.build_number ?? ''}`);
-  if (!prepared) return null;
+  const prepared = await dispatchConsumer.prepareDispatch(full, `pipeline-retry:${workItemId}:${evidence?.build_number ?? ''}`, { path, dispatchId, evidence });
+  if (!prepared || prepared.held) return null;
   const { agent, effectiveConfiguration } = prepared;
-  const issueLike = await dispatchConsumer.preparedIssueLike(full, prepared);
-  const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
-  await handlers.dispatchTask(issueLike, agent, {
-    promptFactory: (task, message) => buildRetryPrompt(issueLike, agent, evidence, task, message, retrieved),
-    memoryRecord,
-    effectiveConfiguration,
+  await admission.dispatchAdmitted(full, prepared.admission, async () => {
+    const issueLike = await dispatchConsumer.preparedIssueLike(full, prepared);
+    const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
+    await handlers.dispatchTask(issueLike, agent, {
+      dispatchId,
+      promptFactory: (task, message) => buildRetryPrompt(issueLike, agent, evidence, task, message, retrieved),
+      memoryRecord,
+      effectiveConfiguration,
+    });
   });
   return { workItemId, agentId: agent.id };
 }
@@ -1554,6 +1571,7 @@ module.exports = {
   stopGatewaySubscriber,
   _handleA2ASubmission: handleA2ASubmission,
   _handlePipelineRetry: handlePipelineRetry,
+  _redispatchImplementationOwner: redispatchImplementationOwner,
   _dispatchGatewayOperation: dispatchGatewayOperation,
   _handleTaskStatus: handleTaskStatus,
   _gatewayConsumerOptions: gatewayConsumerOptions,

@@ -37,6 +37,7 @@ const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt } = require('./pro
 const dispatchContext = require('./dispatchContext');
 const lifecycle = require('./lifecycle');
 const { resolveDispatch } = require('./dispatchResolver');
+const admission = require('./admission');
 
 const consumers = [];
 
@@ -45,6 +46,10 @@ async function startDispatchConsumers() {
   const consumerName = process.env.SCRUMMASTER_CONSUMER_ID || require('os').hostname();
 
   for (const projectName of registry.getProjectNames()) {
+    // The flight records are corrected from Core before the first admission
+    // (Dispatch Admission REQ-01).
+    admission.requireRebuild(projectName);
+    admission.rebuildNow(projectName);
     const stream = registry.workItemEventStreamName(projectName);
     const consumer = streams.createConsumer(client, {
       stream,
@@ -440,24 +445,52 @@ async function reportVersionChanges(full, configuration, refusalKey) {
 
 // Everything a dispatch needs before its Task is read, on every one of the
 // four dispatch paths, or null when the task must not be dispatched (the
-// comment saying why is already posted, keyed by `refusalKey`):
+// comment saying why is already posted, keyed by `refusalKey`), or `{ held }`,
+// the hold record, when the task must wait (Dispatch Admission REQ-05). The
+// third argument is the attempt: { path, dispatchId, evidence }. In order:
 //
+//  - a cancelled item is dispatched on no path and is not held;
 //  - the assignee's index entry; an agent no installed module offers is
 //    refused (Agent Discovery REQ-07);
+//  - its blockers, before anything that could refuse it: a blocked item is
+//    held, not refused;
 //  - a PM Agent's lifecycle entry and step model (PM Agents REQ-20 to REQ-22);
 //  - the resolved definition: the `## DISPATCH` block's terms and the
 //    effective configuration the dispatch message records, or a refusal of a
 //    term the binding cannot apply (Agent Definitions REQ-06 to REQ-12);
+//  - the file rule, which holds the item or records its flight;
 //  - the comparison with the Task's previous recorded versions (REQ-07).
 //
 // All of it is awaited here, before the caller reads the Task: nothing
 // awaited may sit between that read and dispatchTask's registration (I-07).
-async function prepareDispatch(full, refusalKey) {
+// A flight recorded by this dispatch is removed again on every other outcome.
+async function prepareDispatch(full, refusalKey, attempt) {
+  let prepared = null;
+  try {
+    prepared = await passGate(full, refusalKey, attempt);
+    return prepared;
+  } finally {
+    if (!prepared || prepared.held) await admission.release(full, attempt.dispatchId);
+  }
+}
+
+async function passGate(full, refusalKey, attempt) {
+  if (admission.isCancelled(full)) {
+    console.log(`[dispatch] ${full.id} is cancelled — not dispatched (${attempt.path})`);
+    return null;
+  }
+
   const agent = registry.getAgent(full.assignee_agent_id);
   if (!agent) {
     await reportNotDispatched(full, refusalKey, `no installed module offers agent \`${full.assignee_agent_id}\`.`);
     return null;
   }
+
+  const blocked = await admission.holdForBlockers(full, attempt);
+  if (blocked) return { held: blocked };
+
+  // The repair mark's check belongs here, for an arrival at `ready` and its
+  // re-offer (Dispatch Admission REQ-05 step 3, REQ-11).
 
   const pin = await prepareQualityEngineerDispatch(full, refusalKey);
   if (pin === null) return null;
@@ -478,8 +511,17 @@ async function prepareDispatch(full, refusalKey) {
 
   if (pin !== undefined) resolution.dispatch.pin = pin;
 
+  const admitted = await admission.admit(full, resolution.effectiveConfiguration.tools.granted, attempt);
+  if (admitted.held) return admitted;
+
   await reportVersionChanges(full, resolution.effectiveConfiguration, refusalKey);
-  return { agent, pm, dispatch: resolution.dispatch, effectiveConfiguration: resolution.effectiveConfiguration };
+  return {
+    agent,
+    pm,
+    dispatch: resolution.dispatch,
+    effectiveConfiguration: resolution.effectiveConfiguration,
+    admission: { attempt, move: admitted.move },
+  };
 }
 
 // The issue-like object for a prepared dispatch: the work item's, with the
@@ -507,44 +549,46 @@ async function maybeDispatch(workItemId, envelope) {
 
   // The assignee is looked up after the arrival is claimed, so an absent
   // agent's refusal is keyed by the arrival (Agent Discovery REQ-07).
-  const prepared = await prepareDispatch(full, arrivalId);
-  if (!prepared) return;
+  const prepared = await prepareDispatch(full, arrivalId, { path: admission.PATHS.ARRIVAL, dispatchId: arrivalId });
+  if (!prepared || prepared.held) return;
   const { agent, effectiveConfiguration } = prepared;
-  const issueLike = await preparedIssueLike(full, prepared);
-  // Retrieved before the Task is read, and before dispatchTask is called: the
-  // awaited retrieval must not sit between reading whether the work item has a
-  // Task and dispatchTask registering or reopening it, or two consumers
-  // dispatching one work item could both read it as new (I-07).
-  const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
-  const isRefinement = full.assignee_agent_id === 'refinement-agent';
-  const existingTask = taskStore.getTaskById(issueLike.key);
+  await admission.dispatchAdmitted(full, prepared.admission, async () => {
+    const issueLike = await preparedIssueLike(full, prepared);
+    // Retrieved before the Task is read, and before dispatchTask is called: the
+    // awaited retrieval must not sit between reading whether the work item has a
+    // Task and dispatchTask registering or reopening it, or two consumers
+    // dispatching one work item could both read it as new (I-07).
+    const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
+    const isRefinement = full.assignee_agent_id === 'refinement-agent';
+    const existingTask = taskStore.getTaskById(issueLike.key);
 
-  let promptFactory;
-  if (isRefinement) {
-    // The Refinement Agent always gets the full task prompt (with the
-    // project's allowed-agent set), never the bare unblock prompt, whether
-    // this is the story's first dispatch or a redispatch after its required
-    // fields were filled in.
-    // Less every agent the catalog marks as not assignable by the Refinement
-    // Agent (PM Agents REQ-03).
-    const allowedAgents = registry.getRefinementAssignableAgents(full.project);
-    promptFactory = (task, message) => buildTaskPrompt(issueLike, agent, { allowedAgents, task, message, retrieved });
-  } else if (!existingTask) {
-    // A fresh dispatch: the first time this item has ever been assigned a
-    // Task.
-    promptFactory = (task, message) => buildTaskPrompt(issueLike, agent, { task, message, retrieved });
-  } else {
-    // A dev-agent item reaching 'ready' again after already having a Task
-    // (e.g. a dependency-blocked subtask unblocked, then re-readied) —
-    // resume via the BLOCKED-marker search.
-    const blockedMarker = await handlers.findBlockedMarker(issueLike.key);
-    promptFactory = (task, message) => buildUnblockPrompt(issueLike, agent, task, message, blockedMarker, retrieved);
-  }
+    let promptFactory;
+    if (isRefinement) {
+      // The Refinement Agent always gets the full task prompt (with the
+      // project's allowed-agent set), never the bare unblock prompt, whether
+      // this is the story's first dispatch or a redispatch after its required
+      // fields were filled in.
+      // Less every agent the catalog marks as not assignable by the Refinement
+      // Agent (PM Agents REQ-03).
+      const allowedAgents = registry.getRefinementAssignableAgents(full.project);
+      promptFactory = (task, message) => buildTaskPrompt(issueLike, agent, { allowedAgents, task, message, retrieved });
+    } else if (!existingTask) {
+      // A fresh dispatch: the first time this item has ever been assigned a
+      // Task.
+      promptFactory = (task, message) => buildTaskPrompt(issueLike, agent, { task, message, retrieved });
+    } else {
+      // A dev-agent item reaching 'ready' again after already having a Task
+      // (e.g. a dependency-blocked subtask unblocked, then re-readied) —
+      // resume via the BLOCKED-marker search.
+      const blockedMarker = await handlers.findBlockedMarker(issueLike.key);
+      promptFactory = (task, message) => buildUnblockPrompt(issueLike, agent, task, message, blockedMarker, retrieved);
+    }
 
-  // Keyed on the arrival, not the event: a retry of the claiming event then
-  // finds its first attempt's publish already made and adds no second Task
-  // message (streams.publish's dedupeKey).
-  await handlers.dispatchTask(issueLike, agent, { dispatchId: arrivalId, promptFactory, memoryRecord, effectiveConfiguration });
+    // Keyed on the arrival, not the event: a retry of the claiming event then
+    // finds its first attempt's publish already made and adds no second Task
+    // message (streams.publish's dedupeKey).
+    await handlers.dispatchTask(issueLike, agent, { dispatchId: arrivalId, promptFactory, memoryRecord, effectiveConfiguration });
+  });
 
   // Post-dispatch, the work item must stop reading as merely waiting to be
   // picked up: an agent now has it, and the only place an operator can see
@@ -582,24 +626,27 @@ async function maybeRedispatchForRework(workItemId, envelope) {
   const statusHistory = (full.history || []).filter(h => h.field === 'status');
   const last = statusHistory[statusHistory.length - 1];
   if (!last || last.old_value !== 'in-review' || last.new_value !== 'in-progress') return;
+  if (await admission.isOwnMove(full)) return;
 
-  const prepared = await prepareDispatch(full, envelope.messageId);
-  if (!prepared) return;
+  const prepared = await prepareDispatch(full, envelope.messageId, { path: admission.PATHS.REWORK, dispatchId: envelope.messageId });
+  if (!prepared || prepared.held) return;
   const { agent, effectiveConfiguration } = prepared;
-  const issueLike = await preparedIssueLike(full, prepared);
-  const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
-  // A rejected story assigned to the Refinement Agent gets the prompt of its
-  // arrival at ready: the rework prompt says a pull request has merged and
-  // tells the agent to open another, and it lacks the allowed-agent set the
-  // Refinement Agent needs to create subtasks (Subtask Completion REQ-12).
-  const promptFactory = full.assignee_agent_id === 'refinement-agent'
-    ? (task, message) => buildTaskPrompt(issueLike, agent, { allowedAgents: registry.getRefinementAssignableAgents(full.project), task, message, retrieved })
-    : (task, message) => buildRetryPrompt(issueLike, agent, { kind: 'human_rework' }, task, message, retrieved);
-  await handlers.dispatchTask(issueLike, agent, {
-    dispatchId: envelope.messageId,
-    promptFactory,
-    memoryRecord,
-    effectiveConfiguration,
+  await admission.dispatchAdmitted(full, prepared.admission, async () => {
+    const issueLike = await preparedIssueLike(full, prepared);
+    const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
+    // A rejected story assigned to the Refinement Agent gets the prompt of its
+    // arrival at ready: the rework prompt says a pull request has merged and
+    // tells the agent to open another, and it lacks the allowed-agent set the
+    // Refinement Agent needs to create subtasks (Subtask Completion REQ-12).
+    const promptFactory = full.assignee_agent_id === 'refinement-agent'
+      ? (task, message) => buildTaskPrompt(issueLike, agent, { allowedAgents: registry.getRefinementAssignableAgents(full.project), task, message, retrieved })
+      : (task, message) => buildRetryPrompt(issueLike, agent, { kind: 'human_rework' }, task, message, retrieved);
+    await handlers.dispatchTask(issueLike, agent, {
+      dispatchId: envelope.messageId,
+      promptFactory,
+      memoryRecord,
+      effectiveConfiguration,
+    });
   });
 }
 
@@ -613,17 +660,19 @@ async function handleBlockedClearedSideEffect(workItemId, envelope) {
   if (full) logPersonsTask(full, 'the cleared block');
   if (!full || !full.assignee_agent_id) return;
 
-  const prepared = await prepareDispatch(full, envelope.messageId);
-  if (!prepared) return;
+  const prepared = await prepareDispatch(full, envelope.messageId, { path: admission.PATHS.CLEARED_BLOCK, dispatchId: envelope.messageId });
+  if (!prepared || prepared.held) return;
   const { agent, effectiveConfiguration } = prepared;
-  const issueLike = await preparedIssueLike(full, prepared);
-  const blockedMarker = await handlers.findBlockedMarker(issueLike.key);
-  const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
-  await handlers.dispatchTask(issueLike, agent, {
-    dispatchId: envelope.messageId,
-    promptFactory: (task, message) => buildUnblockPrompt(issueLike, agent, task, message, blockedMarker, retrieved),
-    memoryRecord,
-    effectiveConfiguration,
+  await admission.dispatchAdmitted(full, prepared.admission, async () => {
+    const issueLike = await preparedIssueLike(full, prepared);
+    const blockedMarker = await handlers.findBlockedMarker(issueLike.key);
+    const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
+    await handlers.dispatchTask(issueLike, agent, {
+      dispatchId: envelope.messageId,
+      promptFactory: (task, message) => buildUnblockPrompt(issueLike, agent, task, message, blockedMarker, retrieved),
+      memoryRecord,
+      effectiveConfiguration,
+    });
   });
 }
 
