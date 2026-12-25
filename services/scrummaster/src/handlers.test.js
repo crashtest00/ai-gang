@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const axios = require('axios');
 
 require('../test/support/agentDocs').useAgentDocs();
 process.env.PROJECTS_CONFIG_PATH = path.join(__dirname, '../config/projects.json');
@@ -220,6 +221,190 @@ test('handleReleaseAbandoned tears down the preview container', async (t) => {
   await handleReleaseAbandoned({ workItemId: 'wi-release-1', project: 'hello-world' });
 
   assert.deepEqual(triggered, { ref: { workItemId: 'wi-release-1' }, projectName: 'hello-world' });
+});
+
+// Delivery Monitoring REQ-10 — a release trigger that fails is commented on
+// the Release. Driven through the real jenkins.js, with only axios.post stood
+// in, so the error each handler catches is the one axios really raises: one
+// whose config carries the address and the token. Core is stood in by a fake
+// that keeps one comment per sourceMessageId, which is core's own contract
+// (store.py _append_comment_core: a redelivery "MUST NOT produce a second
+// row"). Each handler call below is one attempt of the same release event, as
+// the stream's retry makes it (streams.js createConsumer, maxAttempts 3).
+
+const CI_URL = 'https://ci-user:ci-secret@jenkins.example.com';
+const RELEASE_MESSAGE_ID = 'msg-release-event-1';
+
+function fakeCore(t) {
+  const commands = [];
+  const comments = new Map();
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
+    id: 'wi-release-1', releaseDetail: { candidate_sha: 'def5678' },
+  }));
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload, opts) => {
+    commands.push({ project, payload, opts });
+    if (payload.command === 'appendComment') {
+      const key = payload.sourceMessageId || `unkeyed-${commands.length}`;
+      if (!comments.has(key)) comments.set(key, payload);
+    }
+  });
+  return { commands, comments: () => [...comments.values()] };
+}
+
+function withCiUrl(t) {
+  const prev = process.env.JENKINS_URL;
+  process.env.JENKINS_URL = CI_URL;
+  t.after(() => {
+    if (prev === undefined) delete process.env.JENKINS_URL;
+    else process.env.JENKINS_URL = prev;
+  });
+}
+
+function axiosError(url, payload, config, fields) {
+  return Object.assign(new Error(fields.message), {
+    isAxiosError: true,
+    config: { url, data: JSON.stringify(payload), params: config.params, headers: { Authorization: 'Basic Y2ktdXNlcjpjaS1zZWNyZXQ=' } },
+    ...fields,
+  });
+}
+
+const REFUSED = (url, payload, config) =>
+  axiosError(url, payload, config, { message: `Request failed with status code 503 at ${url}`, response: { status: 503, data: 'down' } });
+const NO_SERVER = (url, payload, config) =>
+  axiosError(url, payload, config, { message: `connect ECONNREFUSED ${url}`, code: 'ECONNREFUSED' });
+
+// axios.post answering each attempt in turn: an error factory rejects, null answers.
+function ciAnswers(t, answers) {
+  const calls = [];
+  t.mock.method(axios, 'post', async (url, payload, config) => {
+    const answer = answers[calls.length];
+    calls.push({ url, payload, config });
+    if (answer) throw answer(url, payload, config);
+    return { status: 200 };
+  });
+  return calls;
+}
+
+function assertTriggerComment(comment, job, reason) {
+  assert.equal(comment.command, 'appendComment');
+  assert.equal(comment.actor, 'system');
+  assert.equal(comment.author, 'system');
+  assert.equal(comment.workItemId, 'wi-release-1');
+  assert.equal(comment.sourceMessageId, `release-trigger-failed:${RELEASE_MESSAGE_ID}`);
+  assert.match(comment.body, new RegExp(`\\b${job}\\b`));
+  assert.match(comment.body, reason);
+  assert.match(comment.body, /tries again a limited number of times/);
+  // No address, credentials, body, headers or query: the address holds the trigger token.
+  for (const secret of ['jenkins.example.com', 'ci-secret', 'ci-user', 'generic-webhook-trigger', 'token', 'Basic ', 'def5678', 'hello-world', 'http']) {
+    assert.ok(!comment.body.includes(secret), `the comment must not contain "${secret}": ${comment.body}`);
+  }
+}
+
+const RELEASE_JOBS = [
+  ['handleReleaseRequested', 'release-candidate', handleReleaseRequested],
+  ['handleDone', 'production-promote', handleDone],
+  ['handleReleaseAbandoned', 'release-preview-teardown', handleReleaseAbandoned],
+];
+
+for (const [name, job, handler] of RELEASE_JOBS) {
+  for (const [failure, answer, reason] of [
+    ['the CI server refuses', REFUSED, /HTTP 503/],
+    ['finds no CI server', NO_SERVER, /ECONNREFUSED/],
+  ]) {
+    test(`REQ-10: ${name} — a ${job} trigger that ${failure} on every attempt leaves one comment, rethrows each time, and changes no status`, async (t) => {
+      withCiUrl(t);
+      t.mock.method(console, 'error', () => {});
+      const core = fakeCore(t);
+      const calls = ciAnswers(t, [answer, answer, answer]);
+
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        await assert.rejects(
+          () => handler({ workItemId: 'wi-release-1', project: 'hello-world' }, { messageId: RELEASE_MESSAGE_ID }),
+          err => err.isAxiosError === true,
+          'the trigger\'s own error continues, so the stream retry applies'
+        );
+      }
+
+      assert.equal(calls.length, 3);
+      const comments = core.comments();
+      assert.equal(comments.length, 1, 'one comment for the release event, however many attempts');
+      assertTriggerComment(comments[0], job, reason);
+      assert.deepEqual(core.commands.map(c => c.payload.command), ['appendComment', 'appendComment', 'appendComment'],
+        'nothing but the comment is sent to core: the Release\'s status does not change');
+      for (const { project, opts } of core.commands) {
+        assert.equal(project, 'hello-world');
+        assert.deepEqual(opts, { dedupeKey: `release-trigger-failed:${RELEASE_MESSAGE_ID}` });
+      }
+    });
+  }
+
+  test(`REQ-10: ${name} — a ${job} trigger refused once and then accepted leaves one comment and one successful trigger`, async (t) => {
+    withCiUrl(t);
+    t.mock.method(console, 'error', () => {});
+    t.mock.method(console, 'log', () => {});
+    const core = fakeCore(t);
+    const calls = ciAnswers(t, [REFUSED, null]);
+
+    await assert.rejects(() => handler({ workItemId: 'wi-release-1', project: 'hello-world' }, { messageId: RELEASE_MESSAGE_ID }));
+    await handler({ workItemId: 'wi-release-1', project: 'hello-world' }, { messageId: RELEASE_MESSAGE_ID });
+
+    assert.equal(calls.length, 2, 'one refused trigger, then one successful trigger');
+    assert.equal(calls[1].config.params.token, job);
+    const comments = core.comments();
+    assert.equal(comments.length, 1);
+    assertTriggerComment(comments[0], job, /HTTP 503/);
+  });
+}
+
+test('REQ-10: a trigger that succeeds posts no comment', async (t) => {
+  withCiUrl(t);
+  t.mock.method(console, 'log', () => {});
+  const core = fakeCore(t);
+  ciAnswers(t, [null, null, null]);
+
+  for (const [, , handler] of RELEASE_JOBS) {
+    await handler({ workItemId: 'wi-release-1', project: 'hello-world' }, { messageId: RELEASE_MESSAGE_ID });
+  }
+
+  assert.deepEqual(core.commands, []);
+});
+
+test('REQ-10: a trigger that runs out of time is commented with its timeout code', async (t) => {
+  withCiUrl(t);
+  t.mock.method(console, 'error', () => {});
+  const core = fakeCore(t);
+  ciAnswers(t, [(url, payload, config) =>
+    axiosError(url, payload, config, { message: 'timeout of 30000ms exceeded', code: 'ECONNABORTED' })]);
+
+  await assert.rejects(() => handleReleaseRequested({ workItemId: 'wi-release-1', project: 'hello-world' }, { messageId: RELEASE_MESSAGE_ID }));
+
+  assertTriggerComment(core.comments()[0], 'release-candidate', /ECONNABORTED/);
+});
+
+test('REQ-10: a comment that cannot be posted does not replace the trigger\'s error', async (t) => {
+  withCiUrl(t);
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(canonicalWorkItems, 'publishCommand', async () => { throw new Error('redis down'); });
+  ciAnswers(t, [NO_SERVER]);
+
+  await assert.rejects(
+    () => handleReleaseAbandoned({ workItemId: 'wi-release-1', project: 'hello-world' }, { messageId: RELEASE_MESSAGE_ID }),
+    { code: 'ECONNREFUSED' }
+  );
+});
+
+test('REQ-10: a handler called without a message id posts its comment unkeyed rather than under a shared key', async (t) => {
+  withCiUrl(t);
+  t.mock.method(console, 'error', () => {});
+  const core = fakeCore(t);
+  ciAnswers(t, [REFUSED]);
+
+  await assert.rejects(() => handleReleaseRequested({ workItemId: 'wi-release-1', project: 'hello-world' }));
+
+  assert.equal(core.commands.length, 1);
+  assert.equal('sourceMessageId' in core.commands[0].payload, false);
+  assert.doesNotMatch(JSON.stringify(core.commands[0]), /undefined/);
+  assert.deepEqual(core.commands[0].opts, {});
 });
 
 // REQ-07 — `findBlockedMarker` greps for `BLOCKED <work item id>`, keyed on the
