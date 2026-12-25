@@ -818,6 +818,47 @@ fi
 
 SRC_DIR="$PROJECT_DIR/src"
 
+# --- The project container's agent user ---
+# The UID and GID that own this project's checkout (./src, the container's
+# /workspace). The project image creates its `vertair` user with exactly
+# these (the build args below; `Docker Templates/Dockerfile-*.template`), so
+# an agent can write, commit and clean in /workspace on any host, whatever
+# user owns the checkout there. Read from the checkout itself, the same way
+# scripts/startup/entrypoint.sh picks the user Vertair's own container runs
+# as. GNU stat first; BSD stat (macOS) takes -f. The checkout exists by now
+# unless the project folder predates this run; made here so it is never
+# left for Docker to create, as root, at the first `up`. Read before
+# anything is written into the checkout, so a refusal below leaves it as it
+# was.
+mkdir -p "$SRC_DIR"
+AGENT_UID="$(stat -c %u "$SRC_DIR" 2>/dev/null || stat -f %u "$SRC_DIR")"
+AGENT_GID="$(stat -c %g "$SRC_DIR" 2>/dev/null || stat -f %g "$SRC_DIR")"
+
+# BF-063: a checkout owned by root would make the image create `vertair`
+# with UID 0, which root already holds in every base image, so the build
+# would fail later with the user tool's bare duplicate-UID error. Agents do
+# not run as root, so refuse here, before any image build, naming the cause
+# and the fix. The suggested owner is the one the librarian runs as (the
+# owner of projects/, scripts/startup/derive-env.sh), else the user who ran
+# this script (through sudo, if so), whichever is not root.
+if [[ "$AGENT_UID" == "0" ]]; then
+  FIX_OWNER="<user>:<group>"
+  PROJECTS_UID="$(stat -c %u "$PROJECTS_DIR" 2>/dev/null || stat -f %u "$PROJECTS_DIR" 2>/dev/null || true)"
+  PROJECTS_GID="$(stat -c %g "$PROJECTS_DIR" 2>/dev/null || stat -f %g "$PROJECTS_DIR" 2>/dev/null || true)"
+  if [[ -n "$PROJECTS_UID" && "$PROJECTS_UID" != "0" ]]; then
+    FIX_OWNER="$PROJECTS_UID:$PROJECTS_GID"
+  elif [[ -n "${SUDO_UID:-}" && "${SUDO_UID}" != "0" ]]; then
+    FIX_OWNER="$SUDO_UID:${SUDO_GID:-$SUDO_UID}"
+  elif [[ "$(id -u)" != "0" ]]; then
+    FIX_OWNER="$(id -u):$(id -g)"
+  fi
+  echo "Error: the project checkout $SRC_DIR is owned by $AGENT_UID:$AGENT_GID (root)." >&2
+  echo "  The project image creates its agent user with the checkout owner's UID, and agents do not run as root:" >&2
+  echo "  the image build would fail with a duplicate-UID error. Stopping before any image is built." >&2
+  echo "  Fix: sudo chown -R $FIX_OWNER \"$SRC_DIR\", then re-run init-project." >&2
+  exit 1
+fi
+
 # --- Config identity ---
 # A normalized record of the configured decisions, written once, before any
 # further mutation below. A retry with the same --config resumes
@@ -852,20 +893,6 @@ if [[ -n "$DESKTOP_FRAMEWORK" ]]; then
   INIT_REPO_ARGS+=(--desktop-framework "$DESKTOP_FRAMEWORK")
 fi
 bash "$SCRIPT_DIR/init-repo.sh" "${INIT_REPO_ARGS[@]}"
-
-# --- The project container's agent user ---
-# The UID and GID that own this project's checkout (./src, the container's
-# /workspace). The project image creates its `vertair` user with exactly
-# these (the build args below; `Docker Templates/Dockerfile-*.template`), so
-# an agent can write, commit and clean in /workspace on any host, whatever
-# user owns the checkout there. Read from the checkout itself, the same way
-# scripts/startup/entrypoint.sh picks the user Vertair's own container runs
-# as. GNU stat first; BSD stat (macOS) takes -f. The checkout exists by now
-# unless the project folder predates this run; made here so it is never
-# left for Docker to create, as root, at the first `up`.
-mkdir -p "$SRC_DIR"
-AGENT_UID="$(stat -c %u "$SRC_DIR" 2>/dev/null || stat -f %u "$SRC_DIR")"
-AGENT_GID="$(stat -c %g "$SRC_DIR" 2>/dev/null || stat -f %g "$SRC_DIR")"
 
 # --- This project's subdirectory of the shared harness volume ---
 # Created whether or not docker-compose.yml already exists, so a volume
