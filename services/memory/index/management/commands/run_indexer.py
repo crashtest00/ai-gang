@@ -22,7 +22,9 @@ it loops:
 
 SIGTERM (``docker compose stop``) lets the step in hand finish, so an
 in-flight unit write completes, skips the rest of that pass and returns, so
-the process exits 0 inside the stop grace period. The handler is installed
+the process exits 0. A step that outlasts the stop grace period, such as a
+library pass over many changed files, is still killed; the next start reads
+again what it had not recorded. The handler is installed
 only on the main thread: the tests run the command in a thread, where
 ``signal.signal`` is refused.
 """
