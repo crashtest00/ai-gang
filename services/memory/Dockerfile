@@ -51,4 +51,4 @@ EXPOSE 9200
 # memory-api's command, the same as docker-compose.yml's: one worker with 8
 # threads, so memory-semantics' read of /sessions is served while a /retrieve
 # waits on it (the reason is at docker-compose.yml's memory-api command).
-CMD ["gunicorn", "memory.wsgi:application", "--bind", "0.0.0.0:9200", "--workers", "1", "--worker-class", "gthread", "--threads", "8"]
+CMD ["gunicorn", "memory.wsgi:application", "--bind", "0.0.0.0:9200", "--workers", "1", "--worker-class", "gthread", "--threads", "8", "--keep-alive", "75"]
