@@ -30,7 +30,20 @@ if [[ ! -f "$CONFIG" ]]; then
   echo "checkout-project.sh: no checkout of '$PROJECT_NAME' at $PROJECTS_ROOT/$PROJECT_NAME/src (jenkins/docker-compose.yml mounts the projects directory there)" >&2
   exit 1
 fi
-URL="$(git config --file "$CONFIG" --get remote.origin.url || true)"
+# BF-061: an unreadable config must not pass for one with no origin. A host
+# umask of 027 or 077 leaves it unreadable to Jenkins' uid.
+if [[ ! -r "$CONFIG" ]]; then
+  echo "checkout-project.sh: cannot read $CONFIG as uid $(id -u): permission denied (make it readable to uid $(id -u), e.g. chmod o+r, or a+rX on the checkout)" >&2
+  exit 1
+fi
+# git config exits 1 only when the key is absent; any other status is a read
+# error (git prints its own reason), not a missing remote.
+RC=0
+URL="$(git config --file "$CONFIG" --get remote.origin.url)" || RC=$?
+if (( RC != 0 && RC != 1 )); then
+  echo "checkout-project.sh: could not read $CONFIG as uid $(id -u) (git config exited $RC)" >&2
+  exit 1
+fi
 if [[ -z "$URL" ]]; then
   echo "checkout-project.sh: $PROJECTS_ROOT/$PROJECT_NAME/src has no origin remote" >&2
   exit 1
