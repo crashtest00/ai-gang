@@ -24,7 +24,7 @@ from workitems.models import (
     JiraDecompositionProposal, OutboxEvent, WorkItem, WorkItemComment, WorkItemHistory, WorkItemLink,
 )
 
-from tests.jira_fixture import jira_instance, posted_comment_texts  # noqa: F401 - jira_instance is a pytest fixture
+from tests.jira_fixture import jira_instance, permissive_jira, posted_comment_texts  # noqa: F401 - pytest fixtures, used by name
 from tests.test_work_item_references_store import make_artifact
 from tests.wait_support import wait_for
 
