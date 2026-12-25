@@ -413,7 +413,16 @@ test('an environment variable cannot override a configured decision', () => {
 });
 
 test('without --config, the interactive flow still prompts and still works', () => {
-  const { root, projectsDir, env } = makeIsolatedEnv();
+  // An interactive run is asked for its GitHub URL only after the git
+  // identity check (BF-088), so it is checked even though this run leaves
+  // the URL blank and never commits. The identity is given here, since this
+  // host may have none of its own.
+  const { root, projectsDir, env } = makeIsolatedEnv({
+    GIT_AUTHOR_NAME: 'Vertair Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Vertair Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  });
   void root;
 
   const result = runScript(['--deployment', 'web'], {
