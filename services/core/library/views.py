@@ -74,6 +74,15 @@ def _json_object(request) -> dict:
     return body
 
 
+def _is_storable(text: str) -> bool:
+    """False for text that PostgreSQL cannot hold: a NUL character, or half
+    of a surrogate pair, which JSON can carry."""
+    try:
+        return b'\0' not in text.encode()
+    except UnicodeEncodeError:
+        return False
+
+
 def _error(err) -> JsonResponse:
     return JsonResponse(err.body, status=err.status)
 

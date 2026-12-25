@@ -35,7 +35,7 @@ from workitems.serializers import serialize_comment, serialize_work_item
 from workitems.write_gate import Origins, WriteGateRejectedError
 
 from . import decision_state
-from .views import _json_object, library_view
+from .views import _is_storable, _json_object, library_view
 
 # Query parameter -> the read store's keyword. ``assignee`` is handled apart.
 FILTERS = {'project': 'project', 'type': 'type', 'status': 'status'}
@@ -153,6 +153,8 @@ def comment_on_work_item(request, caller, work_item_id):
     text = body.get('body')
     if not isinstance(text, str) or not text.strip():
         return JsonResponse({'error': 'body (a string that is not blank) is required'}, status=400)
+    if not _is_storable(text):
+        return JsonResponse({'error': 'body holds a character that cannot be stored'}, status=400)
     if not re.fullmatch(UUIDConverter.regex, work_item_id):
         return _not_found()
     try:
