@@ -44,12 +44,12 @@ function writePlatformConfig(root, authMethod = 'api-key') {
   return file;
 }
 
-// scripts/init-project.sh checks for Memory's shared harness volume ahead of
-// every prompt, and creates the project's subdirectory of it, both through
-// `docker` (Durable Agent Session Record REQ-01). This stand-in answers both
-// without a daemon or the volume: `docker volume inspect` succeeds unless
-// VERTAIR_TEST_NO_HARNESS_VOLUME is set, `docker run` succeeds, and every
-// call is logged to VERTAIR_TEST_DOCKER_ARGV.
+// scripts/init-project.sh creates the shared harness volume when it is
+// absent, then the project's subdirectory of it, both through `docker`
+// (Durable Agent Session Record REQ-01). This stand-in answers both without a
+// daemon or the volume: `docker volume create` succeeds unless
+// VERTAIR_TEST_HARNESS_VOLUME_CREATE_FAILS is set, `docker run` succeeds, and
+// every call is logged to VERTAIR_TEST_DOCKER_ARGV.
 function stubDockerForHarness(root) {
   const bin = path.join(root, 'docker-bin');
   fs.mkdirSync(bin, { recursive: true });
@@ -57,8 +57,8 @@ function stubDockerForHarness(root) {
   fs.writeFileSync(stub, [
     '#!/usr/bin/env bash',
     'printf "%s\\n" "$*" >> "$VERTAIR_TEST_DOCKER_ARGV"',
-    'if [[ "$1" == "volume" && "$2" == "inspect" ]]; then',
-    '  [[ -n "${VERTAIR_TEST_NO_HARNESS_VOLUME:-}" ]] && exit 1',
+    'if [[ "$1" == "volume" && "$2" == "create" ]]; then',
+    '  [[ -n "${VERTAIR_TEST_HARNESS_VOLUME_CREATE_FAILS:-}" ]] && exit 1',
     '  exit 0',
     'fi',
     'exit 0',
