@@ -78,7 +78,7 @@ from dataclasses import dataclass, replace
 from typing import Optional
 
 import numpy as np
-from django.db import connection
+from django.db import connection, transaction
 
 from index import embedding
 from index.models import CLASS_SESSION
@@ -186,10 +186,6 @@ def _lexical(question: str, scope: Optional[str], params: Params) -> tuple[list[
     they are put back to their earlier values before the block's savepoint
     is released, and a failed read rolls back to that savepoint, which
     undoes them too."""
-    # Imported here: BF-045's brief limits the change to this function and
-    # ``_document_frequencies``.
-    from django.db import transaction
-
     terms = question_terms(question)
     if not terms:
         return [], 0
