@@ -317,3 +317,77 @@ test('changing the project clears both filters', async () => {
   expect(await screen.findByRole('link', { name: 'Gov z1' })).toBeInTheDocument();
   expect(window.location.hash).toBe('#/tasks?project=beta');
 });
+
+// BF-094: the "Filters" button beside the title shows and hides the filters.
+describe('BF-094: the filters can be hidden', () => {
+  const narrowWindow = () =>
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (media: string) => ({ matches: false, media, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false }),
+    });
+  afterEach(() => {
+    delete (window as { matchMedia?: unknown }).matchMedia;
+  });
+  const filtersButton = () => screen.getByRole('button', { name: /^Filters/ });
+  const note = () => document.querySelector('[data-field="filters-note"]');
+
+  test('in a wide window the filters start shown; hiding them names the project beside the title, makes no read and leaves the address', async () => {
+    const { api, user } = await open('#/tasks?project=alpha&type=story');
+    expect(filtersButton()).toHaveAttribute('aria-expanded', 'true');
+    expect(filtersButton()).toHaveAttribute('aria-controls', screen.getByRole('form', { name: 'Filters' }).id);
+    expect(note()).toBeNull();
+    const before = api.requests.length;
+    await user.click(filtersButton());
+    expect(filtersButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('form', { name: 'Filters' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Project' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Tasks' }).parentElement).toContainElement(note() as HTMLElement);
+    expect(note()).toHaveTextContent(/^alpha$/);
+    expect(cards()).toEqual(['Alpha story']);
+    await user.click(filtersButton());
+    expect(screen.getByRole('combobox', { name: 'Type' })).toHaveValue('story');
+    expect(note()).toBeNull();
+    expect(api.requests.length).toBe(before);
+    expect(window.location.hash).toBe('#/tasks?project=alpha&type=story');
+  });
+
+  test('in a narrow window the filters start hidden, the board and the project name still shown', async () => {
+    narrowWindow();
+    const { user } = await open();
+    expect(filtersButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('combobox', { name: 'Project' })).toBeNull();
+    expect(note()).toHaveTextContent(/^alpha$/);
+    expect(cards().sort()).toEqual(['Alpha loose', 'Alpha story', 'Alpha task']);
+    await user.click(filtersButton());
+    expect(screen.getByRole('combobox', { name: 'Project' })).toHaveValue('alpha');
+  });
+
+  test('the button counts Type, PRD, Feature, "Assigned to me" and Status, Status once; never Project', async () => {
+    mockApi({ username: 'alice', workItems: ITEMS });
+    renderApp('#/tasks?project=beta');
+    await screen.findByRole('link', { name: 'Beta bug' });
+    expect(filtersButton()).toHaveTextContent(/^Filters$/);
+    cleanup();
+    mockApi({ username: 'alice', workItems: ITEMS });
+    renderApp('#/tasks?project=alpha&type=story&mine=1&status=ready&status=done');
+    await screen.findByRole('link', { name: 'Alpha story' });
+    expect(filtersButton()).toHaveTextContent(/^Filters \(3\)$/);
+  });
+
+  test('a PRD and a feature count when the view uses them, and not when it treats them as "All"', async () => {
+    await openGoverned('#/tasks?project=alpha&prd=prd2&feature=fb');
+    expect(filtersButton()).toHaveTextContent(/^Filters \(2\)$/);
+    cleanup();
+    await openGoverned('#/tasks?project=alpha&prd=gone&feature=lost');
+    expect(filtersButton()).toHaveTextContent(/^Filters$/);
+  });
+
+  test('the count follows a filter changed through the controls', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('checkbox', { name: 'Assigned to me' }));
+    await vi.waitFor(() => expect(filtersButton()).toHaveTextContent(/^Filters \(1\)$/));
+    await user.click(within(screen.getByRole('group', { name: 'Status' })).getByRole('checkbox', { name: 'ready' }));
+    expect(filtersButton()).toHaveTextContent(/^Filters \(2\)$/);
+  });
+});
