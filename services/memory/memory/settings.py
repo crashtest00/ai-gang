@@ -179,6 +179,10 @@ if MEMORY_SEMANTIC_SELECTION not in SEMANTIC_SELECTION_VALUES:
                                f"{', '.join(SEMANTIC_SELECTION_VALUES)}")
 MEMORY_SEMANTICS_URL = os.environ.get('MEMORY_SEMANTICS_URL', 'http://semantics:9300').rstrip('/')
 MEMORY_SEMANTIC_TIME_LIMIT_SECONDS = _seconds('MEMORY_SEMANTIC_TIME_LIMIT_SECONDS', 3)
+# Agent Memory Query REQ-03: the installed agent modules, mounted read-only in
+# memory-api. A memory credential is good only while a manifest here offers its
+# agent id, read at every use (retrieval/credentials.py).
+VERTAIR_MODULES_PATH = os.environ.get('VERTAIR_MODULES_PATH', '/agent-docs/modules')
 
 # --- The semantic layer (strategy/v7.0/features/ontology-profile.md) ----------
 # memory-semantics owns the derived store, an embedded RDF store on Memory's

@@ -251,9 +251,11 @@ def test_req10_relations_reach_project_passages_only_and_platform_reads_no_relat
 # --- REQ-11 ----------------------------------------------------------------------------------
 
 def test_req11_selection_keeps_no_state_of_its_own():
-    assert [m.__name__ for m in apps.get_app_config('retrieval').get_models()] == ['QueryLog']
+    assert [m.__name__ for m in apps.get_app_config('retrieval').get_models()] == [
+        'QueryLog', 'MemoryCredential']
     migrations = Path(__file__).resolve().parents[1] / 'retrieval' / 'migrations'
-    assert sorted(p.name for p in migrations.glob('0*.py')) == ['0001_initial.py']
+    assert sorted(p.name for p in migrations.glob('0*.py')) == [
+        '0001_initial.py', '0002_callers_and_credentials.py']
 
 
 def test_req11_the_interface_is_reached_directly_never_through_a_proxy_the_environment_names(
