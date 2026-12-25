@@ -111,6 +111,8 @@ export function mockApi(options: MockOptions = {}) {
     const { method, path } = req;
     if (path === '/api/me') return { status: 200, body: { username, csrfToken: 'tok' } };
     if (path === '/api/documents' && method === 'GET') return { status: 200, body: listing() };
+    // No decision, unless a test installs `mockDecisions`.
+    if (path.split('?')[0] === '/api/decisions' && method === 'GET') return { status: 200, body: [] };
     const one = /^\/api\/work-items\/([^/?]+)(\/comments)?$/.exec(path);
     if (one) {
       const id = decodeURIComponent(one[1]);
