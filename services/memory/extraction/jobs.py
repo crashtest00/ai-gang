@@ -65,6 +65,7 @@ RELEASE_BACKOFF_SECONDS = 15
 
 FORMAT_MAX_LENGTH = 255
 REASON_MAX_LENGTH = 2000
+VERSION_MAX_LENGTH = 255
 _RESULT_OUTCOMES = (OUTCOME_EXTRACTED, OUTCOME_FAILED, 'lost')
 
 
@@ -86,6 +87,9 @@ def _malformed(result) -> Optional[str]:
     fmt = result.get('format')
     if fmt is not None and not (isinstance(fmt, str) and len(fmt) <= FORMAT_MAX_LENGTH):
         return 'the result has an invalid format'
+    version = result.get('extractorVersion')
+    if version is not None and not (isinstance(version, str) and len(version) <= VERSION_MAX_LENGTH):
+        return 'the result has an invalid extractor version'
     if outcome == OUTCOME_EXTRACTED:
         if not isinstance(result.get('text'), str):
             return 'a successful result has no text'
@@ -201,7 +205,8 @@ def _read_stamp(job: ExtractionJob, spool: Spool, name: str):
 
 
 def _complete(job: ExtractionJob, record: core_client.ArtifactRecord, sha: Optional[str], *, outcome: str,
-              fmt: Optional[str], text: Optional[str] = None, reason: Optional[str] = None) -> str:
+              fmt: Optional[str], text: Optional[str] = None, reason: Optional[str] = None,
+              version: Optional[str] = None) -> str:
     """Write the result unless it is no longer current (REQ-03, REQ-07).
     Returns the job's final state."""
     present = core_client.get_record(job.artifact_id)
@@ -224,7 +229,8 @@ def _complete(job: ExtractionJob, record: core_client.ArtifactRecord, sha: Optio
                 'source_updated_at': record.updated_at, 'source_sha256': sha, 'outcome': outcome,
                 'format': fmt, 'text': text if outcome == OUTCOME_EXTRACTED else None,
                 'failure_reason': reason if outcome == OUTCOME_FAILED else None,
-                'original_filename': record.original_filename, 'extracted_at': timezone.now(),
+                'original_filename': record.original_filename, 'extractor_version': version,
+                'extracted_at': timezone.now(),
             })
         _finish(job, JOB_DONE, f'recorded: {outcome}' + (f' ({reason})' if reason else ''))
     return JOB_DONE
@@ -298,16 +304,18 @@ def run(job: ExtractionJob, spool: Spool) -> str:
             _release(job, f"attempt {job.attempts} ended without a result: {result.get('reason') or 'lost'}"
                      [:REASON_MAX_LENGTH])
             return job.state
+        version = result.get('extractorVersion')
+        version = database_safe(version) if version is not None else None
         if result['outcome'] == OUTCOME_EXTRACTED:
             try:
                 return _complete(job, record, sha, outcome=OUTCOME_EXTRACTED, fmt=result['format'],
-                                 text=database_safe(result['text']))
+                                 text=database_safe(result['text']), version=version)
             except DatabaseError as err:  # the database refused this file's text: a failure, not a crash
                 log.warning('extraction job %s: the database refused the extracted text: %s', job.id, err)
                 return _record_malformed(job, record, sha, f'the database refused the text ({type(err).__name__})')
         reason = database_safe(result.get('reason') or 'extraction failed with no reason given')
         return _complete(job, record, sha, outcome=OUTCOME_FAILED, fmt=result.get('format'),
-                         reason=reason[:REASON_MAX_LENGTH])
+                         reason=reason[:REASON_MAX_LENGTH], version=version)
     except core_client.CoreUnavailable as err:
         _release(job, f'Core unavailable: {err}', RELEASE_BACKOFF_SECONDS)
         return job.state
