@@ -22,8 +22,10 @@
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createCoreClient, readProjectToken } from './core-client.ts';
+import { removeHomeSkills } from './launch.ts';
 import { createLoop } from './loop.ts';
 import { createQueue } from './queue.ts';
+import { endLeftTurn } from './turn.ts';
 
 const require = createRequire(import.meta.url);
 const { createClient } = require('redis');
@@ -86,11 +88,22 @@ async function main() {
   await client.connect();
   console.log(`[runtime] Connected to ${redisUrl} for project ${projectName}`);
 
-  // Anything left in the snapshot root belongs to a process that no longer
-  // exists; it is swept once, before the first consumer starts.
   try {
-    const pruned = pruneSnapshotRoot();
-    if (pruned.length) console.log(`[runtime] Removed ${pruned.length} commons snapshot(s) left behind by an earlier process`);
+    removeHomeSkills();
+  } catch (err: any) {
+    console.error(`[runtime] Could not remove the skills an earlier version left in this user's home: ${err.message}`);
+  }
+
+  // The snapshot root is swept once, before the first consumer starts. What a
+  // runtime that is gone left there is removed, its turn's processes ended
+  // first; a live runtime's directories are left alone.
+  try {
+    const swept = await pruneSnapshotRoot((left: any) => endLeftTurn(left, config.cancelGraceMs));
+    if (swept.removed.length) console.log(`[runtime] Removed ${swept.removed.length} commons snapshot(s) left behind by an earlier process`);
+    for (const { name, threadId, survivors, error } of swept.kept) {
+      console.error(`[runtime] Left dispatch directory ${name}${threadId ? ` of thread ${threadId}` : ''} in place: `
+        + (error ?? `the end of processes ${survivors.join(', ')} cannot be confirmed`));
+    }
   } catch (err: any) {
     console.error(`[runtime] Could not sweep the snapshot root: ${err.message}`);
   }
