@@ -128,6 +128,13 @@ def _canonical(rows) -> list[str]:
     return sorted(json.dumps(r, sort_keys=True) for r in rows)
 
 
+def _read(rows) -> list[dict]:
+    """The rows of statements read from a record. A delivery's ``produced`` is
+    also a second statement, inferred from its inverse, and trace gives each
+    statement its own row."""
+    return [r for r in rows if not r.get('inferredBy')]
+
+
 def _seed(alayer, *, grandchild=False):
     """Story S with subtask T, as REQ-01 sets it: T implements the fixture's
     REQ-03, and has a pull request with its merge commit and the session that
@@ -187,9 +194,9 @@ def test_a_childs_trace_holds_none_of_its_parents_or_siblings_rows(alayer):
     for name in ('story', 'sibling'):
         assert f'urn:vertair:comment:{s["comments"][name]}' not in reached, name
     assert not {WI + s['story'], WI + s['sibling']} & reached
-    # its own record of the shared commit, once, from itself
+    # its own record of the shared commit, read once, from itself
     shared = [r for r in rows if r['to'] == f'urn:vertair:commit:{SHARED}']
-    assert [(r['from'], r.get('through')) for r in shared] == [(WI + s['subtask'], None)]
+    assert [(r['from'], r.get('through')) for r in _read(shared)] == [(WI + s['subtask'], None)]
 
 
 # --- REQ-01 ---------------------------------------------------------------------------------
@@ -237,7 +244,7 @@ def test_a_commit_reached_two_ways_gives_one_row_for_each(alayer):
     story, subtask, sibling = WI + s['story'], WI + s['subtask'], WI + s['sibling']
     rows = alayer.trace(story)
     shared = [r for r in rows if r['relation'] == aig('produced') and r['to'] == f'urn:vertair:commit:{SHARED}']
-    ways = sorted((r['from'], r.get('through') or '') for r in shared)
+    ways = sorted((r['from'], r.get('through') or '') for r in _read(shared))
     assert ways == sorted([(story, ''), (subtask, subtask), (sibling, sibling)]), ways
     # the story and one subtask: one row with ?through and one without
     assert len([w for w in ways if w[1] == '']) == 1
@@ -260,7 +267,7 @@ def test_trace_on_a_story_reaches_nothing_through_a_grandchild(alayer):
     # a subtask with a child of its own shows that child's rows, one level down and labelled
     rows = alayer.trace(WI + s['subtask'])
     own = [r for r in rows if r['to'] == f'urn:vertair:commit:{OWN}']
-    assert [(r['from'], r['through'], r['node']) for r in own] == [(grandchild, grandchild, WI + s['subtask'])]
+    assert [(r['from'], r['through'], r['node']) for r in _read(own)] == [(grandchild, grandchild, WI + s['subtask'])]
 
 
 # --- REQ-04 ---------------------------------------------------------------------------------
