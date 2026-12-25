@@ -30,7 +30,10 @@ const QUERY = `query($owner: String!, $name: String!, $base: String!, $ref: Stri
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, baseRefName: $base, first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
-      nodes { url headRefOid mergeable }
+      nodes {
+        url headRefOid mergeable
+        commits(last: 1) { nodes { commit { oid status { context(name: "continuous-integration/jenkins/pr-merge") { state } } } } }
+      }
     }
     ref(qualifiedName: $ref) { target { oid } }
   }
@@ -43,6 +46,20 @@ const MERGE_STATES = { CONFLICTING: 'conflicting', MERGEABLE: 'mergeable', UNKNO
 function mergeState(value) {
   return Object.hasOwn(MERGE_STATES, value) ? MERGE_STATES[value] : 'unknown';
 }
+
+// Whether the CI server has posted a status for the pull request's head commit
+// (Delivery Monitoring REQ-02): true for a status of any state, a pending one
+// included, and false for none. Null when the answer does not say, which is also
+// when its last commit is not its head.
+function hasBuild(node) {
+  const last = node.commits && node.commits.nodes && node.commits.nodes[0];
+  const commit = last && last.commit;
+  if (!commit || commit.oid !== node.headRefOid || commit.status === undefined) return null;
+  return Boolean(commit.status && commit.status.context);
+}
+
+// The longest text of a source's error that a log line gets.
+const MAX_ERROR_TEXT = 300;
 
 // The wait that follows a rate-limit answer, per token. The key is a hash of the
 // token, so the map holds nothing that is a credential. The wait is per token and
@@ -76,6 +93,16 @@ function scrub(text, token) {
   return token ? String(text).split(token).join('[token]') : String(text);
 }
 
+// The first error an answer names, such as a permission the token lacks: its type
+// and its message, on one line and cut short. '' when the answer names none.
+function firstError(response, token) {
+  const errors = response.data && response.data.errors;
+  const error = Array.isArray(errors) && errors[0];
+  if (!error) return '';
+  const text = [error.type, error.message].filter(part => typeof part === 'string').join(': ');
+  return scrub(text, token).replace(/\s+/g, ' ').trim().slice(0, MAX_ERROR_TEXT);
+}
+
 // Reads a rate-limit answer, or returns null when the answer is none. A status of
 // 200 is no proof of an answer, so the body's errors are read too. The wait comes
 // from `retry-after` (seconds) or else `x-ratelimit-reset` (UTC seconds).
@@ -102,8 +129,9 @@ function failure(name, projectName, cause, extra) {
 }
 
 // One check of one project. Resolves to
-//   { ok: true, integrationHead, changeRequests: [{ url, headCommit, mergeState }] }
-// where mergeState is 'conflicting', 'mergeable' or 'unknown', or to
+//   { ok: true, integrationHead, changeRequests: [{ url, headCommit, mergeState, hasBuild }] }
+// where mergeState is 'conflicting', 'mergeable' or 'unknown', and hasBuild is
+// true, false or null for unknown, or to
 //   { ok: false, failure, cause, until? }
 // with failure one of 'no-token', 'no-repository', 'rate-limited' (until is the
 // time in ms when requests may start again) and 'request-failed'. A check makes
@@ -160,12 +188,13 @@ async function readChangeRequests(projectName, { repository, integrationBranch =
       && response.data.data.repository;
     const connection = repo && repo.pullRequests;
     if (!connection || !Array.isArray(connection.nodes)) {
-      return failure('request-failed', projectName, `status ${response.status}, with no pull requests in the answer`);
+      const error = firstError(response, token);
+      return failure('request-failed', projectName, `status ${response.status}, ${error ? `with the error ${error}` : 'with no pull requests in the answer'}`);
     }
 
     if (after === null) integrationHead = (repo.ref && repo.ref.target && repo.ref.target.oid) || null;
     for (const node of connection.nodes) {
-      changeRequests.push({ url: node.url, headCommit: node.headRefOid, mergeState: mergeState(node.mergeable) });
+      changeRequests.push({ url: node.url, headCommit: node.headRefOid, mergeState: mergeState(node.mergeable), hasBuild: hasBuild(node) });
     }
 
     const page = connection.pageInfo || {};

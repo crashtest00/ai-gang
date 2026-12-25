@@ -290,6 +290,12 @@ function parseModules(found, root, initialProblems) {
 // A project's optional `tools` list is its tool policy (Agent Definitions
 // REQ-08): a requested tool is granted only if the list names it. A project
 // with no `tools` list allows every requested tool.
+//
+// A project's optional `stallMinutes` object holds its bounds for the stall
+// checks, each a whole number above zero (Delivery Monitoring REQ-01). A bound
+// it leaves out has its default.
+const DEFAULT_STALL_MINUTES = Object.freeze({ pullRequestBuild: 60, verification: 90 });
+
 function parseProjects(raw, file, cat) {
   const errors = [];
   const list = Array.isArray(raw.projects) ? raw.projects : null;
@@ -318,11 +324,25 @@ function parseProjects(raw, file, cat) {
     if (entry.tools !== undefined && !(Array.isArray(entry.tools) && entry.tools.every(t => typeof t === 'string'))) {
       errors.push(`${where}.tools must be a list of tool names when present (project: ${entry.name})`);
     }
+    const stallMinutes = { ...DEFAULT_STALL_MINUTES };
+    if (entry.stallMinutes !== undefined) {
+      if (!entry.stallMinutes || typeof entry.stallMinutes !== 'object' || Array.isArray(entry.stallMinutes)) {
+        errors.push(`${where}.stallMinutes must be an object when present (project: ${entry.name})`);
+      } else {
+        for (const field of Object.keys(DEFAULT_STALL_MINUTES)) {
+          const value = entry.stallMinutes[field];
+          if (value === undefined) continue;
+          if (Number.isInteger(value) && value > 0) stallMinutes[field] = value;
+          else errors.push(`${where}.stallMinutes.${field} must be a whole number above zero when present (project: ${entry.name})`);
+        }
+      }
+    }
     byName.set(entry.name, {
       name: entry.name,
       jiraProjectKey: entry.jiraProjectKey || null,
       agents: agentIds || [],
       tools: Array.isArray(entry.tools) ? [...entry.tools] : null,
+      stallMinutes,
     });
   });
 

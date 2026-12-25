@@ -89,8 +89,8 @@ test('REQ-01: a check makes one request and returns the pull requests, their mer
     ok: true,
     integrationHead: 'abc',
     changeRequests: [
-      { url: 'https://github.com/acme/widgets/pull/1', headCommit: 'head1', mergeState: 'conflicting' },
-      { url: 'https://github.com/acme/widgets/pull/2', headCommit: 'head2', mergeState: 'mergeable' },
+      { url: 'https://github.com/acme/widgets/pull/1', headCommit: 'head1', mergeState: 'conflicting', hasBuild: null },
+      { url: 'https://github.com/acme/widgets/pull/2', headCommit: 'head2', mergeState: 'mergeable', hasBuild: null },
     ],
   });
   assert.equal(source.requests.length, 1);
@@ -340,4 +340,96 @@ test('REQ-04: the sequence unknown, conflicting, unknown, conflicting is read as
   }
 
   assert.deepEqual(seen, ['unknown', 'conflicting', 'unknown', 'conflicting', 'mergeable']);
+});
+
+// ---------------------------------------------------------------------------
+// Delivery Monitoring REQ-02 — the status of the pull-request build
+// ---------------------------------------------------------------------------
+
+// A pull request whose last commit is `oid`, with the given `status` field.
+const withStatus = (n, status, oid = `head${n}`) => ({ ...PR(n, 'MERGEABLE'), commits: { nodes: [{ commit: { oid, status } }] } });
+
+test('Delivery Monitoring REQ-02: a status of any state is a build, none is not, and an answer that does not say is null', async (t) => {
+  projectsWith(t, { alpha: envOf(newToken()) });
+  const source = await standIn(() => page([
+    withStatus(1, { context: { state: 'PENDING' } }), withStatus(2, { context: { state: 'FAILURE' } }), withStatus(3, { context: { state: 'SUCCESS' } }),
+    // no status at all, and statuses of other contexts only
+    withStatus(4, null), withStatus(5, { context: null }),
+    // the last commit is not the head, no commit, and no status field
+    withStatus(6, { context: { state: 'SUCCESS' } }, 'an-older-commit'), withStatus(7, null, 'an-older-commit'),
+    { ...PR(8, 'MERGEABLE'), commits: { nodes: [] } }, withStatus(9, undefined),
+  ]));
+  t.after(source.close);
+
+  const result = await readChangeRequests('alpha', { repository: REPO, apiUrl: source.url });
+
+  assert.deepEqual(result.changeRequests.map(c => c.hasBuild), [true, true, true, false, false, null, null, null, null]);
+  assert.match(source.requests[0].body.query, /commits\(last: 1\) \{ nodes \{ commit \{ oid status \{ context\(name: "continuous-integration\/jenkins\/pr-merge"\) \{ state \} \} \} \} \}/);
+});
+
+test('Delivery Monitoring REQ-02: a check sends the source as many requests with ten stalled pull requests as with none', async (t) => {
+  projectsWith(t, { alpha: envOf(newToken()) });
+  captureConsole(t);
+  const redis = require('./redis');
+  const registry = require('./registry');
+  const admission = require('./admission');
+  const canonicalWorkItems = require('./canonicalWorkItems');
+  const { checkProject } = require('./conflictRecovery');
+  const numbers = Array.from({ length: 10 }, (_, i) => i + 1);
+  const store = new Map([[admission.recordsKey('flights', 'alpha'), JSON.stringify(Object.fromEntries(numbers.map(n =>
+    [`item-${n}`, { workItemId: `item-${n}`, dispatchId: `d-${n}`, admittedAt: new Date().toISOString(), statusRowId: null }])))]]);
+  const comments = [];
+  t.mock.method(redis, 'getClient', () => ({ get: async key => store.get(key) ?? null, set: async (key, value) => { store.set(key, value); } }));
+  t.mock.method(registry, 'getProject', () => ({ stallMinutes: { pullRequestBuild: 60, verification: 90 } }));
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async id => ({
+    id, project: 'alpha', status: 'in-review', history: [], links: [], assignee_agent_id: 'backend-agent',
+    artifacts: [{ artifact_type: 'pull_request', reference: PR(id.split('-')[1]).url, created_at: new Date().toISOString() }],
+  }));
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload) => { comments.push(payload); });
+
+  let status = { context: { state: 'SUCCESS' } };
+  const source = await standIn(() => page(numbers.map(n => withStatus(n, status))));
+  t.after(source.close);
+  const start = Date.now();
+  const check = async minutes => {
+    const before = source.requests.length;
+    await checkProject('alpha', {
+      now: () => start + minutes * 60_000,
+      read: name => readChangeRequests(name, { repository: REPO, apiUrl: source.url }),
+    });
+    return source.requests.length - before;
+  };
+
+  assert.equal(await check(0), 1);
+  assert.equal(comments.length, 0);
+  status = null;
+  assert.deepEqual([await check(5), await check(65), await check(70)], [1, 1, 1]);
+  assert.equal(comments.length, 10);
+});
+
+test('Delivery Monitoring REQ-02: an answer with errors is logged with the first error\'s type and message, and with no token', async (t) => {
+  const token = newToken();
+  projectsWith(t, { alpha: envOf(token) });
+  const lines = captureConsole(t);
+  const answers = [
+    [{ type: 'FORBIDDEN', message: `Resource not accessible\n by ${token}`, path: ['a-path'] }, { type: 'OTHER', message: 'a second error' }],
+    [{ message: `${'x'.repeat(290)}${token}` }],
+    [null],
+    'not a list',
+  ];
+  const source = await standIn((req, n) => ({ status: 200, body: { data: { repository: { secret: 'the-answer' } }, errors: answers[n - 1] } }));
+  t.after(source.close);
+  const causes = [];
+  for (let i = 0; i < answers.length; i += 1) {
+    const result = await readChangeRequests('alpha', { repository: REPO, apiUrl: source.url });
+    assert.equal(result.failure, 'request-failed');
+    causes.push(result.cause);
+  }
+
+  assert.equal(causes[0], 'status 200, with the error FORBIDDEN: Resource not accessible by [token]');
+  assert.ok(lines[0].includes(causes[0]));
+  assert.ok(causes[1].length < 340);
+  assert.deepEqual(causes.slice(2), Array(2).fill('status 200, with no pull requests in the answer'));
+  const written = lines.concat(causes).join('\n');
+  for (const text of [token, token.slice(0, 10), 'the-answer', 'a-path', 'a second error']) assert.equal(written.includes(text), false);
 });

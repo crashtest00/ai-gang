@@ -323,11 +323,12 @@ test('REQ-01: with Core unreachable at start-up nothing is admitted until the re
   w.redis.delete(admission.recordsKey('flights', PROJECT));
   w.restart();
   admission.listProjectWorkItems.mock.mockImplementation(async () => { throw new Error('connect ECONNREFUSED'); });
-  await admission.rebuildNow(PROJECT);
+  assert.equal(await admission.rebuildNow(PROJECT), false);
   assert.match(w.errors.join('\n'), /could not be rebuilt/);
   await assert.rejects(arrive('B', 'ev-b'), /ECONNREFUSED/);
   assert.equal(w.sentTo('B'), 0);
   admission.listProjectWorkItems.mock.mockImplementation(async () => Object.values(w.items));
+  assert.equal(await admission.rebuildNow(PROJECT), true);
   await arrive('B', 'ev-b');
   assert.equal(w.sentTo('B'), 1);
   assert.deepEqual(Object.keys(w.records('flights')).sort(), ['A', 'B']);

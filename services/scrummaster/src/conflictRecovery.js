@@ -3,7 +3,8 @@
 // Conflict Recovery: what a check of a project's open pull requests does
 // (REQ-03, REQ-05 to REQ-08), and the repair marks of the pipeline retry
 // (REQ-09). changeRequests.js reads the pull requests and runs the timer.
-// gateway.js's redispatchImplementationOwner makes the dispatch.
+// gateway.js's redispatchImplementationOwner makes the dispatch. The same check
+// hands what it read to stallChecks.js (Delivery Monitoring REQ-01).
 //
 // THE RECORD. One Redis string per project, kept and written as admission.js's
 // records are: one JSON object, every write inside
@@ -31,6 +32,7 @@ const registry = require('./registry');
 const admission = require('./admission');
 const canonicalWorkItems = require('./canonicalWorkItems');
 const { readChangeRequests, startChangeRequestChecks } = require('./changeRequests');
+const stallChecks = require('./stallChecks');
 
 // REQ-08: the conflict dispatches one pull request gets before a person is
 // asked, while it never reads mergeable.
@@ -173,15 +175,35 @@ async function checkProject(project, { read = readChangeRequests, now = Date.now
   // through gateway.js.
   const { projectRepository } = require('./dispatchConsumer');
   const answer = await read(project, { repository: projectRepository(project) });
-  // The reading has logged why. A failed check changes nothing (REQ-02).
-  if (!answer.ok) return;
+  const open = answer.ok && new Map(answer.changeRequests.map(request => [normalizeReference(request.url), request]));
+  const at = now();
+  // Core is read at most once, by the first of the two that needs it.
+  let state = null;
+  const readState = () => { state = state || readProjectState(project); return state; };
+  // Conflict Recovery first: it acts on what the source said, which grows older
+  // while the stall checks read Core.
+  try {
+    // The reading has logged why. A failed check changes nothing (REQ-02).
+    if (open) await recoverConflicts(project, open, answer.integrationHead, readState, now);
+  } finally {
+    await checkStalls(project, open, readState, at);
+  }
+}
 
-  const open = new Map(answer.changeRequests.map(request => [normalizeReference(request.url), request]));
+// What one check reads from Core: whether the flight records are right, the
+// holds, and every item in flight. The holds are read before the items:
+// stallChecks.js's checkVerifications says why.
+async function readProjectState(project) {
+  const rebuilt = await admission.rebuildNow(project);
+  const holds = await admission.readHolds(project);
+  return { rebuilt, holds, items: await readItemsInFlight(project) };
+}
+
+async function recoverConflicts(project, open, integrationHead, readState, now) {
   const conflicting = [...open].filter(([, request]) => request.mergeState === 'conflicting');
   if (conflicting.length === 0 && Object.keys(await readConflicts(project)).length === 0) return;
 
-  await admission.rebuildNow(project);
-  const items = await readItemsInFlight(project);
+  const { items } = await readState();
   await removeEndedRecords(project, open, items);
   const sentBack = new Set();
   for (const [url, request] of conflicting) {
@@ -189,12 +211,38 @@ async function checkProject(project, { read = readChangeRequests, now = Date.now
     // A second conflict of the same item waits for the turn the first one got.
     if (!item || sentBack.has(item.full.id)) continue;
     try {
-      if (await recover(project, url, request, item, answer.integrationHead, now)) sentBack.add(item.full.id);
+      if (await recover(project, url, request, item, integrationHead, now)) sentBack.add(item.full.id);
     } catch (err) {
       sentBack.add(item.full.id);
       console.error(`[conflict] ${project}: ${request.url} on ${item.full.id} was not finished (${err.message}) — the next check tries again`);
     }
   }
+}
+
+// Delivery Monitoring REQ-01: both stall checks, at every check of the project.
+// `open` is false when the source could not be read, and the verifications,
+// which only Core knows, are still checked. An error in one check does not stop
+// the other. Without right flight records an item in flight can be missing, so
+// neither check runs.
+async function checkStalls(project, open, readState, at) {
+  const attempt = async (name, run) => {
+    try {
+      await run();
+    } catch (err) {
+      console.error(`[stalls] ${project}: ${name} could not be checked (${err.message}) — the next check tries again`);
+    }
+  };
+  await attempt('stalls', async () => {
+    const { rebuilt, holds, items } = await readState();
+    if (!rebuilt) throw new Error('the flight records are not rebuilt');
+    await attempt('verifications', () => stallChecks.checkVerifications(project, { items, holds, now: at }));
+    if (!open) return;
+    const matched = [...open]
+      .map(([url, request]) => ({ url, request, item: firstRecorder(items, url) }))
+      .filter(({ item }) => item)
+      .map(({ url, request, item }) => ({ url, request, full: item.full }));
+    await attempt('pull request builds', () => stallChecks.checkPullRequestBuilds(project, { matched, holds, now: at }));
+  });
 }
 
 // REQ-06: a record ends when its pull request reads mergeable or is no longer
@@ -315,9 +363,10 @@ function comment(full, sourceMessageId, text) {
   });
 }
 
-// REQ-01: the timer over every registered project. Returns `{ stop }`.
-function startConflictChecks() {
-  return startChangeRequestChecks({ projects: () => registry.getProjectNames(), check: name => checkProject(name) });
+// REQ-01: the timer over every registered project. `options` are checkProject's,
+// for tests. Returns `{ stop }`.
+function startConflictChecks(options) {
+  return startChangeRequestChecks({ projects: () => registry.getProjectNames(), check: name => checkProject(name, options) });
 }
 
 // ---------------------------------------------------------------------------
