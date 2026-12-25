@@ -36,7 +36,7 @@ from django.utils import timezone
 
 from . import envelope as envelope_module
 from . import jira_writer, project_config, redis_client, registry, status_vocabulary, store, write_gate
-from .models import BetaDeploymentRecord
+from .models import BetaDeploymentRecord, WebhookFailure, WorkItem
 from .streams import publish
 
 logger = logging.getLogger(__name__)
@@ -170,10 +170,35 @@ def evidence_comment_body(payload: dict[str, Any]) -> str:
     return '\n'.join(lines)
 
 
+def _delivered_status(item: WorkItem) -> str:
+    """The status a deployment report gives a delivered item
+    (subtask-completion.md REQ-01): `done` for a subtask, which is an item
+    whose direct parent is a story, and `in-review` for every other item.
+    Only the direct parent's type counts. The child of a subtask waits at
+    `in-review`, because completing it could let the rollup finish the
+    subtask before the subtask's own pull request is delivered."""
+    parent = store.get_work_item(item.parent_id) if item.parent_id else None
+    return 'done' if parent is not None and parent.type == 'story' else 'in-review'
+
+
+def _record_status_failure(item: WorkItem, reason: str, payload: dict[str, Any], *, completion_key: str) -> None:
+    """One webhook failure of the `status` step for one report and one work
+    item: a report repeated after Core stopped part-way adds no second one
+    (subtask-completion.md REQ-06)."""
+    if WebhookFailure.objects.filter(
+            work_item_id=item.id, payload__step=STEP_STATUS, payload__completion_key=completion_key).exists():
+        return
+    jira_writer.record_webhook_failure(
+        item, reason,
+        {'step': STEP_STATUS, 'build_identifier': payload.get('build_identifier'),
+         'completion_key': completion_key},
+    )
+
+
 def apply_beta_deployment_to_work_item(work_item_id, payload: dict[str, Any], *,
                                         completion_key: str) -> None:
-    """REQ-05's evidence comment and REQ-04's `in-review` transition for one
-    resolved work item, evidence first — the ordering `Jenkinsfile.template`
+    """REQ-05's evidence comment and REQ-04's transition for one resolved
+    work item, to the status `_delivered_status` gives it, evidence first — the ordering `Jenkinsfile.template`
     guaranteed for free with one sequential shell loop and that two
     independently consumed events would lose. Both calls carry the same
     `completion_key` (`<sourceMessageId>:<workItemId>`): the comment path's
@@ -192,9 +217,11 @@ def apply_beta_deployment_to_work_item(work_item_id, payload: dict[str, Any], *,
     baseline status* (a custom status resolves to its baseline first,
     `status_vocabulary.baseline_of`), not the project's mode:
 
-      already `in-review`  the write already took effect — do nothing
-                            further, record no webhook failure;
-      `done`/`cancelled`/`failed`  no legal transition — the evidence
+      already the target status  the write already took effect — do
+                            nothing further, record no webhook failure. For
+                            a subtask that is `done`, whoever moved it
+                            there, so a subtask at `in-review` still moves;
+      any other of `done`/`cancelled`/`failed`  no legal transition — the evidence
                             comment above still lands, `transition_status`
                             is not called, and exactly one webhook failure
                             is recorded naming this work item and the
@@ -206,7 +233,7 @@ def apply_beta_deployment_to_work_item(work_item_id, payload: dict[str, Any], *,
                             consumer).
 
     A Jira-mode push's OWN missing-transition outcome (the ticket offers no
-    In Review transition) is `jira_writer`'s to record, inside
+    transition to the target status) is `jira_writer`'s to record, inside
     `transition_status`'s push branch — not duplicated here."""
     item = store.get_work_item(work_item_id)
     if item is None:
@@ -229,33 +256,35 @@ def apply_beta_deployment_to_work_item(work_item_id, payload: dict[str, Any], *,
     custom_statuses = project_config.get_custom_statuses(item.project)
     baseline = status_vocabulary.baseline_of(item.status, custom_statuses)
 
-    if baseline == 'in-review':
+    target = _delivered_status(item)
+
+    if baseline == target:
         return
 
     if baseline in status_vocabulary.TERMINAL_STATUSES:
-        jira_writer.record_webhook_failure(
+        _record_status_failure(
             item,
-            f'beta deployment: work item {work_item_id} has no legal transition to "in-review" '
+            f'beta deployment: work item {work_item_id} has no legal transition to "{target}" '
             f'(status is "{item.status}")',
-            {'step': STEP_STATUS, 'build_identifier': payload.get('build_identifier')},
+            payload, completion_key=completion_key,
         )
         return
 
     try:
         store.transition_status(
-            work_item_id, 'in-review', actor=BETA_EVIDENCE_AUTHOR,
+            work_item_id, target, actor=BETA_EVIDENCE_AUTHOR,
             origin=write_gate.Origins.DIRECT, completion_key=completion_key,
         )
     except (store.ValidationError, jira_writer.JiraWriteRejectedError) as err:
         # REQ-04: a Jira-mode project whose map writes no Jira status for
-        # `in-review` has its push rejected by the writer as a validation
+        # the target has its push rejected by the writer as a validation
         # (`JiraWriteRejectedError`, which is not a `store.ValidationError`),
         # and the handler records it the same way.
-        jira_writer.record_webhook_failure(
+        _record_status_failure(
             item,
             f'beta deployment: transitionStatus raised a {type(err).__name__} for work item '
             f'{work_item_id}: {err}',
-            {'step': STEP_STATUS, 'build_identifier': payload.get('build_identifier')},
+            payload, completion_key=completion_key,
         )
 
 
