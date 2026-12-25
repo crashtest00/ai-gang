@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { FilterPanel } from '../components/FilterPanel';
 import { GateError } from '../platform/api';
 import { refusalText } from '../platform/library';
 import { readWorkItems, type GoverningDocument, type WorkItem } from '../platform/workItems';
@@ -132,19 +133,30 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
     const next = current.includes(status) ? current.filter((s) => s !== status) : columns.filter((s) => s === status || current.includes(s));
     set({ status: next.length === columns.length && columns.every((s) => next.includes(s)) ? undefined : next });
   };
+  // The filters set (BF-094). Project always has a value and does not count; Status counts once, when it hides a column.
+  const setCount = [route.type !== undefined, prd !== undefined, feature !== undefined, route.mine, shown.length !== columns.length].filter(Boolean).length;
+  const ready = projects !== null && project !== undefined;
 
   return (
     <div className="flex h-full min-h-0 flex-col px-6 py-6">
-      <h1 className="score-title m-0 mb-4">Tasks</h1>
-      {error !== null && (
-        <p role="alert" className="mb-4 rounded-control border border-destructive px-3 py-2 text-destructive">
-          {error}
-        </p>
-      )}
-      {projects !== null && projects.length === 0 && <p className="text-muted-foreground">No work items.</p>}
-      {projects !== null && project !== undefined && (
-        <>
-          <form aria-label="Filters" className="score-ui mb-4 flex flex-wrap items-end gap-4" onSubmit={(e) => e.preventDefault()}>
+      <FilterPanel
+        title="Tasks"
+        count={setCount}
+        ready={ready}
+        note={project}
+        notices={
+          <>
+            {error !== null && (
+              <p role="alert" className="mb-4 rounded-control border border-destructive px-3 py-2 text-destructive">
+                {error}
+              </p>
+            )}
+            {projects !== null && projects.length === 0 && <p className="text-muted-foreground">No work items.</p>}
+          </>
+        }
+      >
+        {projects !== null && project !== undefined && (
+          <>
             <label className="flex flex-col gap-1">
               Project
               <select value={project} onChange={(e) => set({ project: e.target.value, type: undefined, prd: undefined, feature: undefined })} className="rounded-control border border-border bg-surface-sunken px-2 py-1">
@@ -197,7 +209,11 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
                 </label>
               ))}
             </fieldset>
-          </form>
+          </>
+        )}
+      </FilterPanel>
+      {ready && (
+        <>
           {board === null ? (
             <p className="text-muted-foreground">Loading…</p>
           ) : (

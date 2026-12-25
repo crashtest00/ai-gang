@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { FilterPanel } from '../../components/FilterPanel';
 import { GateError } from '../../platform/api';
 import { readDecisions, type Decision } from '../../platform/decisions';
 import { refusalText } from '../../platform/library';
@@ -69,19 +70,27 @@ export function DecisionsView({ route, go, answers }: { route: DecisionsRoute; g
   }, [project, mine, closed, answers]);
 
   const set = (patch: Partial<DecisionsRoute>) => go({ ...route, ...patch });
+  // The filters set (BF-094): each one that differs from the view with no filter in the address (all projects, mine, open only).
+  const setCount = [project !== undefined, !mine, closed].filter(Boolean).length;
 
   return (
     <div className="px-6 py-6">
-      <h1 className="score-title m-0 mb-4">Decisions</h1>
-      {[error, projectsError].map(
-        (message, i) =>
-          message !== null && (
-            <p key={i} role="alert" className="mb-4 rounded-control border border-destructive px-3 py-2 text-destructive">
-              {message}
-            </p>
-          ),
-      )}
-      <form aria-label="Filters" className="score-ui mb-4 flex flex-wrap items-end gap-4" onSubmit={(e) => e.preventDefault()}>
+      <FilterPanel
+        title="Decisions"
+        count={setCount}
+        notices={
+          <>
+            {[error, projectsError].map(
+              (message, i) =>
+                message !== null && (
+                  <p key={i} role="alert" className="mb-4 rounded-control border border-destructive px-3 py-2 text-destructive">
+                    {message}
+                  </p>
+                ),
+            )}
+          </>
+        }
+      >
         <label className="flex flex-col gap-1">
           Project
           <select value={project ?? ''} onChange={(e) => set({ project: e.target.value === '' ? undefined : e.target.value })} className="rounded-control border border-border bg-surface-sunken px-2 py-1">
@@ -99,7 +108,7 @@ export function DecisionsView({ route, go, answers }: { route: DecisionsRoute; g
           <input type="checkbox" checked={closed} onChange={(e) => set({ closed: e.target.checked })} />
           Include closed decisions
         </label>
-      </form>
+      </FilterPanel>
       {rows === null && error === null && <p className="text-muted-foreground">Loading…</p>}
       {rows !== null && rows.length === 0 && <p className="text-muted-foreground">No decisions.</p>}
       {rows !== null && rows.length > 0 && (
