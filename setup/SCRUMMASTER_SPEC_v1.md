@@ -198,8 +198,8 @@ status onto. ScrumMaster's own vocabulary is the canonical one — `backlog`,
 | `Shovel Ready` | Ready for an agent to take (canonical `ready`)                                    |
 | `In Progress`  | Agent actively working                                                            |
 | `Blocked`      | Agent waiting for human clarification — note: also reflected in the Blocked field |
-| `In Review`    | Delivered to beta (canonical `in-review`), awaiting human review                  |
-| `Done`         | Accepted after review on beta; a human's move                                     |
+| `In Review`    | A story whose subtasks are all delivered, or any other item delivered to beta (canonical `in-review`), awaiting human review |
+| `Done`         | A subtask delivered to beta (set by `core`), or any other item accepted after review on beta (a human's move) |
 
 ### Webhook Triggers
 
@@ -650,7 +650,7 @@ what to do:
 | `working` | *(none)* | Plain progress comment (the text Part is posted as-is) |
 | `working` | any other value | Refused: a comment naming the unsupported operation and the ones that are supported, and the ticket is left Blocked |
 | `input-required` / `auth-required` | *(none — state carries the meaning)* | Set Blocked field + comment |
-| `completed` with a `pull-request` artifact | — | Post PR-opened comment only — no transition is made here, and the log reports the status the ticket actually holds; Jenkins owns the In Review transition |
+| `completed` with a `pull-request` artifact | — | Post PR-opened comment only — no transition is made here, and the log reports the status the ticket actually holds; `core` owns the transition on the deployment report: a subtask of a story moves to Done and any other item to In Review |
 | `completed` without an artifact | — | Post the closing comment, if any; a PM Agent task with every child `done` moves to `done` |
 | `failed` / `canceled` / `rejected` | — | Set Blocked field + comment identifying the terminal failure |
 

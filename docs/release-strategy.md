@@ -99,7 +99,7 @@ Tester reviews on the Beta VM → moves Story to Done
 Human creates a Jira Release ticket
     ↓
 The `core` service verifies `beta`'s queue is clean
-    (no story whose commits are on `beta` is still awaiting acceptance)
+    (no story waits for acceptance, and no open story has a delivered subtask on `beta`)
     ↓ clean
 Jenkins pins `beta`'s exact HEAD by creating `release/<sha>`
     ↓
@@ -116,6 +116,18 @@ Human opens the preview, reviews the exact candidate → moves
 Done authorizes Jenkins to merge the frozen PR and perform
     production promotion — no manual Jenkins or GitHub action required
 ```
+
+### Clearing the queue gate
+
+A subtask of a story moves to `done` when its pull request is deployed to `beta`, and its story waits at `in-review` for a person. The gate therefore refuses a release while a story is at `in-review`, and also while an open story has a delivered subtask. Each listed item has a way out:
+
+| Listed item | What the person does |
+|---|---|
+| A story at `in-review` | Accepts it by moving it to `done`, or rejects it and lets the rework finish |
+| A story delivered in part | Lets its remaining subtasks finish and accepts it, or moves it to `done` now to accept what is delivered, or moves it to `cancelled` |
+| Any other item at `in-review`, such as a delivered item with no parent | Moves it to `done` or `cancelled` |
+
+A story at `done`, `cancelled` or `failed` is never listed. Cancelling a story does not remove its code from `beta`, and the next release carries that code.
 
 ### The local release flow
 
@@ -176,7 +188,7 @@ Projects may choose to create native beta builds on every merge. This is a proje
 | Feature branch → `dev` | Automated tests pass and the PR merges |
 | `dev` → `beta` | Automatic on merge; no additional gate |
 | Story → Done | Tester accepts the change on beta; does not trigger promotion |
-| `beta` → `release/<sha>` | `beta`'s queue is clean — no story awaiting acceptance |
+| `beta` → `release/<sha>` | `beta`'s queue is clean — no story awaiting acceptance, and no open story delivered in part |
 | `release/<sha>` → `prod` | Release ticket moved to Done (human approval); `prod` remains protected, and Jenkins is permitted to merge only this frozen PR, not arbitrary PRs |
 | Store submission → Public release | Human approval unless explicitly configured otherwise |
 

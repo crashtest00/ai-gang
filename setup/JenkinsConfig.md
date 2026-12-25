@@ -180,8 +180,9 @@ after that build has ended:
    `refs/vertair/beta-deployed..dev`), the deployed SHA, the build
    identifier and the Beta URL — carrying no tracker identifier.
    `core` resolves each PR to its work item, posts the Beta URL + SHA +
-   build identifier as its evidence comment, and moves it to In Review,
-   through the outbound writer for a Jira-mode project, directly otherwise
+   build identifier as its evidence comment, and moves it to Done if it is
+   a subtask of a story (its story then waits at In Review for a person),
+   or to In Review otherwise, through the outbound writer for a Jira-mode project, directly otherwise
    (`canonical-delivery-state.md` REQ-01, REQ-04, REQ-05).
 
 Because the `dev` build works off `refs/vertair/beta-deployed..dev`, it copes

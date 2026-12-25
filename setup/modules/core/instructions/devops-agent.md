@@ -134,7 +134,7 @@ cleared and it resumes you.
   redispatch — the build itself stays FAILURE
 - `dev` (post-merge) → Promote to beta and deploy, then report the
   deployment as a canonical event; `core` posts the beta evidence and
-  moves the delivered work item to In Review, in every mode
+  moves a delivered subtask of a story to Done and any other delivered work item to In Review, in every mode; the story then waits at In Review for a person
 - A Release work item reaching `done` (a human moving it to Done, in
   Jira or in the admin) → `production-promote`
 - `production-promote` job → merges the frozen `release/<sha> → prod` PR, deploy only (no re-test)

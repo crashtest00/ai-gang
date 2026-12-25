@@ -11,7 +11,8 @@
 // can't do it all: the PR build IS the required status check that unlocks
 // the merge, and GitHub only performs that merge after the build has posted
 // its final status -- i.e. after the build has ended. So anything that must
-// happen *after* the merge (promote to beta, deploy, evidence, In Review)
+// happen *after* the merge (promote to beta, deploy, evidence, Done for a
+// subtask of a story and In Review for any other item)
 // has to live in the build the merge itself triggers:
 //
 //   1. PR build  (BRANCH_NAME = PR-N, CHANGE_ID set)
@@ -27,8 +28,9 @@
 //      commit in `refs/vertair/beta-deployed`, and publish ONE canonical
 //      `beta_deployed` event naming the pull requests that landed since the
 //      last recorded successful Beta deploy. The platform decides what
-//      follows from it -- the evidence comment and the move into review are
-//      made by the core service, not here.
+//      follows from it -- the evidence comment and the move to Done (a subtask
+//      of a story) or In Review (any other item) are made by the core service,
+//      not here.
 //
 //      `refs/vertair/beta-deployed` is the record of the last commit whose
 //      Beta deploy succeeded (BF-056). It is neither a branch nor a tag, so
@@ -363,7 +365,8 @@ pipeline {
         // SHA, the build identifier, the build url and the beta url -- which
         // the deploy step reported and the platform cannot derive. Nothing
         // tracker-shaped is in it, and nothing here writes
-        // to a tracker: the evidence comment and the move into review are
+        // to a tracker: the evidence comment and the move to Done (a subtask of
+        // a story) or In Review (any other item) are
         // the platform's, made in one handler, evidence first (REQ-04,
         // REQ-05).
         //

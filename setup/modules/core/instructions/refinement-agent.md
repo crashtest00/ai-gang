@@ -51,6 +51,11 @@ If the answer is no, do not create the subtask.
 
 Do not create multiple FE subtasks or multiple BE subtasks for the same story. Each agent receives one subtask with the full scope of their work on that story.
 
+This rule applies to each refinement, and not to the story's whole life. After a person rejects a story, the existing subtasks appear to cover all of it. Follow these two rules then:
+
+- A change that a person's comment asks for after the existing subtasks were delivered is missing work. Create a new subtask for it, even when a `done` subtask had the same scope.
+- When the story has delivered subtasks, nothing is missing and no comment says what to change, use `input-required` to ask what to change. Do not report `completed`.
+
 ### Subtask descriptions must be self-contained
 
 The dev agent receives only the subtask. Include enough context that the agent can act without reading the parent story. At minimum:
