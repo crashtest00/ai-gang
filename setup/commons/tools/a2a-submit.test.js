@@ -26,6 +26,7 @@ const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { createClient } = require('redis');
@@ -42,6 +43,7 @@ const DISPATCH_MESSAGE_ID = 'msg-dispatch-abc';
 // The harness session id every submission carries (REQ-12). Fixed, so no case
 // depends on whether the runner's own environment exports one.
 const SESSION_ID = '0a99a2fd-1c2b-4d3e-8f40-5a6b7c8d9e0f';
+const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 
 let client;
 let root;
@@ -285,7 +287,14 @@ for (const testCase of CASES) {
     else assert.equal(textPart(message).text, testCase.text);
 
     if (testCase.data === null) assert.equal(dataPart(message), undefined);
-    else assert.deepEqual(dataPart(message).data, testCase.data);
+    else {
+      // The one id the tool mints for the agent to name (RB REQ-01): checked
+      // as a UUID, then left out of the comparison of what the agent typed.
+      const { subtaskId, ...data } = dataPart(message).data;
+      if (testCase.data.operation === 'create_subtask') assert.match(subtaskId, UUID_PATTERN);
+      else assert.equal(subtaskId, undefined);
+      assert.deepEqual(data, testCase.data);
+    }
 
     // Nothing an agent typed is an id, and no argument in this case was one.
     assert.equal(testCase.args.some(a => a === TASK_ID || a === CONTEXT_ID || a === DISPATCH_MESSAGE_ID), false);
@@ -992,7 +1001,184 @@ test('AC-04: the help lists no create-subtask flag that takes a JSON payload', a
   const flags = [...block.matchAll(/--[a-z][a-z-]*/g)].map(m => m[0]);
   assert.ok(flags.includes('--agent'), 'the section lists the flags');
   for (const flag of flags) {
+    // `--writes-file` takes one path of the repository, not a file of content
+    // (Refinement Blockers and Write Sets REQ-03).
+    if (flag === '--writes-file') continue;
     assert.doesNotMatch(flag, /json|payload|stdin|body|file$/, `${flag} must not take a payload`);
   }
   assert.doesNotMatch(block, /\bJSON\b/i);
+});
+
+// ---------------------------------------------------------------------------
+// Refinement Blockers and Write Sets REQ-01 to REQ-04, against a stand-in Core
+// ---------------------------------------------------------------------------
+
+const SIBLING = '0b9d6a52-1f3c-4c0e-8f1a-2d5e6a7b8c9d';
+const OTHER_STORY_CHILD = '7c1e4d2a-9b3f-4a6e-8d10-5e2f3a4b6c71';
+const UNKNOWN_ID = '11111111-2222-4333-8444-555555555555';
+
+// A stand-in for Core's `GET /work-items?parentId=`: the children of each
+// story it knows, and a count of the requests it answered.
+async function standInCore(children) {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push(req.url);
+    const url = new URL(req.url, 'http://stand-in');
+    const parent = url.searchParams.get('parentId');
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify((children[parent] || []).map(id => ({ id, parent_id: parent }))));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    requests,
+    close: () => new Promise(resolve => server.close(resolve)),
+  };
+}
+
+// A port nothing listens on, for "Core is down".
+async function deadCoreUrl() {
+  const server = http.createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  await new Promise(resolve => server.close(resolve));
+  return url;
+}
+
+test('RB REQ-01: create-subtask prints a UUID as "subtask <id>" and the message carries the same UUID as subtaskId', async () => {
+  const dispatch = newDispatch();
+  const result = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE]);
+  const entry = await onlyEntry(result);
+  const printed = result.stdout.match(new RegExp(`, subtask (${UUID_PATTERN.source})\\)`));
+  assert.ok(printed, `the success line names the subtask: ${result.stdout}`);
+  assert.equal(dataPart(entry.payload.message).data.subtaskId, printed[1]);
+});
+
+test('RB REQ-01: two calls mint two different ids, and another operation sends none', async () => {
+  const dispatch = newDispatch();
+  const first = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE]);
+  const second = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE]);
+  const [a, b] = [first, second].map(r => r.stdout.match(new RegExp(`subtask (${UUID_PATTERN.source})`))[1]);
+  assert.notEqual(a, b);
+  const comment = await submit(dispatch, ['comment', '--text', 'x']);
+  assert.doesNotMatch(comment.stdout, /subtask /);
+});
+
+test('RB REQ-02: a blocker printed by an earlier call of the session is accepted without a request to Core', async () => {
+  const core = await standInCore({});
+  try {
+    const dispatch = newDispatch();
+    const env = { VERTAIR_CORE_URL: core.url };
+    const first = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE], { env });
+    const id = first.stdout.match(new RegExp(`subtask (${UUID_PATTERN.source})`))[1];
+    const second = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE, '--blocked-by', id, '--blocked-by', id], { env });
+    assert.equal(second.code, 0, second.stderr);
+    const [, entry] = await entries();
+    assert.deepEqual(dataPart(entry.payload.message).data.blockedBy, [id], 'duplicates are removed');
+    assert.deepEqual(core.requests, [], 'Core was not asked');
+  } finally {
+    await core.close();
+  }
+});
+
+test('RB REQ-02: a blocker that Core lists under the story is accepted', async () => {
+  const core = await standInCore({ [TASK_ID]: [SIBLING], 'OTHER-1': [OTHER_STORY_CHILD] });
+  try {
+    const dispatch = newDispatch();
+    const result = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE, '--blocked-by', SIBLING],
+      { env: { VERTAIR_CORE_URL: core.url } });
+    const entry = await onlyEntry(result);
+    assert.deepEqual(dataPart(entry.payload.message).data.blockedBy, [SIBLING]);
+    assert.deepEqual(core.requests, [`/work-items?parentId=${TASK_ID}`]);
+  } finally {
+    await core.close();
+  }
+});
+
+test('RB REQ-02: the story itself, a child of another story, an unknown id and the word "backend" are each refused, with nothing published', async () => {
+  const core = await standInCore({ [TASK_ID]: [SIBLING], 'OTHER-1': [OTHER_STORY_CHILD] });
+  try {
+    for (const value of [TASK_ID, OTHER_STORY_CHILD, UNKNOWN_ID, 'backend']) {
+      const dispatch = newDispatch();
+      const result = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE, '--blocked-by', SIBLING, '--blocked-by', value],
+        { env: { VERTAIR_CORE_URL: core.url } });
+      assert.notEqual(result.code, 0, value);
+      assert.ok(result.stderr.includes(`"${value}" is not a sibling subtask of this story`), `${value}: ${result.stderr}`);
+      assert.doesNotMatch(result.stderr, /could not be read/);
+      assert.equal(await client.xLen(STREAM), 0, `${value}: nothing on the stream`);
+    }
+  } finally {
+    await core.close();
+  }
+});
+
+test('RB REQ-02: an id outside the session record is refused as unreadable while Core is down', async () => {
+  const dispatch = newDispatch();
+  const result = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE, '--blocked-by', SIBLING],
+    { env: { VERTAIR_CORE_URL: await deadCoreUrl() } });
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, new RegExp(`"${SIBLING}" was not created by this session, and Core could not be read`));
+  assert.match(result.stderr, /Try again/);
+  assert.equal(await client.xLen(STREAM), 0);
+});
+
+test('RB REQ-02: an id the tool cannot record locally still succeeds, with a warning', async () => {
+  const dispatch = newDispatch();
+  const record = path.join(dispatch.stateDir, 'a2a-subtasks.json');
+  fs.mkdirSync(record);
+  fs.writeFileSync(path.join(record, 'occupied'), 'x');
+  const result = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /Published, but could not record subtask/);
+  assert.equal(await client.xLen(STREAM), 1);
+});
+
+test('RB REQ-03: --writes-file and --writes-service are carried as writesFiles and writesServices, without duplicates', async () => {
+  const dispatch = newDispatch();
+  const entry = await onlyEntry(await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE,
+    '--writes-file', 'src/api/', '--writes-file', 'src/api/users.ts', '--writes-file', 'src/api/',
+    '--writes-service', 'database', '--writes-service', 'database']));
+  const data = dataPart(entry.payload.message).data;
+  assert.deepEqual(data.writesFiles, ['src/api/', 'src/api/users.ts']);
+  assert.deepEqual(data.writesServices, ['database']);
+});
+
+test('RB REQ-03: --writes-service alone is refused, and with --writes-file it is accepted', async () => {
+  const dispatch = newDispatch();
+  const alone = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE, '--writes-service', 'database']);
+  assert.notEqual(alone.code, 0);
+  assert.match(alone.stderr, /--writes-service is given without --writes-file/);
+  assert.equal(await client.xLen(STREAM), 0);
+  const both = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE, '--writes-service', 'database', '--writes-file', 'db/schema.sql']);
+  assert.equal(both.code, 0, both.stderr);
+});
+
+test('RB REQ-03: a path that breaks the format is refused, naming the entry, and nothing is published', async () => {
+  for (const entry of ['', '/src/api', './src', 'src/../lib', 'src//api', 'src\\api', 'src/*.ts']) {
+    const dispatch = newDispatch();
+    const result = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE, '--writes-file', entry]);
+    assert.notEqual(result.code, 0, JSON.stringify(entry));
+    assert.ok(result.stderr.includes(`writesFiles entry "${entry}"`), `${JSON.stringify(entry)}: ${result.stderr}`);
+    assert.equal(await client.xLen(STREAM), 0);
+  }
+  const dispatch = newDispatch();
+  const brackets = await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE, '--writes-file', 'src/app/[id]/page.tsx', '--writes-file', 'CLAUDE.md']);
+  assert.equal(brackets.code, 0, brackets.stderr);
+});
+
+test('RB REQ-04: a create-subtask with no write-set flag carries neither field, which is the undeclared form', async () => {
+  const dispatch = newDispatch();
+  const entry = await onlyEntry(await submit(dispatch, ['create-subtask', ...CREATE_SUBTASK_COMPLETE]));
+  const data = dataPart(entry.payload.message).data;
+  assert.equal('writesFiles' in data, false);
+  assert.equal('writesServices' in data, false);
+  assert.equal('blockedBy' in data, false);
+});
+
+test('RB REQ-01 to REQ-03: the usage text and the skill document the three flags', async () => {
+  const dispatch = newDispatch();
+  const result = await submit(dispatch, ['help', 'create-subtask']);
+  for (const flag of ['--blocked-by', '--writes-file', '--writes-service']) {
+    assert.match(result.stdout, new RegExp(`${flag} <value> \\(repeatable\\)  optional`));
+  }
 });
