@@ -21,6 +21,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
+const net = require('node:net');
 const path = require('node:path');
 const { createClient } = require('redis');
 const { buildEnvelope, KIND } = require('./envelope');
@@ -86,6 +87,12 @@ async function waitFor(predicate, timeoutMs, label) {
     await sleep(20);
   }
   throw new Error(`timed out after ${timeoutMs} ms waiting for ${label}`);
+}
+
+async function withTimeout(promise, timeoutMs, label) {
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} did not return in ${timeoutMs} ms`)), timeoutMs); });
+  try { return await Promise.race([promise, late]); } finally { clearTimeout(timer); }
 }
 
 async function pendingCount(stream, group) {
@@ -999,4 +1006,140 @@ test('stop() called twice on one consumer returns without error the second time'
   await sleep(20);
   await consumer.stop();
   await assert.doesNotReject(() => consumer.stop());
+});
+
+// --- start() returns once the consumer reads ---------------------------------
+
+// A client whose duplicated connection, the consumer's read connection, is
+// `make()`'s.
+const readingThrough = make => clientWith({ duplicate: make });
+
+test('start() returns only once the read connection is open, so an entry added then reaches the consumer that has waited longest', async () => {
+  const { stream, group } = names();
+  await ensureGroup(client, stream, group);
+  let opened = false;
+  const slow = readingThrough(() => {
+    const read = client.duplicate();
+    const connect = read.connect.bind(read);
+    read.connect = async () => { await sleep(400); await connect(); opened = true; };
+    return read;
+  });
+  const gated = gatedHandler();
+  const consumer = createConsumer(slow, { ...QUIET, stream, group, consumerName: 'c', handler: gated.handler });
+  try {
+    await consumer.start();
+    assert.ok(opened, 'start() returned before the read connection was open');
+    const { messageIds, envelopes } = await publishAll(stream, 1);
+    await waitFor(() => gated.started.length === 1, 5000, 'the entry to start');
+    assert.deepEqual(gated.started, messageIds);
+    envelopes.forEach(gated.end);
+  } finally {
+    await consumer.stop();
+    await cleanup(stream, group);
+  }
+});
+
+test('a stop() while start() waits for the read connection ends both, and the consumer reads nothing', async () => {
+  const { stream, group } = names();
+  await ensureGroup(client, stream, group);
+  let connecting;
+  const reached = new Promise((r) => { connecting = r; });
+  // A server that accepts the connection and never answers, so the read
+  // connection stays between being asked for and being open.
+  const sockets = [];
+  const silent = net.createServer((s) => { sockets.push(s); s.on('error', () => {}); connecting(); });
+  await new Promise((r) => { silent.listen(0, '127.0.0.1', r); });
+  const stuck = readingThrough(() => createClient({ url: `redis://127.0.0.1:${silent.address().port}`, password: 'unanswered' }));
+  const gated = gatedHandler();
+  const consumer = createConsumer(stuck, { ...QUIET, stream, group, consumerName: 'c', handler: gated.handler });
+  try {
+    let returned = false;
+    const starting = consumer.start().then(() => { returned = true; });
+    await reached;
+    await sleep(100);
+    assert.equal(returned, false, 'start() waits while the connection is not open');
+    await withTimeout(consumer.stop(), 5000, 'stop()');
+    await withTimeout(starting, 5000, 'start()');
+    await publishAll(stream, 1);
+    await sleep(300);
+    assert.deepEqual(gated.started, []);
+    assert.equal(await client.xLen(stream), 1);
+    assert.equal(await pendingCount(stream, group), 0, 'the entry was never read');
+  } finally {
+    await consumer.stop();
+    sockets.forEach(s => s.destroy());
+    silent.close();
+    await cleanup(stream, group);
+  }
+});
+
+test('a stop() just before the read connection is asked for ends start(), and no read connection is opened', async () => {
+  const { stream, group } = names();
+  let consumer;
+  let stopping;
+  let creates = 0;
+  let duplicates = 0;
+  const held = new Proxy(client, {
+    get(target, key) {
+      if (key === 'duplicate') return () => { duplicates += 1; return target.duplicate(); };
+      if (key === 'xGroupCreate') {
+        return async (...args) => {
+          creates += 1;
+          // The second is the reading loop's own, right before it connects.
+          if (creates === 2) stopping = consumer.stop();
+          return target.xGroupCreate(...args);
+        };
+      }
+      const value = target[key];
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  consumer = createConsumer(held, { ...QUIET, stream, group, consumerName: 'c', handler: gatedHandler().handler });
+  try {
+    await withTimeout(consumer.start(), 5000, 'start()');
+    assert.ok(stopping, 'stop() was called during start()');
+    await withTimeout(stopping, 5000, 'stop()');
+    assert.equal(duplicates, 0);
+  } finally {
+    await consumer.stop();
+    await cleanup(stream, group);
+  }
+});
+
+test('with the read connection refused, start() returns after the first attempt and the consumer reads once it is accepted; stop() ends the attempts', async () => {
+  const { stream, group } = names();
+  await ensureGroup(client, stream, group);
+  const target = new URL(REDIS_URL);
+  // A relay to Redis, listening only once the test says so.
+  const sockets = new Set();
+  const relay = net.createServer((s) => {
+    const t = net.connect(Number(target.port), target.hostname);
+    for (const x of [s, t]) { sockets.add(x); x.on('error', () => {}); x.on('close', () => { s.destroy(); t.destroy(); }); }
+    s.pipe(t).pipe(s);
+  });
+  await new Promise((r) => { relay.listen(0, '127.0.0.1', r); });
+  const { port } = relay.address();
+  await new Promise((r) => { relay.close(r); });
+  const refused = readingThrough(() => createClient({ url: `redis://127.0.0.1:${port}` }));
+  const gated = gatedHandler();
+  const make = (consumerName) => createConsumer(refused, { ...QUIET, stream, group, consumerName, handler: gated.handler });
+  const stopped = make('stopped');
+  const consumer = make('c');
+  try {
+    await withTimeout(stopped.start(), 3000, 'start() with the connection refused');
+    await withTimeout(stopped.stop(), 5000, 'stop() between two attempts');
+    await withTimeout(consumer.start(), 3000, 'start() with the connection refused');
+    const { envelopes, messageIds } = await publishAll(stream, 1);
+    await sleep(200);
+    assert.deepEqual(gated.started, []);
+    await new Promise((r) => { relay.listen(port, '127.0.0.1', r); });
+    await waitFor(() => gated.started.length === 1, 10000, 'the entry to start once the connection is accepted');
+    assert.deepEqual(gated.started, messageIds);
+    envelopes.forEach(gated.end);
+  } finally {
+    await consumer.stop();
+    sockets.forEach(s => s.destroy());
+    relay.close();
+    await cleanup(stream, group);
+  }
 });

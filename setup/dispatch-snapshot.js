@@ -109,6 +109,17 @@ const MOUNT_SOURCE = '/agent-docs';
 // those two places already contain.
 const MOUNT_PATH = '/agent-docs';
 
+// The project's checkout as a text names it: `/workspace` where it is a whole
+// path of its own or the start of one, so `/workspace/src` and `/workspace.`
+// at the end of a sentence, and not `/workspaces`, `/workspace.bak`,
+// `/var/jenkins_home/workspace`, `$HOME/workspace` or `<project>/workspace`.
+const CHECKOUT_IN_TEXT = /(?<![\p{L}\p{N}_.~\-/})\]%@+]|<[^<>\s]*>)\/workspace(?![\p{L}\p{N}_\-~@+%]|\.[\p{L}\p{N}_])/gu;
+
+// Whether a text names a path in the project's checkout.
+function namesCheckout(text) {
+  return text.search(CHECKOUT_IN_TEXT) !== -1;
+}
+
 // Everything an agent reads during its session, as top-level entries of the
 // mount. Every one of them must be present: a dispatch that cannot carry one
 // cannot make REQ-02's promise about it, and failing the dispatch loudly is
@@ -297,9 +308,14 @@ function moduleToolsDirs(dispatchDir) {
  * Substitution is by split/join rather than String.replace, which would eat a
  * `$$` in the replacement — a temporary directory name can hold any character
  * `mkdtemp` produces.
+ *
+ * A writer's snapshot also names its working tree, `snapshot.tree`, which then
+ * takes the place of the project's checkout in the same two places (Writer
+ * Working Trees REQ-08). A verifier's names none, and its text keeps the
+ * checkout's path.
  */
 function rewriteAgentPaths(text, snapshot) {
-  let out = text;
+  let out = snapshot.tree ? text.replace(CHECKOUT_IN_TEXT, () => snapshot.tree) : text;
   for (const entry of snapshot.entries) {
     out = out.split(`${MOUNT_PATH}/${entry}`).join(path.join(snapshot.dispatchDir, entry));
   }
@@ -378,8 +394,11 @@ function keepEffectiveSkills(dispatchDir, skills) {
  * `skills`, when given, is the dispatch's effective skills: the snapshot's
  * `commons/skills/` then holds those and no others (keepEffectiveSkills).
  * Without it the commons' skills are copied as they are.
+ *
+ * `tree`, when given, is the writer's working tree, which the snapshot's
+ * documents then name in place of the checkout (rewriteAgentPaths).
  */
-function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries = SNAPSHOT_ENTRIES, skills } = {}) {
+function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries = SNAPSHOT_ENTRIES, skills, tree } = {}) {
   fs.mkdirSync(root, { recursive: true });
   const dispatchDir = fs.mkdtempSync(path.join(root, `dispatch-${process.pid}-${processStart(process.pid)}-`));
   // `mkdtemp` has already minted the directory, so everything after it runs
@@ -422,6 +441,7 @@ function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries =
       entries: [...entries],
       executables,
       version: hashSnapshot(dispatchDir, entries),
+      tree,
     };
     snapshot.rewritten = rewriteSnapshottedDocs(snapshot);
     return snapshot;
@@ -555,4 +575,5 @@ module.exports = {
   processStart,
   pruneSnapshotRoot,
   hashSnapshot,
+  namesCheckout,
 };

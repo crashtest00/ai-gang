@@ -2,10 +2,9 @@
 // binding's launch run once, from a per-turn snapshot of the agent-docs
 // mount, with the prompt on standard input, under a wall-clock cap.
 //
-// The checkout (setup/runtime/checkout.ts): a writer's turn holds the
-// project's checkout lock in Core for the whole turn and runs in the
-// checkout; a verifier's turn runs in a snapshot of it, with no remote and no
-// repository credential.
+// Where a turn works (setup/runtime/checkout.ts): a writer's turn runs in its
+// thread's own working tree (setup/runtime/trees.ts), and a verifier's in a
+// snapshot of the checkout, with no remote and no repository credential.
 //
 // What a turn reads and writes is its own (Concurrent Sessions REQ-04 to
 // REQ-06): its dispatch directory holds its skills and the record of its
@@ -18,9 +17,11 @@
 // in its subreaper mode, `tini -s`, as the root of a process session of its
 // own. Turn.cancel(), which the lease calls on a cancel (setup/runtime/
 // lease.ts) and the wall-clock cap calls at the cap, walks the root's process
-// tree until none of it is left. A writer whose processes cannot be confirmed
-// ended keeps the checkout lock, so the next writer does not start until an
-// operator removes it. Output the turn writes after its cancel is not kept.
+// tree until none of it is left. Output the turn writes after its cancel is
+// not kept. A turn in a project container that ended by itself has whatever it
+// left running ended too, before its files are tidied. When the processes
+// cannot be confirmed ended, a writer's tree is held, and only its own thread
+// waits (Writer Working Trees REQ-05).
 //
 // Out of memory (Concurrent Sessions REQ-08): every process of a turn has the
 // kernel's highest out-of-memory score adjustment, so one of them is killed
@@ -34,8 +35,10 @@ import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 import { killTree } from './cancel.ts';
 import type { KillResult, SignalName } from './cancel.ts';
-import { checkoutRole, makeSnapshot, takeCheckoutLock, verifierEnv } from './checkout.ts';
-import type { CheckoutLock, Snapshot } from './checkout.ts';
+import { checkoutRole, makeSnapshot, verifierEnv } from './checkout.ts';
+import type { Snapshot } from './checkout.ts';
+import { openTree, ports, TreeHeld, turnStarted } from './trees.ts';
+import type { Tree } from './trees.ts';
 import { launchWithSkills, sessionCommand } from './launch.ts';
 import type { Launch } from './launch.ts';
 
@@ -129,6 +132,33 @@ async function endProcesses(rootPid: number | null, dispatchDir: string, agentId
     pids = await processesOf(dispatchDir, agentId, launcher);
   }
   return { confirmed: true, found, survivors: [], elapsedMs: Date.now() - started };
+}
+
+// The processes of a turn whose end could not be confirmed, and why.
+interface Left { survivors: number[]; reason: string }
+
+const unended = (survivors: number[]): Left => ({ survivors, reason: `processes ${survivors.join(', ')} could not be confirmed ended` });
+const walkFailed = (err: any): Left => ({ survivors: [], reason: `the process walk failed: ${err.message}` });
+
+// Ends what a turn in a project container left running once its harness had
+// ended: any process of its dispatch directory, and, for a writer, any other
+// of its working tree. Null when none is left.
+async function endRest(dispatchDir: string, tree: Tree | null, spec: TurnSpec): Promise<Left | null> {
+  try {
+    const end = await endProcesses(null, dispatchDir, spec.launch.agentId, spec.graceMs);
+    if (!end.confirmed) return unended(end.survivors);
+    let found = end.found;
+    for (let pids = tree?.processes() ?? []; pids.length; pids = tree!.processes()) {
+      const ends = await Promise.all(pids.map(pid => killTree(pid, { graceMs: spec.graceMs })));
+      found += pids.length;
+      const survivors = [...new Set(ends.flatMap(e => e.survivors))];
+      if (survivors.length) return unended(survivors);
+    }
+    if (found) console.log(`[runtime] The turn on ${spec.threadId} left ${found} processes running; they are ended`);
+    return null;
+  } catch (err: any) {
+    return walkFailed(err);
+  }
 }
 
 // Ends what is left of a turn whose runtime is gone, for the start-up sweep
@@ -237,25 +267,33 @@ export function runTurn(spec: TurnSpec): Turn {
 
   const result = (async (): Promise<TurnResult> => {
     const role = checkoutRole(spec.launch);
-    let lock: CheckoutLock | null = null;
-    let tree: Snapshot | null = null;
-    // Kept when the turn's processes could not be confirmed ended.
-    let confirmed = true;
+    // The port of an application the session starts (Writer Working Trees REQ-09).
+    let port: number | null = null;
+    let workTree: Tree | null = null;
+    let verified: Snapshot | null = null;
+    // Set when the turn's processes could not be confirmed ended: its files
+    // then stay as they are.
+    let left: Left | null = null;
+    let overNow = () => { /* no session was prepared */ };
     try {
-      if (role.kind === 'writer') {
-        try {
-          lock = await takeCheckoutLock(spec.token, spec.threadId, () => cancelled !== null);
-        } catch (err: any) {
-          return { outcome: 'failed', reason: 'checkout_lock_unavailable', diagnostic: err.message, output: '' };
-        }
-        if (!lock) return cancelledResult();
+      if (role.kind !== 'none') {
+        port = await ports.take();
+        if (port === null) return { outcome: 'failed', reason: 'port_unavailable', diagnostic: 'no port from 20000 to 20999 is free', output: '' };
       }
       let snapshot: any;
       try {
         if (cancelled) return cancelledResult();
+        if (role.kind === 'writer') {
+          try {
+            workTree = await openTree(role.dir, spec.threadId);
+          } catch (err: any) {
+            return { outcome: 'failed', reason: err instanceof TreeHeld ? 'working_tree_held' : 'working_tree_failed', diagnostic: err.message, output: '' };
+          }
+          if (cancelled) return cancelledResult();
+        }
         if (role.kind === 'verifier') {
           try {
-            tree = await makeSnapshot(role.dir, spec.threadId, spec.launch.pin);
+            verified = await makeSnapshot(role.dir, spec.threadId, spec.launch.pin);
           } catch (err: any) {
             return { outcome: 'failed', reason: 'checkout_snapshot_failed', diagnostic: err.message, output: '' };
           }
@@ -264,7 +302,8 @@ export function runTurn(spec: TurnSpec): Turn {
         let command: { file: string; args: string[] };
         let rootRecord: string;
         try {
-          snapshot = snapshots.createSnapshot({ skills: spec.launch.skills });
+          snapshot = snapshots.createSnapshot({ skills: spec.launch.skills, tree: workTree?.dir });
+          overNow = turnStarted(snapshot.commonsDir);
           command = sessionCommand(launchWithSkills(spec.launch, snapshot), launcher);
           rootRecord = snapshots.recordTurn(snapshot, { agentId: spec.launch.agentId, threadId: spec.threadId, outputFile: spec.outputFile });
           if (launcher) shareSnapshotWithSession(snapshot);
@@ -273,10 +312,14 @@ export function runTurn(spec: TurnSpec): Turn {
           snapshot = undefined;
           return { outcome: 'failed', reason: 'commons_snapshot_failed', diagnostic: err.message, output: '' };
         }
-        const sessionPrompt = snapshots.rewriteAgentPaths(spec.prompt, snapshot);
+        let sessionPrompt: string = snapshots.rewriteAgentPaths(spec.prompt, snapshot);
+        if (workTree) {
+          sessionPrompt += `\n\nYour working directory is ${workTree.dir}, your own copy of the project's repository. Use no other checkout of the project. A server you start listens on port ${port}, the value of PORT.\n`;
+        }
         // Only a dispatch that names its agent gives the session
-        // VERTAIR_AGENT_ID: a value this process inherited is never passed on.
-        const { VERTAIR_AGENT_ID: _inherited, ...inheritedEnv } = process.env;
+        // VERTAIR_AGENT_ID, and only a writer's has a VERTAIR_TREE_ID: a value
+        // this process inherited is never passed on.
+        const { VERTAIR_AGENT_ID: _agent, VERTAIR_TREE_ID: _tree, ...inheritedEnv } = process.env;
         let env: Record<string, string | undefined> = {
           ...inheritedEnv,
           ...spec.launch.env,
@@ -289,22 +332,26 @@ export function runTurn(spec: TurnSpec): Turn {
           // the turn runs reaches its own thread's records in Core (REQ-11).
           VERTAIR_THREAD_ID: spec.threadId,
           VERTAIR_CORE_TOKEN: spec.token,
+          // The working tree's directory name, from which Core finds the
+          // files a writer submits (Writer Working Trees REQ-10).
+          ...(workTree ? { VERTAIR_TREE_ID: workTree.name } : {}),
+          ...(port === null ? {} : { PORT: String(port) }),
           // PATH (snapshot tools first), VERTAIR_COMMONS_DIR and
           // VERTAIR_COMMONS_VERSION. Spread last so its PATH wins.
           ...snapshots.sessionEnv(snapshot),
         };
         // REQ-12: a verifier cannot push.
         if (role.kind === 'verifier') env = verifierEnv(env);
-        const cwd = tree ? tree.dir : role.kind === 'writer' ? role.dir : undefined;
+        const cwd = workTree?.dir ?? verified?.dir;
         console.log(
           `[runtime] Starting a turn on ${spec.threadId} as ${spec.launch.agentId}, model ${spec.launch.model}, `
           + `tools ${spec.launch.tools.join(', ') || 'none'}, skills ${spec.launch.skills.join(', ') || 'none'}`
           + `${spec.launch.maxSteps ? `, at most ${spec.launch.maxSteps} steps` : ''}`
-          + (role.kind === 'writer' ? `, as the checkout's writer in ${role.dir}` : '')
-          + (tree ? `, as a verifier in a snapshot at ${tree.commit}` : '')
+          + (workTree ? `, as a writer in the working tree ${workTree.dir}` : '')
+          + (verified ? `, as a verifier in a snapshot at ${verified.commit}` : '')
           + (launcher ? `, as that agent's own user through ${launcher}` : ''),
         );
-        const ran = await new Promise<{ result: TurnResult; confirmed: boolean }>(resolve => {
+        const ran = await new Promise<{ result: TurnResult; left: Left | null }>(resolve => {
           let output = '';
           let stderr = '';
           let dropped = 0;
@@ -313,7 +360,7 @@ export function runTurn(spec: TurnSpec): Turn {
           let out: number | null = null;
           let markClosed!: () => void;
           const closed = new Promise<void>(r => { markClosed = r; });
-          const finish = (r: TurnResult, sure = true) => {
+          const finish = (r: TurnResult, unconfirmed: Left | null = null) => {
             if (ended) return;
             ended = true;
             if (wallTimer) clearTimeout(wallTimer);
@@ -321,7 +368,7 @@ export function runTurn(spec: TurnSpec): Turn {
               if (dropped) note(`${dropped} bytes of output after the turn was ended were not kept`);
               try { fs.closeSync(out); } catch { /* closed */ }
             }
-            resolve({ result: r, confirmed: sure });
+            resolve({ result: r, left: unconfirmed });
           };
           const note = (line: string) => {
             try { fs.writeFileSync(out as number, `[runtime] ${line}\n`); } catch { /* the file refuses writes */ }
@@ -345,7 +392,7 @@ export function runTurn(spec: TurnSpec): Turn {
               if (!k.confirmed) {
                 console.error(`[runtime] The ${what} turn on ${spec.threadId} still has processes ${k.survivors.join(', ')} `
                   + `after ${k.elapsedMs} ms; their end cannot be confirmed`);
-                finish({ ...resultOf(), diagnostic: `processes ${k.survivors.join(', ')} could not be confirmed ended` }, false);
+                finish({ ...resultOf(), diagnostic: unended(k.survivors).reason }, unended(k.survivors));
                 return;
               }
               console.log(`[runtime] The ${what} turn on ${spec.threadId} ended: ${k.found} processes gone in ${k.elapsedMs} ms`);
@@ -353,7 +400,7 @@ export function runTurn(spec: TurnSpec): Turn {
               finish(resultOf());
             }).catch((err: any) => {
               console.error(`[runtime] The ${what} turn's process walk failed on ${spec.threadId}: ${err.message}`);
-              finish({ ...resultOf(), diagnostic: `the process walk failed: ${err.message}` }, false);
+              finish({ ...resultOf(), diagnostic: walkFailed(err).reason }, walkFailed(err));
             });
           };
 
@@ -402,6 +449,7 @@ export function runTurn(spec: TurnSpec): Turn {
           // A process that could not be started has no id, and no streams
           // either when open files ran out: its `error` event ends the turn.
           if (pid === undefined) return;
+          workTree?.started(pid);
           child.stdout!.on('data', (chunk: Buffer) => keep(chunk, false));
           child.stderr!.on('data', (chunk: Buffer) => keep(chunk, true));
           // A SIGKILL the runtime did not send. What the turn started may
@@ -441,22 +489,30 @@ export function runTurn(spec: TurnSpec): Turn {
           child.stdin!.write(sessionPrompt);
           child.stdin!.end();
         });
-        confirmed = ran.confirmed;
+        left = ran.left;
+        // In a project container the turn's working files outlive it or are
+        // shared, so nothing it started may outlive it either.
+        if (!left && role.kind !== 'none') {
+          left = await endRest(snapshot.dispatchDir, workTree, spec);
+          if (left) console.error(`[runtime] The turn on ${spec.threadId} has ended, but ${left.reason}`);
+        }
         return ran.result;
       } finally {
         // With processes that may still run, the directory and its record
         // stay for the next start-up's sweep to end them.
-        if (snapshot && confirmed) {
+        overNow();
+        if (snapshot && !left) {
           try { snapshots.removeSnapshot(snapshot); } catch (err: any) {
             console.error(`[runtime] Could not remove snapshot ${snapshot.dispatchDir}: ${err.message}`);
           }
         }
       }
     } finally {
-      if (tree && confirmed) tree.remove();
-      if (lock) {
-        if (confirmed) await lock.release();
-        else console.error(`[runtime] ${spec.threadId} keeps the checkout lock ${lock.lockId}: an operator must remove it once its processes are gone`);
+      if (port !== null && !left) ports.giveBack(port);
+      if (verified && !left) verified.remove();
+      if (workTree) {
+        if (left) workTree.hold(left.survivors, left.reason);
+        else await workTree.release();
       }
     }
   })().catch((err: any): TurnResult => {

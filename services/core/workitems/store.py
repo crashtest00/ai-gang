@@ -2077,7 +2077,7 @@ def get_a2a_task(task_id: str, *, actor: Optional[str] = None) -> Optional[dict]
 from datetime import timedelta  # noqa: E402 - the thread section's own imports, kept beside it
 
 from .models import (  # noqa: E402
-    THREAD_STEP_OUTCOMES, CheckoutLock, RuntimeThread, ThreadLease, ThreadStep, ThreadValue,
+    THREAD_STEP_OUTCOMES, RuntimeThread, ThreadLease, ThreadStep, ThreadValue,
 )
 
 # REQ-05: the runtime renews every 30 seconds, so a lease it stops renewing is
@@ -2414,59 +2414,6 @@ def get_thread(thread_id: str, project: str) -> dict:
         'messages': record['messages'] if record else [],
         'values': thread_values(thread_id),
     }
-
-
-def _checkout_lock_view(lock: CheckoutLock, *, held: bool) -> dict:
-    view = {'held': held, 'project': lock.project, 'threadId': lock.thread_id, 'holder': lock.holder,
-            'acquiredAt': lock.acquired_at.isoformat()}
-    if held:
-        view['lockId'] = str(lock.lock_id)
-    return view
-
-
-def take_checkout_lock(project: str, body: dict) -> dict:
-    """REQ-12: take the project's checkout lock for a writer's thread.
-    Body: ``threadId`` (a thread of the caller's project) and optionally
-    ``holder``. Refused 409 with ``held`` false and the holder's thread while
-    any thread holds it, the same thread included: the lock never expires and
-    is released only by its ``lockId`` or by an operator in Core's admin
-    (REQ-13)."""
-    thread_id = _optional_text(body, 'threadId')
-    if thread_id is None:
-        raise ThreadRefused(400, 'invalid', 'threadId is required')
-    holder = _optional_text(body, 'holder')
-    with transaction.atomic():
-        thread = _thread_for(thread_id, project)
-        existing = CheckoutLock.objects.select_for_update().filter(project=project).first()
-        if existing is None:
-            try:
-                with transaction.atomic():
-                    lock = CheckoutLock.objects.create(project=project, lock_id=uuid.uuid4(), thread=thread,
-                                                       holder=holder, acquired_at=timezone.now())
-                return _checkout_lock_view(lock, held=True)
-            except IntegrityError:
-                existing = CheckoutLock.objects.get(project=project)
-    raise ThreadRefused(409, 'checkout-locked', f'the checkout of {project} is held by thread {existing.thread_id}',
-                        **_checkout_lock_view(existing, held=False))
-
-
-def release_checkout_lock(project: str, body: dict) -> dict:
-    """REQ-12, REQ-13: release the project's checkout lock by its
-    ``lockId``. Refused 409 when the project's lock is not that one, and 404
-    when the project holds no lock."""
-    try:
-        lock_id = uuid.UUID(str(body.get('lockId')))
-    except ValueError:
-        raise ThreadRefused(400, 'invalid', 'lockId must be the id the lock was taken with') from None
-    with transaction.atomic():
-        lock = CheckoutLock.objects.select_for_update().filter(project=project).first()
-        if lock is None:
-            raise ThreadRefused(404, 'not-locked', f'the checkout of {project} is not locked')
-        if lock.lock_id != lock_id:
-            raise ThreadRefused(409, 'not-holder', f'the checkout of {project} is held under another lock id',
-                                **_checkout_lock_view(lock, held=False))
-        lock.delete()
-    return {'project': project, 'released': True}
 
 
 def _a2a_snapshot_xmin() -> int:

@@ -175,6 +175,24 @@ test('REQ-09, CP-22: a message queued while the session\'s last step end is bein
   assert.deepEqual(reports, [{ correlationId: envelope.messageId, messageId: `${envelope.messageId}:status`, status: 'completed' }]);
 });
 
+test('REQ-09, CP-22: a subagent\'s completion that a running session answers with a turn stays on the thread, before the answer, when that turn completes or fails', async () => {
+  for (const [ending, outcome] of [['', 'completed'], ['STUB exit 3\n', 'failed']]) {
+    const ctx = setup();
+    const envelope = taskEnvelope(ctx.project, ctx.taskId, dispatchPrompt('STUB sleep 800\nthe dispatch'));
+    const completion = {
+      ...queued(ctx.taskId, 1),
+      parts: [{ kind: 'text', text: `STUB sleep 50\n${ending}The subagent "helper" completed` }],
+      attachments: ['/a/result.txt'], metadata: { subagent: { id: 'a-child', as: 'helper', outcome: 'completed' } },
+    };
+    await drive(ctx.home, { coreUrl: core.url, token: ctx.token, project: ctx.project, dispatches: [{ envelope, inject: [completion] }] });
+    const steps = core.thread(ctx.taskId).steps;
+    assert.equal(steps.length, 2, 'the completion had a turn of its own and no second record');
+    assert.equal(steps[1].outcome, outcome);
+    assert.deepEqual(steps[1].messages[0], completion, `kept as it was queued, after a ${outcome} turn`);
+    assert.deepEqual(steps[1].messages.slice(1).map(m => m.role), ['agent'], 'then the turn\'s answer');
+  }
+});
+
 test('REQ-09, REQ-13: a message queued to a session whose turn fails is kept on the thread, and the failure is reported once', async () => {
   const ctx = setup();
   const envelope = taskEnvelope(ctx.project, ctx.taskId, dispatchPrompt('STUB sleep 800\nSTUB exit 3\nthe dispatch'));

@@ -17,7 +17,8 @@
 // id is never taken for a known process. SIGTERM goes first; after the grace
 // period every process still found gets SIGKILL. A process still found when
 // the confirmation bar passes (S5's 10 seconds) is one whose end cannot be
-// confirmed, and the caller keeps the checkout locked (REQ-12).
+// confirmed, and the caller holds the turn's working tree (Writer
+// Working Trees REQ-05).
 //
 // A process this runtime's user may not signal (EPERM), such as a PM Agent's
 // session, which runs as the agent's own user through sudo, is handed to the
