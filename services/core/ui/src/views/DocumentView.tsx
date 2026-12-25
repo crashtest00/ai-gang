@@ -9,6 +9,7 @@ import { ConflictDialog, type ConflictChoice } from '../components/ConflictDialo
 import { ChatPanel } from '../chat/ChatPanel';
 import { FolderSidebar } from '../components/FolderSidebar';
 import { StatusPanel } from '../components/StatusPanel';
+import { LibraryTray, type TrayClose } from '../components/LibraryTray';
 import { MergePanel, type RepoMergeState } from '../components/MergePanel';
 import { listThreads, threadKey } from '../components/threads';
 import { isCommentableAt, selectionRange, type ThreadTarget } from '../components/newThread';
@@ -109,6 +110,9 @@ export function DocumentView({ username, openRef, go, active }: { username: stri
   const [merges, setMerges] = useState<Record<string, RepoMergeState | undefined>>({});
   const [error, setError] = useState<string | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  // The library tray of a narrow window (BF-092): open at the start only when no document is named, since choosing one is then all there is to do.
+  const [libraryOpen, setLibraryOpen] = useState(openRef === undefined);
+  const libraryButton = useRef<HTMLButtonElement>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ target: ThreadTarget; text: string; anchor?: string } | null>(null);
   const [tableTarget, setTableTarget] = useState<TableTarget | null>(null);
@@ -243,6 +247,17 @@ export function DocumentView({ username, openRef, go, active }: { username: stri
   }, [openRef]);
 
   const openFile = useCallback((ref: string) => go({ view: 'documents', ref }), [go]);
+  const chooseFile = useCallback(
+    (ref: string) => {
+      setLibraryOpen(false);
+      openFile(ref);
+    },
+    [openFile],
+  );
+  const closeLibrary = useCallback((_how: TrayClose) => {
+    setLibraryOpen(false);
+    libraryButton.current?.focus();
+  }, []);
 
   // Ctrl/Cmd+click on a link: a library file beside the document opens here; nothing else is opened (REQ-01).
   useEffect(
@@ -423,22 +438,34 @@ export function DocumentView({ username, openRef, go, active }: { username: stri
   useEffect(() => guardClose(() => dirtyRef.current().length > 0), []);
 
   return (
-    <div className="flex h-full min-h-0 w-full">
-      <aside aria-label="Library" className="flex w-[280px] shrink-0 flex-col border-r border-border bg-background">
+    <div className="relative flex h-full min-h-0 w-full">
+      <LibraryTray id="library-tray" open={libraryOpen} onClose={closeLibrary}>
         {listing === null ? (
           <p className="m-0 px-4 py-3 text-muted-foreground">Loading…</p>
         ) : (
           <>
             <MergePanel repos={listing.git} states={merges} onMerge={(repo) => void merge(repo)} />
-            <FolderSidebar listing={listing} currentRef={opened?.ref ?? null} onOpenFile={openFile} />
+            <FolderSidebar listing={listing} currentRef={opened?.ref ?? null} onOpenFile={chooseFile} />
           </>
         )}
         <ChatPanel repos={listing === null ? [] : listing.git.map((g) => g.repo)} />
-      </aside>
+      </LibraryTray>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {opened !== null && (
-          <div className="flex shrink-0 items-center gap-3 border-b border-border px-6 py-2">
-            <h1 className="score-subheading m-0 min-w-0 flex-1 truncate" title={opened.ref}>
+        {/* With no document open the row holds only the Library button, so a wide window, which has no such button, shows no row. */}
+        <div className={`flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2 md:flex-nowrap md:px-6 ${opened === null ? 'md:hidden' : ''}`}>
+          <button
+            ref={libraryButton}
+            type="button"
+            aria-expanded={libraryOpen}
+            aria-controls="library-tray"
+            onClick={() => setLibraryOpen(true)}
+            className="score-ui cursor-pointer rounded-control border border-border bg-transparent px-3 py-1 text-foreground md:hidden"
+          >
+            Library
+          </button>
+          {opened !== null && (
+            <>
+              <h1 className="score-subheading m-0 min-w-[10rem] flex-1 truncate md:min-w-0" title={opened.ref}>
               {opened.name}
               {session.dirty && <span aria-label="unsaved changes" title="Unsaved changes" className="ml-1.5 text-primary">●</span>}
             </h1>
@@ -460,15 +487,16 @@ export function DocumentView({ username, openRef, go, active }: { username: stri
             >
               Agent skill
             </button>
-          </div>
-        )}
+            </>
+          )}
+        </div>
         {opened !== null && opened.id !== null && <StatusPanel status={status} refusal={statusRefusal} busy={statusBusy} onSet={(s) => void setDocStatus(s)} />}
         {meta !== null && <EditToolbar canUndo={session.canUndo} canRedo={session.canRedo} onUndo={undo} onRedo={redo} onFormat={(f, url) => editor.current?.format(f, url)} />}
         {meta !== null && tableTarget !== null && (
           <TableToolbar target={tableTarget} onAction={(op) => editor.current?.tableAction(op)} onReturn={() => editor.current?.focusTableCell()} onLeave={() => editor.current?.releaseTable()} />
         )}
         {(error !== null || opened === null || binary !== null) && (
-          <div className="mx-auto box-border w-full max-w-[760px] shrink-0 px-10 pt-5">
+          <div className="mx-auto box-border w-full max-w-[760px] shrink-0 px-4 pt-5 md:px-10">
             {error !== null && (
               <div role="alert" className="mb-5 rounded-control border border-destructive px-3 py-2 text-[13px] text-destructive">
                 {error}
@@ -519,6 +547,7 @@ export function DocumentView({ username, openRef, go, active }: { username: stri
             openThread(key);
           }}
           onClose={() => setSelectedKey(null)}
+          onDismiss={() => setCommentsOpen(false)}
           draft={draft === null ? null : { anchor: draft.anchor }}
           canAdd={liveSelection !== null || canAddAtCursor}
           onAdd={addComment}

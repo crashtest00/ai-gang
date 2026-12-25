@@ -297,6 +297,7 @@ export function CommentsSidebar({
   selectedKey,
   onOpen,
   onClose,
+  onDismiss,
   draft = null,
   canAdd = false,
   onAdd,
@@ -311,6 +312,8 @@ export function CommentsSidebar({
   selectedKey: string | null;
   onOpen: (key: string) => void;
   onClose: () => void;
+  /** Closes the whole panel; given, a narrow window shows a button for it, since the panel then lies over the document. */
+  onDismiss?: () => void;
   /** The comment being written, if any; `anchor` is the quoted text for a selection. */
   draft?: { anchor?: string } | null;
   canAdd?: boolean;
@@ -326,9 +329,17 @@ export function CommentsSidebar({
 }) {
   const selected = selectedKey === null ? undefined : threads.find((t) => t.key === selectedKey);
   return (
-    <aside aria-label="Comments" className="flex w-[340px] shrink-0 overflow-hidden">
+    // Narrower than 768 pixels the panel lies over the document from the right edge, never wider than the window.
+    <aside aria-label="Comments" className="absolute inset-y-0 right-0 z-30 flex w-[340px] max-w-full shrink-0 overflow-hidden bg-background shadow-lg md:static md:z-auto md:bg-transparent md:shadow-none">
       <div className="w-px shrink-0" style={{ background: 'var(--brass-hairline-v)' }} />
       <div className="min-w-0 flex-1 overflow-y-auto">
+        {onDismiss !== undefined && (
+          <div className="flex justify-end px-2 pt-2 md:hidden">
+            <button type="button" aria-label="Close comments" onClick={onDismiss} className={iconButton}>
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+        )}
         {draft !== null ? (
           <Draft anchor={draft.anchor} onCancel={() => onCancelDraft?.()} onSubmit={(b) => onSubmitDraft?.(b)} />
         ) : selected !== undefined ? (
