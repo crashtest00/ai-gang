@@ -78,12 +78,35 @@ This rule applies to each refinement, and not to the story's whole life. After a
 
 The dev agent receives only the subtask. Include enough context that the agent can act without reading the parent story. At minimum:
 - What needs to be built or changed
-- Any constraints or acceptance criteria relevant to that role
+- Any constraints relevant to that role, in prose outside the `## Acceptance Criteria` section
 - Reference to the parent ticket key
 - Any artifact this subtask depends on — never copy an artifact id or a
   requirement id into the description. References live on a work item's
   own record; see "Deriving Artifacts" below for how a
   subtask gets its own.
+
+### Every subtask carries an acceptance criteria list
+
+The description of every new subtask must contain the heading `## Acceptance Criteria`, followed by a list with at least one entry. Core refuses the whole decomposition if one subtask breaks a rule below, and names the subtask and the reason in a comment on the story.
+
+- **The section.** It runs from the heading to the next heading of level 1 or 2 (`#` or `##`), or to the end of the description. Give the heading once.
+- **One criterion per line.** Every non-empty line of the section is one list entry, marked `-`, `*` or a number with a full stop (`1.`). Do not wrap an entry onto a second line, and put no explanation, sub-heading or blank marker in the section. Each line is read as one criterion.
+- **No two the same.** Two entries must not have the same text.
+- **What a criterion says.** Each entry is one result that the building agent can check, for that role's work only.
+
+For example:
+
+```markdown
+Add the `GET /orders/<id>` endpoint for the order page.
+
+## Acceptance Criteria
+- `GET /orders/<id>` answers 200 with the order's id, status and total
+- An unknown id answers 404
+- The endpoint has a test for each of the two answers
+
+## Constraints
+Use the existing `orders` table. Add no new dependency.
+```
 
 ---
 

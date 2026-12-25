@@ -90,7 +90,8 @@ def decompose(instance, parent_id, subtasks, *, message_id='command-1'):
 
 def proposal(display_name, *, agent='backend-agent', blocked_by=None, **extra):
     entry = {'id': str(uuid.uuid4()), 'displayName': display_name,
-             'description': f'{display_name} desc', 'agent': agent}
+             'description': f'{display_name} desc\n\n## Acceptance Criteria\n- {display_name} works',
+             'agent': agent}
     if blocked_by:
         entry['Blocked By'] = blocked_by
     entry.update(extra)

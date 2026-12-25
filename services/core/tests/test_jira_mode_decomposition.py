@@ -43,7 +43,7 @@ def make_parent(*, external_key='TP-1', status='ready'):
 
 
 def proposal(display_name, *, agent='backend-agent', blocked_by=None, **extra):
-    entry = {'id': str(uuid.uuid4()), 'displayName': display_name, 'description': f'{display_name} desc',
+    entry = {'id': str(uuid.uuid4()), 'displayName': display_name, 'description': f'{display_name} desc\n\n## Acceptance Criteria\n- {display_name} works',
              'agent': agent}
     if blocked_by:
         entry['Blocked By'] = blocked_by

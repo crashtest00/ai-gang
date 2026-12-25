@@ -10,16 +10,21 @@ from types import SimpleNamespace
 import pytest
 from django.db import DatabaseError, connection, transaction
 
-from workitems import materialize, readstore, store
+from workitems import command_consumer, materialize, project_config, readstore, store
+from workitems.envelope import Kind, build_envelope
 from workitems.materialize import (
+    MaterializationAcceptanceCriteriaError,
     MaterializationForeignBlockerError,
     MaterializationNoProgressError,
     MaterializationUnresolvedArtifactError,
     MaterializationValidationError,
     materialize_decomposition,
 )
-from workitems.models import OutboxEvent, WorkItem, WorkItemHistory, WorkItemLink
+from workitems.models import (
+    JiraDecompositionProposal, OutboxEvent, WorkItem, WorkItemComment, WorkItemHistory, WorkItemLink,
+)
 
+from tests.jira_fixture import jira_instance, posted_comment_texts  # noqa: F401 - jira_instance is a pytest fixture
 from tests.test_work_item_references_store import make_artifact
 from tests.wait_support import wait_for
 
@@ -474,3 +479,233 @@ def test_rb_req06_the_materializer_holds_no_blocker_while_it_waits_for_the_paren
         assert store.get_work_item(dependent['id']) is None
     materializer.join_ok()
     assert _status(dependent) == 'waiting-on-dependency'
+
+
+# ---------------------------------------------------------------------------
+# Assure 1 REQ-01 — every new subtask carries a list of acceptance criteria.
+# Each case goes through both routes that create subtasks, through the
+# command consumer's own handler: `record` (local mode) and `push` (Jira mode).
+# ---------------------------------------------------------------------------
+
+AC_STORY_DETAIL = {'behavior': 'b', 'acceptanceCriteria': 'ac', 'constraints': 'c',
+                   'edgeCases': 'e', 'outOfScope': 'oos'}
+GOOD_DESCRIPTION = 'Build the endpoint.\n\n## Acceptance Criteria\n- it answers 200\n* it logs the call\n3. it is documented'
+
+REFUSED_DESCRIPTIONS = {
+    'a missing heading': ('Build the endpoint.', 'has no ## Acceptance Criteria heading'),
+    'an empty section': ('Build it.\n\n## Acceptance Criteria\n\n## Notes\n- not a criterion',
+                         'section has no list entry'),
+    'a section with a prose line': ('## Acceptance Criteria\n- it answers 200\nwhich it must do fast',
+                                    'the line "which it must do fast" in ## Acceptance Criteria is not a list entry'),
+    'two equal entries': ('## Acceptance Criteria\n- it answers 200\n*  it answers 200 ',
+                          'the criterion "it answers 200" appears twice'),
+}
+
+
+def _ac_story(*, external_key=None):
+    parent_id = str(uuid.uuid4())
+    store.create_work_item({'id': parent_id, 'project': PROJECT, 'type': 'story', 'displayName': 'A story',
+                            'status': 'ready', 'storyDetail': AC_STORY_DETAIL,
+                            'assigneeAgentId': 'refinement-agent',
+                            **({'externalKey': external_key} if external_key else {})})
+    return parent_id
+
+
+def _ac_proposal(display_name, description):
+    return {'id': str(uuid.uuid4()), 'displayName': display_name, 'description': description,
+            'agent': 'backend-agent', 'Blocked By': []}
+
+
+def _ac_command(parent_id, subtasks, message_id):
+    envelope = build_envelope(Kind.WORK_ITEM_COMMAND, PROJECT, payload={
+        'command': 'materializeDecomposition', 'actor': 'refinement-agent',
+        'message': {'parentWorkItemId': parent_id, 'subtasks': subtasks},
+    })
+    envelope['messageId'] = message_id
+    return envelope
+
+
+@pytest.fixture(params=['record', 'push'])
+def ac_route(request, clean_db):
+    """One route per run. `comments()` reads the rejection comments the
+    route leaves on the parent: rows in local mode, posted Jira comments in
+    Jira mode, where nothing is recorded."""
+    if request.param == 'record':
+        parent_id = _ac_story()
+        return SimpleNamespace(
+            name='record', parent_id=parent_id,
+            comments=lambda: list(WorkItemComment.objects.filter(work_item_id=parent_id)
+                                  .values_list('body', flat=True)),
+            created=lambda proposals: [p['id'] for p in proposals if store.get_work_item(p['id'])],
+        )
+    jira = request.getfixturevalue('jira_instance')
+    parent_id = _ac_story(external_key='TP-1')
+    jira.add_issue('TP-1', issuetype='Story', status='Shovel Ready')
+    project_config.set_mode(PROJECT, 'jira', jira_project_key='TP')
+    return SimpleNamespace(
+        name='push', parent_id=parent_id, jira=jira,
+        comments=lambda: [t for t in posted_comment_texts() if 'materializeDecomposition rejected' in t],
+        created=lambda proposals: [p['id'] for p in proposals if jira_writer_key(p['id'])],
+    )
+
+
+def jira_writer_key(proposal_id):
+    row = JiraDecompositionProposal.objects.filter(proposal_id=proposal_id).first()
+    return row.jira_key if row else None
+
+
+@pytest.mark.parametrize('case', list(REFUSED_DESCRIPTIONS))
+def test_ac_req01_a_subtask_without_a_valid_list_refuses_the_whole_request(ac_route, case):
+    description, reason = REFUSED_DESCRIPTIONS[case]
+    good = _ac_proposal('Good subtask', GOOD_DESCRIPTION)
+    bad = _ac_proposal('Bad subtask', description)
+    status_before = store.get_work_item(ac_route.parent_id).status
+    envelope = _ac_command(ac_route.parent_id, [good, bad], message_id=f'ac-{ac_route.name}-{case}')
+
+    with pytest.raises(MaterializationAcceptanceCriteriaError) as excinfo:
+        command_consumer._handler(envelope)
+
+    assert excinfo.value.code == 'MATERIALIZATION_ACCEPTANCE_CRITERIA'
+    assert command_consumer.is_permanent_rejection(excinfo.value)
+    assert getattr(excinfo.value, 'permanent', False) is True
+    assert ac_route.created([good, bad]) == [], 'no subtask of the request exists'
+    assert WorkItem.objects.filter(parent_id=ac_route.parent_id).count() == 0
+    (body,) = ac_route.comments()
+    assert '[system] materializeDecomposition rejected: ' in body
+    assert f'"Bad subtask" ({bad["id"]})' in body
+    assert reason in body
+    assert good['id'] not in body, 'only the subtask at fault is named'
+    assert store.get_work_item(ac_route.parent_id).status == status_before, 'the parent keeps its status'
+
+    with pytest.raises(MaterializationAcceptanceCriteriaError):
+        command_consumer._handler(envelope)
+    assert len(ac_route.comments()) == 1, 'the same command delivered again adds no comment'
+    if ac_route.name == 'push':
+        assert ac_route.jira.created == [], 'nothing created in Jira'
+
+
+def test_ac_req01_every_subtask_at_fault_is_named_with_its_reason(ac_route):
+    missing = _ac_proposal('No heading', 'prose only')
+    twice = _ac_proposal('Heading twice', '## Acceptance Criteria\n- a\n## Acceptance Criteria\n- b')
+    nested = _ac_proposal('Nested heading', '## Acceptance Criteria\n- a\n### Detail\n- b')
+    bare = _ac_proposal('Bare marker', '## Acceptance Criteria\r\n- a\r\n-\r\n')
+    absent = {'id': str(uuid.uuid4()), 'displayName': 'No description', 'agent': 'backend-agent', 'Blocked By': []}
+    null = _ac_proposal('Null description', None)
+    proposals = [missing, twice, nested, bare, absent, null]
+
+    with pytest.raises(MaterializationAcceptanceCriteriaError) as excinfo:
+        command_consumer._handler(_ac_command(ac_route.parent_id, proposals, message_id=f'ac-all-{ac_route.name}'))
+
+    text = str(excinfo.value)
+    assert [f['id'] for f in excinfo.value.faults] == [p['id'] for p in proposals]
+    for proposal in proposals:
+        assert f'"{proposal["displayName"]}" ({proposal["id"]})' in text
+    assert 'heading 2 times' in text
+    assert 'the line "### Detail" in ## Acceptance Criteria is not a list entry' in text
+    assert 'the line "-" in ## Acceptance Criteria is a list marker with no text' in text
+    assert text.count('has no ## Acceptance Criteria heading') == 3
+    assert ac_route.created(proposals) == []
+    (body,) = ac_route.comments()
+    for proposal in proposals:
+        assert proposal['id'] in body
+
+
+def test_ac_req01_a_correct_request_creates_every_subtask_with_its_description_unchanged(ac_route):
+    crlf = 'Do it.\r\n## Acceptance Criteria\r\n1. it is done\r\n2. it is tested\r\n'
+    sectioned = '## Acceptance Criteria\n- one\n# Notes\nprose after a level-1 heading is outside the section'
+    proposals = [_ac_proposal('First', GOOD_DESCRIPTION), _ac_proposal('Second', crlf),
+                 _ac_proposal('Third', sectioned)]
+
+    command_consumer._handler(_ac_command(ac_route.parent_id, proposals, message_id=f'ac-ok-{ac_route.name}'))
+
+    assert ac_route.comments() == []
+    assert ac_route.created(proposals) == [p['id'] for p in proposals]
+    if ac_route.name == 'record':
+        for proposal in proposals:
+            assert store.get_work_item(proposal['id']).description == proposal['description']
+    else:
+        by_key = {entry['key']: entry['fields'] for entry in ac_route.jira.created}
+        for proposal in proposals:
+            adf = by_key[jira_writer_key(proposal['id'])]['description']
+            assert adf['content'][0]['content'][0]['text'] == proposal['description']
+
+
+def test_ac_req01_a_redelivered_request_is_not_refused_for_what_it_already_created(ac_route):
+    """The rule is for new subtasks only: a request delivered again gives
+    today's result, on either route."""
+    proposals = [_ac_proposal('First', GOOD_DESCRIPTION)]
+    envelope = _ac_command(ac_route.parent_id, proposals, message_id=f'ac-again-{ac_route.name}')
+    command_consumer._handler(envelope)
+    command_consumer._handler(envelope)
+    assert ac_route.created(proposals) == [proposals[0]['id']]
+    assert ac_route.comments() == []
+
+
+def test_ac_req01_an_existing_subtask_without_a_list_is_not_refused(clean_db):
+    """A subtask from before the upgrade, named again by a request, is left
+    as it is; a new subtask beside it is still checked."""
+    parent_id = _ac_story()
+    old_id = str(uuid.uuid4())
+    store.create_work_item({'id': old_id, 'project': PROJECT, 'type': 'subtask', 'displayName': 'Old',
+                            'description': 'from before the upgrade', 'assigneeAgentId': 'backend-agent',
+                            'parentId': parent_id})
+    old = {'id': old_id, 'displayName': 'Old', 'description': 'from before the upgrade',
+           'agent': 'backend-agent', 'Blocked By': []}
+
+    result = materialize_decomposition({'parentWorkItemId': parent_id, 'subtasks': [old]}, PROJECT)
+    assert result == {'idToWorkItemId': {old_id: old_id}}
+
+    new_bad = _ac_proposal('New', 'no list')
+    with pytest.raises(MaterializationAcceptanceCriteriaError) as excinfo:
+        materialize_decomposition({'parentWorkItemId': parent_id, 'subtasks': [old, new_bad]}, PROJECT)
+    assert [f['id'] for f in excinfo.value.faults] == [new_bad['id']]
+
+
+def test_ac_req01_a_subtask_from_before_the_upgrade_can_be_edited_dispatched_and_completed(clean_db):
+    parent_id = _ac_story()
+    old_id = str(uuid.uuid4())
+    store.create_work_item({'id': old_id, 'project': PROJECT, 'type': 'subtask', 'displayName': 'Old',
+                            'description': 'from before the upgrade', 'assigneeAgentId': 'backend-agent',
+                            'parentId': parent_id})
+
+    def send(payload, message_id):
+        envelope = build_envelope(Kind.WORK_ITEM_COMMAND, PROJECT, payload={'actor': 'scrummaster', **payload})
+        envelope['messageId'] = message_id
+        command_consumer._handler(envelope)
+
+    send({'command': 'assign', 'workItemId': old_id, 'agentId': 'refinement-agent'}, 'old-1')
+    send({'command': 'appendComment', 'workItemId': old_id, 'author': 'operator', 'body': 'edited'}, 'old-2')
+    for n, status in enumerate(('ready', 'in-progress', 'done'), start=3):
+        send({'command': 'transitionStatus', 'workItemId': old_id, 'status': status}, f'old-{n}')
+
+    item = store.get_work_item(old_id)
+    assert (item.assignee_agent_id, item.status, item.description) == \
+        ('refinement-agent', 'done', 'from before the upgrade')
+
+
+@pytest.mark.parametrize('parent', ['a task', 'no parent id', 'an unknown parent'])
+def test_ac_req01_a_request_whose_parent_is_not_a_known_story_is_exempt(clean_db, parent):
+    proposal = _ac_proposal('No list', 'no list here')
+    if parent == 'a task':
+        parent_id = str(uuid.uuid4())
+        store.create_work_item({'id': parent_id, 'project': PROJECT, 'type': 'task', 'displayName': 'Task'})
+        materialize_decomposition({'parentWorkItemId': parent_id, 'subtasks': [proposal]}, PROJECT)
+        assert store.get_work_item(proposal['id']).description == 'no list here'
+    elif parent == 'no parent id':
+        materialize_decomposition({'subtasks': [proposal]}, PROJECT)
+        assert store.get_work_item(proposal['id']).description == 'no list here'
+    else:
+        try:
+            materialize_decomposition({'parentWorkItemId': str(uuid.uuid4()), 'subtasks': [proposal]}, PROJECT)
+        except MaterializationAcceptanceCriteriaError:  # pragma: no cover - the failure this test exists for
+            pytest.fail('an unknown parent keeps the outcome it had before the rule')
+        except Exception:  # noqa: BLE001 - whatever today's outcome is, it is not this rule's refusal
+            pass
+
+
+def test_ac_req01_the_check_runs_after_the_assignment_check(clean_db):
+    parent_id = _ac_story()
+    with pytest.raises(MaterializationValidationError):
+        materialize_decomposition({'parentWorkItemId': parent_id, 'subtasks': [
+            {'id': str(uuid.uuid4()), 'displayName': 'Ghost', 'description': 'no list', 'agent': 'ghost-agent'},
+        ]}, PROJECT)

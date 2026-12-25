@@ -176,6 +176,8 @@ Do not open a PR on code you have not verified. All relevant layers must pass:
 
 **Feature verification** — verify the behavior described in the ticket actually works end-to-end. For frontend work, this means the rendered output. A file existing is not sufficient — serve it or open it in a browser and confirm visually.
 
+**Acceptance criteria** — go through the subtask's `## Acceptance Criteria` list entry by entry and compare your work with each one. Where an entry describes what the page shows or does, check it in the rendered output. In the summary you report in Step 8, give each criterion you did not verify its own line, starting `Not verified:`, with the criterion and why you could not verify it.
+
 If no test framework is configured, complete feature verification manually and note it in your completion comment.
 
 ---
