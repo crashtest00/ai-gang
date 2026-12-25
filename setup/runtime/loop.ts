@@ -39,6 +39,8 @@ import type { RuntimeEnv } from './subagents.ts';
 export interface LoopTimings extends LeaseTimings {
   turnWallMs: number;
   cancelGraceMs: number;
+  // How long after its first try a step's end is still sent again.
+  stepEndRetryMs: number;
 }
 
 export interface LoopOptions {
@@ -74,6 +76,11 @@ interface Session {
 
 const STOP_TURN_CAP = 'turn-cap';
 const STOP_WALL_CAP = 'wall-clock-cap';
+
+// The time between two tries to record a step's end.
+const STEP_END_PAUSE_MS = 1000;
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 // The report's messageId for a session: fixed, so a repeated report is one
 // the gateway has already applied.
@@ -153,13 +160,24 @@ export function createLoop(options: LoopOptions) {
     return { outcome: result.outcome, reason: result.reason, diagnostic: result.diagnostic };
   }
 
+  // Records a step's end. When Core cannot be reached or answers a 5xx, the
+  // end is sent again for a bounded time, so a short outage does not turn a
+  // finished turn into an interrupted one (Concurrent Sessions REQ-09). The
+  // caller still holds the thread's lease, whose renewals go on meanwhile.
   async function endStep(threadId: string, stepId: string, record: Record<string, unknown>) {
-    try {
-      return await core.endStep(threadId, stepId, record);
-    } catch (err) {
-      // The step's end is already recorded: an earlier end stands.
-      if (err instanceof CoreError && err.status === 409 && err.code === 'step-ended') return err.body?.step;
-      throw err;
+    const deadline = Date.now() + timings.stepEndRetryMs;
+    for (;;) {
+      try {
+        return await core.endStep(threadId, stepId, record);
+      } catch (err: any) {
+        // The step's end is already recorded: an earlier end stands, which may
+        // be this one, whose answer was lost.
+        if (err instanceof CoreError && err.status === 409 && err.code === 'step-ended') return err.body?.step;
+        if (err instanceof CoreError && err.status >= 400 && err.status < 500) throw err;
+        if (Date.now() + STEP_END_PAUSE_MS > deadline) throw err;
+        console.error(`[runtime] Could not record the end of step ${stepId} on ${threadId}, trying again: ${err.message}`);
+        await sleep(STEP_END_PAUSE_MS);
+      }
     }
   }
 

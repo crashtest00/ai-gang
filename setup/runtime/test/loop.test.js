@@ -251,12 +251,14 @@ const settled = (ctx, count, runtime) => waitFor(async () => (await pendingCount
 
 // The fake Core behind a server that can keep a request from it. `intercept`
 // is asked about each request, by its method and path; it answers a status to
-// refuse it with, a promise to hold it for, or nothing to pass it on.
+// refuse it with, 'cut' to close the connection with no answer, a promise to
+// hold it for, or nothing to pass it on.
 async function coreBehind(intercept) {
   const server = http.createServer(async (request, answer) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const refusal = await intercept(request.method, request.url);
+    if (refusal === 'cut') { request.socket.destroy(); return; }
     if (refusal) {
       answer.writeHead(refusal, { 'content-type': 'application/json' });
       answer.end(JSON.stringify({ error: 'unavailable', message: 'the test\'s Core is down' }));
@@ -536,6 +538,52 @@ test('Concurrent Sessions REQ-09: a lost session of a thread that was cancelled 
   await settled(ctx, 0, restarted);
   assert.deepEqual(stepsOf(envelope).map(s => [s.outcome, s.detail.reason]), [['failed', 'interrupted']]);
   assert.deepEqual(await statuses(redis, ctx.project, envelope.taskId), []);
+});
+
+test('Concurrent Sessions REQ-09: a step\'s end that Core refuses with 503, and then leaves without an answer, is sent again, and the turn that finished is reported completed once, not interrupted', async () => {
+  const ctx = newRun();
+  const failures = [503, 'cut'];
+  const behind = await coreBehind(method => (method === 'PATCH' && failures.shift()) || null);
+  try {
+    const runtime = await runtimeFor(ctx, { core: behind, timings: { streamRetryDelayMs: 500, stepEndRetryMs: 20000 } });
+    const envelope = await dispatch(ctx, 'the task');
+    await settled(ctx, 1, runtime);
+    await settled(ctx, 0, runtime);
+    assert.deepEqual(stepsOf(envelope).map(s => [s.outcome, s.detail.reason]), [['completed', undefined]]);
+    assert.deepEqual((await reportsOf(ctx, envelope)).map(r => r.status), ['completed']);
+    assert.deepEqual(failures, []);
+    assert.equal(ctx.home.starts().length, 1);
+  } finally { behind.close(); }
+});
+
+test('Concurrent Sessions REQ-09: while Core gives a step\'s end no answer, it is sent again for a bounded time with the thread\'s lease renewed, then the entry stays pending; an end that Core refuses with 400 is sent once', async () => {
+  const ctx = newRun();
+  let refusal = 503;
+  const tries = [];
+  const behind = await coreBehind(method => {
+    if (method !== 'PATCH') return null;
+    tries.push(Date.now());
+    return refusal;
+  });
+  try {
+    const runtime = await runtimeFor(ctx, { core: behind, timings: { stepEndRetryMs: 3000 } });
+    for (refusal of [503, 400]) {
+      tries.length = 0;
+      const envelope = await dispatch(ctx, `refused with ${refusal}`);
+      const lease = method => core.events.filter(e => e.path === `/a2a/tasks/${envelope.taskId}/lease` && e.method === method);
+      await waitFor(() => lease('DELETE').length, 30000, 'the session to give up', runtime.log);
+      if (refusal === 400) assert.equal(tries.length, 1);
+      else {
+        assert.ok(tries.length > 1, 'sent again');
+        assert.ok(tries.at(-1) - tries[0] <= 3000, 'within the bound');
+        assert.ok(lease('PUT').some(e => e.at > tries[1]), 'the lease was renewed meanwhile');
+        assert.ok(lease('PUT').every(e => e.status === 200), 'and never lost');
+      }
+      assert.equal(stepsOf(envelope)[0].endedAt, null);
+      assert.deepEqual(await reportsOf(ctx, envelope), []);
+    }
+    assert.equal(await pendingCount(ctx), 2);
+  } finally { behind.close(); }
 });
 
 test('Concurrent Sessions REQ-10: a dispatch that Core refuses a step at each of its three attempts starts no harness and gives one failed report, retries_exhausted, with the last error; once Core answers, a new dispatch runs', async () => {
