@@ -413,6 +413,23 @@ function checkPromotedReferences(payload, errors, kind) {
   }
 }
 
+// The branch of each pull request a Jenkins message names (Delivery Monitoring
+// REQ-08): an object from the pull request's URL to its branch. A build that
+// knows no branch leaves the field out, so an older build file stays valid.
+function checkBranches(payload, errors, kind) {
+  const { branches } = payload;
+  if (branches === undefined) return;
+  if (branches === null || typeof branches !== 'object' || Array.isArray(branches)) {
+    errors.push(`branches must be an object from pull-request URL to branch name when present on a "${kind}" message`);
+    return;
+  }
+  for (const [url, branch] of Object.entries(branches)) {
+    if (!isNonEmptyString(url) || !isNonEmptyString(branch)) {
+      errors.push(`branches[${JSON.stringify(url)}] must name a pull request and hold a non-empty branch name for a "${kind}" message`);
+    }
+  }
+}
+
 
 // ---------------------------------------------------------------------------
 // The routing table (REQ-07)
@@ -472,6 +489,7 @@ const DEFINITIONS = [
         }
       }
       checkPromotedReferences(payload, errors, 'beta_deployed');
+      checkBranches(payload, errors, 'beta_deployed');
     },
   },
   {
@@ -495,6 +513,16 @@ const DEFINITIONS = [
         if (value !== undefined && value !== null && !isNonEmptyString(value) && typeof value !== 'number') {
           errors.push(`${field} must be a non-empty string when present on a "pipeline_retry" message`);
         }
+      }
+      checkBranches(payload, errors, 'pipeline_retry');
+      // Delivery Monitoring REQ-06: the mark is `true` or absent, and the head
+      // commit is the full hash, which ScrumMaster keys a rebuild on.
+      if (payload.infrastructure !== undefined && payload.infrastructure !== true) {
+        errors.push('infrastructure must be true when present on a "pipeline_retry" message');
+      }
+      if (payload.head_commit !== undefined
+          && !(typeof payload.head_commit === 'string' && /^[0-9a-f]{40}$/.test(payload.head_commit))) {
+        errors.push('head_commit must be a full commit hash of 40 hexadecimal characters when present on a "pipeline_retry" message');
       }
     },
   },

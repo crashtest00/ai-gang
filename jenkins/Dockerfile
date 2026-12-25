@@ -69,9 +69,15 @@ COPY plugins.txt /usr/share/jenkins/ref/plugins.txt
 RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
 
 # A listener that publishes `pipeline_retry` for a PR build whose Jenkinsfile
-# failed to compile, which the Jenkinsfile's own failure handler cannot do
-# (BF-051). Jenkins runs every script in this directory once at start.
+# failed to compile (BF-051), or that a restart ended before its failure steps
+# began (Delivery Monitoring REQ-06). The Jenkinsfile's own failure handler can
+# do neither. Beside it, a script that records when Jenkins started. Jenkins runs every script in this directory once at start.
 COPY init.groovy.d/ /usr/share/jenkins/ref/init.groovy.d/
+# The base image copies a reference file into the Jenkins home only when the
+# home has none, so a changed script would never reach an existing volume. A
+# file named *.override is copied at every start, under the name without the
+# suffix, and so replaces the old copy.
+RUN for script in /usr/share/jenkins/ref/init.groovy.d/*.groovy; do mv "$script" "$script.override"; done
 
 # Root-then-drop-privileges entrypoint: fixes up the docker.sock GID at
 # container start, then execs the real Jenkins startup as the `jenkins`
