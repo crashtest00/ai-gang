@@ -12,7 +12,11 @@ it loops:
 - follows the archive's session listing and notes read (every
   MEMORY_INDEX_ARCHIVE_FOLLOW_SECONDS) and the extraction record (every
   MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS);
-- retries recorded failures (every MEMORY_INDEX_RETRY_SECONDS, REQ-09).
+- retries recorded failures (every MEMORY_INDEX_RETRY_SECONDS, REQ-09);
+- embeds again, a few at a time, the units whose vector another embedding
+  model made (Projection Integrity REQ-05). While any is left, every pass
+  takes some; once none is, it looks again every
+  MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS.
 
 ``--once`` runs each of those once, after draining every event, and exits.
 """
@@ -27,7 +31,7 @@ from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from django.utils import timezone
 
-from index import follow, reads, store
+from index import embedding, follow, reads, store
 from index.events import EventConsumer
 from index.models import IndexCursor, IndexState
 from index.status import index_status
@@ -57,6 +61,17 @@ def _core_catch_ups():
     return done
 
 
+def _reembed():
+    """How many units of another model this pass took, or None when the
+    model cannot run: those units stay as they are, and the next pass tries
+    again."""
+    try:
+        return store.reembed_units()
+    except embedding.ModelUnavailable as err:
+        log.warning('units of another embedding model: %s; tried again on the next pass', err)
+    return None
+
+
 class Command(BaseCommand):
     help = 'Keep the corpus index current (corpus-indexing.md).'
 
@@ -70,7 +85,8 @@ class Command(BaseCommand):
             store.request_catch_up(name)
         with store.index_lock():
             follow.follow_platform()
-        due = {'discover': 0.0, 'archive': 0.0, 'library': 0.0, 'retry': time.monotonic(), 'status': 0.0}
+        due = {'discover': 0.0, 'archive': 0.0, 'library': 0.0, 'retry': time.monotonic(), 'reembed': 0.0,
+               'status': 0.0}
         started, idle = time.monotonic(), False
         log.info('memory-indexer started (consumer %s)', consumer.consumer)
         while max_seconds is None or time.monotonic() - started < max_seconds:
@@ -101,6 +117,11 @@ class Command(BaseCommand):
                 if once or now >= due['retry']:
                     _attempt('retry', follow.retry_failures)
                     due['retry'] = now + settings.MEMORY_INDEX_RETRY_SECONDS
+                if once or now >= due['reembed']:
+                    taken = _reembed()
+                    work += taken or 0
+                    if taken == 0:
+                        due['reembed'] = now + settings.MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS
             if now >= due['status']:
                 status = index_status(consumer.client)
                 log.info('index %s: %s', 'incomplete' if status['incomplete'] else 'current',

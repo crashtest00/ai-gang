@@ -13,6 +13,7 @@ import pytest
 from pyoxigraph import NamedNode
 
 from extraction.models import ExtractionRecord
+from index.embedding import pinned
 from index.models import CLASS_PLATFORM, EMBEDDING_BYTES, SCOPE_PLATFORM, IndexUnit
 from tests.test_semantics_acceptance_support import (  # noqa: F401 - fixtures
     PRD, SPECIFICATION, _production_cache_is_fresh, acc, acore, doc, ent, extracted, extractor, line_of, lines_at,
@@ -230,7 +231,8 @@ def test_ac_07_every_statement_is_this_instance_s_and_the_query_and_result_are_r
         source_class=CLASS_PLATFORM, scope=SCOPE_PLATFORM, source_key='platform:strategy/x.md',
         reference={'commit': 'abc', 'path': 'strategy/x.md', 'lineStart': 1, 'lineEnd': 9, 'offset': 0, 'end': 99},
         text=spec('PLATFORM-DOC', 'Platform document', '## REQ-01 — Platform\n'),
-        indexed_at=extracted_time(a), embedding=b'\0' * EMBEDDING_BYTES)
+        indexed_at=extracted_time(a), embedding=b'\0' * EMBEDDING_BYTES,
+        embedding_model=pinned())
     acc.settle()
 
     text = ('PREFIX aig: <urn:vertair:ontology:>\nSELECT ?s ?artifact WHERE { GRAPH ?g { ?s ?p ?o } '

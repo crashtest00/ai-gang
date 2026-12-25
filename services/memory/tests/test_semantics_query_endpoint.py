@@ -18,6 +18,7 @@ from django.db import connection
 from django.utils import timezone
 from pyoxigraph import RdfFormat, parse
 
+from index.embedding import pinned
 from index.models import CLASS_PLATFORM, EMBEDDING_BYTES, SCOPE_PLATFORM, IndexUnit
 from semantics import query
 from semantics.models import SemanticQuery
@@ -213,6 +214,7 @@ def test_a_platform_scope_document_is_never_served(served):
         source_class=CLASS_PLATFORM, scope=SCOPE_PLATFORM, source_key='platform:docs/PLATFORM.md',
         reference={'commit': 'a' * 40, 'path': 'docs/PLATFORM.md', 'lineStart': 1, 'lineEnd': 5,
                    'offset': 0, 'end': 90}, indexed_at=timezone.now(), embedding=bytes(EMBEDDING_BYTES),
+        embedding_model=pinned(),
         text='# Platform document\n\n| Field | Value |\n| --- | --- |\n| Document ID | PLATFORM-DOC-7 |\n')
     corpus(served)
     for text in ('SELECT * WHERE { ?s ?p ?o FILTER(CONTAINS(STR(?o), "PLATFORM")) }',

@@ -14,7 +14,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from extraction.models import ExtractionRecord
-from index.embedding import MODEL
+from index.embedding import MODEL, pinned
 from index.models import CLASSES, PROJECT_CLASSES, IndexUnit
 from index.status import index_status
 from tests.index_support import (  # noqa: F401 - fixtures
@@ -145,7 +145,7 @@ def _unit(**overrides):
                             'fields': [{'path': ['description'], 'span': [0, 4], 'valueOffset': 0}]},
               'text': 'text',
               # A whole vector, so each refusal below is the reference's or the scope's.
-              'embedding': bytes(4 * MODEL.dim),
+              'embedding': bytes(4 * MODEL.dim), 'embedding_model': pinned(),
               'indexed_at': timezone.now()}
     fields.update(overrides)
     with transaction.atomic():
@@ -196,6 +196,12 @@ def _historical(app_label, migration, model):
     return MigrationLoader(connection).project_state((app_label, migration)).apps.get_model(app_label, model)
 
 
+def _sql(statement):
+    from django.db import connection
+    with connection.cursor() as cur:
+        cur.execute(statement)
+
+
 def test_req04_migration_0003_removes_core_units_indexed_before_they_named_their_fields():
     """A unit indexed before Core passages named their fields cannot satisfy
     the tightened CHECK, so migration 0003 removes it, with its source row,
@@ -217,11 +223,15 @@ def test_req04_migration_0003_removes_core_units_indexed_before_they_named_their
         IndexCursor.objects.create(name='core:work_items', cursor='42', caught_up=True)
         IndexCursor.objects.create(name='platform', caught_up=True)
         call_command('migrate', 'index', '0003', verbosity=0)
+        # index_status, asked below, is today's code and reads the model id of
+        # a unit, which the index gains in 0005; the step up to 0005 follows.
+        _sql("ALTER TABLE index_unit ADD COLUMN embedding_model varchar(255) NOT NULL DEFAULT 'none'")
         assert list(IndexUnit.objects.values_list('source_key', flat=True)) == ['platform:p']
         assert not IndexSource.objects.filter(source_key='work_item:x').exists()
         assert list(IndexCursor.objects.values_list('name', flat=True)) == ['platform']
         assert 'core:work_items: not indexed yet' in index_status()['reasons']
     finally:
+        _sql('ALTER TABLE index_unit DROP COLUMN IF EXISTS embedding_model')
         call_command('migrate', 'index', verbosity=0)
 
 

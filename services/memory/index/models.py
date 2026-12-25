@@ -14,7 +14,9 @@ corpus, `project` on every one of the seven classes), and
 generated ``tsvector`` over the text (``SEARCH``), with a GIN index, and
 ``embedding`` is the text's vectors from the local embedding model
 (``index.embedding``); ``index_unit_embedding_whole_vectors`` refuses a unit
-without one. Retrieval fuses the two rankings (see ``index/__init__.py``).
+without one. ``embedding_model`` names the model that made those vectors
+(Projection Integrity REQ-01), and ``index_unit_embedding_model_not_empty``
+refuses a unit that names none. Retrieval fuses the two rankings (see ``index/__init__.py``).
 
 **Everything else is bookkeeping about the index itself**, never a copy of
 a source record (REQ-03): what each source was last indexed from
@@ -112,6 +114,11 @@ class IndexUnit(models.Model):
     # like ``search``, written with the unit (index.store.replace_units), and
     # rebuilt with it (REQ-03).
     embedding = models.BinaryField()
+    # The model that made ``embedding``, as ``index.embedding.pinned()`` names
+    # it. Only a unit of the running model is compared with a question
+    # (retrieval.ranking), and memory-indexer re-embeds any other in place
+    # (index.store.reembed_units; Projection Integrity REQ-01, REQ-03, REQ-05).
+    embedding_model = models.CharField(max_length=255)
 
     class Meta:
         db_table = 'index_unit'
@@ -134,6 +141,7 @@ class IndexUnit(models.Model):
             models.CheckConstraint(
                 check=Q(GreaterThan(Length('embedding'), 0)) & Q(Exact(Mod(Length('embedding'), EMBEDDING_BYTES), 0)),
                 name='index_unit_embedding_whole_vectors'),
+            models.CheckConstraint(check=~Q(embedding_model=''), name='index_unit_embedding_model_not_empty'),
             # REQ-02: each class's reference carries what resolves it.
             models.CheckConstraint(
                 check=(~Q(source_class__in=(CLASS_LIBRARY, CLASS_SPECIFICATION))

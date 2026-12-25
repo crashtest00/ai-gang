@@ -21,9 +21,12 @@ keeps a unit only if its coverage reaches ``MIN_COVERAGE``, it holds
 **Embeddings.** The index also keeps each unit's vectors from a local model
 (``index.embedding``; nothing leaves the deployment, REQ-08). The question
 is embedded by the same model, and a unit's similarity is the cosine of its
-best window, computed in process over the units in scope (``_similar``).
+best window, computed in process over the units in scope that the same model
+embedded (``_similar``). A unit of another model has no similarity until
+memory-indexer has embedded it again (Projection Integrity REQ-03, REQ-05);
+full-text search finds it meanwhile.
 A unit's vector is read from the database when first needed and kept
-(``_VectorCache``), since a unit's embedding never changes; once the cache
+(``_VectorCache``) for as long as its row is unchanged; once the cache
 holds more than twice the vectors a question needs (at least 1,000) it
 drops those the question does not (units gone from the index, or outside
 its scope), so a dropped vector is read again when next needed.
@@ -275,13 +278,15 @@ def _floored(found: list[Candidate], present: int, params: Params) -> list[Candi
 
 class _VectorCache:
     """Unit vectors already read, by unit id and row version (``xmin``,
-    which any rewrite of the row changes). A unit's
-    embedding is written once, with the unit, and never changed: new text
-    is a new unit (``index.store.replace_units``). So a cached vector is
-    always the unit's own, and a question reads only the vectors of units
-    written since the last question, not every unit's. Which units are
-    candidates is still decided by each question's own query, with its scope
-    (REQ-06); the cache only spares reading their vectors again."""
+    which any rewrite of the row changes). New text is a new unit
+    (``index.store.replace_units``), and a unit embedded again after a change
+    of model is rewritten in place (``index.store.reembed_units``), which
+    gives it a new row version. So a cached vector is always the unit's own,
+    and a question reads only the vectors of units written since the last
+    question, not every unit's. Only the running model's vectors are read,
+    so one of another width is never unpacked. Which units are candidates is
+    still decided by each question's own query, with its scope (REQ-06); the
+    cache only spares reading their vectors again."""
 
     def __init__(self):
         self.vectors: dict = {}
@@ -299,8 +304,9 @@ class _VectorCache:
             for start in range(0, len(missing), 2000):
                 chunk = missing[start:start + 2000]
                 with connection.cursor() as cur:
-                    cur.execute('SELECT id, xmin::text, embedding FROM index_unit WHERE id = ANY(%s)',
-                                [[unit_id for unit_id, _ in chunk]])
+                    cur.execute('SELECT id, xmin::text, embedding FROM index_unit '
+                                'WHERE id = ANY(%s) AND embedding_model = %s',
+                                [[unit_id for unit_id, _ in chunk], embedding.pinned()])
                     for unit_id, version, blob in cur.fetchall():
                         self.vectors[(unit_id, version)] = embedding.unpack(blob)
             if len(self.vectors) > 2 * max(len(keys), 1000):   # drop units gone from the index
@@ -323,10 +329,12 @@ _vectors = _VectorCache()
 def _similar(question: str, scope: Optional[str], depth: int) -> list[tuple[int, float, bool]]:
     """The units most similar to the question by embedding, as ``(unit id,
     cosine, is a session unit)``, best first: the best ``depth`` session
-    units and the best ``depth`` of every other class (REQ-10)."""
+    units and the best ``depth`` of every other class (REQ-10). Only units
+    whose vector the running model made are compared (Projection Integrity
+    REQ-03)."""
     query = embedding.embed_query(question)
-    sql = 'SELECT id, source_class, xmin::text FROM index_unit WHERE current '
-    args = []
+    sql = 'SELECT id, source_class, xmin::text FROM index_unit WHERE current AND embedding_model = %s '
+    args = [embedding.pinned()]
     if scope is not None:
         sql += 'AND scope = %s '
         args.append(scope)
