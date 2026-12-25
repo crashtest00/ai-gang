@@ -22,6 +22,7 @@ from tests.test_v91_login import (  # noqa: F401  (``clock`` is a fixture)
     make_user,
     post_password,
 )
+from tests.test_v92_ui_page import ui_unbuilt  # noqa: F401  (a fixture)
 
 BACK_LINK = re.compile(rb'<a[^>]*\bhref="/"[^>]*\bid="back_to_interface"[^>]*>(.*?)</a>', re.S)
 
@@ -43,7 +44,7 @@ def test_the_recovery_codes_page_links_back_to_the_interface(db, clock):
     assert html.unescape(link.group(1).decode()).strip() == 'Back to the interface'
 
 
-def test_the_link_leads_to_the_interface_page(db, clock):
+def test_the_link_leads_to_the_interface_page(db, clock, ui_unbuilt):
     client, _codes = _enrolled_client(clock)
     assert client.get('/').status_code == 200
 
