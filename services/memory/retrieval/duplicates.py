@@ -75,8 +75,15 @@ def _without_block_markers(text: str) -> str:
 
 
 def _without_emphasis(pair: re.Match) -> str:
+    """The text inside the pair where the pair marks emphasis: that text
+    begins and ends with a letter or a digit, and none touches the pair from
+    outside. Otherwise the pair as it stands, as in "2**3 + 4**5", where the
+    characters are operators."""
     inside = pair.group(1)
-    return inside if inside and _letter_or_digit(inside[0]) and _letter_or_digit(inside[-1]) else pair.group(0)
+    outside = pair.string[max(pair.start() - 1, 0):pair.start()] + pair.string[pair.end():pair.end() + 1]
+    emphasis = (inside and _letter_or_digit(inside[0]) and _letter_or_digit(inside[-1])
+                and not any(map(_letter_or_digit, outside)))
+    return inside if emphasis else pair.group(0)
 
 
 def _letter_or_digit(character: str) -> bool:

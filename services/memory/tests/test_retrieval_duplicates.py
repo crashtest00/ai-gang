@@ -116,7 +116,7 @@ def test_req03_the_fixture_covers_the_edits_the_specification_names():
     assert opposite >= {'a negation at the start', 'a negation in the middle', 'a negation at the end', 'an antonym',
                         'before and after', 'MUST and MAY', 'two names exchanged', 'a changed number',
                         'a changed sign', 'a changed comparison operator', 'one changed comma',
-                        'one word in a long passage'}
+                        'operators that look like emphasis', 'one word in a long passage'}
     long, = [pair for pair in PAIRS['opposite_meaning'] if pair['edit'] == 'one word in a long passage']
     assert min(len(long['a']['text']), len(long['b']['text'])) > 1500
     changed = [(a, b) for a, b in zip(long['a']['text'].split(), long['b']['text'].split(), strict=True) if a != b]
@@ -145,6 +145,7 @@ EQUAL = [
     ('3 a marker after a blank line', library('Steps\n\n+ Retry the job'), library('Steps\n\nRetry the job')),
     ('4 bold text', library('You **MUST NOT** retry'), library('You MUST NOT retry')),
     ('4 backquotes', library('Set `retry_limit` first'), library('Set retry_limit first')),
+    ('4 a pair in punctuation', library('(**Never**, `ever`)'), library('(Never, ever)')),
     ('5 the last full stop', library('Retry the job.\n'), library('Retry the job\n')),
     ('6 white space', library('Retry\nthe   job'), library('Retry the job')),
     ('7 case', library('RETRY, the Job!'), library('retry, the job!')),
@@ -161,6 +162,9 @@ DIFFERENT = [
     ('a speaker label in a document', library('User: Retry the job'), library('Retry the job')),
     ('a list marker inside a list', library('Total: 9\n- x'), library('Total: 9\nx')),
     ('emphasis marks that are operators', library('2 ** 3'), library('2 3')),
+    ('operators around a sum', library('2**3 + 4**5'), library('23 + 45')),
+    ('a pair a letter touches before it', library('x**2**'), library('x2')),
+    ('a pair a digit touches after it', library('`a`1'), library('a1')),
     ('a marked option', library('Pass `-f` to it'), library('Pass f to it')),
     ('the case of a name with a symbol', library('Port it to C#'), library('Port it to c#')),
     ('two letters that only look alike folded', library('in Maßen'), library('in Massen')),

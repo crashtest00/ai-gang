@@ -259,6 +259,17 @@
       }
     },
     {
+      "edit": "operators that look like emphasis",
+      "a": {
+        "class": "specification",
+        "text": "Set the retry budget to 2**3 + 4**5."
+      },
+      "b": {
+        "class": "specification",
+        "text": "Set the retry budget to 23 + 45."
+      }
+    },
+    {
       "edit": "one changed comma",
       "a": {
         "class": "specification",
