@@ -449,7 +449,17 @@ export function runTurn(spec: TurnSpec): Turn {
           // A process that could not be started has no id, and no streams
           // either when open files ran out: its `error` event ends the turn.
           if (pid === undefined) return;
-          workTree?.started(pid);
+          try {
+            workTree?.started(pid);
+          } catch (err: any) {
+            // Without this record the turn does not go on: its process is
+            // ended, with no prompt sent, before the tree is released.
+            console.error(`[runtime] Ending the turn on ${spec.threadId}: its working tree's record cannot be written: ${err.message}`);
+            endWith('unrecorded', () => ({
+              outcome: 'failed', reason: 'working_tree_failed',
+              diagnostic: `the working tree's record cannot be written: ${err.message}`, output, pid,
+            }));
+          }
           child.stdout!.on('data', (chunk: Buffer) => keep(chunk, false));
           child.stderr!.on('data', (chunk: Buffer) => keep(chunk, true));
           // A SIGKILL the runtime did not send. What the turn started may
@@ -486,7 +496,7 @@ export function runTurn(spec: TurnSpec): Turn {
           wallTimer = setTimeout(() => cancel('timeout'), spec.wallMs);
           wallTimer.unref();
           child.stdin!.on('error', () => { /* the session closed its input early */ });
-          child.stdin!.write(sessionPrompt);
+          if (!ending) child.stdin!.write(sessionPrompt);
           child.stdin!.end();
         });
         left = ran.left;

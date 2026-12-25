@@ -13,7 +13,8 @@
 // report: nothing is replayed (REQ-13). A redelivered entry whose session
 // already has a step is never run again: a session whose steps all ended
 // repeats its report, which the gateway applies once per messageId, and a
-// step a crash left unended is ended as failed, with the same one report. The
+// step a crash left unended is ended as failed, with the same one report,
+// unless a later session has a step on the thread. The
 // thread's other steps without an end, such as a decision's, are ended with
 // it (Concurrent Sessions REQ-09). A dispatch that could not be given a step
 // at any of its attempts gets a `failed` report too (its REQ-10), and one
@@ -39,6 +40,8 @@ import type { RuntimeEnv } from './subagents.ts';
 export interface LoopTimings extends LeaseTimings {
   turnWallMs: number;
   cancelGraceMs: number;
+  // How long after its first try a step's end is still sent again.
+  stepEndRetryMs: number;
 }
 
 export interface LoopOptions {
@@ -74,6 +77,11 @@ interface Session {
 
 const STOP_TURN_CAP = 'turn-cap';
 const STOP_WALL_CAP = 'wall-clock-cap';
+
+// The time between two tries to record a step's end.
+const STEP_END_PAUSE_MS = 1000;
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 // The report's messageId for a session: fixed, so a repeated report is one
 // the gateway has already applied.
@@ -153,13 +161,24 @@ export function createLoop(options: LoopOptions) {
     return { outcome: result.outcome, reason: result.reason, diagnostic: result.diagnostic };
   }
 
+  // Records a step's end. When Core cannot be reached or answers a 5xx, the
+  // end is sent again for a bounded time, so a short outage does not turn a
+  // finished turn into an interrupted one (Concurrent Sessions REQ-09). The
+  // caller still holds the thread's lease, whose renewals go on meanwhile.
   async function endStep(threadId: string, stepId: string, record: Record<string, unknown>) {
-    try {
-      return await core.endStep(threadId, stepId, record);
-    } catch (err) {
-      // The step's end is already recorded: an earlier end stands.
-      if (err instanceof CoreError && err.status === 409 && err.code === 'step-ended') return err.body?.step;
-      throw err;
+    const deadline = Date.now() + timings.stepEndRetryMs;
+    for (;;) {
+      try {
+        return await core.endStep(threadId, stepId, record);
+      } catch (err: any) {
+        // The step's end is already recorded: an earlier end stands, which may
+        // be this one, whose answer was lost.
+        if (err instanceof CoreError && err.status === 409 && err.code === 'step-ended') return err.body?.step;
+        if (err instanceof CoreError && err.status >= 400 && err.status < 500) throw err;
+        if (Date.now() + STEP_END_PAUSE_MS > deadline) throw err;
+        console.error(`[runtime] Could not record the end of step ${stepId} on ${threadId}, trying again: ${err.message}`);
+        await sleep(STEP_END_PAUSE_MS);
+      }
     }
   }
 
@@ -182,11 +201,14 @@ export function createLoop(options: LoopOptions) {
     const all = [...((await core.readThread(envelope.taskId)).steps || [])].sort((a: any, b: any) => a.seq - b.seq);
     const steps = all.filter((s: any) => s.session === session);
     const diagnostic = interruptedDiagnostic(envelope.taskId);
+    // Once a later session has a step on the thread, the item's status is that
+    // session's to report: this one's interruption is recorded, not reported.
+    const superseded = all.some((s: any) => s.session && s.session !== session && s.seq > steps[0]?.seq);
     if (steps.some((s: any) => !s.endedAt)) {
       // REQ-13: a step whose start is recorded and whose end is not was cut
       // off by a crash. It is reported failed once and is not run again.
-      console.error(`[runtime] Session ${session} on ${envelope.taskId} was interrupted; reporting it failed, not running it again`);
-      await publish(envelope, session, 'failed', 'interrupted', diagnostic);
+      console.error(`[runtime] Session ${session} on ${envelope.taskId} was interrupted; ${superseded ? 'a later session ran, so it is not reported' : 'reporting it failed'}, not running it again`);
+      if (!superseded) await publish(envelope, session, 'failed', 'interrupted', diagnostic);
       await endOpenSteps(envelope.taskId, all, diagnostic);
       return;
     }
@@ -196,6 +218,7 @@ export function createLoop(options: LoopOptions) {
     console.log(`[runtime] ${envelope.messageId} on ${envelope.taskId} already ran; not running it again`);
     if (last) {
       const detail = last.detail || {};
+      if (superseded && detail.reason === 'interrupted') return;
       const outcome = last.outcome === 'cancelled' && detail.reason !== 'cancelled' ? 'failed' : last.outcome;
       await publish(envelope, session, outcome, detail.reason, detail.diagnostic);
     }

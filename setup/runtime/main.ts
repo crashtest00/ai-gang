@@ -47,6 +47,12 @@ const DEFAULT_TIMINGS = {
   turnWallMs: 30 * 60 * 1000,
   // A cancelled turn's processes get this long after SIGTERM before SIGKILL.
   cancelGraceMs: 5 * 1000,
+  // A step's end that Core does not answer, or answers with a 5xx, is sent
+  // again for this long. With the last try's own 15 seconds (core-client.ts)
+  // that is 60 seconds, which is what a thread lease has left at least when an
+  // outage begins, so the tries are over before a redelivered entry can take
+  // the thread.
+  stepEndRetryMs: 45 * 1000,
   // The stream's own lease and reclaim, as built (streams.js's DEFAULTS).
   streamLeaseMs: 35 * 60 * 1000,
   streamReclaimMs: 60 * 1000,

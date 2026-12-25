@@ -441,6 +441,54 @@ test('Writer Working Trees REQ-05, REQ-06: a cancelled writer whose process will
   assert.deepEqual(working(tree), { ignored: false, untracked: true, subject: 'work' });
 });
 
+// Makes the next write of a tree's record that names the turn's root fail, as
+// a full disk does. `root` is that process; `atRelease` says whether it still
+// ran when the tree's record was removed.
+function refuseRootRecord(home) {
+  const file = path.join(home.dir, 'refused.json');
+  fs.appendFileSync(path.join(home.dir, 'preload.cjs'), `
+const disk = require('fs');
+const { writeFileSync, rmSync } = disk;
+let refused = null;
+disk.writeFileSync = (target, data, ...rest) => {
+  if (!refused && /\\.json\\.new$/.test(String(target)) && JSON.parse(data).root) {
+    refused = { record: String(target).slice(0, -'.new'.length), root: JSON.parse(data).root.pid };
+    writeFileSync(${JSON.stringify(file)}, JSON.stringify(refused));
+    throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+  }
+  return writeFileSync(target, data, ...rest);
+};
+disk.rmSync = (target, ...rest) => {
+  if (refused && target === refused.record && !('atRelease' in refused)) {
+    refused.atRelease = disk.existsSync('/proc/' + refused.root);
+    writeFileSync(${JSON.stringify(file)}, JSON.stringify(refused));
+  }
+  return rmSync(target, ...rest);
+};
+`);
+  return () => JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+test('Writer Working Trees REQ-05: a writer whose tree record cannot be written once its process has started fails with the error; the process is ended before the tree is free, and the next turn runs in that tree', async () => {
+  const ctx = setup('w1record');
+  const home = cancelHome();
+  const refused = refuseRootRecord(home);
+  const runtime = await runtimeFor(ctx, home);
+  const writer = await turn(ctx, home, runtime, ['DO write early.txt']);
+  const report = await writer.ended();
+  const { root, record, atRelease } = refused();
+  strays.push(root);
+  assert.equal(atRelease, false, 'the process had ended when the tree\'s record went');
+  assert.ok(!alive(root));
+  assert.deepEqual([report.status, report.reason], ['failed', 'working_tree_failed']);
+  assert.match(report.diagnostic, /ENOSPC/);
+  assert.ok(!fs.existsSync(record));
+  assert.ok(!fs.existsSync(path.join(ctx.tree(writer.taskId), 'early.txt')), 'the session was given no prompt');
+  const next = await (await turn(ctx, home, runtime, ['DO write next.txt'], { taskId: writer.taskId })).ended();
+  assert.equal(next.status, 'completed', runtime.log());
+  assert.ok(fs.existsSync(path.join(ctx.tree(writer.taskId), 'next.txt')));
+});
+
 test('Writer Working Trees REQ-09: an overlapping writer and verifier each start a server on PORT, both answer, and their ports differ from each other and from an inherited one', async () => {
   const ctx = setup('w1port');
   const home = cancelHome();
