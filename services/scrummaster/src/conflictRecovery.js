@@ -176,15 +176,34 @@ async function checkProject(project, { read = readChangeRequests, now = Date.now
   const { projectRepository } = require('./dispatchConsumer');
   const answer = await read(project, { repository: projectRepository(project) });
   const open = answer.ok && new Map(answer.changeRequests.map(request => [normalizeReference(request.url), request]));
-  await checkStalls(project, open, now());
-  // The reading has logged why. A failed check changes nothing (REQ-02).
-  if (!open) return;
+  const at = now();
+  // Core is read at most once, by the first of the two that needs it.
+  let state = null;
+  const readState = () => { state = state || readProjectState(project); return state; };
+  // Conflict Recovery first: it acts on what the source said, which grows older
+  // while the stall checks read Core.
+  try {
+    // The reading has logged why. A failed check changes nothing (REQ-02).
+    if (open) await recoverConflicts(project, open, answer.integrationHead, readState, now);
+  } finally {
+    await checkStalls(project, open, readState, at);
+  }
+}
 
+// What one check reads from Core: whether the flight records are right, the
+// holds, and every item in flight. The holds are read before the items:
+// stallChecks.js's checkVerifications says why.
+async function readProjectState(project) {
+  const rebuilt = await admission.rebuildNow(project);
+  const holds = await admission.readHolds(project);
+  return { rebuilt, holds, items: await readItemsInFlight(project) };
+}
+
+async function recoverConflicts(project, open, integrationHead, readState, now) {
   const conflicting = [...open].filter(([, request]) => request.mergeState === 'conflicting');
   if (conflicting.length === 0 && Object.keys(await readConflicts(project)).length === 0) return;
 
-  await admission.rebuildNow(project);
-  const items = await readItemsInFlight(project);
+  const { items } = await readState();
   await removeEndedRecords(project, open, items);
   const sentBack = new Set();
   for (const [url, request] of conflicting) {
@@ -192,7 +211,7 @@ async function checkProject(project, { read = readChangeRequests, now = Date.now
     // A second conflict of the same item waits for the turn the first one got.
     if (!item || sentBack.has(item.full.id)) continue;
     try {
-      if (await recover(project, url, request, item, answer.integrationHead, now)) sentBack.add(item.full.id);
+      if (await recover(project, url, request, item, integrationHead, now)) sentBack.add(item.full.id);
     } catch (err) {
       sentBack.add(item.full.id);
       console.error(`[conflict] ${project}: ${request.url} on ${item.full.id} was not finished (${err.message}) — the next check tries again`);
@@ -202,9 +221,10 @@ async function checkProject(project, { read = readChangeRequests, now = Date.now
 
 // Delivery Monitoring REQ-01: both stall checks, at every check of the project.
 // `open` is false when the source could not be read, and the verifications,
-// which only Core knows, are still checked. An error stops neither the other
-// check nor Conflict Recovery.
-async function checkStalls(project, open, at) {
+// which only Core knows, are still checked. An error in one check does not stop
+// the other. Without right flight records an item in flight can be missing, so
+// neither check runs.
+async function checkStalls(project, open, readState, at) {
   const attempt = async (name, run) => {
     try {
       await run();
@@ -213,10 +233,8 @@ async function checkStalls(project, open, at) {
     }
   };
   await attempt('stalls', async () => {
-    await admission.rebuildNow(project);
-    // The holds first: stallChecks.js's checkVerifications says why.
-    const holds = await admission.readHolds(project);
-    const items = await readItemsInFlight(project);
+    const { rebuilt, holds, items } = await readState();
+    if (!rebuilt) throw new Error('the flight records are not rebuilt');
     await attempt('verifications', () => stallChecks.checkVerifications(project, { items, holds, now: at }));
     if (!open) return;
     const matched = [...open]

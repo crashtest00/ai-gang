@@ -225,10 +225,12 @@ function requireRebuild(project) {
 }
 
 // Try the rebuild now, so the records are right before the first event. A
-// failure is logged and left to the next admission.
+// failure is logged and left to the next admission. Resolves to whether the
+// records are right.
 function rebuildNow(project) {
-  return inProjectQueue(project, () => ensureRebuilt(project)).catch(err => {
+  return inProjectQueue(project, () => ensureRebuilt(project)).then(() => true, err => {
     console.error(`[admission] ${project}: flight records could not be rebuilt from Core (${err.message}) — admitting nothing until they are`);
+    return false;
   });
 }
 

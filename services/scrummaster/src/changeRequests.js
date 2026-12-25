@@ -58,6 +58,9 @@ function hasBuild(node) {
   return Boolean(commit.status && commit.status.context);
 }
 
+// The longest text of a source's error that a log line gets.
+const MAX_ERROR_TEXT = 300;
+
 // The wait that follows a rate-limit answer, per token. The key is a hash of the
 // token, so the map holds nothing that is a credential. The wait is per token and
 // not per project, because two projects can share one token (REQ-02).
@@ -88,6 +91,16 @@ function readToken(projectName) {
 // Whatever is written about a failure, the token is not in it.
 function scrub(text, token) {
   return token ? String(text).split(token).join('[token]') : String(text);
+}
+
+// The first error an answer names, such as a permission the token lacks: its type
+// and its message, on one line and cut short. '' when the answer names none.
+function firstError(response, token) {
+  const errors = response.data && response.data.errors;
+  const error = Array.isArray(errors) && errors[0];
+  if (!error) return '';
+  const text = [error.type, error.message].filter(part => typeof part === 'string').join(': ');
+  return scrub(text, token).replace(/\s+/g, ' ').trim().slice(0, MAX_ERROR_TEXT);
 }
 
 // Reads a rate-limit answer, or returns null when the answer is none. A status of
@@ -175,7 +188,8 @@ async function readChangeRequests(projectName, { repository, integrationBranch =
       && response.data.data.repository;
     const connection = repo && repo.pullRequests;
     if (!connection || !Array.isArray(connection.nodes)) {
-      return failure('request-failed', projectName, `status ${response.status}, with no pull requests in the answer`);
+      const error = firstError(response, token);
+      return failure('request-failed', projectName, `status ${response.status}, ${error ? `with the error ${error}` : 'with no pull requests in the answer'}`);
     }
 
     if (after === null) integrationHead = (repo.ref && repo.ref.target && repo.ref.target.oid) || null;

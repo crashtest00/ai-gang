@@ -115,6 +115,17 @@ function world(t, project = 'acme') {
   };
   w.check = () => conflictRecovery.checkProject(project, w.options);
   // The five-minute checks up to and including `minutes` from now.
+  // Something that happens during the check, after its first read of the item, or
+  // of its thread.
+  w.duringCheck = (change, read = 'getWorkItem') => {
+    let done = false;
+    const original = canonicalWorkItems[read];
+    t.mock.method(canonicalWorkItems, read, async (...args) => {
+      const value = await original(...args);
+      if (!done) { done = true; change(); }
+      return value;
+    });
+  };
   w.pass = async minutes => {
     for (let left = minutes; left > 0; left -= 5) {
       w.now += Math.min(5, left) * MINUTE;
@@ -618,3 +629,59 @@ for (const status of ['ready', 'needs-clarification']) {
     assert.deepEqual([w.comments, w.records()], [[], []]);
   });
 }
+
+// ---------------------------------------------------------------------------
+// The item is read again before its comment
+// ---------------------------------------------------------------------------
+
+const DURING = {
+  'finished': w => w.move('A', 'done'),
+  'finished and was reopened': w => { w.move('A', 'done'); w.move('A', 'in-progress'); },
+  'was held by a pause': w => w.hold('A', 'usage-limit'),
+  'moved to needs-clarification': w => w.move('A', 'needs-clarification'),
+  'returned to ready': w => w.move('A', 'ready'),
+};
+const DURING_VERIFICATION = {
+  ...DURING,
+  'was held by a blocker': w => w.hold('A', 'blocker'),
+  'got its verdict': w => w.step('A', 'dispatch-1-of-A', true),
+  'got a new dispatch': w => w.dispatch('A', 'dispatch-2-of-A'),
+};
+for (const [name, stall] of Object.entries(STALLS)) {
+  for (const [what, change] of Object.entries(stall.bound === 60 ? DURING : DURING_VERIFICATION)) {
+    test(`REQ-01: ${name} whose item ${what} during the check gets no comment, and the next check ends its record`, async t => {
+      const w = world(t);
+      stall.stage(w);
+      await w.check();
+      await w.pass(stall.bound - 5);
+      const [{ id }] = w.records();
+      w.duringCheck(() => change(w), what === 'got its verdict' ? 'getA2ATask' : 'getWorkItem');
+      await w.pass(5);
+      assert.deepEqual([w.commands, w.records().map(r => r.reported)], [[], [false]]);
+      await w.pass(5);
+      assert.deepEqual([w.commands, w.records().filter(r => r.id === id)], [[], []]);
+    });
+  }
+}
+
+test('REQ-01: a check whose flight records could not be rebuilt changes no record and posts nothing', async t => {
+  const w = world(t);
+  w.add('A', { pulls: [1] });
+  w.pull(1);
+  w.add('V', { agent: QE });
+  await w.check();
+  const before = w.raw();
+  const key = admission.recordsKey('flights', 'acme');
+  const flights = w.redis.get(key);
+  w.now += 3 * 60 * MINUTE;
+  // The flights are lost, and Core fails only while they are rebuilt.
+  w.redis.delete(key);
+  w.restart();
+  t.mock.method(admission, 'listProjectWorkItems', async () => { throw new Error('connect ECONNREFUSED'); });
+  await w.check();
+  assert.deepEqual([w.raw(), w.commands], [before, []]);
+  t.mock.method(admission, 'listProjectWorkItems', async () => []);
+  w.redis.set(key, flights);
+  await w.check();
+  assert.equal(w.comments.length, 2);
+});

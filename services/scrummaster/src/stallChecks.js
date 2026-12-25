@@ -67,8 +67,9 @@ function updateStalls(project, change) {
 const keyOf = ({ kind, workItemId, subject }) => `${kind}:${workItemId}:${subject}`;
 
 // Bring the records of one kind to what its check found. `stalls` holds each
-// stall found, as `{ full, subject, firstSeen, describe }`, where `describe`
-// gives the comment's text for a duration. `undecided(record)` says that the
+// stall found, as `{ full, subject, firstSeen, describe, lasts }`, where
+// `describe` gives the comment's text for a duration, and `lasts(item)` says
+// whether the item, read again by readAgain, still has the stall. `undecided(record)` says that the
 // check could not tell whether the record's stall still lasts. A check calls
 // this after its last read, so a read that fails changes no record.
 async function settle(project, kind, { stalls, undecided, boundMinutes, now }) {
@@ -103,9 +104,23 @@ async function settle(project, kind, { stalls, undecided, boundMinutes, now }) {
   }
 }
 
-// The comment, then the mark. A stop between the two posts the same comment id
+// The item as it is now: `{ full, flight, held }`, or null when it is no longer
+// in flight. The hold is read first, for the reason checkVerifications gives.
+async function readAgain(project, id) {
+  const held = (await admission.readHolds(project))[id];
+  const flight = (await admission.readFlights(project))[id];
+  const full = flight && await canonicalWorkItems.getWorkItem(id, { full: true });
+  return full && !admission.hasEnded(flight, full) ? { full, flight, held } : null;
+}
+
+// The comment, then the mark. The item was read before every other item of the
+// check, so it is read again first. One that no longer has the stall gets no
+// comment, and the next check ends its record. A stop between the two posts the same comment id
 // again, which Core drops.
-async function report(project, key, record, { full, describe }, lasted) {
+async function report(project, key, record, { describe, lasts }, lasted) {
+  const item = await readAgain(project, record.workItemId);
+  if (!item || !await lasts(item)) return;
+  const { full } = item;
   console.log(`[stalls] ${project}: ${key} has lasted ${durationText(lasted)}`);
   await canonicalWorkItems.publishCommand(full.project, {
     command: 'appendComment',
@@ -159,6 +174,7 @@ async function checkPullRequestBuilds(project, { matched, holds, now }) {
       full,
       subject: `${url}@${request.headCommit}`,
       firstSeen: new Date(now).toISOString(),
+      lasts: async item => hasNoBuild(request, item.full, item.held) === true,
       describe: lasted => `${request.url} (head commit ${request.headCommit}) has had no build for ${lasted}. `
         + 'The CI server has posted no status for this commit, so the pull request cannot merge. '
         + 'ScrumMaster only reports this, and a person must see why no build started.',
@@ -178,6 +194,10 @@ async function checkPullRequestBuilds(project, { matched, holds, now }) {
 // ---------------------------------------------------------------------------
 // A verification with no verdict (REQ-03)
 // ---------------------------------------------------------------------------
+
+// Whether the item is one whose verification the check judges.
+const isVerifying = (full, flight, held) => full.assignee_agent_id === QUALITY_ENGINEER_ID
+  && admission.baselineStatus(full) === 'in-progress' && Boolean(flight.latestDispatch) && !held;
 
 // Whether the item's latest dispatch never ended: true, false, or null when its
 // publish record has expired, because its steps can then not be told apart. A
@@ -201,8 +221,7 @@ async function checkVerifications(project, { items, holds, now }) {
   const unknown = new Set();
   for (const { full, flight } of items) {
     const latest = flight.latestDispatch;
-    if (full.assignee_agent_id !== QUALITY_ENGINEER_ID || admission.baselineStatus(full) !== 'in-progress') continue;
-    if (!latest || holds[String(full.id)]) continue;
+    if (!isVerifying(full, flight, holds[String(full.id)])) continue;
     const stalled = await hasNoVerdict(full, latest, now);
     if (stalled === null) unknown.add(keyOf({ kind: KINDS.VERIFICATION, workItemId: String(full.id), subject: latest.dispatchId }));
     if (!stalled) continue;
@@ -210,6 +229,8 @@ async function checkVerifications(project, { items, holds, now }) {
       full,
       subject: latest.dispatchId,
       firstSeen: latest.at,
+      lasts: async item => isVerifying(item.full, item.flight, item.held)
+        && item.flight.latestDispatch.dispatchId === latest.dispatchId && await hasNoVerdict(item.full, latest, now) === true,
       describe: lasted => `This verification has had no verdict for ${lasted}. It was dispatched to ${QUALITY_ENGINEER_ID} at ${latest.at}, `
         + 'and no session has ended for that dispatch. '
         + 'ScrumMaster only reports this, and a person must see why the verification does not end.',

@@ -1124,3 +1124,40 @@ test('Delivery Monitoring REQ-01: a stall check that fails stops neither the oth
     assert.ok(w.logs.some(line => /could not be checked \(broken\)/.test(line)));
   }
 });
+
+test('Delivery Monitoring REQ-01: with a slow Core and 50 items in flight, a conflict fixed just after the reading is not sent to a person', async t => {
+  const w = await conflicting(t);
+  await w.check();
+  assert.deepEqual(w.got('A'), [1, 1]);
+  const flights = w.records('flights');
+  for (let i = 1; i < 50; i += 1) {
+    w.add(`I${i}`, { status: 'in-progress' });
+    flights[`I${i}`] = { ...flights.A, workItemId: `I${i}`, dispatchId: `d-${i}`, latestDispatch: null, statusRowId: null };
+  }
+  w.redis.set(admission.recordsKey('flights', PROJECT), JSON.stringify(flights));
+  w.restart();
+  // Each read of an item takes Core one second of the check's clock.
+  const getWorkItem = canonicalWorkItems.getWorkItem;
+  let reads = 0;
+  w.checkedAfter = 0;
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async (...args) => { reads += 1; w.checkedAfter += 1000; return getWorkItem(...args); });
+  // The agent pushes its fix and ends its turn five seconds after the reading.
+  w.startTurn('A');
+  w.steps.A.at(-1).endedAt = new Date(Date.now() + 5000).toISOString();
+  await w.check();
+  assert.deepEqual([w.stops('A'), w.moves('A', 'needs-clarification')], [0, 0]);
+  assert.equal(reads, 100, 'the rebuild and one shared read of the items');
+});
+
+test('Delivery Monitoring REQ-01: the stall checks run when Conflict Recovery fails', async t => {
+  const w = await stalled(t);
+  await w.check();
+  const client = redis.getClient();
+  t.mock.method(redis, 'getClient', () => ({ ...client, get: async key => {
+    if (key === admission.recordsKey('conflicts', PROJECT)) throw new Error('conflict records unreadable');
+    return client.get(key);
+  } }));
+  w.checkedAfter = 2 * HOURS;
+  await assert.rejects(w.check(), /conflict records unreadable/);
+  assert.deepEqual(w.reported(), [1, 1]);
+});

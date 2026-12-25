@@ -406,3 +406,30 @@ test('Delivery Monitoring REQ-02: a check sends the source as many requests with
   assert.deepEqual([await check(5), await check(65), await check(70)], [1, 1, 1]);
   assert.equal(comments.length, 10);
 });
+
+test('Delivery Monitoring REQ-02: an answer with errors is logged with the first error\'s type and message, and with no token', async (t) => {
+  const token = newToken();
+  projectsWith(t, { alpha: envOf(token) });
+  const lines = captureConsole(t);
+  const answers = [
+    [{ type: 'FORBIDDEN', message: `Resource not accessible\n by ${token}`, path: ['a-path'] }, { type: 'OTHER', message: 'a second error' }],
+    [{ message: `${'x'.repeat(290)}${token}` }],
+    [null],
+    'not a list',
+  ];
+  const source = await standIn((req, n) => ({ status: 200, body: { data: { repository: { secret: 'the-answer' } }, errors: answers[n - 1] } }));
+  t.after(source.close);
+  const causes = [];
+  for (let i = 0; i < answers.length; i += 1) {
+    const result = await readChangeRequests('alpha', { repository: REPO, apiUrl: source.url });
+    assert.equal(result.failure, 'request-failed');
+    causes.push(result.cause);
+  }
+
+  assert.equal(causes[0], 'status 200, with the error FORBIDDEN: Resource not accessible by [token]');
+  assert.ok(lines[0].includes(causes[0]));
+  assert.ok(causes[1].length < 340);
+  assert.deepEqual(causes.slice(2), Array(2).fill('status 200, with no pull requests in the answer'));
+  const written = lines.concat(causes).join('\n');
+  for (const text of [token, token.slice(0, 10), 'the-answer', 'a-path', 'a second error']) assert.equal(written.includes(text), false);
+});
