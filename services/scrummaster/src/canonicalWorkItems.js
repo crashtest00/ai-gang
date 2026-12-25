@@ -25,6 +25,11 @@ const streams = require('./streams');
 const registry = require('./registry');
 const { buildEnvelope, KIND } = require('./envelope');
 
+// The longest one read of Core may take. Without a limit, a read that Core
+// never answers would hold back every later dispatch of its project, and the
+// five-minute offer of held work with it (Dispatch Admission REQ-08).
+const READ_TIMEOUT_MS = 30 * 1000;
+
 function baseUrl() {
   return process.env.WORKITEM_SERVICE_URL || 'http://core:9100';
 }
@@ -35,13 +40,13 @@ function commandStreamName(project) {
 
 // Direct read. `client` is axios by default, injectable for testing.
 async function getMode(project, { client = axios } = {}) {
-  const { data } = await client.get(`${baseUrl()}/projects/${encodeURIComponent(project)}/mode`);
+  const { data } = await client.get(`${baseUrl()}/projects/${encodeURIComponent(project)}/mode`, { timeout: READ_TIMEOUT_MS });
   return data; // { project, mode, jiraProjectKey }
 }
 
 async function getWorkItem(id, { client = axios, full = false } = {}) {
   try {
-    const { data } = await client.get(`${baseUrl()}/work-items/${encodeURIComponent(id)}${full ? '?full=true' : ''}`);
+    const { data } = await client.get(`${baseUrl()}/work-items/${encodeURIComponent(id)}${full ? '?full=true' : ''}`, { timeout: READ_TIMEOUT_MS });
     return data;
   } catch (err) {
     if (err.response && err.response.status === 404) return null;
@@ -57,7 +62,7 @@ async function getWorkItem(id, { client = axios, full = false } = {}) {
 // transition while a child is not `done`. A failed read raises: the caller
 // cannot tell "no children" from "could not look", so it must not guess.
 async function listChildren(parentId, { client = axios } = {}) {
-  const { data } = await client.get(`${baseUrl()}/work-items`, { params: { parentId } });
+  const { data } = await client.get(`${baseUrl()}/work-items`, { params: { parentId }, timeout: READ_TIMEOUT_MS });
   if (!Array.isArray(data)) {
     throw new Error(`Core's work-item list for parentId ${parentId} did not return an array`);
   }
@@ -73,7 +78,7 @@ async function listChildren(parentId, { client = axios } = {}) {
 async function getA2ATask(taskId, { client = axios } = {}) {
   try {
     const { data } = await client.get(`${baseUrl()}/a2a/tasks/${encodeURIComponent(taskId)}`, {
-      headers: { 'X-Actor': 'scrummaster' },
+      headers: { 'X-Actor': 'scrummaster' }, timeout: READ_TIMEOUT_MS,
     });
     return data;
   } catch (err) {
@@ -95,4 +100,4 @@ async function publishCommand(project, payload, { redisClient, dedupeKey } = {})
   return streams.publish(client, commandStreamName(project), envelope, { dedupeKey });
 }
 
-module.exports = { commandStreamName, getMode, getWorkItem, getA2ATask, listChildren, publishCommand };
+module.exports = { READ_TIMEOUT_MS, commandStreamName, getMode, getWorkItem, getA2ATask, listChildren, publishCommand };

@@ -1,7 +1,7 @@
 'use strict';
 
 // The dispatch admission gate (Dispatch Admission REQ-01, REQ-02, REQ-05 to
-// REQ-07, REQ-10), driven through the real entries of its paths: the dispatch
+// REQ-11), driven through the real entries of its paths: the dispatch
 // consumer's event handler and the gateway's pipeline retry. Core is an
 // in-memory stand-in that applies ScrumMaster's commands, and Redis is a Map
 // that outlives a restart. The write-set comparison is writeSets.test.js's.
@@ -32,7 +32,9 @@ const handlers = require('./handlers');
 const canonicalWorkItems = require('./canonicalWorkItems');
 const taskStore = require('./a2a/taskStore');
 const admission = require('./admission');
-const { handleWorkItemEventEnvelope } = require('./dispatchConsumer');
+const registry = require('./registry');
+const streams = require('./streams');
+const { handleWorkItemEventEnvelope, offerHeldWork, startDispatchConsumers, stopDispatchConsumers, _resetOffers } = require('./dispatchConsumer');
 const {
   _handlePipelineRetry: handlePipelineRetry,
   _redispatchImplementationOwner: redispatchImplementationOwner,
@@ -71,7 +73,12 @@ function world(t, { mode = LOCAL } = {}) {
     item.status = status;
     item.baseline = baseline;
   };
-  w.block = (id, by) => w.items[id].links.push({ link_type: 'blocks', from_work_item_id: by, to_work_item_id: id });
+  // Core gives a link with the items at both of its ends.
+  w.block = (id, by) => {
+    for (const end of [id, by]) {
+      if (w.items[end]) w.items[end].links.push({ link_type: 'blocks', from_work_item_id: by, to_work_item_id: id });
+    }
+  };
   // A dispatch message in Core's archive.
   w.archived = (id, metadata = { effectiveConfiguration: { agentId: w.items[id].assignee_agent_id, tools: { granted: ['edit-file'] }, versions: {} } }) => {
     (w.archive[id] = w.archive[id] || []).push({ messageId: `archived-${id}-${rowId}`, direction: 'dispatch', timestamp: now(), metadata });
@@ -89,7 +96,7 @@ function world(t, { mode = LOCAL } = {}) {
 
   const commandKeys = new Set();
   t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload, { dedupeKey } = {}) => {
-    if (w.failCommand && w.failCommand(payload)) throw new Error('Redis went away');
+    if (w.stopped || (w.failCommand && w.failCommand(payload))) throw new Error('Redis went away');
     if (dedupeKey && commandKeys.has(dedupeKey)) return;
     if (dedupeKey) commandKeys.add(dedupeKey);
     w.commands.push(payload);
@@ -103,21 +110,30 @@ function world(t, { mode = LOCAL } = {}) {
 
   t.mock.method(redis, 'getClient', () => ({
     async set(key, value, opts = {}) {
-      if (w.failSend && key.startsWith('vertair:idem:publish:')) throw new Error('Redis went away');
+      if (w.stopped) throw new Error('this process has stopped');
       if (opts.NX && w.redis.has(key)) return null;
       w.redis.set(key, value);
       return 'OK';
     },
-    async get(key) { return w.redis.has(key) ? w.redis.get(key) : null; },
-    // An agent's stream. Core's archive reads it later: at once here, or never
-    // while `archiveLags`.
-    async xAdd(stream, id, fields) {
-      const message = fromStreamFields(fields).payload;
+    async get(key) {
+      if (w.stopped) throw new Error('this process has stopped');
+      return w.redis.has(key) ? w.redis.get(key) : null;
+    },
+    // streams.publish's script: the dedupe key and an agent's stream together.
+    // Core's archive reads the stream later: at once here, or never while
+    // `archiveLags`.
+    async eval(script, { keys: [, idemKey], arguments: [messageId, , ...pairs] }) {
+      if (w.failSend) throw new Error('Redis went away');
+      if (w.redis.has(idemKey)) return null;
+      const message = fromStreamFields({ [pairs[0]]: pairs[1] }).payload;
+      w.redis.set(idemKey, messageId);
       w.sent.push({ id: message.taskId, prompt: message.parts[0].text });
       if (!w.archiveLags) {
         (w.archive[message.taskId] = w.archive[message.taskId] || [])
           .push({ messageId: message.messageId, direction: 'dispatch', timestamp: now(), metadata: message.metadata });
       }
+      // Nothing that a stopped process would have written reaches Redis.
+      if (w.stopAfterSend) w.stopped = true;
       if (w.loseAddReply) throw new Error('Redis went away');
       return '1-0';
     },
@@ -138,10 +154,12 @@ function world(t, { mode = LOCAL } = {}) {
   w.restart = () => {
     admission._reset();
     taskStore._reset();
+    _resetOffers();
     admission.requireRebuild(PROJECT);
   };
   admission._reset();
   taskStore._reset();
+  _resetOffers();
   return w;
 }
 
@@ -319,9 +337,20 @@ test('REQ-01: the project list is read from Core by project, and an answer that 
   t.mock.method(axios, 'get', async (url, options) => { calls.push([url, options]); return { data }; });
   assert.deepEqual(await admission.listProjectWorkItems(PROJECT), [{ id: 'A' }]);
   assert.match(calls[0][0], /\/work-items$/);
-  assert.deepEqual(calls[0][1], { params: { project: PROJECT } });
+  assert.deepEqual(calls[0][1], { params: { project: PROJECT }, timeout: 30000 });
   data = { error: 'no' };
   await assert.rejects(admission.listProjectWorkItems(PROJECT), /did not return an array/);
+});
+
+test('REQ-08: every read of Core has a time limit, so one that is never answered cannot strand held work', async () => {
+  const limits = [];
+  const client = { get: async (url, options) => { limits.push(options && options.timeout); return { data: [] }; } };
+  await canonicalWorkItems.getMode(PROJECT, { client });
+  await canonicalWorkItems.getWorkItem('A', { client });
+  await canonicalWorkItems.getWorkItem('A', { client, full: true });
+  await canonicalWorkItems.listChildren('A', { client });
+  await canonicalWorkItems.getA2ATask('A', { client });
+  assert.deepEqual(limits, Array(5).fill(30000));
 });
 
 test("REQ-01: a person's task at in-progress holds nothing, and an item reassigned to a person stays in flight", async t => {
@@ -885,8 +914,9 @@ test('REQ-07: the record holds the item, its status, the path, the dispatch id, 
   w.add('B', { files: ['src/a/'], status: 'done' });
   await retry('B', 'ev-b');
   const { firstHeldAt, reasons, ...rest } = w.hold('B');
+  const row = w.items.B.history.at(-1).id;
   assert.deepEqual(rest, {
-    workItemId: 'B', status: 'done', path: 'pipeline-retry', dispatchId: 'ev-b',
+    workItemId: 'B', status: 'done', statusRowId: row, path: 'pipeline-retry', dispatchId: 'ev-b',
     evidence: { kind: 'pipeline_failure', build_url: 'http://j/7', build_number: 7, failed_stage: null, failure_log: null },
     commentedFor: ['A'], repairBuildUrl: null,
   });
@@ -1051,4 +1081,854 @@ test('REQ-10: two items with separate declarations are both dispatched, whatever
   assert.deepEqual(w.records('holds'), {});
   assert.deepEqual([w.items.A.writes_files, w.items.B.writes_files], [['src/a/'], ['src/b/']]);
   assert.ok(w.commands.every(command => ['transitionStatus', 'appendComment'].includes(command.command)), 'no command changes a write set');
+});
+
+// ---------------------------------------------------------------------------
+// REQ-08 — offers
+// ---------------------------------------------------------------------------
+
+const FIVE_MINUTES = 5 * 60 * 1000;
+
+// The next process's pass over the same records.
+async function offerAgain(w) {
+  w.restart();
+  await offerHeldWork(PROJECT);
+}
+// A person moves an item, and ScrumMaster hears of it.
+async function moved(w, id, status, messageId) {
+  w.move(id, status);
+  await statusChanged(id, messageId);
+}
+// B held on a path behind A, which is in flight.
+async function heldBehindA(t, name = 'arrival', fields = {}) {
+  const w = world(t);
+  w.add('A', { files: ['src/a/'] });
+  await arrive('A');
+  addOn(w, name, 'B', { files: ['src/a/b.js'], ...fields });
+  await PATHS[name].run('B', 'ev-b');
+  assert.ok(w.hold('B'), name);
+  assert.equal(w.sentTo('B'), 0, name);
+  return w;
+}
+// ScrumMaster's own start and stop, with the consumers' streams left out.
+function startable(t, w) {
+  t.mock.method(registry, 'getProjectNames', () => [PROJECT]);
+  t.mock.method(streams, 'createConsumer', () => ({ start: async () => {}, stop: async () => {} }));
+  return startDispatchConsumers;
+}
+const settled = () => new Promise(resolve => setImmediate(resolve));
+async function offersSettled() {
+  for (let i = 0; i < 50; i += 1) await settled();
+}
+async function until(condition) {
+  for (let i = 0; i < 20000 && !condition(); i += 1) await settled();
+  assert.ok(condition());
+}
+
+for (const name of Object.keys(PATHS)) {
+  for (const end of FINAL) {
+    test(`REQ-08: ${name}: work held behind A is dispatched once when A is ${end}, with no write to it`, async t => {
+      const w = await heldBehindA(t, name);
+      await moved(w, 'A', end, 'ev-a');
+      assert.equal(w.sentTo('B'), 1);
+      assert.equal(w.hold('B'), undefined);
+      assert.ok(w.records('flights').B.publishedAt);
+      if (name === 'pipeline-retry') assert.match(w.sent.find(m => m.id === 'B').prompt, /http:\/\/j\/7/);
+      await statusChanged('A', 'ev-a');
+      await offerHeldWork(PROJECT);
+      assert.equal(w.sentTo('B'), 1);
+    });
+  }
+}
+
+test('REQ-08: held items go in Core\'s priority order, then the oldest hold, and one admitted early holds a later one', async t => {
+  const w = world(t);
+  w.add('A', { files: ['src/'] });
+  await arrive('A');
+  const held = [['none', 0], ['low', 4], ['late', 2], ['first', 1], ['later', 2]];
+  for (const [id, priority] of held) {
+    w.add(id, { priority, files: [`src/${id}/`] });
+    await arrive(id);
+  }
+  w.add('E', { priority: 3, files: ['src/first/e.js'] });
+  await arrive('E');
+  const holds = w.records('holds');
+  ['later', 'late', 'none', 'low', 'first', 'E'].forEach((id, i) => { holds[id].firstHeldAt = new Date(1e12 + i * 1000).toISOString(); });
+  w.redis.set(admission.recordsKey('holds', PROJECT), JSON.stringify(holds));
+  w.sent.length = 0;
+  await moved(w, 'A', 'done');
+  assert.deepEqual(w.sent.map(message => message.id), ['first', 'later', 'late', 'low', 'none']);
+  assert.deepEqual(w.hold('E').reasons.map(reason => reason.workItemId), ['first']);
+});
+
+test('REQ-08: after a stop with B held and A finished, the start offers B once', async t => {
+  const w = await heldBehindA(t);
+  w.restart();
+  w.move('A', 'done');
+  const start = startable(t, w);
+  try {
+    await start();
+    await until(() => w.sentTo('B') === 1 && !w.hold('B'));
+  } finally { await stopDispatchConsumers(); }
+});
+
+test('REQ-08: with the event lost, the five-minute timer offers B', async t => {
+  const w = await heldBehindA(t);
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const start = startable(t, w);
+  try {
+    await start();
+    await offersSettled();
+    assert.equal(w.sentTo('B'), 0);
+    w.move('A', 'done');
+    t.mock.timers.tick(FIVE_MINUTES - 1);
+    await offersSettled();
+    assert.equal(w.sentTo('B'), 0);
+    t.mock.timers.tick(1);
+    await until(() => w.sentTo('B') === 1 && !w.hold('B'));
+  } finally { await stopDispatchConsumers(); }
+});
+
+test('REQ-08: the timer does not keep the process alive, and a stop ends it', async t => {
+  const w = await heldBehindA(t);
+  const timers = [];
+  const real = setInterval;
+  t.mock.method(global, 'setInterval', (...args) => { const timer = real(...args); timers.push({ timer, every: args[1] }); return timer; });
+  const cleared = t.mock.method(global, 'clearInterval');
+  await startable(t, w)();
+  await stopDispatchConsumers();
+  assert.deepEqual(timers.map(({ every }) => every), [FIVE_MINUTES]);
+  assert.equal(timers[0].timer.hasRef(), false);
+  assert.ok(cleared.mock.calls.some(call => call.arguments[0] === timers[0].timer));
+});
+
+test('REQ-08: an item that leaves its held status loses its hold with no dispatch', async t => {
+  for (const status of ['proposed', 'needs-clarification', 'in-progress', 'cancelled']) {
+    const w = await heldBehindA(t);
+    w.move('B', status);
+    await moved(w, 'A', 'done');
+    assert.equal(w.hold('B'), undefined, status);
+    assert.equal(w.sentTo('B'), 0, status);
+  }
+});
+
+test('REQ-08: an item that left `ready` and came back is dispatched once as its new arrival', async t => {
+  for (const eventLost of [true, false]) {
+    const w = await heldBehindA(t);
+    w.move('B', 'proposed');
+    w.move('B', 'ready');
+    const arrival = `ready:B:${w.items.B.history.at(-1).id}`;
+    await moved(w, 'A', 'done');
+    assert.equal(w.records('flights').B.dispatchId, arrival);
+    if (!eventLost) await statusChanged('B');
+    assert.equal(w.sentTo('B'), 1);
+    assert.equal(w.hold('B'), undefined);
+  }
+});
+
+test('REQ-08: an event for a new status starts a new hold', async t => {
+  const w = await heldBehindA(t);
+  const old = w.hold('B');
+  w.move('B', 'proposed');
+  await new Promise(resolve => setTimeout(resolve, 2));
+  await moved(w, 'B', 'ready');
+  const fresh = w.hold('B');
+  assert.notEqual(fresh.dispatchId, old.dispatchId);
+  assert.ok(Date.parse(fresh.firstHeldAt) > Date.parse(old.firstHeldAt));
+  assert.equal(w.comments('B').length, 2);
+});
+
+test('REQ-08: an item reassigned to a person or to nobody loses its hold with no dispatch', async t => {
+  for (const assignee_user of ['pat', null]) {
+    const w = await heldBehindA(t);
+    Object.assign(w.items.B, { assignee_agent_id: null, assignee_user });
+    await moved(w, 'A', 'done');
+    assert.equal(w.hold('B'), undefined);
+    assert.equal(w.sentTo('B'), 0);
+  }
+});
+
+test('REQ-08: an item the gate refuses loses its hold, with the refusal\'s one comment', async t => {
+  const w = await heldBehindA(t);
+  w.items.B.assignee_agent_id = 'gone-agent';
+  await moved(w, 'A', 'done');
+  await offerHeldWork(PROJECT);
+  assert.equal(w.hold('B'), undefined);
+  assert.equal(w.sentTo('B'), 0);
+  assert.equal(w.comments('B').filter(body => /no installed module offers agent `gone-agent`/.test(body)).length, 1);
+});
+
+test('REQ-08: an item Core no longer has loses its hold', async t => {
+  const w = await heldBehindA(t);
+  delete w.items.B;
+  await offerHeldWork(PROJECT);
+  assert.equal(w.hold('B'), undefined);
+});
+
+test('REQ-08: an edited write set, description or agent keeps the hold, and the next offer uses the new values', async t => {
+  const w = await heldBehindA(t);
+  const { firstHeldAt } = w.hold('B');
+  Object.assign(w.items.B, { display_name: 'Item B, now with tests', description: 'New text.', assignee_agent_id: 'frontend-agent' });
+  await offerHeldWork(PROJECT);
+  assert.equal(w.hold('B').firstHeldAt, firstHeldAt);
+  w.items.B.writes_files = ['src/elsewhere/'];
+  await offerHeldWork(PROJECT);
+  assert.equal(w.sentTo('B'), 1);
+  assert.match(w.sent.at(-1).prompt, /Item B, now with tests/);
+  assert.equal(w.commands.findLast(c => c.command === 'transitionStatus' && c.workItemId === 'B').actor, 'frontend-agent');
+});
+
+test('REQ-08: an item that loses its blocker link, or whose blocker is done, is dispatched by the next offer', async t => {
+  for (const free of [w => { w.items.B.links = []; }, w => w.move('Y', 'done')]) {
+    const w = world(t);
+    w.add('Y', { status: 'in-progress' });
+    w.add('B', { files: ['src/b/'] });
+    w.block('B', 'Y');
+    await arrive('B');
+    await offerHeldWork(PROJECT);
+    assert.equal(w.sentTo('B'), 0);
+    free(w);
+    await offerHeldWork(PROJECT);
+    assert.equal(w.sentTo('B'), 1);
+    assert.equal(w.hold('B'), undefined);
+  }
+});
+
+for (const name of Object.keys(PATHS)) {
+  test(`REQ-08: ${name}: a stop after the publish and before the hold's removal gives one message, and the next start finishes the rest`, async t => {
+    const w = await heldBehindA(t, name);
+    w.move('A', 'done');
+    w.stopAfterSend = true;
+    await offerHeldWork(PROJECT);
+    assert.equal(w.stopped, true);
+    assert.equal(w.sentTo('B'), 1);
+    assert.ok(w.hold('B'));
+    assert.equal(w.records('flights').B.publishedAt, null);
+    w.stopAfterSend = w.stopped = false;
+    w.restart();
+    await offerHeldWork(PROJECT);
+    assert.equal(w.sentTo('B'), 1);
+    assert.equal(w.hold('B'), undefined);
+    assert.ok(w.records('flights').B.publishedAt);
+    assert.equal(w.items.B.status, 'in-progress');
+  });
+}
+
+test('REQ-08: an offer whose move to `in-progress` fails keeps the hold, and the next one moves the item', async t => {
+  const w = await heldBehindA(t);
+  w.failCommand = payload => payload.command === 'transitionStatus' && payload.workItemId === 'B';
+  await moved(w, 'A', 'done');
+  assert.ok(w.hold('B'));
+  assert.equal(w.items.B.status, 'ready');
+  w.failCommand = null;
+  await offerHeldWork(PROJECT);
+  assert.equal(w.items.B.status, 'in-progress');
+  assert.equal(w.hold('B'), undefined);
+  assert.equal(w.sentTo('B'), 1);
+});
+
+test('REQ-08: an offer whose send fails keeps the hold and frees the item, and the next one sends it', async t => {
+  const w = await heldBehindA(t);
+  w.failSend = true;
+  await moved(w, 'A', 'done');
+  assert.ok(w.hold('B'));
+  assert.equal(w.records('flights').B, undefined);
+  w.failSend = false;
+  await offerHeldWork(PROJECT);
+  assert.equal(w.sentTo('B'), 1);
+  assert.equal(w.hold('B'), undefined);
+});
+
+test('REQ-08: one item that fails does not end the pass for the others', async t => {
+  const w = world(t);
+  w.add('A', { files: ['src/'] });
+  await arrive('A');
+  for (const id of ['B', 'C', 'D']) { w.add(id, { files: [`src/${id}/`] }); await arrive(id); }
+  w.add('W', { status: 'waiting-on-dependency' });
+  const answer = canonicalWorkItems.getWorkItem.mock;
+  answer.mockImplementation(async id => (['B', 'W'].includes(id) ? raise('connect ECONNREFUSED') : structuredClone(w.items[id] || null)));
+  await moved(w, 'A', 'done');
+  assert.deepEqual(['B', 'C', 'D'].map(w.sentTo), [0, 1, 1]);
+  assert.equal(w.errors.filter(line => /Offer of (B|W) failed/.test(line)).length, 2);
+  answer.mockImplementation(async id => structuredClone(w.items[id] || null));
+  await offerHeldWork(PROJECT);
+  assert.equal(w.sentTo('B'), 1);
+});
+
+test('REQ-08: a pass that cannot list the project offers nothing, and the next one does', async t => {
+  const w = await heldBehindA(t);
+  w.reachable = false;
+  await offerHeldWork(PROJECT);
+  assert.match(w.errors.join('\n'), /held work could not be offered/);
+  w.reachable = true;
+  w.move('A', 'done');
+  await offerHeldWork(PROJECT);
+  assert.equal(w.sentTo('B'), 1);
+});
+
+test('REQ-08: requests during a pass make one more pass, which starts after it', async t => {
+  const w = await heldBehindA(t);
+  w.delay = 1;
+  let running = 0;
+  let most = 0;
+  const list = admission.listProjectWorkItems;
+  const offerOf = t.mock.method(admission, 'listProjectWorkItems', async project => {
+    running += 1;
+    most = Math.max(most, running);
+    const answer = await list(project);
+    running -= 1;
+    return answer;
+  });
+  const first = offerHeldWork(PROJECT);
+  const later = [offerHeldWork(PROJECT), offerHeldWork(PROJECT), offerHeldWork(PROJECT)];
+  await first;
+  // A freed at this point was already read by the first pass.
+  w.move('A', 'done');
+  await Promise.all(later);
+  assert.equal(offerOf.mock.callCount(), 2);
+  assert.equal(most, 1);
+  assert.equal(w.sentTo('B'), 1);
+});
+
+test('REQ-08: two events at once and the timer\'s pass dispatch each held item once', async t => {
+  const w = world(t);
+  for (const id of ['A1', 'A2']) { w.add(id, { files: [`src/${id}/`] }); await arrive(id); }
+  for (const [id, files] of [['B1', ['src/A1/']], ['B2', ['src/A2/']], ['B3', ['src/A1/', 'src/A2/']]]) {
+    w.add(id, { files });
+    await arrive(id, `ev-${id}`);
+  }
+  w.delay = 1;
+  await Promise.all([
+    offerHeldWork(PROJECT), moved(w, 'A1', 'done'), moved(w, 'A2', 'cancelled'), offerHeldWork(PROJECT),
+    // The held arrivals' own events, delivered again.
+    arrive('B1', 'ev-B1'), arrive('B2', 'ev-B2'),
+  ]);
+  assert.deepEqual(['B1', 'B2', 'B3'].map(w.sentTo), [1, 1, 0]);
+  assert.deepEqual(Object.keys(w.records('holds')), ['B3']);
+  assert.ok(w.records('flights').B1.publishedAt && w.records('flights').B2.publishedAt);
+});
+
+// Runs `event` at the moment the pass reads the held item from Core.
+function duringTheOffer(w, id, event) {
+  const answer = canonicalWorkItems.getWorkItem.mock;
+  let done = false;
+  answer.mockImplementation(async asked => {
+    const read = structuredClone(w.items[asked] || null);
+    if (asked === id && !done) { done = true; await event(); }
+    return read;
+  });
+}
+
+test('REQ-08: an offer stands down when an event dispatches its item first', async t => {
+  const w = await heldBehindA(t, 'cleared-block');
+  w.move('A', 'done');
+  duringTheOffer(w, 'B', () => clearBlock('B', 'ev-second'));
+  await offerHeldWork(PROJECT);
+  assert.equal(w.sentTo('B'), 1);
+  assert.equal(w.records('flights').B.dispatchId, 'ev-second');
+  assert.equal(w.hold('B'), undefined);
+});
+
+test('REQ-08: an offer leaves the hold of a newer event as it is', async t => {
+  const w = await heldBehindA(t, 'cleared-block');
+  duringTheOffer(w, 'B', () => clearBlock('B', 'ev-second'));
+  await offerHeldWork(PROJECT);
+  assert.equal(w.hold('B').dispatchId, 'ev-second');
+  assert.equal(w.sentTo('B'), 0);
+});
+
+test('REQ-08: an offer that finds a blocker leaves the hold of a newer event as it is', async t => {
+  const w = await heldBehindA(t, 'cleared-block');
+  w.add('Y', { status: 'in-progress' });
+  w.block('B', 'Y');
+  duringTheOffer(w, 'B', () => clearBlock('B', 'ev-second'));
+  await offerHeldWork(PROJECT);
+  assert.equal(w.hold('B').dispatchId, 'ev-second');
+});
+
+test('REQ-08: an offer that read the item before it was assigned again leaves the hold of the new assignment', async t => {
+  const w = await heldBehindA(t, 'cleared-block');
+  w.items.B.assignee_agent_id = null;
+  duringTheOffer(w, 'B', async () => {
+    w.items.B.assignee_agent_id = 'backend-agent';
+    await clearBlock('B', 'ev-second');
+  });
+  await offerHeldWork(PROJECT);
+  assert.equal(w.hold('B').dispatchId, 'ev-second');
+});
+
+test('REQ-08: an attempt that read the item before its newest move leaves the hold of that move', async t => {
+  const w = await heldBehindA(t, 'cleared-block');
+  duringTheOffer(w, 'B', async () => {
+    w.move('B', 'in-review');
+    w.move('B', 'in-progress');
+    await statusChanged('B', 'ev-rework');
+  });
+  await clearBlock('B', 'ev-stale');
+  await offerHeldWork(PROJECT);
+  const held = w.hold('B');
+  assert.ok(held);
+  await moved(w, 'A', 'done');
+  assert.equal(w.sentTo('B'), 1);
+});
+
+test('REQ-08: a dispatch that ends leaves the hold of an event that came during its send', async t => {
+  const w = world(t);
+  w.add('B', { files: ['src/b/'], status: 'in-progress' });
+  w.add('Y', { status: 'in-progress' });
+  const send = handlers.dispatchTask;
+  t.mock.method(handlers, 'dispatchTask', async (...args) => {
+    w.block('B', 'Y');
+    await clearBlock('B', 'ev-second');
+    return send(...args);
+  });
+  await clearBlock('B', 'ev-first');
+  assert.equal(w.sentTo('B'), 1);
+  assert.equal(w.hold('B').dispatchId, 'ev-second');
+});
+
+test('REQ-08: an event admitted over a hold takes it over, so its failed send is offered again', async t => {
+  const w = await heldBehindA(t, 'cleared-block');
+  w.move('A', 'done');
+  w.failSend = true;
+  await assert.rejects(clearBlock('B', 'ev-second'));
+  assert.equal(w.hold('B').dispatchId, 'ev-second');
+  w.failSend = false;
+  await offerHeldWork(PROJECT);
+  assert.equal(w.sentTo('B'), 1);
+  assert.equal(w.records('flights').B.dispatchId, 'ev-second');
+});
+
+test('REQ-08: an offer waits while an event of its item is being sent', async t => {
+  const w = await heldBehindA(t, 'cleared-block');
+  w.move('A', 'done');
+  const send = handlers.dispatchTask;
+  let go;
+  const released = new Promise(resolve => { go = resolve; });
+  const dispatches = t.mock.method(handlers, 'dispatchTask', async (...args) => { await released; return send(...args); });
+  const event = clearBlock('B', 'ev-second');
+  await until(() => dispatches.mock.callCount() === 1);
+  await offerHeldWork(PROJECT);
+  assert.equal(dispatches.mock.callCount(), 1, 'the offer did not start a second send');
+  assert.ok(w.hold('B'), 'the hold stays until the send has ended');
+  go();
+  await event;
+  assert.equal(w.sentTo('B'), 1);
+  assert.equal(w.hold('B'), undefined);
+});
+
+test('REQ-08: a failed attempt keeps the flight while another attempt of its dispatch is being sent', async t => {
+  const w = world(t);
+  w.add('A', { files: ['src/a/'] });
+  const attempts = [1, 2].map(() => ({ path: 'cleared-block', dispatchId: 'ev-1' }));
+  for (const attempt of attempts) await admission.admit(w.items.A, ['edit-file'], attempt);
+  await admission.release(w.items.A, attempts[0]);
+  assert.ok(w.records('flights').A);
+  await admission.release(w.items.A, attempts[1]);
+  assert.equal(w.records('flights').A, undefined);
+});
+
+test('REQ-08: a stop in the middle of a pass ends it after its item, and the next start offers the rest', async t => {
+  const w = world(t);
+  w.add('A', { files: ['src/'] });
+  await arrive('A');
+  for (const id of ['B', 'C']) { w.add(id, { files: [`src/${id}/`] }); await arrive(id); }
+  const start = startable(t, w);
+  await start();
+  await offerHeldWork(PROJECT);
+  w.move('A', 'done');
+  let stopping;
+  duringTheOffer(w, 'B', () => {
+    stopping = stopDispatchConsumers().then(() => assert.equal(w.hold('B'), undefined, 'the stop waits for the offer that is running'));
+  });
+  await offerHeldWork(PROJECT);
+  await stopping;
+  assert.deepEqual(['B', 'C'].map(w.sentTo), [1, 0]);
+  assert.ok(w.hold('C'));
+  w.restart();
+  try {
+    await start();
+    await until(() => w.sentTo('C') === 1 && !w.hold('C'));
+    assert.equal(w.sentTo('B'), 1);
+  } finally { await stopDispatchConsumers(); }
+});
+
+// ---------------------------------------------------------------------------
+// REQ-09 — a blocker that stopped
+// ---------------------------------------------------------------------------
+
+const STOPPED = ['cancelled', 'failed'];
+const stoppedComments = (w, id) => w.comments(id).filter(body => /a person must decide/.test(body));
+
+for (const status of STOPPED) {
+  for (const waiting of ['waiting-on-dependency', 'ready']) {
+    test(`REQ-09: a dependent at ${waiting} goes to a person once when its blocker is ${status}`, async t => {
+      const w = world(t);
+      w.add('Y', { status: 'in-progress' });
+      w.add('B', { status: waiting, files: ['src/b/'] });
+      w.block('B', 'Y');
+      if (waiting === 'ready') { await arrive('B'); assert.ok(w.hold('B')); }
+      const before = w.items.B.assignee_agent_id;
+      await moved(w, 'Y', status, 'ev-y');
+      assert.equal(w.items.B.status, 'needs-clarification');
+      assert.equal(w.hold('B'), undefined);
+      await statusChanged('Y', 'ev-y');
+      await offerHeldWork(PROJECT);
+      assert.deepEqual(w.moves('B'), ['needs-clarification']);
+      assert.equal(stoppedComments(w, 'B').length, 1);
+      assert.match(stoppedComments(w, 'B')[0], new RegExp(`Y \\("Item Y"\\), which is \`${status}\``));
+      assert.equal(w.hold('B'), undefined);
+      assert.equal(w.sentTo('B'), 0);
+      assert.equal(w.items.B.assignee_agent_id, before);
+      assert.ok(w.commands.every(c => ['appendComment', 'transitionStatus'].includes(c.command)));
+    });
+  }
+
+  test(`REQ-09: a dependent in flight keeps its status when its blocker is ${status}, and its next dispatch is held`, async t => {
+    const w = world(t);
+    w.add('B', { files: ['src/b/'] });
+    await arrive('B');
+    w.add('Y', { status: 'in-progress' });
+    w.block('B', 'Y');
+    await moved(w, 'Y', status);
+    assert.equal(w.items.B.status, 'in-progress');
+    // Even back at a waiting status, the work it was given is still its own.
+    for (const waiting of ['waiting-on-dependency', 'ready']) {
+      w.move('B', waiting);
+      await statusChanged('Y');
+      assert.equal(w.items.B.status, waiting);
+    }
+    await statusChanged('B');
+    assert.equal(w.items.B.status, 'ready');
+    assert.match(w.comments('B').at(-1), new RegExp(`blocked by Y \\("Item Y"\\), which is \`${status}\``));
+    assert.equal(w.sentTo('B'), 1);
+  });
+
+  test(`REQ-09: the offers find a dependent whose ${status} blocker no event reported, once`, async t => {
+    const w = world(t);
+    w.add('Y', { status });
+    // Created after the blocker stopped; blocker stopped unnoticed.
+    w.add('late', { status: 'waiting-on-dependency' });
+    w.block('late', 'Y');
+    w.add('Z', { status: 'in-progress' });
+    w.add('missed', { status: 'waiting-on-dependency', agent: null });
+    w.block('missed', 'Z');
+    w.move('Z', status);
+    w.restart();
+    const start = startable(t, w);
+    try {
+      await start();
+      await until(() => ['late', 'missed'].every(id => w.items[id].status === 'needs-clarification'));
+    } finally { await stopDispatchConsumers(); }
+    await offerAgain(w);
+    for (const id of ['late', 'missed']) {
+      assert.deepEqual(w.moves(id), ['needs-clarification'], id);
+      assert.equal(stoppedComments(w, id).length, 1, id);
+    }
+  });
+
+  test(`REQ-09: the gate sends an arrival at ready with a ${status} blocker to a person`, async t => {
+    const w = world(t);
+    w.add('Y', { status });
+    w.add('B', { files: ['src/b/'] });
+    w.block('B', 'Y');
+    await arrive('B', 'ev-b');
+    await arrive('B', 'ev-b');
+    assert.deepEqual(w.moves('B'), ['needs-clarification']);
+    assert.equal(w.comments('B').length, 1);
+    assert.equal(w.hold('B'), undefined);
+    assert.equal(w.sentTo('B'), 0);
+  });
+}
+
+test('REQ-09: the next dispatch of an item that is not waiting is held behind a stopped blocker, and keeps its status', async t => {
+  const w = world(t);
+  w.add('Y', { status: 'failed' });
+  w.add('B', { status: 'in-progress', files: ['src/b/'] });
+  w.block('B', 'Y');
+  await clearBlock('B');
+  assert.ok(w.hold('B'));
+  assert.equal(w.items.B.status, 'in-progress');
+  assert.match(w.comments('B')[0], /blocked by Y \("Item Y"\), which is `failed`/);
+});
+
+test('REQ-09: a blocker with a custom status counts by its baseline', async t => {
+  const w = world(t);
+  w.add('Y', { status: 'in-progress' });
+  w.add('B', { status: 'waiting-on-dependency' });
+  w.block('B', 'Y');
+  w.move('Y', 'wont-do', { baseline: 'cancelled' });
+  await statusChanged('Y');
+  assert.deepEqual(w.moves('B'), ['needs-clarification']);
+});
+
+test('REQ-09: a dependent whose blocker is only open gets no hold and no comment from an offer', async t => {
+  const w = world(t);
+  w.add('Y', { status: 'in-progress' });
+  w.add('B', { status: 'waiting-on-dependency' });
+  w.block('B', 'Y');
+  await offerHeldWork(PROJECT);
+  await statusChanged('Y');
+  assert.equal(w.items.B.status, 'waiting-on-dependency');
+  assert.equal(w.comments('B').length, 0);
+  assert.equal(w.hold('B'), undefined);
+});
+
+test('REQ-09: a dependent that fails does not keep the others, and the event is delivered again', async t => {
+  const w = world(t);
+  w.add('Y', { status: 'in-progress' });
+  for (const id of ['B', 'C']) { w.add(id, { agent: null }); w.block(id, 'Y'); }
+  w.move('Y', 'failed');
+  const answer = canonicalWorkItems.getWorkItem.mock;
+  answer.mockImplementation(async id => (id === 'B' ? raise('connect ECONNREFUSED') : structuredClone(w.items[id] || null)));
+  await assert.rejects(statusChanged('Y', 'ev-y'));
+  assert.deepEqual(w.moves('C'), ['needs-clarification']);
+  answer.mockImplementation(async id => structuredClone(w.items[id] || null));
+  await statusChanged('Y', 'ev-y');
+  for (const id of ['B', 'C']) assert.deepEqual([w.moves(id), w.comments(id).length], [['needs-clarification'], 1]);
+});
+
+test('REQ-09: a stop between the comment and the move leaves an item the next offer moves, with one comment', async t => {
+  const w = world(t);
+  w.add('Y', { status: 'failed' });
+  w.add('B', { status: 'waiting-on-dependency' });
+  w.block('B', 'Y');
+  w.failCommand = payload => payload.command === 'transitionStatus';
+  await offerHeldWork(PROJECT);
+  assert.equal(w.comments('B').length, 1);
+  w.failCommand = null;
+  await offerHeldWork(PROJECT);
+  assert.deepEqual([w.moves('B'), w.comments('B').length], [['needs-clarification'], 1]);
+});
+
+// ---------------------------------------------------------------------------
+// REQ-11 — integration repairs
+// ---------------------------------------------------------------------------
+
+const BUILD = 'http://j/41';
+function mark(w, id, { buildUrl = BUILD, markedAt = new Date(Date.now() + 1000).toISOString() } = {}) {
+  w.redis.set(admission.recordsKey('repairs', PROJECT), JSON.stringify({ ...w.records('repairs'), [id]: { workItemId: id, buildUrl, markedAt } }));
+}
+// R in flight and marked, as Conflict Recovery leaves it.
+async function repairing(t) {
+  const w = world(t);
+  w.add('R', { files: ['src/r/'] });
+  await arrive('R');
+  mark(w, 'R', { markedAt: new Date().toISOString() });
+  await new Promise(resolve => setTimeout(resolve, 2));
+  return w;
+}
+const repairReasons = (w, id) => w.hold(id).reasons.map(({ kind, workItemId, buildUrl }) => ({ kind, workItemId, buildUrl }));
+
+for (const end of FINAL) {
+  test(`REQ-11: an arrival is held behind a repair, with its build, and is dispatched once when the repair is ${end}`, async t => {
+    const w = await repairing(t);
+    w.add('B', { files: ['src/b/'] });
+    w.add('V', { agent: 'quality-engineer-agent', type: 'story', display_name: 'Verify story: R' });
+    await arrive('B');
+    await arrive('V');
+    for (const id of ['B', 'V']) {
+      assert.deepEqual(repairReasons(w, id), [{ kind: 'repair', workItemId: 'R', buildUrl: BUILD }]);
+      assert.match(w.comments(id)[0], /R \("Item R"\) is repairing the failed integration build http:\/\/j\/41/);
+      assert.equal(w.sentTo(id), 0);
+    }
+    await moved(w, 'R', end);
+    assert.deepEqual(['B', 'V'].map(w.sentTo), [1, 1]);
+    assert.equal(w.records('repairs').R, undefined);
+    await offerHeldWork(PROJECT);
+    assert.deepEqual(['B', 'V'].map(w.sentTo), [1, 1]);
+  });
+}
+
+test('REQ-11: a failed repair still holds arrivals, and is itself dispatched when it is moved to ready', async t => {
+  const w = await repairing(t);
+  w.add('B', { files: ['src/b/'] });
+  await arrive('B');
+  await moved(w, 'R', 'failed');
+  await offerHeldWork(PROJECT);
+  assert.equal(w.sentTo('B'), 0);
+  assert.ok(w.records('repairs').R);
+  await moved(w, 'R', 'ready');
+  assert.equal(w.sentTo('R'), 2);
+  await offerHeldWork(PROJECT);
+  assert.equal(w.sentTo('B'), 0);
+});
+
+test('REQ-11: only an arrival waits for a repair', async t => {
+  for (const name of Object.keys(PATHS).filter(path => path !== 'arrival')) {
+    const w = await repairing(t);
+    addOn(w, name, 'B', { files: ['src/b/'] });
+    await PATHS[name].run('B');
+    assert.equal(w.sentTo('B'), 1, name);
+  }
+});
+
+test('REQ-11: two marked repairs that failed are both dispatched when moved to ready', async t => {
+  const w = await repairing(t);
+  w.add('S', { files: ['src/s/'], status: 'in-progress' });
+  await clearBlock('S');
+  mark(w, 'S', { buildUrl: 'http://j/42' });
+  for (const id of ['R', 'S']) await moved(w, id, 'failed');
+  w.sent.length = 0;
+  for (const id of ['R', 'S']) await moved(w, id, 'ready');
+  assert.deepEqual(['R', 'S'].map(w.sentTo), [1, 1]);
+  w.add('B', { files: ['src/b/'] });
+  await arrive('B');
+  assert.deepEqual(repairReasons(w, 'B').map(reason => reason.buildUrl).sort(), ['http://j/41', 'http://j/42']);
+});
+
+test('REQ-11: a repair\'s own subtask does not wait for it', async t => {
+  const w = await repairing(t);
+  w.add('child', { parent_id: 'R', files: ['src/child/'] });
+  w.add('grandchild', { parent_id: 'child', files: ['src/grandchild/'] });
+  for (const id of ['child', 'grandchild']) await arrive(id);
+  assert.deepEqual(['child', 'grandchild'].map(w.sentTo), [1, 1]);
+});
+
+test('REQ-11: a held repair holds nothing until it is admitted, and then holds the next arrival', async t => {
+  const w = world(t);
+  w.add('R', { files: ['src/r/'] });
+  await arrive('R');
+  w.move('R', 'done');
+  w.add('C', { files: ['src/r/'] });
+  await arrive('C');
+  mark(w, 'R');
+  await retry('R', 'ev-retry');
+  assert.equal(w.hold('R').repairBuildUrl, BUILD);
+  w.add('D', { files: ['src/d/'] });
+  await arrive('D');
+  assert.equal(w.sentTo('D'), 1);
+  await offerHeldWork(PROJECT);
+  assert.ok(w.records('repairs').R, 'the held repair keeps its mark');
+  await moved(w, 'C', 'done');
+  assert.equal(w.sentTo('R'), 2);
+  w.add('E', { files: ['src/e/'] });
+  await arrive('E');
+  assert.deepEqual(repairReasons(w, 'E').map(reason => reason.workItemId), ['R']);
+});
+
+test('REQ-11: an arrival waits for a repair whose own dispatch is just being sent', async t => {
+  const w = await repairing(t);
+  w.add('Y', { status: 'in-progress' });
+  w.block('R', 'Y');
+  await clearBlock('R', 'ev-r');
+  assert.ok(w.hold('R'));
+  w.add('B', { files: ['src/b/'] });
+  w.move('Y', 'done');
+  const send = handlers.dispatchTask;
+  t.mock.method(handlers, 'dispatchTask', async (issue, ...args) => {
+    if (issue.key === 'R') await arrive('B');
+    return send(issue, ...args);
+  });
+  await offerHeldWork(PROJECT);
+  assert.equal(w.sentTo('R'), 2);
+  assert.equal(w.sentTo('B'), 0);
+  assert.deepEqual(repairReasons(w, 'B').map(reason => reason.workItemId), ['R']);
+});
+
+test('REQ-11: an arrival waits for a repair whose dispatch went out before a stop, though its hold is still there', async t => {
+  const w = await repairing(t);
+  w.add('Y', { status: 'in-progress' });
+  w.block('R', 'Y');
+  w.redis.delete(admission.recordsKey('flights', PROJECT));
+  await clearBlock('R', 'ev-r');
+  w.move('Y', 'done');
+  w.stopAfterSend = true;
+  await offerHeldWork(PROJECT);
+  w.stopAfterSend = w.stopped = false;
+  w.restart();
+  assert.equal(w.hold('R').dispatchId, w.records('flights').R.dispatchId);
+  w.add('B', { files: ['src/b/'] });
+  await arrive('B');
+  assert.deepEqual(repairReasons(w, 'B').map(reason => reason.workItemId), ['R']);
+});
+
+test('REQ-11: a marked item whose flight ended before the mark holds nothing', async t => {
+  const w = world(t);
+  w.add('R', { files: ['src/r/'] });
+  await arrive('R');
+  w.move('R', 'done');
+  mark(w, 'R');
+  assert.ok(w.records('flights').R, 'the ended record is still there');
+  w.add('B', { files: ['src/b/'] });
+  await arrive('B');
+  assert.equal(w.sentTo('B'), 1);
+});
+
+test('REQ-11: a repair held for a blocker holds nothing, and the blocker is dispatched', async t => {
+  const w = await repairing(t);
+  w.add('Y', { files: ['src/y/'] });
+  w.block('R', 'Y');
+  await clearBlock('R');
+  assert.equal(w.hold('R').reasons[0].kind, 'blocker');
+  await arrive('Y');
+  assert.equal(w.sentTo('Y'), 1);
+});
+
+test('REQ-11: with no mark, work in flight holds no arrival that it does not overlap', async t => {
+  const w = world(t);
+  w.add('R', { files: ['src/r/'] });
+  await arrive('R');
+  w.add('B', { files: ['src/b/'] });
+  await arrive('B');
+  assert.equal(w.sentTo('B'), 1);
+});
+
+test('REQ-11: a restart keeps B held behind the repair', async t => {
+  const w = await repairing(t);
+  w.add('B', { files: ['src/b/'] });
+  await arrive('B');
+  w.restart();
+  await offerHeldWork(PROJECT);
+  assert.equal(w.sentTo('B'), 0);
+  assert.deepEqual(repairReasons(w, 'B').map(reason => reason.workItemId), ['R']);
+});
+
+test('REQ-11: a repair not in flight that loses its hold with no dispatch loses its mark', async t => {
+  const ways = {
+    'left its status': w => w.move('R', 'proposed'),
+    cancelled: w => w.move('R', 'cancelled'),
+    reassigned: w => { w.items.R.assignee_agent_id = null; },
+    refused: w => { w.items.R.assignee_agent_id = 'gone-agent'; w.move('C', 'done'); },
+  };
+  for (const [way, act] of Object.entries(ways)) {
+    const w = world(t);
+    w.add('C', { files: ['src/r/'] });
+    await arrive('C');
+    w.add('R', { files: ['src/r/'], status: 'done' });
+    // Marked long after it finished, so only the hold's end can end the mark.
+    mark(w, 'R', { markedAt: new Date(Date.now() + 3600e3).toISOString() });
+    await retry('R');
+    assert.ok(w.hold('R'), way);
+    act(w);
+    await offerHeldWork(PROJECT);
+    assert.equal(w.hold('R'), undefined, way);
+    assert.equal(w.records('repairs').R, undefined, way);
+  }
+});
+
+test('REQ-11: a repair in flight that is held and then moved to ready keeps its mark', async t => {
+  const w = await repairing(t);
+  w.add('Y', { status: 'in-progress' });
+  w.block('R', 'Y');
+  await clearBlock('R');
+  assert.ok(w.hold('R'));
+  w.items.R.links = [];
+  await moved(w, 'R', 'ready');
+  assert.ok(w.records('repairs').R);
+  assert.equal(w.sentTo('R'), 2);
+});
+
+test('REQ-11: a mark set after its item finished survives a pass, and one that finished after it holds nothing', async t => {
+  const w = await repairing(t);
+  w.add('S', { status: 'done' });
+  mark(w, 'S');
+  w.move('R', 'done');
+  w.move('R', 'in-progress');
+  await clearBlock('R');
+  w.add('B', { files: ['src/b/'] });
+  await arrive('B');
+  assert.equal(w.sentTo('B'), 1);
+  await offerHeldWork(PROJECT);
+  assert.deepEqual(Object.keys(w.records('repairs')), ['S']);
 });
