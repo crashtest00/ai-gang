@@ -27,6 +27,11 @@
 #     file entirely rather than written empty, same as an unset one is
 #     absent from .env itself.
 #
+#     It also carries the three Jira credentials, JIRA_URL, JIRA_EMAIL and
+#     JIRA_TOKEN (JIRA_CREDENTIAL_VARS below; workitems/jira_client.py reads
+#     them via os.environ). They are optional for the same reason and
+#     copied the same way: only when set.
+#
 #     It also carries the three settings that place Core behind a reverse
 #     proxy (Login and Remote Access REQ-05): CORE_PUBLIC_ORIGINS and
 #     CORE_TRUSTED_PROXIES, which core/settings.py reads, and
