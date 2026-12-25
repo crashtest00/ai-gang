@@ -2,14 +2,24 @@
 {% comment %}
 Core's login page (Login and Remote Access REQ-01). allauth's own template
 also tells the person to sign up; Core has no signup, so this one carries
-only the form. Its fields are allauth's: `login` and `password`.
+only the form, under Vertair's name and logo. Its fields are allauth's: `login`
+and `password`. The logo is the UI's icon, named by its static path (as the
+logged-out `/` page names it) rather than through the manifest, so this page
+needs no built UI to render.
 {% endcomment %}
-{% load i18n %}
+{% load i18n static %}
 {% load allauth account %}
 {% block head_title %}
-    {% trans "Sign In" %}
+    {% trans "Sign In" %} | Vertair
 {% endblock head_title %}
+{% block extra_head %}
+    <link rel="icon" type="image/svg+xml" href="{% get_static_prefix %}library/ui/icon.svg">
+{% endblock extra_head %}
 {% block content %}
+    <header id="vertair_brand">
+        <img src="{% get_static_prefix %}library/ui/icon.svg" alt="" width="48" height="48">
+        <span>Vertair</span>
+    </header>
     {% element h1 %}
         {% trans "Sign In" %}
     {% endelement %}
