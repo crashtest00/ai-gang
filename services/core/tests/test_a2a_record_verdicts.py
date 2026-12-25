@@ -132,13 +132,15 @@ def test_req04_applied_then_succeeded_failed_superseded_and_a_dead_lettered_refu
     assert refuse_reading(message_view(work_item_id, comment)) == ('applied', None, None, 'succeeded')
 
 
-def test_req04_each_refusal_reason_and_no_refused_message_sets_the_state(a2a_db, redis_client, core, redis_factory):
+def test_req04_each_refusal_reason_and_no_refused_message_sets_the_state(a2a_db, redis_client, core, redis_factory,
+                                                                        live_server):
     work_item_id = new_work_item()
     other_core = CoreConsumers(redis_factory, project=OTHER_PROJECT)
     core.start_archive().start_command()
     other_core.start_command()
     try:
-        with scrummaster() as sm:
+        # ScrumMaster asks Core before it refuses a Task it does not hold.
+        with scrummaster(core_url=live_server.url) as sm:
             sm.start_gateway()
             sm.start_gateway(project=OTHER_PROJECT)
             dispatched = sm.dispatch(work_item_id)
