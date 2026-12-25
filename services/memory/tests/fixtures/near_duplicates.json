@@ -1,0 +1,308 @@
+{
+  "same_meaning": [
+    {
+      "edit": "re-wrapped lines",
+      "a": {
+        "class": "specification",
+        "text": "The gateway retries a failed delivery three times, and then it moves the message to the store for failed messages."
+      },
+      "b": {
+        "class": "specification",
+        "text": "The gateway retries a failed delivery\nthree times, and then it moves\nthe message to the store for\n  failed messages.\n"
+      }
+    },
+    {
+      "edit": "added emphasis",
+      "a": {
+        "class": "specification",
+        "text": "The nightly export MUST finish before the backup starts."
+      },
+      "b": {
+        "class": "work_item_comment",
+        "text": "The nightly export **MUST** finish before the `backup` starts."
+      }
+    },
+    {
+      "edit": "an added list marker",
+      "a": {
+        "class": "specification",
+        "text": "Rotate the signing key every ninety days."
+      },
+      "b": {
+        "class": "specification",
+        "text": "- Rotate the signing key every ninety days."
+      }
+    },
+    {
+      "edit": "an added heading marker",
+      "a": {
+        "class": "specification",
+        "text": "Order of the release steps\n\nBuild the image, then run the migration."
+      },
+      "b": {
+        "class": "specification",
+        "text": "## Order of the release steps\n\nBuild the image, then run the migration."
+      }
+    },
+    {
+      "edit": "changed case",
+      "a": {
+        "class": "specification",
+        "text": "The reviewer must sign the release notes."
+      },
+      "b": {
+        "class": "specification",
+        "text": "the Reviewer MUST sign the Release Notes."
+      }
+    },
+    {
+      "edit": "curly quotation marks",
+      "a": {
+        "class": "specification",
+        "text": "The status \"blocked\" is set by the scheduler, and it isn't set by hand."
+      },
+      "b": {
+        "class": "specification",
+        "text": "The status “blocked” is set by the scheduler, and it isn’t set by hand."
+      }
+    },
+    {
+      "edit": "a dropped final full stop",
+      "a": {
+        "class": "specification",
+        "text": "The cache is cleared at midnight."
+      },
+      "b": {
+        "class": "specification",
+        "text": "The cache is cleared at midnight"
+      }
+    },
+    {
+      "edit": "a changed speaker label",
+      "a": {
+        "class": "session",
+        "text": "User: The import job reads one file at a time.\n"
+      },
+      "b": {
+        "class": "session",
+        "text": "Assistant: The import job reads one file at a time.\n"
+      }
+    },
+    {
+      "edit": "a speaker label against none",
+      "a": {
+        "class": "session",
+        "text": "Reasoning: The search index is rebuilt after an upgrade.\n"
+      },
+      "b": {
+        "class": "specification",
+        "text": "The search index is rebuilt after an upgrade."
+      }
+    },
+    {
+      "edit": "a changed author label",
+      "a": {
+        "class": "work_item_comment",
+        "text": "The invoice total is rounded once, at the end.",
+        "author": "backend-agent"
+      },
+      "b": {
+        "class": "work_item_comment",
+        "text": "The invoice total is rounded once, at the end.",
+        "author": "qa-agent"
+      }
+    },
+    {
+      "edit": "several small edits at once",
+      "a": {
+        "class": "session",
+        "text": "Assistant: **Lock** the row before the policy is read, and release it after the call.\n"
+      },
+      "b": {
+        "class": "work_item_comment",
+        "text": "- lock the row before the policy\n  is read, and release it after the call",
+        "author": "qa-agent"
+      }
+    },
+    {
+      "edit": "a long passage, re-wrapped",
+      "a": {
+        "class": "specification",
+        "text": "The delivery worker takes the next message from the queue and records the attempt before it calls the receiver. It waits at most thirty seconds for an answer. An answer in the 200 range marks the message as delivered. Any other answer is stored with its body, so that a person can read later what the receiver said. The worker then looks at the policy of the project. The policy names the number of attempts, the pause between two attempts and the address that is told about a final failure. When the policy allows another attempt, the worker MUST retry the message after the pause, and it writes the time of the next attempt on the record. When no attempt is left, the message moves to the store for failed messages and the address in the policy receives one notice. A person can send a message from that store again, which starts a new count of attempts. The worker holds one message at a time. It takes a lock on the row before it reads the policy, so two workers never send the same message. A worker that stops while it holds the lock loses it after two minutes, and another worker takes the message from the beginning. The receiver can therefore see one message twice, and the header of each call carries the identifier of the message so that the receiver can recognise the second call. The page for operators lists each message with its state, the number of attempts and the last answer. The list is sorted by the time of the last attempt, and a filter shows only the failed messages. The figures on the page are read from the records when the page opens, and they are not stored anywhere else."
+      },
+      "b": {
+        "class": "specification",
+        "text": "The delivery worker takes the next message from the queue and records the attempt before it calls the receiver.\nIt waits at most thirty seconds for an answer.\nAn answer in the 200 range marks the message as delivered.\nAny other answer is stored with its body, so that a person can read later what the receiver said.\nThe worker then looks at the policy of the project.\nThe policy names the number of attempts, the pause between two attempts and the address that is told about a final failure.\nWhen the policy allows another attempt, the worker MUST retry the message after the pause, and it writes the time of the next attempt on the record.\nWhen no attempt is left, the message moves to the store for failed messages and the address in the policy receives one notice.\nA person can send a message from that store again, which starts a new count of attempts.\nThe worker holds one message at a time.\nIt takes a lock on the row before it reads the policy, so two workers never send the same message.\nA worker that stops while it holds the lock loses it after two minutes, and another worker takes the message from the beginning.\nThe receiver can therefore see one message twice, and the header of each call carries the identifier of the message so that the receiver can recognise the second call.\nThe page for operators lists each message with its state, the number of attempts and the last answer.\nThe list is sorted by the time of the last attempt, and a filter shows only the failed messages.\nThe figures on the page are read from the records when the page opens, and they are not stored anywhere else."
+      }
+    }
+  ],
+  "opposite_meaning": [
+    {
+      "edit": "a negation at the start",
+      "a": {
+        "class": "specification",
+        "text": "Retry the payment job after a timeout."
+      },
+      "b": {
+        "class": "specification",
+        "text": "Never retry the payment job after a timeout."
+      }
+    },
+    {
+      "edit": "a negation in the middle",
+      "a": {
+        "class": "specification",
+        "text": "The deployment token may be shared between two environments."
+      },
+      "b": {
+        "class": "specification",
+        "text": "The deployment token may not be shared between two environments."
+      }
+    },
+    {
+      "edit": "a negation at the end",
+      "a": {
+        "class": "session",
+        "text": "User: Should the worker truncate the audit table? It should.\n"
+      },
+      "b": {
+        "class": "session",
+        "text": "User: Should the worker truncate the audit table? It should not.\n"
+      }
+    },
+    {
+      "edit": "an antonym",
+      "a": {
+        "class": "specification",
+        "text": "Telemetry is enabled in the staging cluster."
+      },
+      "b": {
+        "class": "specification",
+        "text": "Telemetry is disabled in the staging cluster."
+      }
+    },
+    {
+      "edit": "before and after",
+      "a": {
+        "class": "specification",
+        "text": "Take the snapshot before the schema migration runs."
+      },
+      "b": {
+        "class": "specification",
+        "text": "Take the snapshot after the schema migration runs."
+      }
+    },
+    {
+      "edit": "MUST and MAY",
+      "a": {
+        "class": "specification",
+        "text": "The client MUST send the correlation header."
+      },
+      "b": {
+        "class": "specification",
+        "text": "The client MAY send the correlation header."
+      }
+    },
+    {
+      "edit": "two names exchanged",
+      "a": {
+        "class": "specification",
+        "text": "Billing calls Ledger to reserve the amount."
+      },
+      "b": {
+        "class": "specification",
+        "text": "Ledger calls Billing to reserve the amount."
+      }
+    },
+    {
+      "edit": "a changed number",
+      "a": {
+        "class": "specification",
+        "text": "Session cookies expire after 30 minutes."
+      },
+      "b": {
+        "class": "specification",
+        "text": "Session cookies expire after 90 minutes."
+      }
+    },
+    {
+      "edit": "a changed sign",
+      "a": {
+        "class": "specification",
+        "text": "Set the oven calibration offset to -5 degrees."
+      },
+      "b": {
+        "class": "specification",
+        "text": "Set the oven calibration offset to 5 degrees."
+      }
+    },
+    {
+      "edit": "a changed sign that looks like a list marker",
+      "a": {
+        "class": "specification",
+        "text": "- 7 is the correction for the humidity probe."
+      },
+      "b": {
+        "class": "specification",
+        "text": "7 is the correction for the humidity probe."
+      }
+    },
+    {
+      "edit": "a changed comparison operator",
+      "a": {
+        "class": "specification",
+        "text": "Reject the batch when errors > 12 in one hour."
+      },
+      "b": {
+        "class": "specification",
+        "text": "Reject the batch when errors < 12 in one hour."
+      }
+    },
+    {
+      "edit": "one changed comma",
+      "a": {
+        "class": "specification",
+        "text": "No, restart the broker during the import."
+      },
+      "b": {
+        "class": "specification",
+        "text": "No restart the broker during the import."
+      }
+    },
+    {
+      "edit": "an option whose case matters",
+      "a": {
+        "class": "specification",
+        "text": "Run the archiver with -v on the build host."
+      },
+      "b": {
+        "class": "specification",
+        "text": "Run the archiver with -V on the build host."
+      }
+    },
+    {
+      "edit": "a withdrawal in a comment, by two authors",
+      "a": {
+        "class": "work_item_comment",
+        "text": "The rate limit applies to internal callers.",
+        "author": "backend-agent"
+      },
+      "b": {
+        "class": "work_item_comment",
+        "text": "The rate limit never applies to internal callers.",
+        "author": "qa-agent"
+      }
+    },
+    {
+      "edit": "one word in a long passage",
+      "a": {
+        "class": "specification",
+        "text": "The delivery worker takes the next message from the queue and records the attempt before it calls the receiver. It waits at most thirty seconds for an answer. An answer in the 200 range marks the message as delivered. Any other answer is stored with its body, so that a person can read later what the receiver said. The worker then looks at the policy of the project. The policy names the number of attempts, the pause between two attempts and the address that is told about a final failure. When the policy allows another attempt, the worker MUST retry the message after the pause, and it writes the time of the next attempt on the record. When no attempt is left, the message moves to the store for failed messages and the address in the policy receives one notice. A person can send a message from that store again, which starts a new count of attempts. The worker holds one message at a time. It takes a lock on the row before it reads the policy, so two workers never send the same message. A worker that stops while it holds the lock loses it after two minutes, and another worker takes the message from the beginning. The receiver can therefore see one message twice, and the header of each call carries the identifier of the message so that the receiver can recognise the second call. The page for operators lists each message with its state, the number of attempts and the last answer. The list is sorted by the time of the last attempt, and a filter shows only the failed messages. The figures on the page are read from the records when the page opens, and they are not stored anywhere else."
+      },
+      "b": {
+        "class": "specification",
+        "text": "The delivery worker takes the next message from the queue and records the attempt before it calls the receiver. It waits at most thirty seconds for an answer. An answer in the 200 range marks the message as delivered. Any other answer is stored with its body, so that a person can read later what the receiver said. The worker then looks at the policy of the project. The policy names the number of attempts, the pause between two attempts and the address that is told about a final failure. When the policy allows another attempt, the worker MUST discard the message after the pause, and it writes the time of the next attempt on the record. When no attempt is left, the message moves to the store for failed messages and the address in the policy receives one notice. A person can send a message from that store again, which starts a new count of attempts. The worker holds one message at a time. It takes a lock on the row before it reads the policy, so two workers never send the same message. A worker that stops while it holds the lock loses it after two minutes, and another worker takes the message from the beginning. The receiver can therefore see one message twice, and the header of each call carries the identifier of the message so that the receiver can recognise the second call. The page for operators lists each message with its state, the number of attempts and the last answer. The list is sorted by the time of the last attempt, and a filter shows only the failed messages. The figures on the page are read from the records when the page opens, and they are not stored anywhere else."
+      }
+    }
+  ]
+}
