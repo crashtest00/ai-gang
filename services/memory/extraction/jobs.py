@@ -71,6 +71,9 @@ FORMAT_MAX_LENGTH = 255
 REASON_MAX_LENGTH = 2000
 VERSION_MAX_LENGTH = 255
 _RESULT_OUTCOMES = (OUTCOME_EXTRACTED, OUTCOME_FAILED, 'lost')
+# The reason recorded for a failure whose result gave none, or gave only
+# characters the database cannot store.
+NO_REASON_GIVEN = 'extraction failed with no reason given'
 
 
 def database_safe(text: str) -> str:
@@ -353,15 +356,19 @@ def run(job: ExtractionJob, spool: Spool) -> str:
             return job.state
         version = result.get('extractorVersion')
         version = database_safe(version) if version is not None else None
+        fmt = result.get('format')
+        fmt = database_safe(fmt) if fmt is not None else None
         if result['outcome'] == OUTCOME_EXTRACTED:
             try:
-                return _complete(job, record, sha, outcome=OUTCOME_EXTRACTED, fmt=result['format'],
+                return _complete(job, record, sha, outcome=OUTCOME_EXTRACTED, fmt=fmt,
                                  text=database_safe(result['text']), version=version)
             except DatabaseError as err:  # the database refused this file's text: a failure, not a crash
                 log.warning('extraction job %s: the database refused the extracted text: %s', job.id, err)
                 return _record_malformed(job, record, sha, f'the database refused the text ({type(err).__name__})')
-        reason = database_safe(result.get('reason') or 'extraction failed with no reason given')
-        return _complete(job, record, sha, outcome=OUTCOME_FAILED, fmt=result.get('format'),
+        # Cleaned before the fallback, so a reason of nothing but NUL still
+        # gets one: the database refuses an empty reason.
+        reason = database_safe(result.get('reason') or '') or NO_REASON_GIVEN
+        return _complete(job, record, sha, outcome=OUTCOME_FAILED, fmt=fmt,
                          reason=reason[:REASON_MAX_LENGTH], version=version)
     except core_client.CoreUnavailable as err:
         _release(job, f'Core unavailable: {err}', RELEASE_BACKOFF_SECONDS)
