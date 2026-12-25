@@ -116,6 +116,7 @@ def list_work_items(*, project: Optional[str] = None, status: Optional[str] = No
                      assignee_agent_id: Optional[str] = None, assignee_user: Optional[str] = None,
                      parent_id=None,
                      spec_artifact_id=None, requirement_id: Optional[str] = None,
+                     pull_request: Optional[str] = None,
                      actor: Optional[str] = None) -> list[WorkItem]:
     """In Jira mode, the internal canonical store must remain
     queryable, using its own last-synced state regardless of whether
@@ -134,7 +135,16 @@ def list_work_items(*, project: Optional[str] = None, status: Optional[str] = No
 
     `type` is for the library API's work-items read (UI Core Views REQ-04): an
     exact match on the item's free-text `type`. `GET /work-items` does not
-    pass it."""
+    pass it.
+
+    `pull_request`, when not None, is Pull Request Verification REQ-04's
+    filter: only the items of `project` that record this pull request
+    (`store.work_item_ids_recording_pull_request`, which normalizes it and
+    matches the `pull_request` association kind only), in the order in
+    which they recorded it rather than by priority. It needs `project`; the
+    view refuses it without one. An empty or unknown reference gives an
+    empty list. It combines with every other filter. None leaves the read
+    as it was."""
     qs = WorkItem.objects.select_related('assignee_user')
     if project:
         qs = qs.filter(project=project)
@@ -172,7 +182,13 @@ def list_work_items(*, project: Optional[str] = None, status: Optional[str] = No
         )
     ).order_by('_priority_sort', 'created_at')
 
-    rows = list(qs)
+    if pull_request is not None:
+        from .store import work_item_ids_recording_pull_request
+        ids = work_item_ids_recording_pull_request(project, pull_request) if project else []
+        position = {work_item_id: index for index, work_item_id in enumerate(ids)}
+        rows = sorted(qs.filter(id__in=ids), key=lambda row: position[str(row.id)]) if ids else []
+    else:
+        rows = list(qs)
     log_access('listWorkItems', project=project, actor=actor)
     return rows
 

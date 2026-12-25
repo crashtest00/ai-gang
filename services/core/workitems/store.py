@@ -1286,6 +1286,30 @@ def normalize_reference(reference: Optional[str]) -> Optional[str]:
     return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), '/'.join(segments), '', ''))
 
 
+def work_item_ids_recording_pull_request(project: str, reference: Optional[str]) -> list[str]:
+    """Pull Request Verification REQ-04: the ids of ``project``'s work items
+    that record the pull request ``reference``, in the order in which they
+    recorded it — the order of their ``pull_request`` association rows, by
+    creation time, with the row's id as the second key so that two rows
+    created at the same instant keep one order. An item appears once, at its
+    first association.
+
+    The reference is normalized as `resolve_work_items_for_reference`
+    normalizes it, and only the ``pull_request`` kind matches: a commit, a
+    CI build, a deployment or a completion marker with the same text never
+    does. Unlike that resolver, a reference nobody recorded is not an error
+    here — the answer is an empty list, and nothing is logged. An empty
+    reference gives an empty list too. The query is answered by
+    `idx_work_item_artifact_ref`, the ``(artifact_type, reference)`` index."""
+    normalized = normalize_reference(reference)
+    if not normalized:
+        return []
+    rows = WorkItemArtifact.objects.filter(
+        artifact_type='pull_request', reference=normalized, work_item__project=project,
+    ).order_by('created_at', 'id').values_list('work_item_id', flat=True)
+    return list(dict.fromkeys(str(row) for row in rows))
+
+
 def resolve_work_items_for_reference(reference: str, *, message: Optional[str] = None) -> list[str]:
     """canonical-delivery-state.md REQ-02 — the reverse lookup: a commit
     SHA or pull-request reference to the work item(s) that recorded it.
@@ -2086,7 +2110,14 @@ def a2a_task_record(task_id: str) -> Optional[dict]:
 def get_a2a_task(task_id: str, *, actor: Optional[str] = None) -> Optional[dict]:
     """REQ-06: the direct, synchronous read of a Task's full record,
     recorded in ``access_log`` (internal-work-item-service.md REQ-04), never
-    in Streams."""
+    in Streams.
+
+    Beside the record it gives the thread's ``steps`` (Agent Runtime REQ-03)
+    and ``values``, the thread's ``qe-report`` and ``qe-verdict`` with the
+    time each was recorded and no other value of the thread
+    (`task_read_values`, Verdict Check and Rework REQ-01). Both are added
+    here, not in `a2a_task_record`, so the paged enumeration's records are
+    unchanged."""
     from .readstore import log_access
 
     record = a2a_task_record(task_id)
@@ -2101,7 +2132,8 @@ def get_a2a_task(task_id: str, *, actor: Optional[str] = None) -> Optional[dict]
     log_access('getA2ATask', project=record['project'] if record else None, work_item_id=work_item_id, actor=actor)
     if record is not None:
         # Agent Runtime REQ-03: the thread's steps, in order, with the archive's messages.
-        record = {**record, 'steps': thread_steps(task_id)}
+        # Verdict Check and Rework REQ-01: the two verdict values, and no other.
+        record = {**record, 'steps': thread_steps(task_id), 'values': task_read_values(task_id)}
     return record
 
 
@@ -2415,6 +2447,25 @@ def delete_thread_value(task_id: str, project: str, key: str):
 
 def thread_values(thread_id: str) -> dict:
     return {row.key: row.value for row in ThreadValue.objects.filter(thread_id=thread_id).order_by('key')}
+
+
+# Verdict Check and Rework REQ-01: the thread values the Task read gives, and
+# no other. `qe-report` (setup/modules/quality-engineer/tools/qe-report)
+# records the report it accepted as `qe-report`, then the overall verdict as
+# `qe-verdict`.
+TASK_READ_VALUE_KEYS = ('qe-report', 'qe-verdict')
+
+
+def task_read_values(task_id: str) -> dict:
+    """Verdict Check and Rework REQ-01: the Task read's ``values`` — each of
+    `TASK_READ_VALUE_KEYS` that the thread holds, keyed by its name, with its
+    value and ``recordedAt``, the time it was recorded
+    (``ThreadValue.updated_at``): ``{"qe-verdict": {"value": "pass",
+    "recordedAt": "<ISO time>"}}``. A key that is not set has no entry, and
+    no other value of the thread is read. A Task with no thread (known only
+    through its archive or its verdicts) gives an empty object."""
+    rows = ThreadValue.objects.filter(thread_id=task_id, key__in=TASK_READ_VALUE_KEYS).order_by('key')
+    return {row.key: {'value': row.value, 'recordedAt': row.updated_at.isoformat()} for row in rows}
 
 
 def create_child_thread(task_id: str, project: str, body: dict) -> dict:

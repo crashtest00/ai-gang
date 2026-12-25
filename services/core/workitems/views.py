@@ -275,7 +275,14 @@ def get_a2a_task(request, task_id: str):
     record — every message with its verdict, reason, ``finishedState`` and
     outcome, verdicts whose message is not yet archived, the state history
     and the current ``state`` derived at this read. A direct read, recorded
-    in ``access_log``."""
+    in ``access_log``.
+
+    Verdict Check and Rework REQ-01: the answer also has ``values``, an
+    object keyed by value name that holds the thread's ``qe-report`` and
+    ``qe-verdict``, each as ``{"value": ..., "recordedAt": "<ISO time>"}``,
+    and no other value of the thread. A value that is not set has no key; a
+    Task with neither, or with no thread, has ``{}``. Every other field is
+    as before."""
     actor = request.headers.get('X-Actor', 'http-client')
     if 'Authorization' in request.headers:
         # Agent Runtime REQ-03: a runtime reads with its project's token, and
@@ -383,10 +390,21 @@ def list_work_items(request):
     query (see urls.py's module docstring) — when either is supplied, each
     result is serialized with its specification link and REQ-06 delivery
     associations included, per that requirement's acceptance. Absent both,
-    behavior (and response shape) is unchanged."""
+    behavior (and response shape) is unchanged.
+
+    `pullRequest` is Pull Request Verification REQ-04's filter: the items of
+    `project` that record this pull request, in the order in which they
+    recorded it, in the same row shape. The reference is normalized, and
+    only a pull-request association matches. An empty or unknown reference
+    gives an empty list and logs no error; `pullRequest` without `project`
+    is refused with 400. It combines with the other filters. Absent, the
+    answer is unchanged."""
     actor = request.headers.get('X-Actor', 'http-client')
     spec_artifact_id = request.GET.get('specArtifactId')
     requirement_id = request.GET.get('requirementId')
+    pull_request = request.GET.get('pullRequest')
+    if pull_request is not None and not request.GET.get('project'):
+        return _error_response(store.ValidationError('pullRequest needs project: give the project whose work items to read'))
     rows = readstore.list_work_items(
         project=request.GET.get('project'),
         status=request.GET.get('status'),
@@ -395,6 +413,7 @@ def list_work_items(request):
         parent_id=request.GET.get('parentId'),
         spec_artifact_id=spec_artifact_id,
         requirement_id=requirement_id,
+        pull_request=pull_request,
         actor=actor,
     )
     if spec_artifact_id or requirement_id:

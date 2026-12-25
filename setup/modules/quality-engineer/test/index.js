@@ -135,21 +135,30 @@ test('the quality-engineer skill is in the module\'s skills/ and names itself (R
 
 // ---- REQ-07: qe_turn with a stub session
 
-function stubState({ outcome = 'completed', verdictAfterTurn } = {}) {
-  const values = new Map();
+// `calls` holds the turn and the reads; `log` holds those and the writes too,
+// in order. `before` seeds the thread's values, as an earlier turn left them.
+function stubState({ outcome = 'completed', verdictAfterTurn, before = {} } = {}) {
+  const values = new Map(Object.entries(before));
   const calls = [];
+  const log = [];
   return {
     calls,
+    log,
     values,
     execution: {
       async runHarnessTurn() {
         calls.push('turn');
+        log.push('turn');
         if (verdictAfterTurn !== undefined) values.set('qe-verdict', verdictAfterTurn);
         return { outcome, output: '' };
       },
     },
-    async getValue(key) { calls.push(`get ${key}`); return values.has(key) ? values.get(key) : null; },
-    async setValue(key, value) { values.set(key, value); },
+    async getValue(key) { calls.push(`get ${key}`); log.push(`get ${key}`); return values.has(key) ? values.get(key) : null; },
+    async setValue(key, value) {
+      log.push(`set ${key} ${JSON.stringify(value ?? null)}`);
+      if (value === null || value === undefined) values.delete(key);
+      else values.set(key, value);
+    },
   };
 }
 
@@ -172,6 +181,28 @@ test('qe_turn leaves a turn that did not complete to the runtime\'s own outcome 
   assert.deepEqual(state.calls, ['turn'], 'a failed or cancelled turn keeps its own reason');
 });
 
+test('qe_turn deletes the thread\'s old qe-verdict, then its old qe-report, before the turn starts (Verdict Check and Rework REQ-01)', async () => {
+  const state = stubState({ verdictAfterTurn: 'pass', before: { 'qe-verdict': 'fail', 'qe-report': [{ criterion: 'x', verdict: 'fail', proof: 'y' }] } });
+  await defs.handlers.qe_turn.execute(state, { text: 'dispatch' });
+  assert.deepEqual(state.log, ['set qe-verdict null', 'set qe-report null', 'turn', 'get qe-verdict']);
+  assert.equal(state.values.get('qe-verdict'), 'pass', 'the verdict of this turn');
+});
+
+test('qe_turn: a turn that ends with no report, on a thread that holds an older verdict, fails with no verdict was given (Verdict Check and Rework REQ-01)', async () => {
+  const state = stubState({ before: { 'qe-verdict': 'pass', 'qe-report': [{ criterion: 'x', verdict: 'pass', proof: 'y' }] } });
+  await assert.rejects(defs.handlers.qe_turn.execute(state, { text: 'dispatch' }), /^Error: no verdict was given$/);
+  assert.equal(state.values.has('qe-verdict'), false, 'the older verdict is gone');
+  assert.equal(state.values.has('qe-report'), false, 'the older report is gone');
+});
+
+test('qe_turn: a failed or cancelled turn on a thread with an older verdict keeps its own outcome (Verdict Check and Rework REQ-01)', async () => {
+  for (const outcome of ['failed', 'cancelled']) {
+    const state = stubState({ outcome, before: { 'qe-verdict': 'pass' } });
+    await defs.handlers.qe_turn.execute(state, { text: 'dispatch' });
+    assert.deepEqual(state.log, ['set qe-verdict null', 'set qe-report null', 'turn'], outcome);
+  }
+});
+
 // ---- REQ-04, REQ-05: qe-report
 
 // Core's work item read, which the runtime's fake of Core does not serve, in
@@ -179,8 +210,21 @@ test('qe_turn leaves a turn that did not complete to the runtime\'s own outcome 
 async function startCore() {
   const fake = await startFakeCore();
   const items = new Map();
+  const writes = [];          // `<thread id> <key>` of every value write, in order
+  const refuseKeys = new Set(); // value keys whose write answers 500
   const target = new URL(fake.url);
   const server = http.createServer((req, res) => {
+    const v = /^\/a2a\/tasks\/([^/]+)\/values\/([^/?]+)$/.exec(req.url);
+    if (v && req.method === 'PUT') {
+      const key = decodeURIComponent(v[2]);
+      writes.push(`${decodeURIComponent(v[1])} ${key}`);
+      if (refuseKeys.has(key)) {
+        req.resume();
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'unavailable', message: 'the store is unavailable' }));
+        return;
+      }
+    }
     const m = /^\/work-items\/([^/?]+)(\?.*)?$/.exec(req.url);
     if (m && req.method === 'GET') {
       const item = items.get(decodeURIComponent(m[1]));
@@ -205,6 +249,12 @@ async function startCore() {
       return id;
     },
     value: (id, key) => (fake.thread(id).values.has(key) ? fake.thread(id).values.get(key) : null),
+    setValue(id, key, value) {
+      if (value === null || value === undefined) fake.thread(id).values.delete(key);
+      else fake.thread(id).values.set(key, value);
+    },
+    writes,
+    refuseKeys,
     async close() { server.close(); await fake.close?.(); },
   };
 }
@@ -271,6 +321,8 @@ async function session(criteria) {
     run: report => runTool(tool, [typeof report === 'string' ? report : JSON.stringify(report)], env),
     async entries() { return redis.xRange(stream, '-', '+'); },
     verdict: () => core.value(id, 'qe-verdict'),
+    report: () => core.value(id, 'qe-report'),
+    writes: () => core.writes.filter(w => w.startsWith(`${id} `)).map(w => w.slice(id.length + 1)),
     async cleanup() { await redis.del(stream); },
   };
 }
@@ -407,9 +459,75 @@ test('qe_turn over a real qe-report: the verdict the tool records is the one the
         },
       },
       async getValue(key) { return core.value(s.id, key); },
+      async setValue(key, value) { core.setValue(s.id, key, value); },
     };
     await defs.handlers.qe_turn.execute(state, { text: 'dispatch' });
     assert.equal(s.verdict(), 'fail');
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test('qe-report records the report it accepted, unchanged, as qe-report, before qe-verdict; the comment is as before (Verdict Check and Rework REQ-01)', async () => {
+  const s = await session(NUMBERED);
+  try {
+    const report = [
+      { criterion: C1, verdict: 'pass', proof: 'api/views.py:42; test_unknown_id passed' },
+      { criterion: C2, verdict: 'fail', proof: 'api/views.py:58 orders by id' },
+      { criterion: `3. ${C3}`, verdict: 'ambiguous', readings: ['The count', 'The sum'] },
+    ];
+    const result = await s.run(report);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(s.report(), report, 'the accepted report, with its proofs and readings, equal to what was submitted');
+    assert.equal(s.verdict(), 'fail');
+    assert.deepEqual(s.writes(), ['qe-report', 'qe-verdict'], 'the report is written before the verdict');
+    const entries = await s.entries();
+    assert.equal(entries.length, 1, 'one comment');
+    assert.equal(textOf(entries[0]).split('\n')[0], 'fail');
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test('qe-report: when recording the report fails, the tool exits with an error and records no verdict (Verdict Check and Rework REQ-01)', async () => {
+  const s = await session('- Only criterion');
+  core.refuseKeys.add('qe-report');
+  try {
+    const result = await s.run([{ criterion: 'Only criterion', verdict: 'pass', proof: 'x.js:1' }]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /recording it on the thread failed; the verdict was not recorded/);
+    assert.equal(s.verdict(), null, 'no verdict');
+    assert.equal(s.report(), null);
+    assert.deepEqual(s.writes(), ['qe-report'], 'qe-verdict was never written');
+  } finally {
+    core.refuseKeys.delete('qe-report');
+    await s.cleanup();
+  }
+});
+
+test('qe_turn over a real qe-report: a second turn that ends with no report, on the thread the first turn left a verdict on, fails with no verdict was given (Verdict Check and Rework REQ-01)', async () => {
+  const s = await session('- Only criterion');
+  try {
+    let submit = true;
+    const state = {
+      execution: {
+        async runHarnessTurn() {
+          if (submit) {
+            const result = await s.run([{ criterion: 'Only criterion', verdict: 'pass', proof: 'x.js:1' }]);
+            assert.equal(result.status, 0, result.stderr);
+          }
+          return { outcome: 'completed', output: '' };
+        },
+      },
+      async getValue(key) { return core.value(s.id, key); },
+      async setValue(key, value) { core.setValue(s.id, key, value); },
+    };
+    await defs.handlers.qe_turn.execute(state, { text: 'dispatch' });
+    assert.equal(s.verdict(), 'pass', 'the first turn\'s verdict');
+    submit = false;
+    await assert.rejects(defs.handlers.qe_turn.execute(state, { text: 'dispatch' }), /^Error: no verdict was given$/);
+    assert.equal(s.verdict(), null);
+    assert.equal(s.report(), null);
   } finally {
     await s.cleanup();
   }
