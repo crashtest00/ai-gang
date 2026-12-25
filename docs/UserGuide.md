@@ -45,11 +45,11 @@ Atlassian Cloud API tokens have **no scope selection** — they always inherit t
 
 ### GitHub Fine-Grained PAT
 
-Do not use classic GitHub PATs — they are poorly scoped and can grant broad access to all your repositories. Use a **fine-grained PAT** for each project:
+Do not use classic GitHub PATs — they are poorly scoped and can grant broad access to all your repositories. Use one **fine-grained PAT**, shared by the agents, `init-project.sh` and Jenkins. It is the same token value as `GITHUB_TOKEN` in `.env.template`, because Jenkins wires a single GitHub credential, so its permissions are the union of what each needs:
 
 1. GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**
 2. **Resource owner**: your org or personal account
-3. **Repository access**: this repo only
+3. **Repository access**: the project repository, plus every other project repository Jenkins builds, since the token is shared
 4. **Permissions required**:
    - Contents: Read and Write (agents push branches; Jenkins pushes release tags)
    - Pull requests: Read and Write (agents create PRs; Jenkins merges them)
