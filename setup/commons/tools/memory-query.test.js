@@ -13,7 +13,7 @@
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { execFile } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -294,6 +294,49 @@ test('REQ-14: a Memory that never answers, or stops in the middle of its answer,
     assert.deepEqual(fn, { status: 'error', result: 'memory-query: Memory gave no whole answer in 10 seconds' });
     assert.deepEqual(server.requests.map(r => r.body.question).sort(), ['command', 'function'], 'one request each');
   }));
+});
+
+test('REQ-14: a name server that never answers ends the command within 11 seconds, with its reason', async () => {
+  // The system's lookup holds a thread that a process waits for even when it
+  // exits. The stand-in does the same: it opens a pipe that nothing writes to.
+  const pipe = path.join(dir, 'silent-name-server');
+  const asked = path.join(dir, 'asked');
+  const preload = path.join(dir, 'silent-lookup.js');
+  execFileSync('mkfifo', [pipe]);
+  fs.writeFileSync(preload, `require('node:dns').lookup = (name) => {
+    require('node:fs').writeFileSync(${JSON.stringify(asked)}, name);
+    require('node:fs').readFile(${JSON.stringify(pipe)}, () => {});
+  };\n`);
+  const started = Date.now();
+  const result = await new Promise((resolve) => {
+    execFile(process.execPath, [TOOL, '--question', 'q'],
+      { env: { ...session('http://memory:9200'), NODE_OPTIONS: `--require ${preload}` }, timeout: 15000, killSignal: 'SIGKILL' },
+      (err, stdout, stderr) => resolve({ code: err && err.code, signal: err && err.signal, stdout, stderr, ms: Date.now() - started }));
+  });
+  assert.equal(fs.readFileSync(asked, 'utf8'), 'memory');
+  assert.equal(result.signal, null, `still running after ${result.ms} ms`);
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'memory-query: Memory gave no whole answer in 10 seconds\n');
+  assert.ok(result.ms >= 9500 && result.ms < 11000, `${result.ms} ms`);
+});
+
+test('REQ-14: Memory is found by its name, and a name that does not exist is refused at once', async () => {
+  const preload = path.join(dir, 'names.js');
+  fs.writeFileSync(preload, `const dns = require('node:dns');
+const real = dns.lookup;
+dns.lookup = (name, options, callback) => (name === 'memory'
+  ? real('127.0.0.1', options, callback)
+  : callback(Object.assign(new Error('no such name'), { code: 'ENOTFOUND' })));\n`);
+  const env = { NODE_OPTIONS: `--require ${preload}` };
+  const named = http.createServer((req, res) => { req.resume(); res.end('found by name'); });
+  await new Promise((resolve) => { named.listen(0, '127.0.0.1', resolve); });
+  try {
+    const found = await run(['--question', 'q'], { ...session(`http://memory:${named.address().port}`), ...env });
+    assert.equal(found.stderr, '');
+    assert.equal(found.stdout.toString('utf8'), 'found by name');
+  } finally { named.close(); }
+  assertRefused(await run(['--question', 'q'], { ...session('http://nowhere:9200'), ...env }), /^memory-query: Memory is unreachable \(ENOTFOUND\)$/m, 1);
 });
 
 test('REQ-14: a 401, a 400, a 500 and a redirect each give a non-zero status, a one-line reason and no output, after one request', async (t) => {

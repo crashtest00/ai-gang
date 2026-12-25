@@ -134,7 +134,7 @@ def test_the_credentials_are_mounted_beneath_the_root_only_directory_and_copied_
     block = _pm_agents_block()
     assert re.search(r'^      - \.\./pm-agents/credentials:/run/pm-agents-source/library:ro$', block, re.M)
     assert re.search(r'^      - \.\./pm-agents/harness:/run/pm-agents-source/harness:ro$', block, re.M)
-    assert re.search(r'^      - \.\./memory/credentials:/run/pm-agents-source/memory:ro$', block, re.M)
+    assert re.search(r'^      - \.\./pm-agents/memory-credentials:/run/pm-agents-source/memory:ro$', block, re.M)
     assert re.search(r'^      - \.\./scrummaster/config:/app/config:ro$', block, re.M)
     assert re.search(r'^    tmpfs:\n      - /run/secrets:mode=0755$', block, re.M)
     # Nothing else reaches /run/secrets from the host.

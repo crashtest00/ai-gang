@@ -340,11 +340,12 @@ services:
       # subdirectory carries each project's token for Core's API, copied to
       # /run/secrets/core/<project> for that project's runtime.
       - ../pm-agents/credentials:/run/pm-agents-source/library:ro
-      # Each agent's memory credential (Agent Memory Query REQ-04): one file
-      # per agent id (../memory/credentials/.gitignore), beneath the same
+      # Each PM Agent's memory credential (Agent Memory Query REQ-04): one
+      # file per agent id, in a directory that no project container mounts
+      # (../pm-agents/memory-credentials/.gitignore), beneath the same
       # root-only directory; copied to /run/secrets/memory/<agent id> under
       # the library credential's rules.
-      - ../memory/credentials:/run/pm-agents-source/memory:ro
+      - ../pm-agents/memory-credentials:/run/pm-agents-source/memory:ro
       # The harness's credential for the sessions: one file named for the
       # variable the harness reads (../pm-agents/harness/.gitignore),
       # beneath the same root-only directory; copied to /run/secrets/harness.

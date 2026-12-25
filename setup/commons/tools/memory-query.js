@@ -33,6 +33,7 @@
  * runtime's call context names the caller there, not the environment.
  */
 
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
 const https = require('node:https');
@@ -43,6 +44,9 @@ const TOKEN_DIR = '/run/secrets/memory';
 const TIMEOUT_MS = 10000;
 const INPUTS = ['question', 'scope', 'limit'];
 const SCOPES = ['project', 'platform'];
+// Looks one name up in a process of its own, and prints the callback's values.
+const LOOKUP = `require('node:dns').lookup(process.argv[1], JSON.parse(process.argv[2]),
+  (err, ...found) => process.stdout.write(JSON.stringify({ code: err ? err.code : undefined, found })))`;
 const USAGE = 'usage: memory-query.js --question <text> [--scope project|platform] [--limit <n>]';
 
 class UsageError extends Error {}
@@ -81,6 +85,18 @@ function readToken(agentId, env) {
   return token;
 }
 
+// The name lookup of a request. The system's lookup cannot be cancelled, and a
+// process cannot even exit before it returns, which takes 20 seconds or more
+// when the name server is silent. A process of its own can be stopped, so the
+// command ends within its time limit (REQ-14).
+function lookup(hostname, options, callback) {
+  execFile(process.execPath, ['-e', LOOKUP, hostname, JSON.stringify(options)], { timeout: TIMEOUT_MS, killSignal: 'SIGKILL' }, (err, stdout) => {
+    if (err) return callback(err);
+    const { code, found } = JSON.parse(stdout);
+    return callback(code ? Object.assign(new Error(code), { code }) : null, ...found);
+  });
+}
+
 // One request, bounded as a whole: the timer runs from the start of the call to
 // the last byte of the answer.
 function post(url, token, body) {
@@ -90,6 +106,7 @@ function post(url, token, body) {
     const lib = target.protocol === 'https:' ? https : http;
     const req = lib.request(target, {
       method: 'POST',
+      lookup,
       agent: false,
       headers: {
         Authorization: `Bearer ${token}`,

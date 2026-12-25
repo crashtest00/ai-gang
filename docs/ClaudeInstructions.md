@@ -666,7 +666,26 @@ Memory's environment (`services/memory/.env.example`).
 
 **Memory credentials.** Three commands in the `memory-api` container manage them. `python manage.py issue_memory_credential --name <agent id>` issues one and prints its token once, alone on standard output; the credential's id goes to standard error, and an id that no installed module offers is refused. `python manage.py list_memory_credentials` prints each credential's id, agent id, issue time and revocation time, never a token or a hash. `python manage.py revoke_memory_credential <credential id>` revokes one from its next use on. Memory keeps only the token's SHA-256, so a lost token cannot be shown again: issue another and revoke the old one. An agent may have several live credentials at once, so the new token can be in place before the old one is revoked.
 
-**Where a memory credential's token goes.** The operator writes the token to `services/memory/credentials/<agent id>`, mode 0600, owned by the user that owns the checkout. A project container reads it at `/run/secrets/memory/<agent id>`, and sees a reissued token at once. The PM Agents container copies its agents' tokens when it starts, so a reissued token needs a restart of that container.
+**Where a memory credential's token goes.** The place depends on the container that runs the agent. A PM Agent, which is an agent that `services/pm-agents/agents` lists, has its token in `services/pm-agents/memory-credentials/<agent id>`. Every other agent has its token in `services/memory/credentials/<agent id>`. Never write a PM Agent's token to the second directory, because every project container mounts it and its sessions could then ask as that PM Agent. Each file has mode 0600 and is owned by the user that owns the checkout. The agent reads its token at `/run/secrets/memory/<agent id>` in both containers. A project container sees a reissued token at once. The PM Agents container copies its agents' tokens when it starts, so a reissued token needs a restart of that container.
+
+From the checkout, as the user that owns it, this command issues a credential for `backend-agent` and writes its file with the right mode. For a PM Agent, change the directory as well as the two names. If the command refuses, delete the empty file that it leaves.
+
+```bash
+(umask 077; docker exec memory-api python manage.py issue_memory_credential --name backend-agent > services/memory/credentials/backend-agent)
+```
+
+**Upgrading to the release that adds memory credentials.** Setup writes the mount of `services/memory/credentials` into the compose file of a new project only. It never adds the mount to a compose file that exists. Without the mount, every query of that project's agents is refused with "has no memory credential", and their work continues. Follow this order:
+
+1. Back up the install. Update the checkout, then rebuild and restart Memory, which runs its migration. Memory comes before ScrumMaster, because the older Memory refuses ScrumMaster's new request.
+2. Issue one credential for each installed agent, and write each token to its file, as described above.
+3. In `projects/<name>/docker-compose.yml` of each existing project, add this line to the `volumes` of the `dev` service:
+
+   ```yaml
+      - ../../services/memory/credentials:/run/secrets/memory:ro
+   ```
+
+4. Rebuild the PM Agents image and recreate its container: in `services/core`, run `docker compose up -d --build pm-agents`. Its mount is already in that compose file. Then recreate each project container: in the project's folder, run `docker compose up -d`.
+5. Update and restart ScrumMaster.
 
 **The assertion routes.** `memory-semantics` also serves the assertion record
 on port 9300. `GET /assertions/<id>`, `GET /assertions?about=<IRI>`,

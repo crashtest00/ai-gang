@@ -1,0 +1,15 @@
+# Each PM Agent's memory credential (Agent Memory Query REQ-04): one file per
+# agent id in ../agents, named for the id, holding the token
+#   python manage.py issue_memory_credential --name <agent id>
+# printed once, in the memory-api container. Write each file mode 0600, owned
+# by the user that owns the checkout. Every other agent's token goes to
+# services/memory/credentials, which the project containers mount. They do not
+# mount this directory, so no project's session can read a PM Agent's token.
+# Core's docker-compose.yml mounts it read-only into the PM Agents container
+# at /run/pm-agents-source/memory, which only root can enter; at every start
+# the container copies each file to /run/secrets/memory/<agent id>, readable
+# by that agent alone. A reissued token therefore takes a container restart.
+# Tokens are never committed, and never copied into the image
+# (../.dockerignore).
+*
+!.gitignore
