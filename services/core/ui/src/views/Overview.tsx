@@ -1,15 +1,105 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { DELIVERY_UNATTRIBUTED, isWebAddress, readActivity, unattributedDelivery, type ActivityRow } from '../platform/activity';
 import { GateError } from '../platform/api';
 import { readListing, refusalText, type Listing } from '../platform/library';
 import { readWorkItems, type WorkItem } from '../platform/workItems';
 import { formatRoute } from '../route';
 import { CLOSED_STATUSES, documentCounts, statusOrder, workItemCounts } from './counts';
 
+/** How many of a project's latest rows its card shows. */
+const ACTIVITY_SHOWN = 5;
+
+/** A project's activity read: still loading, its rows, or the refusal's text. */
+type ActivityState = { rows: ActivityRow[] } | { error: string };
+
+function when(iso: string): string {
+  const d = new Date(iso);
+  return iso === '' || Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+
+/** An address as a link when it is http:// or https://, else as text. */
+function Address({ address, children }: { address: string; children?: string }) {
+  return isWebAddress(address) ? (
+    <a href={address} rel="noreferrer" className="text-primary">
+      {children ?? address}
+    </a>
+  ) : (
+    <span>{address}</span>
+  );
+}
+
+/** One activity row: a delivery no work item claims, in words; any other kind by its name and time alone. */
+function ActivityEntry({ row }: { row: ActivityRow }) {
+  const time = <time dateTime={row.occurredAt}>{when(row.occurredAt)}</time>;
+  if (row.kind !== DELIVERY_UNATTRIBUTED) {
+    return (
+      <li data-kind={row.kind} className="score-ui">
+        <span>{row.kind}</span> · {time}
+      </li>
+    );
+  }
+  const d = unattributedDelivery(row);
+  const what =
+    d.event === 'failure'
+      ? d.failedStage === null
+        ? 'A build failed'
+        : `A build failed at the stage ${d.failedStage}`
+      : d.event === 'deployment'
+        ? 'A deployment was made'
+        : 'A delivery event happened';
+  return (
+    <li data-kind={row.kind} className="score-ui rounded-control border border-border px-2 py-1">
+      <p className="m-0">
+        <span data-field="what">{what}</span>, and no work item claims it. {time}
+      </p>
+      <p className="m-0 text-muted-foreground">
+        Reference: {d.reference === null ? <span>unknown</span> : <Address address={d.reference} />}
+        {d.branch !== null && (
+          <>
+            {' · '}Branch: <span data-field="branch">{d.branch}</span>
+          </>
+        )}
+        {d.buildUrl !== null && (
+          <>
+            {' · '}
+            {isWebAddress(d.buildUrl) ? <Address address={d.buildUrl}>Open the build</Address> : <>Build: <Address address={d.buildUrl} /></>}
+          </>
+        )}
+      </p>
+    </li>
+  );
+}
+
+/** The latest rows of one project's card, under its status counts. */
+function ProjectActivity({ project, state }: { project: string; state: ActivityState | undefined }) {
+  return (
+    <div className="mt-4">
+      <h4 className="score-ui m-0 mb-2 font-semibold">Latest activity</h4>
+      {state === undefined ? (
+        <p className="m-0 text-muted-foreground">Loading…</p>
+      ) : 'error' in state ? (
+        <p role="alert" className="m-0 rounded-control border border-destructive px-3 py-2 text-destructive">
+          {state.error}
+        </p>
+      ) : state.rows.length === 0 ? (
+        <p className="m-0 text-muted-foreground">No recent activity.</p>
+      ) : (
+        <ul aria-label={`${project} latest activity`} className="m-0 flex list-none flex-col gap-2 p-0">
+          {state.rows.slice(0, ACTIVITY_SHOWN).map((row, i) => (
+            <ActivityEntry key={`${row.id}:${i}`} row={row} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** The overview (UI Core Views REQ-06): work and documents at a glance, each work count opening the task view. */
 export function Overview({ username }: { username: string }) {
   const [items, setItems] = useState<WorkItem[] | null>(null);
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [activity, setActivity] = useState<Record<string, ActivityState>>({});
 
   useEffect(() => {
     let live = true;
@@ -20,6 +110,23 @@ export function Overview({ username }: { username: string }) {
       live = false;
     };
   }, []);
+
+  // The projects are the work items' own; each one's activity is read once, when they are known.
+  const projectsKey = useMemo(() => (items === null ? null : JSON.stringify([...new Set(items.map((i) => i.project))].sort())), [items]);
+  useEffect(() => {
+    if (projectsKey === null) return;
+    let live = true;
+    for (const project of JSON.parse(projectsKey) as string[]) {
+      const settle = (state: ActivityState) => live && setActivity((a) => ({ ...a, [project]: state }));
+      readActivity(project).then(
+        (rows) => settle({ rows }),
+        (e: unknown) => !(e instanceof GateError) && settle({ error: refusalText(e) }),
+      );
+    }
+    return () => {
+      live = false;
+    };
+  }, [projectsKey]);
 
   return (
     <div className="mx-auto w-full max-w-[1080px] px-6 py-6">
@@ -63,6 +170,7 @@ export function Overview({ username }: { username: string }) {
                     </li>
                   ))}
                 </ul>
+                <ProjectActivity project={p.project} state={activity[p.project]} />
               </article>
             );
           })

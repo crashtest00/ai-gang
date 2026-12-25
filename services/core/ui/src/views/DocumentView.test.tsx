@@ -5,6 +5,9 @@ import { selectText, docText, caretAt, type as typeText } from '../testing/edito
 import { parseCommentThreads } from '../comment-threads';
 import type { DocumentStatus } from '../platform/library';
 
+// The overview's activity read (Delivery Monitoring REQ-08) answers no rows here.
+vi.mock('../platform/activity', async (actual) => ({ ...(await actual<typeof import('../platform/activity')>()), readActivity: () => Promise.resolve([]) }));
+
 vi.setConfig({ testTimeout: 30000 });
 
 const enc = (s: string) => new TextEncoder().encode(s);
