@@ -92,11 +92,26 @@ function scheduleRetention() {
 // (Conflict Recovery REQ-01).
 let conflictChecks = null;
 
+// The CI address is required (Delivery Monitoring REQ-09): every release
+// trigger goes to it, and the trigger function no longer skips silently when
+// it is missing. Unset, empty or blank refuses to start. Only presence is
+// checked — ScrumMaster starts whether or not the server answers.
+function requireCiAddress() {
+  if (!(process.env.JENKINS_URL || '').trim()) {
+    throw new Error(
+      'JENKINS_URL is not set — ScrumMaster requires the CI address to trigger release jobs ' +
+      '(scripts/init-jenkins.sh writes it to the .env file)'
+    );
+  }
+}
+
 async function main() {
   console.log('[scrummaster] Starting...');
 
-  // Fail fast on a malformed agent catalog or project configuration
-  // rather than accepting webhook traffic against invalid assignment data.
+  // Fail fast on missing or malformed configuration — the CI address, the
+  // agent catalog, the project configuration — before connecting to Redis,
+  // reading any stream or accepting webhook traffic.
+  requireCiAddress();
   registry.load();
 
   await connect();

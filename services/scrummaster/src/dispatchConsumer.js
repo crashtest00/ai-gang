@@ -854,7 +854,11 @@ function _resetOffers() {
 // It is not rebuilt from the canonical replica, because the local-mode
 // sibling relies on Django having already run its own gates (REQ-04). It
 // is logged at error level, naming the kind, and triggers no Jenkins job.
-async function routeReleaseEvent(data, projectName) {
+//
+// `messageId` is the release event envelope's own id. Each handler receives it
+// as `{ messageId }`, and keys on it the one comment a failed trigger posts on
+// the Release (Delivery Monitoring REQ-10), so the event's retries add none.
+async function routeReleaseEvent(data, projectName, messageId) {
   const { kind, workItemId, project } = data;
 
   if (!workItemId) {
@@ -867,11 +871,11 @@ async function routeReleaseEvent(data, projectName) {
 
   const ref = { workItemId, project };
   if (kind === 'requested') {
-    await handlers.handleReleaseRequested(ref);
+    await handlers.handleReleaseRequested(ref, { messageId });
   } else if (kind === 'abandoned') {
-    await handlers.handleReleaseAbandoned(ref);
+    await handlers.handleReleaseAbandoned(ref, { messageId });
   } else if (kind === 'done') {
-    await handlers.handleDone(ref);
+    await handlers.handleDone(ref, { messageId });
   }
 }
 
@@ -904,7 +908,7 @@ async function handleWorkItemEventEnvelope(envelope, projectName) {
   }
 
   if (eventType === 'work_item.jira_release_event') {
-    await routeReleaseEvent(data, projectName);
+    await routeReleaseEvent(data, projectName, envelope.messageId);
     return;
   }
 

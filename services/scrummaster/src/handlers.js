@@ -144,16 +144,73 @@ async function publishSuperseded(projectName, taskId, messageId, dispatchMessage
   }
 }
 
+// A release trigger that Jenkins refused, or that could not be sent
+// (Delivery Monitoring REQ-10), is reported as one system comment on the
+// Release, and the error is thrown again, so the release event's stream
+// retry (streams.js createConsumer, maxAttempts) still applies. The Release's
+// status is not touched.
+//
+// The comment is keyed `release-trigger-failed:<message id>`, the release
+// event envelope's own id, so the event's further attempts add no second
+// comment: core keeps one comment per sourceMessageId, and the same key
+// dedupes the command's publication here. Without a message id the comment
+// is posted unkeyed rather than under a key every such event would share.
+//
+// The comment names the job and gives the reason as an HTTP status or an
+// error code only. It never carries the request's address, body, headers or
+// the error's message: the address and the request config hold the trigger
+// token.
+async function runReleaseTrigger(job, ref, messageId, trigger) {
+  try {
+    await trigger();
+  } catch (err) {
+    await commentReleaseTriggerFailed(job, ref, messageId, err);
+    throw err;
+  }
+}
+
+function releaseTriggerFailureReason(err) {
+  const status = err && err.response && err.response.status;
+  if (Number.isInteger(status)) return `Jenkins answered HTTP ${status}`;
+  if (err && typeof err.code === 'string' && /^[A-Z][A-Z0-9_]*$/.test(err.code)) return `the request failed with ${err.code}`;
+  return 'the request could not be sent';
+}
+
+async function commentReleaseTriggerFailed(job, ref, messageId, err) {
+  const { workItemId, project } = ref;
+  const reason = releaseTriggerFailureReason(err);
+  console.error(`[handler] Release ${workItemId} — ${job} trigger failed: ${reason}`);
+  const sourceMessageId = messageId ? `release-trigger-failed:${messageId}` : undefined;
+  try {
+    await canonicalWorkItems.publishCommand(project, {
+      command: 'appendComment',
+      actor: 'system',
+      workItemId,
+      author: 'system',
+      body:
+        `[system] The Jenkins job ${job} was not triggered: ${reason}. ` +
+        `ScrumMaster tries again a limited number of times.\nTicket: ${workItemId}`,
+      ...(sourceMessageId ? { sourceMessageId } : {}),
+    }, sourceMessageId ? { dedupeKey: sourceMessageId } : {});
+  } catch (commentErr) {
+    // The trigger's own error is the one that continues; a lost comment
+    // must not replace it.
+    console.error(`[handler] Could not comment the failed ${job} trigger on release ${workItemId}: ${commentErr.message}`);
+  }
+}
+
 // A release work item reached `done`, the single production-approval gate:
 // promote the exact SHA that was previewed. `ref` is `{ workItemId, project }`
 // — dispatchConsumer.js resolves every release event to a canonical work item
-// before calling in, and logs as unresolved any it cannot.
+// before calling in, and logs as unresolved any it cannot. The second
+// argument carries the release event envelope's `messageId`, which keys the
+// comment on a failed trigger (runReleaseTrigger above).
 //
 // core's store.transition_status already runs the local-mode-native
 // dependency unblock (_unblock_dependents) for every work item that reaches a
 // terminal status, release or otherwise, so there is nothing to re-derive
 // here.
-async function handleDone(ref) {
+async function handleDone(ref, { messageId } = {}) {
   const { workItemId, project } = ref;
 
   console.log(`[handler] Done: release ${workItemId}`);
@@ -164,7 +221,8 @@ async function handleDone(ref) {
     return;
   }
 
-  await jenkins.triggerProductionPromote({ workItemId }, project, candidateSha);
+  await runReleaseTrigger('production-promote', ref, messageId,
+    () => jenkins.triggerProductionPromote({ workItemId }, project, candidateSha));
 }
 
 // A release work item's request (a local Release's `proposed` -> `in-progress`
@@ -172,21 +230,23 @@ async function handleDone(ref) {
 // beta-queue-clean check runs in Django BEFORE this event is ever published
 // (store.py's transition_status), so there is nothing left to re-check here —
 // an event reaching this handler at all already means the queue was clean.
-async function handleReleaseRequested(ref) {
+async function handleReleaseRequested(ref, { messageId } = {}) {
   const { workItemId, project } = ref;
 
   console.log(`[handler] Release requested: ${workItemId}`);
-  await jenkins.triggerReleaseCandidate({ workItemId }, project);
+  await runReleaseTrigger('release-candidate', ref, messageId,
+    () => jenkins.triggerReleaseCandidate({ workItemId }, project));
   console.log(`[handler] Release ${workItemId} — queue already validated by Django, triggered release-candidate for ${project}`);
 }
 
 // A release work item reached `cancelled`. Tears down its preview container
 // so it doesn't outlive the release.
-async function handleReleaseAbandoned(ref) {
+async function handleReleaseAbandoned(ref, { messageId } = {}) {
   const { workItemId, project } = ref;
 
   console.log(`[handler] Release abandoned: ${workItemId}`);
-  await jenkins.triggerPreviewTeardown({ workItemId }, project);
+  await runReleaseTrigger('release-preview-teardown', ref, messageId,
+    () => jenkins.triggerPreviewTeardown({ workItemId }, project));
 }
 
 // Search a work item's own working tree for its BLOCKED {workItemId} marker

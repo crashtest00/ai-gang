@@ -7,20 +7,24 @@ const axios = require('axios');
 // ScrumMaster's role in the release
 // flow is now limited to the three jobs below, all fired from a Release work item.
 
-// Returns true once Jenkins has answered the request, false when nothing was
-// sent (JENKINS_URL unset). A failed request rejects. Callers log
-// "Triggered …" only on true, so the log never reports a trigger that was
-// skipped.
+// How long a trigger request may wait for Jenkins to answer. axios sets no
+// timeout of its own, so a CI server that accepts the connection and never
+// answers would otherwise hold the release event's stream entry indefinitely.
+// A request that runs out rejects with axios's ECONNABORTED code.
+const TRIGGER_TIMEOUT_MS = 30000;
+
+// Resolves once Jenkins has answered the request; a refused or unsent request
+// rejects. JENKINS_URL is required: ScrumMaster refuses to start without it
+// (index.js, Delivery Monitoring REQ-09), so there is no skip here. A call
+// that reaches this without it still rejects rather than sending nothing.
+// Callers log "Triggered …" only after this resolves, so the log never
+// reports a trigger that failed.
 async function invoke(token, payload) {
   const jenkinsUrl = process.env.JENKINS_URL;
-  if (!jenkinsUrl) {
-    console.warn(`[jenkins] JENKINS_URL not set — skipping ${token} trigger`);
-    return false;
-  }
+  if (!jenkinsUrl) throw new Error(`JENKINS_URL is not set — cannot trigger ${token}`);
 
   const url = `${jenkinsUrl.replace(/\/$/, '')}/generic-webhook-trigger/invoke`;
-  await axios.post(url, payload, { params: { token } });
-  return true;
+  await axios.post(url, payload, { params: { token }, timeout: TRIGGER_TIMEOUT_MS });
 }
 
 // `ref` is always `{ workItemId }` — the canonical work-item id, the only
@@ -43,7 +47,7 @@ function _refLabel(ref) {
 // `release/<sha>`, opens the `release/<sha> → prod` PR, and stands up the
 // preview container.
 async function triggerReleaseCandidate(ref, projectName) {
-  if (!(await invoke('release-candidate', { ..._refPayload(ref), projectName }))) return;
+  await invoke('release-candidate', { ..._refPayload(ref), projectName });
   console.log(`[jenkins] Triggered release-candidate for ${_refLabel(ref)} (${projectName})`);
 }
 
@@ -51,7 +55,7 @@ async function triggerReleaseCandidate(ref, projectName) {
 // Jenkins merges the frozen PR and redeploys the already-built artifact
 // pinned at candidateSha, without rebuilding.
 async function triggerProductionPromote(ref, projectName, candidateSha) {
-  if (!(await invoke('production-promote', { ..._refPayload(ref), projectName, candidateSha }))) return;
+  await invoke('production-promote', { ..._refPayload(ref), projectName, candidateSha });
   console.log(`[jenkins] Triggered production-promote for ${_refLabel(ref)} (${projectName} @ ${candidateSha})`);
 }
 
@@ -59,8 +63,8 @@ async function triggerProductionPromote(ref, projectName, candidateSha) {
 // shipping (its `abandoned` release event), so its preview container
 // doesn't outlive it.
 async function triggerPreviewTeardown(ref, projectName) {
-  if (!(await invoke('release-preview-teardown', { ..._refPayload(ref), projectName }))) return;
+  await invoke('release-preview-teardown', { ..._refPayload(ref), projectName });
   console.log(`[jenkins] Triggered release-preview-teardown for ${_refLabel(ref)} (${projectName})`);
 }
 
-module.exports = { triggerReleaseCandidate, triggerProductionPromote, triggerPreviewTeardown };
+module.exports = { TRIGGER_TIMEOUT_MS, triggerReleaseCandidate, triggerProductionPromote, triggerPreviewTeardown };

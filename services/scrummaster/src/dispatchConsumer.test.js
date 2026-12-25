@@ -489,6 +489,27 @@ for (const [kind, handlerName] of [
     assert.deepEqual(called, { workItemId: 'wi-release-1', project: PROJECT });
   });
 
+  // Delivery Monitoring REQ-10: the envelope's own message id reaches the
+  // handler, which keys the comment on a failed trigger on it.
+  test(`a release event of kind "${kind}" passes its envelope's message id to ${handlerName}`, async (t) => {
+    let options = null;
+    t.mock.method(handlers, handlerName, async (_ref, opts) => { options = opts; });
+
+    await handleWorkItemEventEnvelope(releaseEnvelope(kind, { workItemId: 'wi-release-1', project: PROJECT }), PROJECT);
+
+    assert.deepEqual(options, { messageId: 'env-rel' });
+  });
+
+  test(`a release event of kind "${kind}" whose trigger fails lets the error continue, so the stream retries it`, async (t) => {
+    const failure = new Error('trigger failed');
+    t.mock.method(handlers, handlerName, async () => { throw failure; });
+
+    await assert.rejects(
+      () => handleWorkItemEventEnvelope(releaseEnvelope(kind, { workItemId: 'wi-release-1', project: PROJECT }), PROJECT),
+      err => err === failure
+    );
+  });
+
   test(`a release event of kind "${kind}" with no workItemId is unresolved and triggers no job`, async (t) => {
     const calls = [];
     for (const name of ['handleReleaseRequested', 'handleReleaseAbandoned', 'handleDone']) {

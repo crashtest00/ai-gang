@@ -33,7 +33,7 @@ test('triggerReleaseCandidate posts to the release-candidate webhook with the wo
 
   assert.equal(call.url, 'https://jenkins.example.com/generic-webhook-trigger/invoke');
   assert.deepEqual(call.payload, { workItemId: 'wi-release-1', projectName: 'hello-world' });
-  assert.deepEqual(call.config, { params: { token: 'release-candidate' } });
+  assert.deepEqual(call.config, { params: { token: 'release-candidate' }, timeout: 30000 });
 });
 
 test('triggerProductionPromote posts to the production-promote webhook with the work item, project and candidate SHA', async (t) => {
@@ -46,7 +46,7 @@ test('triggerProductionPromote posts to the production-promote webhook with the 
 
   assert.equal(call.url, 'https://jenkins.example.com/generic-webhook-trigger/invoke');
   assert.deepEqual(call.payload, { workItemId: 'wi-release-1', projectName: 'hello-world', candidateSha: 'abc1234' });
-  assert.deepEqual(call.config, { params: { token: 'production-promote' } });
+  assert.deepEqual(call.config, { params: { token: 'production-promote' }, timeout: 30000 });
 });
 
 test('triggerPreviewTeardown posts to the release-preview-teardown webhook with the work item and project', async (t) => {
@@ -59,7 +59,7 @@ test('triggerPreviewTeardown posts to the release-preview-teardown webhook with 
 
   assert.equal(call.url, 'https://jenkins.example.com/generic-webhook-trigger/invoke');
   assert.deepEqual(call.payload, { workItemId: 'wi-release-1', projectName: 'hello-world' });
-  assert.deepEqual(call.config, { params: { token: 'release-preview-teardown' } });
+  assert.deepEqual(call.config, { params: { token: 'release-preview-teardown' }, timeout: 30000 });
 });
 
 test('a trailing slash on JENKINS_URL is stripped before appending the webhook path', async (t) => {
@@ -73,17 +73,47 @@ test('a trailing slash on JENKINS_URL is stripped before appending the webhook p
   assert.equal(seenUrl, 'https://jenkins.example.com/generic-webhook-trigger/invoke');
 });
 
-test('each trigger function no-ops when JENKINS_URL is unset', async (t) => {
+// Delivery Monitoring REQ-09: JENKINS_URL is required, so there is no silent
+// skip. A trigger that somehow runs without it rejects and sends nothing.
+test('each trigger function rejects, naming JENKINS_URL, and sends nothing when JENKINS_URL is unset', async (t) => {
   let called = false;
   t.mock.method(axios, 'post', async () => { called = true; });
 
   await withJenkinsUrl(undefined, async () => {
+    await assert.rejects(() => jenkins.triggerReleaseCandidate({ workItemId: 'wi-release-1' }, 'hello-world'), /JENKINS_URL/);
+    await assert.rejects(() => jenkins.triggerProductionPromote({ workItemId: 'wi-release-1' }, 'hello-world', 'abc1234'), /JENKINS_URL/);
+    await assert.rejects(() => jenkins.triggerPreviewTeardown({ workItemId: 'wi-release-1' }, 'hello-world'), /JENKINS_URL/);
+  });
+
+  assert.equal(called, false);
+});
+
+// A CI server that accepts the connection and never answers must not hold the
+// release event's stream entry: every trigger request carries a 30-second
+// timeout, and the timeout's rejection reaches the caller.
+test('every trigger request carries a 30-second timeout', async (t) => {
+  const timeouts = [];
+  t.mock.method(axios, 'post', async (_url, _payload, config) => { timeouts.push(config.timeout); });
+
+  await withJenkinsUrl('https://jenkins.example.com', async () => {
     await jenkins.triggerReleaseCandidate({ workItemId: 'wi-release-1' }, 'hello-world');
     await jenkins.triggerProductionPromote({ workItemId: 'wi-release-1' }, 'hello-world', 'abc1234');
     await jenkins.triggerPreviewTeardown({ workItemId: 'wi-release-1' }, 'hello-world');
   });
 
-  assert.equal(called, false);
+  assert.equal(jenkins.TRIGGER_TIMEOUT_MS, 30000);
+  assert.deepEqual(timeouts, [30000, 30000, 30000]);
+});
+
+test('a request that runs out of time rejects with its timeout code', async (t) => {
+  t.mock.method(axios, 'post', async () => {
+    throw Object.assign(new Error('timeout of 30000ms exceeded'), { code: 'ECONNABORTED' });
+  });
+
+  await assert.rejects(
+    () => withJenkinsUrl('https://jenkins.example.com', () => jenkins.triggerPreviewTeardown({ workItemId: 'wi-release-1' }, 'hello-world')),
+    { code: 'ECONNABORTED' }
+  );
 });
 
 test('an axios rejection propagates to the caller rather than being swallowed', async (t) => {
@@ -96,27 +126,14 @@ test('an axios rejection propagates to the caller rather than being swallowed', 
 });
 
 // BF-007 (v7.0.1): "Triggered …" is logged only after the request was sent
-// and answered — never for a trigger skipped because JENKINS_URL is unset,
-// and never for one Jenkins refused.
+// and answered — never for one Jenkins refused. (The JENKINS_URL-unset skip
+// this once also covered is gone: Delivery Monitoring REQ-09.)
 function captureLogs(t) {
   const lines = [];
   t.mock.method(console, 'log', (...args) => { lines.push(args.join(' ')); });
   t.mock.method(console, 'warn', () => {});
   return lines;
 }
-
-test('no "Triggered" log is written when JENKINS_URL is unset', async (t) => {
-  t.mock.method(axios, 'post', async () => {});
-  const logs = captureLogs(t);
-
-  await withJenkinsUrl(undefined, async () => {
-    await jenkins.triggerReleaseCandidate({ workItemId: 'wi-release-1' }, 'hello-world');
-    await jenkins.triggerProductionPromote({ workItemId: 'wi-release-1' }, 'hello-world', 'abc1234');
-    await jenkins.triggerPreviewTeardown({ workItemId: 'wi-release-1' }, 'hello-world');
-  });
-
-  assert.deepEqual(logs.filter((l) => l.includes('Triggered')), []);
-});
 
 test('no "Triggered" log is written when the request is rejected', async (t) => {
   t.mock.method(axios, 'post', async () => { throw new Error('ECONNREFUSED'); });
