@@ -226,11 +226,14 @@ function templateAssignedVariables() {
 }
 
 // Declared in .env.template but read by neither env-contract.sh nor
-// derive-env.sh — confirmed by grepping scripts/startup/ for each name and
-// finding it nowhere. Each belongs to a phase .env.template's own "PLATFORM
-// STARTUP" section says an operator adds later — Jira, Cloudflare, Jenkins,
-// the Beta VM — and reads instead through that phase's own script, named
-// below. A name does not belong on this list because it is inconvenient;
+// derive-env.sh — confirmed by searching scripts/startup/ for a read of each
+// name from the platform .env and finding none (platformEnvReads() below).
+// A name may still appear there in a comment, or as a key startup writes into
+// another service's own file (derive-env.sh fills ScrumMaster's JENKINS_URL
+// with Jenkins' container address): neither reads the platform's value.
+// Each belongs to a phase .env.template's own "PLATFORM STARTUP" section says
+// an operator adds later — Jira, Cloudflare, Jenkins, the Beta VM — and reads
+// instead through that phase's own script, named below. A name does not belong on this list because it is inconvenient;
 // it belongs here only once its one real reader is confirmed, the same way
 // copiedThroughVariables() above is read out of derive-env.sh rather than
 // asserted.
@@ -257,6 +260,43 @@ const DECLARED_FOR_A_LATER_PHASE = new Map([
   ['PREVIEW_DOMAIN', 'scripts/setup-beta-vm.sh'],
 ]);
 
+// The shell text of a startup script with its comments removed: whole-line
+// comments, and a trailing comment opened by an unquoted # at a word start
+// (shell's own rule, so ${#arr[@]} and a # inside quotes are kept).
+function withoutShellComments(text) {
+  return text.split('\n').map((line) => {
+    let single = false;
+    let double = false;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (c === '\\' && !single) { i++; continue; }
+      if (c === "'" && !double) single = !single;
+      else if (c === '"' && !single) double = !double;
+      else if (c === '#' && !single && !double && (i === 0 || /\s/.test(line[i - 1]))) {
+        return line.slice(0, i);
+      }
+    }
+    return line;
+  }).join('\n');
+}
+
+// Every way scripts/startup/ reads a name from the platform .env: env_value
+// NAME, env_file_get on the platform file ($VERTAIR_ENV_FILE, or
+// $VERTAIR_ROOT/.env spelled out), or a shell expansion of it ($NAME, ${NAME…}),
+// which is how a value the environment or a sourced .env provides is read.
+// A write of the key into another service's file (set_env_var "$SM_ENV" NAME
+// …), a grep for it there, or env_file_get on that file is none of these.
+function platformEnvReads(shellText, name) {
+  const q = `["']?`;
+  const platformFile = String.raw`"?(?:\$\{?VERTAIR_ENV_FILE\}?|\$\{?VERTAIR_ROOT\}?/\.env)"?`;
+  const patterns = [
+    new RegExp(String.raw`\benv_value\s+${q}${name}\b`),
+    new RegExp(String.raw`\benv_file_get\s+${platformFile}\s+${q}${name}\b`),
+    new RegExp(String.raw`\$\{?${name}\b`),
+  ];
+  return patterns.filter((re) => re.test(shellText)).map(String);
+}
+
 test('every .env.template variable is accounted for: contract, copied-through, or a named later-phase reader', () => {
   // The two tests above start from the contract and from derive-env.sh and
   // check outward to .env.template; nothing starts from .env.template and
@@ -272,7 +312,7 @@ test('every .env.template variable is accounted for: contract, copied-through, o
   const startupDir = path.join(REPO_ROOT, 'scripts', 'startup');
   const startupText = fs.readdirSync(startupDir)
     .filter((f) => f.endsWith('.sh'))
-    .map((f) => fs.readFileSync(path.join(startupDir, f), 'utf8'))
+    .map((f) => withoutShellComments(fs.readFileSync(path.join(startupDir, f), 'utf8')))
     .join('\n');
   for (const name of templateAssignedVariables()) {
     if (contractNames.has(name) || copiedThrough.has(name)) continue;
@@ -287,8 +327,9 @@ test('every .env.template variable is accounted for: contract, copied-through, o
       new RegExp(`\\b${name}\\b`).test(fs.readFileSync(path.join(REPO_ROOT, reader), 'utf8')),
       `${name} is declared read by ${reader}, but that file no longer mentions it`
     );
-    assert.ok(
-      !new RegExp(`\\b${name}\\b`).test(startupText),
+    assert.deepEqual(
+      platformEnvReads(startupText, name),
+      [],
       `${name} is declared as a later-phase variable but scripts/startup/ reads it too — ` +
       'give it a contract entry or wire it into derive-env.sh instead'
     );

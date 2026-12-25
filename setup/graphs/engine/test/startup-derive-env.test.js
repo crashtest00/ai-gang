@@ -258,6 +258,74 @@ test('an existing ScrumMaster .env keeps every value this flow does not own', ()
   assert.equal(derived.REDIS_HOST, 'vertair-redis');
 });
 
+// --- ScrumMaster's CI address (Delivery Monitoring D1, part 2) ---
+// ScrumMaster refuses to start without JENKINS_URL (REQ-09), and a fresh
+// install's file starts as a copy of .env.example, where it is empty. Startup
+// fills in Jenkins' container name on the vertair network, never the platform
+// .env's public address, and keeps any value already there.
+const SM_JENKINS_URL = 'http://vertair-jenkins:8080';
+const PUBLIC_JENKINS_URL = 'https://jenkins.example.invalid';
+
+function scrummasterEnvText(root) {
+  return fs.readFileSync(path.join(root, 'services', 'scrummaster', '.env'), 'utf8');
+}
+
+function jenkinsUrlLines(text) {
+  return text.split('\n').filter((l) => /^\s*JENKINS_URL=/.test(l));
+}
+
+test("a fresh install's ScrumMaster .env gets Jenkins' address on the vertair network, not the platform's public one", () => {
+  const root = makeRoot({ platformEnv: PLATFORM_ENV + `JENKINS_URL=${PUBLIC_JENKINS_URL}\n` });
+  const result = run(root);
+  assert.equal(result.status, 0, result.stderr);
+  const text = scrummasterEnvText(root);
+  assert.deepEqual(jenkinsUrlLines(text), [`JENKINS_URL=${SM_JENKINS_URL}`]);
+  assert.equal(text.includes(PUBLIC_JENKINS_URL), false, "the platform .env's public address reached ScrumMaster's file");
+  assert.match(result.stdout, new RegExp(`set JENKINS_URL=${SM_JENKINS_URL} in `));
+});
+
+for (const [label, value] of [['empty', ''], ['only blanks', '   \t']]) {
+  test(`a ScrumMaster .env whose JENKINS_URL is ${label} gets the address, on exactly one line`, () => {
+    const root = makeRoot({ scrummasterEnv: `PORT=9000\nJENKINS_URL=${value}\nSTREAM_RETENTION_DAYS=7\n` });
+    const result = run(root);
+    assert.equal(result.status, 0, result.stderr);
+    const text = scrummasterEnvText(root);
+    assert.deepEqual(jenkinsUrlLines(text), [`JENKINS_URL=${SM_JENKINS_URL}`]);
+    assert.equal(parseEnvFile(path.join(root, 'services', 'scrummaster', '.env')).STREAM_RETENTION_DAYS, '7');
+  });
+}
+
+test('a ScrumMaster .env with no JENKINS_URL line gets the address', () => {
+  const root = makeRoot({ scrummasterEnv: 'PORT=9000\nSTREAM_RETENTION_DAYS=7\n' });
+  const result = run(root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(jenkinsUrlLines(scrummasterEnvText(root)), [`JENKINS_URL=${SM_JENKINS_URL}`]);
+});
+
+test('a JENKINS_URL already in the ScrumMaster .env is kept byte for byte and never printed', () => {
+  // A value that may carry a credential, as a hand-set address can.
+  const existing = 'JENKINS_URL=https://ci-user:a-test-only-jenkins-token@ci.example.invalid:8443';
+  const root = makeRoot({ scrummasterEnv: `PORT=9000\n${existing}\n` });
+  const result = run(root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(jenkinsUrlLines(scrummasterEnvText(root)), [existing]);
+  const output = `${result.stdout}${result.stderr}`;
+  assert.equal(output.includes('a-test-only-jenkins-token'), false, 'the existing value reached the step output');
+  assert.equal(output.includes('ci.example.invalid'), false, 'the existing value reached the step output');
+  assert.equal(output.includes('JENKINS_URL'), false, 'a line was logged although no value was set');
+});
+
+test('a second run leaves the filled-in JENKINS_URL unchanged and logs nothing about it', () => {
+  const root = makeRoot();
+  assert.equal(run(root).status, 0);
+  const first = scrummasterEnvText(root);
+  const second = run(root);
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(scrummasterEnvText(root), first);
+  assert.deepEqual(jenkinsUrlLines(first), [`JENKINS_URL=${SM_JENKINS_URL}`]);
+  assert.equal(`${second.stdout}${second.stderr}`.includes('JENKINS_URL'), false);
+});
+
 test('running twice leaves exactly the same files, with no duplicated assignments', () => {
   const root = makeRoot();
   assert.equal(run(root).status, 0);
