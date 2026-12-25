@@ -120,7 +120,7 @@ machine or on a server you have Docker on. One command does all of it.
 ### The six steps
 
 ```bash
-git clone https://github.com/crashtest00/ai-gang.git ~/vertair
+git clone https://github.com/vertair-ai/vertair.git ~/vertair
 cd ~/vertair
 
 cp vertair.config.template.json vertair.config.json   # then edit it
