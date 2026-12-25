@@ -63,8 +63,9 @@
 #                       internal network shared with memory-semantics alone,
 #                       holds no credential and publishes no port
 #
-# scripts/startup/start-memory.sh creates the shared harness volume
-# (`docker volume create vertair-harness`), builds memory-proposer's image and
+# scripts/startup/start-memory.sh creates the shared harness volume when it
+# is absent (`docker volume create vertair-harness`, which leaves one
+# scripts/init-project.sh already made as it is), builds memory-proposer's image and
 # brings the rest of this stack up except memory-indexer, memory-proposer and
 # memory-semantics; scripts/startup/start-project.sh starts those three, the
 # proposer before the semantic layer.
@@ -141,7 +142,7 @@ services:
     # worker keeps one copy of the embedding model and the vector cache.
     # The Dockerfile's CMD is the same command
     # (tests/test_semantic_retrieval_server_concurrency.py).
-    command: gunicorn memory.wsgi:application --bind 0.0.0.0:9200 --workers 1 --worker-class gthread --threads 8
+    command: gunicorn memory.wsgi:application --bind 0.0.0.0:9200 --workers 1 --worker-class gthread --threads 8 --keep-alive 75
     environment:
       - MEMORY_ARCHIVE_ROOT=/var/lib/vertair/memory/archive
     volumes:

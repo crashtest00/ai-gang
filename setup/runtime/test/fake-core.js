@@ -9,7 +9,6 @@ import crypto from 'node:crypto';
 export async function startFakeCore() {
   const tokens = new Map();     // token -> project
   const threads = new Map();    // id -> thread
-  const checkout = new Map();   // project -> lock
   const events = [];            // { at, method, path, project, status }
   const hooks = { afterWrite: null };
 
@@ -147,22 +146,6 @@ export async function startFakeCore() {
       parent.children.push(child);
       return { id: child.id, parentId: parent.id, as: child.as, project: child.project, arguments: child.arguments, createdAt: child.createdAt };
     }
-    if (path === '/projects/checkout-lock') {
-      const lock = checkout.get(project);
-      if (method === 'POST') {
-        threadFor(body.threadId, project);
-        if (lock) throw new Refused(409, 'checkout-locked', 'held', { held: false, threadId: lock.threadId, holder: lock.holder });
-        const taken = { lockId: crypto.randomUUID(), threadId: body.threadId, holder: body.holder ?? null, acquiredAt: now() };
-        checkout.set(project, taken);
-        return { held: true, project, ...taken };
-      }
-      if (method === 'DELETE') {
-        if (!lock) throw new Refused(404, 'not-locked', 'not locked');
-        if (lock.lockId !== body.lockId) throw new Refused(409, 'not-holder', 'another lock id', { held: false, threadId: lock.threadId });
-        checkout.delete(project);
-        return { project, released: true };
-      }
-    }
     throw new Refused(404, 'no-route', `${method} ${path}`);
   }
 
@@ -178,7 +161,7 @@ export async function startFakeCore() {
       try {
         if (!project) throw new Refused(401, 'unauthenticated', 'a per-project token is required');
         // Core's views answer 201 to every POST that creates (a step, a lease, a
-        // child thread, the checkout lock).
+        // child thread).
         answer = route(req.method, path, project, raw ? JSON.parse(raw) : (/\/values\//.test(path) ? null : {}));
         if (req.method === 'POST') status = 201;
       } catch (err) {

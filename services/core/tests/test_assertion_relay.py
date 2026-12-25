@@ -269,3 +269,17 @@ def test_core_keeps_an_idle_connection_longer_than_any_client_does():
     keep_alive = re.search(r'--keep-alive (\d+)', command)
     assert keep_alive, command
     assert int(keep_alive.group(1)) >= 60
+
+
+def test_memory_keeps_an_idle_connection_longer_than_any_client_does():
+    """memory-api's gunicorn command keeps an idle connection open for at
+    least 60 s too (BF-081, Memory's half), for the same reason as Core's: a
+    client that reuses a connection gunicorn is closing fails with "fetch
+    failed". Memory's Dockerfile CMD must equal this command
+    (test_the_dockerfile_cmd_is_the_compose_command), so it carries the flag
+    as well."""
+    compose = (Path(__file__).resolve().parents[2] / 'memory' / 'docker-compose.yml').read_text()
+    command = re.search(r'^\s*command: (gunicorn memory\.wsgi:application .*)$', compose, re.M).group(1)
+    keep_alive = re.search(r'--keep-alive (\d+)', command)
+    assert keep_alive, command
+    assert int(keep_alive.group(1)) >= 60

@@ -18,6 +18,12 @@
  * messageId, so it passes normal validation and idempotency checks exactly
  * like any other delivery — this does not delete or modify the dead-letter
  * record, which remains for audit.
+ *
+ * An agent's dispatch (a `vertair:agent:` stream) is refused. Its item has
+ * already failed, and a replay would run the agent without the admission check,
+ * beside other work on the same files. A second failure would go unreported too,
+ * because its report has the id of the first. Move the work item to `ready`
+ * instead, which makes a new dispatch.
  */
 
 const { createClient } = require('redis');
@@ -27,6 +33,10 @@ async function main() {
   const [, , deadStream, entryId] = process.argv;
   if (!deadStream || !entryId) {
     console.error('Usage: node scripts/redis-streams-replay.js <dead-letter-stream> <entry-id>');
+    process.exit(1);
+  }
+  if (deadStream.startsWith('vertair:agent:')) {
+    console.error('[replay] Refused: an agent\'s dispatch is not replayed. To run the work again, move the work item to `ready`.');
     process.exit(1);
   }
 

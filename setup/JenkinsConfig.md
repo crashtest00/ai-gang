@@ -173,18 +173,43 @@ after that build has ended:
    is.
 2. **`dev` build**, triggered by the push that merge makes: Install → Test →
    Build on the merged tip, fast-forward `beta` to exactly that commit,
-   deploy it to the Beta VM, then publish a canonical event naming every
-   pull request promoted since `beta` was last promoted (found via GitHub's
-   commit → PR association over `origin/beta..dev`), the deployed SHA, the
-   build identifier and the Beta URL — carrying no tracker identifier.
+   deploy it to the Beta VM, record the deployed commit in
+   `refs/vertair/beta-deployed`, then publish a canonical event naming every
+   pull request promoted since the last recorded successful Beta deploy
+   (found via GitHub's commit → PR association over
+   `refs/vertair/beta-deployed..dev`), the deployed SHA, the build
+   identifier and the Beta URL — carrying no tracker identifier.
    `core` resolves each PR to its work item, posts the Beta URL + SHA +
-   build identifier as its evidence comment, and moves it to In Review,
-   through the outbound writer for a Jira-mode project, directly otherwise
+   build identifier as its evidence comment, and moves it to Done if it is
+   a subtask of a story (its story then waits at In Review for a person),
+   or to In Review otherwise, through the outbound writer for a Jira-mode project, directly otherwise
    (`canonical-delivery-state.md` REQ-01, REQ-04, REQ-05).
 
-Because the `dev` build works off `origin/beta..dev`, it copes with several
-PRs merging before it gets an executor, with a human merging from the GitHub
-UI, and with re-runs (nothing to promote → no-op).
+Because the `dev` build works off `refs/vertair/beta-deployed..dev`, it copes
+with several PRs merging before it gets an executor, with a human merging from
+the GitHub UI, and with re-runs: a re-run of a commit already recorded as
+deployed has nothing to promote and is a no-op.
+
+`refs/vertair/beta-deployed` is the record of the last commit whose Beta
+deploy succeeded (BF-056). It is neither a branch nor a tag, so no build,
+release or cleanup acts on it.
+
+- The deploy stage force-pushes the deployed commit to it after the deploy
+  succeeds and before `beta_deployed` is published. Only this ref is forced,
+  never `beta`. If that push fails, the build fails, and a rebuild deploys
+  again.
+- The `Resolve` stage fetches it. The promote-and-deploy stage runs when the
+  tested commit differs from the recorded one, and the range of promoted
+  commits starts at the recorded one.
+- So a build that pushed `beta` and then failed to deploy is fixed by
+  re-running it: `beta` is already at the commit, the push to it does
+  nothing, and the deploy and the `beta_deployed` event both happen, naming
+  the same pull requests.
+- When the ref does not exist yet (the first `dev` build after a project
+  adopts this template), `origin/beta` stands in for it. Any other failure to
+  read it fails the build.
+- The `github-token` credential must be allowed to push the ref. A
+  branch-protection or ruleset rule on `refs/vertair/*` would refuse it.
 
 The Beta deploy runs `deploy.sh` on the Beta VM over the `deploy-ssh-key` credential (§3). `deploy.sh` reports success only once the app answers through Traefik, within a bounded wait, and its last line is `BETA_URL=<url>`. That URL is the Beta link the event carries: `https://<project>.<BETA_DOMAIN>` when the Beta VM's `BETA_TUNNEL_INGRESS` is `yes`, and `http://<project>.<BETA_DOMAIN>:<BETA_VM_TRAEFIK_PORT>` otherwise. The `beta_deployed` event is published only when that deploy step ran and succeeded.
 

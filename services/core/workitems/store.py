@@ -129,6 +129,13 @@ class ReleaseGateError(Exception):
         self.outstanding = outstanding
 
 
+class ExpectedStatusMismatchError(Exception):
+    """projection-integrity.md REQ-08 — a transition named the status it
+    expects, and the work item is at another one. Its own code tells a
+    caller that lost a race from one that sent bad input."""
+    code = 'EXPECTED_STATUS_MISMATCH'
+
+
 def write_outbox_event(*, project: Optional[str] = None, event_type: Optional[str] = None,
                        work_item_id: Optional[str] = None, payload: Optional[dict] = None,
                        stream: Optional[str] = None, envelope: Optional[dict] = None) -> str:
@@ -579,9 +586,10 @@ def _recompute_parent_rollup(parent_id, actor: Optional[str]) -> None:
     """Recompute a parent's canonical status against its
     children's CURRENT states, synchronously, in the same transaction as
     the triggering child transition. Default policy: all children done =>
-    parent done. Any child cancelled/failed => parent holds its last
-    non-terminal status (no automatic resolution). Recurses if the parent
-    itself has a parent."""
+    parent done, except that a story stops at `in-review`, because only a
+    person accepts a story (subtask-completion.md REQ-03, REQ-04). Any child
+    cancelled/failed => parent holds its last non-terminal status (no
+    automatic resolution). Recurses if the parent itself has a parent."""
     parent = WorkItem.objects.filter(id=parent_id).first()
     if not parent:
         return
@@ -620,11 +628,18 @@ def _recompute_parent_rollup(parent_id, actor: Optional[str]) -> None:
     if target == 'done' and audit_story.done_refusal(parent):
         target = None
 
+    # subtask-completion.md REQ-03: a finished story waits for a person, and
+    # one a person has accepted, closed or is already reviewing is left alone.
+    if target == 'done' and parent.type == 'story':
+        settled = ('in-review', *status_vocabulary.TERMINAL_STATUSES)
+        parent_baseline = status_vocabulary.baseline_of(parent.status, custom_statuses)
+        target = None if parent_baseline in settled else 'in-review'
+
     if target and target != parent.status:
         if verdict == write_gate.PUSH:
             # No canonical change: the writer's `transition_issue` is
             # registered with `transaction.on_commit`, and `core` records the
-            # parent's `done` from that issue's own webhook. A grandparent's
+            # parent's new status from that issue's own webhook. A grandparent's
             # rollup runs then, not now. §4 states the cost: the chain is one
             # webhook round trip longer, and a lost webhook or a failed push
             # stalls it.
@@ -679,15 +694,42 @@ def _release_event_kind(previous_status: str, new_status: str) -> Optional[str]:
 
 
 def _release_beta_queue_outstanding(project: str) -> list[WorkItem]:
-    """Local-mode equivalent of
-    `services/scrummaster/src/handlers.js`'s `handleReleaseRequested` JQL check
-    (`issuetype != Release AND status = "In Review"`): any non-release work
-    item on the target project still sitting in tester-acceptance review.
-    Literal status comparison rather than baseline resolution, matching
-    `_blockers_of`'s precedent elsewhere in this module — this check doesn't
-    ask for baseline resolution and the Jira-mode check it mirrors doesn't
-    do it either."""
-    return list(WorkItem.objects.filter(project=project, status='in-review').exclude(type='release'))
+    """The work items that hold a release of this project, each once
+    (subtask-completion.md REQ-11):
+
+    1. any non-release work item still sitting in tester-acceptance review.
+       A literal status comparison rather than baseline resolution, matching
+       `_blockers_of`'s precedent elsewhere in this module;
+    2. any open story delivered in part: one with a direct child that is
+       `done` and has a recorded pull request. Such a child completed itself
+       on beta, so nothing at `in-review` shows that the story's commits are
+       there. This rule compares baselines, as the parent rollup does. It
+       reads the pull request association, because no deployment record lists
+       the pull requests it contained."""
+    in_review = list(WorkItem.objects.filter(project=project, status='in-review').exclude(type='release'))
+
+    custom_statuses = project_config.get_custom_statuses(project)
+    delivered_children = WorkItemArtifact.objects.filter(
+        artifact_type='pull_request', work_item__parent__project=project, work_item__parent__type='story',
+    ).values_list('work_item__parent_id', 'work_item__status').distinct()
+    story_ids = {parent_id for parent_id, child_status in delivered_children
+                 if status_vocabulary.baseline_of(child_status, custom_statuses) == 'done'}
+    delivered_in_part = [
+        story for story in WorkItem.objects.filter(id__in=story_ids).exclude(status='in-review')
+        .order_by('created_at', 'id')
+        if status_vocabulary.baseline_of(story.status, custom_statuses) not in status_vocabulary.TERMINAL_STATUSES
+    ]
+    return in_review + delivered_in_part
+
+
+def _outstanding_line(item: WorkItem) -> str:
+    """One listed item of a release refusal. An item at `in-review` awaits
+    acceptance; any other is a story listed by the partial-delivery rule of
+    `_release_beta_queue_outstanding`, so its line says why it is there."""
+    line = f'  - {item.display_name} ({item.external_key or item.id})'
+    if item.status != 'in-review':
+        line += f': delivered in part, status {item.status}'
+    return line
 
 
 class ReleaseRefusal:
@@ -730,9 +772,7 @@ def _release_rejection_text(refusal: ReleaseRefusal) -> str:
     instruction (REQ-11)."""
     body = f'[system] release request rejected: {refusal.message}'
     if refusal.outstanding:
-        body += '\n\n' + '\n'.join(
-            f'  - {o.display_name} ({o.external_key or o.id})' for o in refusal.outstanding
-        )
+        body += '\n\n' + '\n'.join(_outstanding_line(o) for o in refusal.outstanding)
     return body + '\n\nResolve this and request the release again.'
 
 
@@ -765,9 +805,24 @@ def check_release_request(item: WorkItem, *, source_message_id: Optional[str]) -
     )
 
 
+def _assert_expected_status(item: WorkItem, new_status: str, expected_status: Optional[str]) -> None:
+    """projection-integrity.md REQ-08: refuse a transition whose caller
+    expects a status the item is not at. An item already at the requested
+    status is never refused here, whatever was expected, so a command that is
+    delivered again after it succeeded ends as "no change" (REQ-09). Statuses
+    are compared as stored, custom ones included."""
+    if expected_status is None or item.status in (new_status, expected_status):
+        return
+    raise ExpectedStatusMismatchError(
+        f'{item.id} cannot transition to "{new_status}" — its status is "{item.status}", '
+        f'not the expected "{expected_status}"',
+    )
+
+
 def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = None,
                        origin: str = write_gate.Origins.DIRECT,
-                       completion_key: Optional[str] = None):
+                       completion_key: Optional[str] = None,
+                       expected_status: Optional[str] = None):
     """`origin` per write_gate.Origins — webhook_consumer.py passes
     JIRA_WEBHOOK after its own pre-validation; direct callers
     (Streams commands, admin UI in local mode) pass DIRECT/ADMIN_UI.
@@ -795,7 +850,19 @@ def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = N
     publishers, and a Jira status echo must not publish a second event.
     This keys on the origin, not the mode: `JIRA_WEBHOOK` reaches here only
     for a project in Jira mode (`webhook_consumer.py` only passes it after
-    its own mode check)."""
+    its own mode check).
+
+    `expected_status`, when given, is the status the caller believes the item
+    is at (projection-integrity.md REQ-08). It is compared here, before the
+    release gate, because that gate posts a comment, and again in
+    `_transition_status_core` under the row lock, which decides a race. On
+    `push` only this first comparison applies: nothing is locked, and an item
+    already at the requested status is still pushed.
+
+    A recorded transition returns the work item, whose `status_changed`
+    attribute says whether this call changed the status (REQ-09). It is a
+    plain attribute of the returned object, not a column. A pushed one
+    returns the posted result, which carries no such flag."""
     item = get_work_item(work_item_id)
     if not item:
         raise ValidationError(f'transitionStatus: no work item {work_item_id}')
@@ -803,6 +870,8 @@ def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = N
     verdict = write_gate.route(item.project, origin)
     if verdict == write_gate.REFUSE:
         write_gate.refuse(origin, 'changing a work item\'s status')
+
+    _assert_expected_status(item, new_status, expected_status)
 
     if (item.type == 'release' and item.status == 'proposed' and new_status == 'in-progress'
             and origin != write_gate.Origins.JIRA_WEBHOOK):
@@ -818,7 +887,8 @@ def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = N
         _validate_transition(item, new_status)
         return jira_writer.push_status(item, new_status, completion_key=completion_key)
 
-    return _transition_status_core(work_item_id, new_status, actor=actor, origin=origin)
+    return _transition_status_core(work_item_id, new_status, actor=actor, origin=origin,
+                                    expected_status=expected_status)
 
 
 def _validate_transition(item: WorkItem, new_status: str) -> dict:
@@ -873,11 +943,13 @@ def _validate_transition(item: WorkItem, new_status: str) -> dict:
 
 @transaction.atomic
 def _transition_status_core(work_item_id, new_status: str, *, actor: Optional[str] = None,
-                             origin: str = write_gate.Origins.DIRECT) -> WorkItem:
+                             origin: str = write_gate.Origins.DIRECT,
+                             expected_status: Optional[str] = None) -> WorkItem:
     item = WorkItem.objects.select_for_update().filter(id=work_item_id).first()
     if not item:
         raise ValidationError(f'transitionStatus: no work item {work_item_id}')
 
+    _assert_expected_status(item, new_status, expected_status)
     validity = _validate_transition(item, new_status)
 
     changed = _apply_status_change(item, new_status, actor or 'system', origin)
@@ -896,7 +968,9 @@ def _transition_status_core(work_item_id, new_status: str, *, actor: Optional[st
         if kind:
             publish_release_event(item, kind, stream_project=item.project)
 
-    return get_work_item(work_item_id)
+    result = get_work_item(work_item_id)
+    result.status_changed = changed is not None
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -2044,7 +2118,7 @@ def get_a2a_task(task_id: str, *, actor: Optional[str] = None) -> Optional[dict]
 from datetime import timedelta  # noqa: E402 - the thread section's own imports, kept beside it
 
 from .models import (  # noqa: E402
-    THREAD_STEP_OUTCOMES, CheckoutLock, RuntimeThread, ThreadLease, ThreadStep, ThreadValue,
+    THREAD_STEP_OUTCOMES, RuntimeThread, ThreadLease, ThreadStep, ThreadValue,
 )
 
 # REQ-05: the runtime renews every 30 seconds, so a lease it stops renewing is
@@ -2381,59 +2455,6 @@ def get_thread(thread_id: str, project: str) -> dict:
         'messages': record['messages'] if record else [],
         'values': thread_values(thread_id),
     }
-
-
-def _checkout_lock_view(lock: CheckoutLock, *, held: bool) -> dict:
-    view = {'held': held, 'project': lock.project, 'threadId': lock.thread_id, 'holder': lock.holder,
-            'acquiredAt': lock.acquired_at.isoformat()}
-    if held:
-        view['lockId'] = str(lock.lock_id)
-    return view
-
-
-def take_checkout_lock(project: str, body: dict) -> dict:
-    """REQ-12: take the project's checkout lock for a writer's thread.
-    Body: ``threadId`` (a thread of the caller's project) and optionally
-    ``holder``. Refused 409 with ``held`` false and the holder's thread while
-    any thread holds it, the same thread included: the lock never expires and
-    is released only by its ``lockId`` or by an operator in Core's admin
-    (REQ-13)."""
-    thread_id = _optional_text(body, 'threadId')
-    if thread_id is None:
-        raise ThreadRefused(400, 'invalid', 'threadId is required')
-    holder = _optional_text(body, 'holder')
-    with transaction.atomic():
-        thread = _thread_for(thread_id, project)
-        existing = CheckoutLock.objects.select_for_update().filter(project=project).first()
-        if existing is None:
-            try:
-                with transaction.atomic():
-                    lock = CheckoutLock.objects.create(project=project, lock_id=uuid.uuid4(), thread=thread,
-                                                       holder=holder, acquired_at=timezone.now())
-                return _checkout_lock_view(lock, held=True)
-            except IntegrityError:
-                existing = CheckoutLock.objects.get(project=project)
-    raise ThreadRefused(409, 'checkout-locked', f'the checkout of {project} is held by thread {existing.thread_id}',
-                        **_checkout_lock_view(existing, held=False))
-
-
-def release_checkout_lock(project: str, body: dict) -> dict:
-    """REQ-12, REQ-13: release the project's checkout lock by its
-    ``lockId``. Refused 409 when the project's lock is not that one, and 404
-    when the project holds no lock."""
-    try:
-        lock_id = uuid.UUID(str(body.get('lockId')))
-    except ValueError:
-        raise ThreadRefused(400, 'invalid', 'lockId must be the id the lock was taken with') from None
-    with transaction.atomic():
-        lock = CheckoutLock.objects.select_for_update().filter(project=project).first()
-        if lock is None:
-            raise ThreadRefused(404, 'not-locked', f'the checkout of {project} is not locked')
-        if lock.lock_id != lock_id:
-            raise ThreadRefused(409, 'not-holder', f'the checkout of {project} is held under another lock id',
-                                **_checkout_lock_view(lock, held=False))
-        lock.delete()
-    return {'project': project, 'released': True}
 
 
 def _a2a_snapshot_xmin() -> int:

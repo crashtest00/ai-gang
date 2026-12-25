@@ -14,15 +14,15 @@
 #     one per project, under the agent's directory (mode 0700, the image), so
 #     what the harness keeps there, a transcript holding the credential it
 #     read among it, is the agent's alone;
-#   - installs the dispatch snapshot's skills into that home, with the
-#     runtime's own installSkills (setup/dispatch-snapshot.js);
 #   - puts the snapshot's tools first on PATH, in case sudo reset it;
 #   - exports the harness's credential from /run/secrets/harness.
+# The session's skills are in its own dispatch directory, which the harness's
+# arguments name, so nothing here writes any (setup/runtime/launch.ts).
 # umask 002 keeps what the session writes in the library group-writable, as
 # the library's other writers do (Agent Document Access REQ-05, REQ-07).
 #
-# PM_AGENTS_SESSION_ROOT, PM_AGENTS_HARNESS_DIR and PM_AGENTS_AGENT_DOCS
-# default to the image's paths; a test points them at a checkout.
+# PM_AGENTS_SESSION_ROOT and PM_AGENTS_HARNESS_DIR default to the image's
+# paths; a test points them at a checkout.
 set -eu
 umask 002
 
@@ -35,16 +35,12 @@ fi
 
 session_root="${PM_AGENTS_SESSION_ROOT:-/var/lib/pm-agents/sessions}"
 harness_dir="${PM_AGENTS_HARNESS_DIR:-/run/secrets/harness}"
-agent_docs="${PM_AGENTS_AGENT_DOCS:-/agent-docs}"
 
 dir="$session_root/$(id -un)/$PROJECT_NAME"
 mkdir -p "$dir/home" "$dir/tmp"
 HOME="$dir/home"
 TMPDIR="$dir/tmp"
 export HOME TMPDIR
-
-node -e 'require(process.argv[1]).installSkills({ commonsDir: process.env.VERTAIR_COMMONS_DIR })' \
-  "$agent_docs/dispatch-snapshot.js"
 
 case "$PATH" in
   "$VERTAIR_COMMONS_DIR/tools:"*) ;;

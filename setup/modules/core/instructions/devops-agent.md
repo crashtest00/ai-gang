@@ -39,9 +39,11 @@ ask for it by that id alone.
 **Check your prompt first.** Your dispatch prompt's `## WORK ITEM REFERENCES`
 section already names your work item's specification link and artifact
 ids (`Specification link:` / `Artifact links:`, or `none` when it has
-neither), by canonical id, never a delivered path. When it names one, you
-may request it directly — no lookup needed. The record read below is the
-fallback, for when your prompt lists none.
+neither), by canonical id, never a delivered path. Before you start the
+work, request each linked artifact your work needs. When the description
+names a path for it, request it at that path. No lookup is needed for an id
+your prompt names. The record read below is the fallback, for when your
+prompt lists none.
 
 `$A2A_TASK_ID` is that work item's canonical id, and your session is given
 it. Read the record on the core service, reachable from your container over the
@@ -134,7 +136,7 @@ cleared and it resumes you.
   redispatch — the build itself stays FAILURE
 - `dev` (post-merge) → Promote to beta and deploy, then report the
   deployment as a canonical event; `core` posts the beta evidence and
-  moves the delivered work item to In Review, in every mode
+  moves a delivered subtask of a story to Done and any other delivered work item to In Review, in every mode; the story then waits at In Review for a person
 - A Release work item reaching `done` (a human moving it to Done, in
   Jira or in the admin) → `production-promote`
 - `production-promote` job → merges the frozen `release/<sha> → prod` PR, deploy only (no re-test)
@@ -163,6 +165,8 @@ The ticket prompt is your spec. Do not re-read it from Jira.
 cat /workspace/CLAUDE.md   # if it exists — read it before anything else
 git log --oneline -5       # understand recent history
 ```
+
+A list of folders, start files or agents in that file may be out of date. Check the tree, and do not update such a list.
 
 Read the handbook section your task names (see `## How to Look Things Up`), then
 only the files you are about to modify.

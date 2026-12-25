@@ -96,12 +96,13 @@ const injectRun = once(() => {
 
 // A parent that sets a value, creates a child with an attachment, tries a
 // second child beyond `maxInstances: 1`, and lists its subagents; the child
-// outlives the parent's session (CP-15 to CP-23, CP-31).
+// outlives the parent's session, because it works only once the driver has
+// marked that session as settled (CP-15 to CP-23, CP-31).
 const childRun = once(() => scenario({
   answers: [
     { answer: { text: 'creating a child', toolCalls: [
       { name: 'set-value', args: { key: 'shared', value: 'the parent\'s' } },
-      { name: 'subagent_create', args: { as: 'helper', message: 'SLOW 800\nwork on the brief', attachments: ['brief.txt'] } },
+      { name: 'subagent_create', args: { as: 'helper', message: 'AFTER THE PARENT\nwork on the brief', attachments: ['brief.txt'] } },
       { name: 'subagent_create', args: { as: 'helper', message: 'a second child' } },
       { name: 'subagents', args: {} },
     ] } },
@@ -395,7 +396,7 @@ test('CP-19 | Return a tool error with guidance for a creation beyond `maxInstan
 test('CP-20 | Persist a child\'s initial arguments with its metadata (§7.4; the page writes lower-case "must")', async () => {
   const { ctx, child } = await childRun();
   const record = await fetch(`${core.url}/a2a/threads/${child.id}`, { headers: { Authorization: `Bearer ${ctx.token}` } }).then(r => r.json());
-  assert.deepEqual(record.arguments, { message: 'SLOW 800\nwork on the brief', attachments: ['brief.txt'] });
+  assert.deepEqual(record.arguments, { message: 'AFTER THE PARENT\nwork on the brief', attachments: ['brief.txt'] });
 });
 
 test('CP-21 | Copy referenced attachments from the parent\'s file system to the child\'s, with child-local paths (§8.1)', async () => {

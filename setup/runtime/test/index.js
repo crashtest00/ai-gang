@@ -10,3 +10,4 @@ import './loop.test.js';
 import './runtime.test.js';
 import './sides.test.js';
 import './checkout.test.js';
+import './trees.test.js';

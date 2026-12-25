@@ -10,7 +10,6 @@
 //   GET    /a2a/tasks/<task>                       read the thread, with its steps
 //   POST, PUT, DELETE /a2a/tasks/<task>/lease      take, renew, release the thread lease
 //   GET, PUT, DELETE /a2a/tasks/<task>/values/<k>  a thread's values (REQ-11)
-//   POST, DELETE /projects/checkout-lock           the checkout lock (REQ-12)
 //   POST   /a2a/tasks/<task>/children              create a child thread (REQ-09)
 //   GET    /a2a/threads/<thread>                   read a child thread
 import fs from 'node:fs';
@@ -157,19 +156,6 @@ export function createCoreClient({ baseUrl, token, timeoutMs = 15000 }: CoreClie
     },
     deleteValue(threadId: string, key: string): Promise<any> {
       return call('DELETE', `${task(threadId)}/values/${enc(key)}`);
-    },
-    // REQ-12: the project's checkout lock. It never expires; a lock another
-    // thread holds is answered as `{ held: false, threadId }`.
-    async takeCheckoutLock(threadId: string, holder: string): Promise<any> {
-      try {
-        return await call('POST', '/projects/checkout-lock', { threadId, holder });
-      } catch (err) {
-        if (err instanceof CoreError && err.status === 409 && err.code === 'checkout-locked') return { held: false, threadId: err.body?.threadId ?? null };
-        throw err;
-      }
-    },
-    releaseCheckoutLock(lockId: string): Promise<any> {
-      return call('DELETE', '/projects/checkout-lock', { lockId });
     },
     // REQ-09: a child thread, with its relationship name and initial
     // arguments; Core takes its project and parent link from the parent.

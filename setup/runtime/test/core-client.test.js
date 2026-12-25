@@ -1,5 +1,5 @@
 // The runtime's client of Core's thread routes (Agent Runtime REQ-03, REQ-05,
-// REQ-09, REQ-11, REQ-12), against the fake of the build brief's Core
+// REQ-09, REQ-11), against the fake of the build brief's Core
 // interface. Every call carries the project's own bearer token.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -81,17 +81,6 @@ test('REQ-09: a child thread is created under its parent and read by its id', as
   const read = await c.core.readChild(child.id);
   assert.equal(read.as, 'reviewer');
   assert.deepEqual(read.arguments, { scope: 'all' });
-});
-
-test('REQ-12: the project\'s checkout lock is held by one thread at a time', async () => {
-  const c = client();
-  const other = crypto.randomUUID();
-  core.addThread(other, c.project);
-  const lock = await c.core.takeCheckoutLock(c.thread, 'one');
-  assert.equal(lock.held, true);
-  assert.deepEqual(await c.core.takeCheckoutLock(other, 'two'), { held: false, threadId: c.thread });
-  await c.core.releaseCheckoutLock(lock.lockId);
-  assert.equal((await c.core.takeCheckoutLock(other, 'two')).held, true);
 });
 
 test('Core unreachable is an error naming the route', async () => {

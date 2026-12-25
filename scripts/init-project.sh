@@ -52,7 +52,9 @@
 #     no terminal, so an EOF on stdin cannot be read as a refusal. Every
 #     decision it covers came from the file and was validated first.
 # The "next steps" list printed at the end likewise leaves out the steps
-# --config's caller performs itself.
+# --config's caller performs itself, except restarting pm-agents: a hand
+# run with --config cannot be told apart from the full install's, so that
+# step is always printed and says the full install does it by itself.
 #
 # A runnable example lives at scripts/init-project.example.json — copy it
 # and edit "name" to try --config directly:
@@ -152,18 +154,15 @@ fi
 # Every project container mounts its own subdirectory of one shared named
 # volume at the agent harness's `projects/` directory, so the sessions its
 # agents write survive a recreate and Memory can copy them (Durable Agent
-# Session Record REQ-01). Memory's platform-startup step creates the volume
-# (scripts/startup/start-memory.sh); this script never does — a project
-# generated without it would start against a volume nobody copies from.
-# Like the platform configuration above, this runs ahead of every prompt
-# and every write.
+# Session Record REQ-01). This script creates the volume when it is absent,
+# just before it makes the project's subdirectory below, and Memory's
+# platform-startup step (scripts/startup/start-memory.sh) does the same, so
+# neither has to come first and project generation never waits on Memory.
+# Only the check that `docker` is present runs here, like the platform
+# configuration above, ahead of every prompt and every write.
 HARNESS_VOLUME=vertair-harness
 if ! command -v docker &> /dev/null; then
-  echo "Error: this script checks for Memory's shared harness volume with 'docker', but it was not found on PATH." >&2
-  exit 1
-fi
-if ! docker volume inspect "$HARNESS_VOLUME" > /dev/null 2>&1; then
-  echo "Error: the shared harness volume '$HARNESS_VOLUME' does not exist. Start Memory first — platform startup's start-memory step (scripts/startup/start-memory.sh), or docs/ClaudeInstructions.md \"2.6 Memory\" by hand — then re-run this script." >&2
+  echo "Error: this script creates the shared harness volume '$HARNESS_VOLUME' and the project's subdirectory of it with 'docker', but it was not found on PATH." >&2
   exit 1
 fi
 
@@ -244,6 +243,39 @@ if [[ -n "$CONFIG_FILE" ]]; then
   # supplied.
   PROJECT_NAME="$CONFIG_PROJECT_NAME"
   DEPLOYMENT="$CONFIG_PROJECT_TYPE"
+fi
+
+# --- Git identity ---
+# Setup commits the project's files in src/ once a GitHub remote is set.
+# Without an author and a committer that commit fails with git's own
+# message, after every question has been answered and the files written,
+# so the identity is checked here, ahead of every prompt and every write.
+# Whether a commit will happen is known this early only for a --config run
+# with no "repository" object and no terminal: that run never sets a remote
+# and so never commits, and skips the check. Every other run may commit,
+# and is checked. `git var` reads the identity the way `git commit` does,
+# from the configuration and from the GIT_AUTHOR_*/GIT_COMMITTER_*
+# variables. It runs from / so a repository the caller happens to stand in
+# does not lend it an identity src/ will not have. The script sets no
+# identity of its own.
+if [[ -n "$CONFIG_FILE" && -z "$CONFIG_REPOSITORY_URL" && "$INTERACTIVE" != "true" ]]; then
+  WILL_COMMIT=false
+else
+  WILL_COMMIT=true
+fi
+if [[ "$WILL_COMMIT" == "true" ]]; then
+  if ! command -v git &> /dev/null; then
+    echo "Error: this script initialises the project's repository with 'git', but it was not found on PATH." >&2
+    exit 1
+  fi
+  if ! git -C / var GIT_AUTHOR_IDENT > /dev/null 2>&1 || ! git -C / var GIT_COMMITTER_IDENT > /dev/null 2>&1; then
+    echo "Error: git has no author or committer identity on this host." >&2
+    echo "Setup commits the new project's files in its repository, and git refuses a commit without a name and an email." >&2
+    echo "Nothing has been created. Set an identity, then re-run this script:" >&2
+    echo "  git config --global user.name \"Your Name\"" >&2
+    echo "  git config --global user.email \"you@example.com\"" >&2
+    exit 1
+  fi
 fi
 
 if [[ -z "$DEPLOYMENT" ]]; then
@@ -818,6 +850,47 @@ fi
 
 SRC_DIR="$PROJECT_DIR/src"
 
+# --- The project container's agent user ---
+# The UID and GID that own this project's checkout (./src, the container's
+# /workspace). The project image creates its `vertair` user with exactly
+# these (the build args below; `Docker Templates/Dockerfile-*.template`), so
+# an agent can write, commit and clean in /workspace on any host, whatever
+# user owns the checkout there. Read from the checkout itself, the same way
+# scripts/startup/entrypoint.sh picks the user Vertair's own container runs
+# as. GNU stat first; BSD stat (macOS) takes -f. The checkout exists by now
+# unless the project folder predates this run; made here so it is never
+# left for Docker to create, as root, at the first `up`. Read before
+# anything is written into the checkout, so a refusal below leaves it as it
+# was.
+mkdir -p "$SRC_DIR"
+AGENT_UID="$(stat -c %u "$SRC_DIR" 2>/dev/null || stat -f %u "$SRC_DIR")"
+AGENT_GID="$(stat -c %g "$SRC_DIR" 2>/dev/null || stat -f %g "$SRC_DIR")"
+
+# BF-063: a checkout owned by root would make the image create `vertair`
+# with UID 0, which root already holds in every base image, so the build
+# would fail later with the user tool's bare duplicate-UID error. Agents do
+# not run as root, so refuse here, before any image build, naming the cause
+# and the fix. The suggested owner is the one the librarian runs as (the
+# owner of projects/, scripts/startup/derive-env.sh), else the user who ran
+# this script (through sudo, if so), whichever is not root.
+if [[ "$AGENT_UID" == "0" ]]; then
+  FIX_OWNER="<user>:<group>"
+  PROJECTS_UID="$(stat -c %u "$PROJECTS_DIR" 2>/dev/null || stat -f %u "$PROJECTS_DIR" 2>/dev/null || true)"
+  PROJECTS_GID="$(stat -c %g "$PROJECTS_DIR" 2>/dev/null || stat -f %g "$PROJECTS_DIR" 2>/dev/null || true)"
+  if [[ -n "$PROJECTS_UID" && "$PROJECTS_UID" != "0" ]]; then
+    FIX_OWNER="$PROJECTS_UID:$PROJECTS_GID"
+  elif [[ -n "${SUDO_UID:-}" && "${SUDO_UID}" != "0" ]]; then
+    FIX_OWNER="$SUDO_UID:${SUDO_GID:-$SUDO_UID}"
+  elif [[ "$(id -u)" != "0" ]]; then
+    FIX_OWNER="$(id -u):$(id -g)"
+  fi
+  echo "Error: the project checkout $SRC_DIR is owned by $AGENT_UID:$AGENT_GID (root)." >&2
+  echo "  The project image creates its agent user with the checkout owner's UID, and agents do not run as root:" >&2
+  echo "  the image build would fail with a duplicate-UID error. Stopping before any image is built." >&2
+  echo "  Fix: sudo chown -R $FIX_OWNER \"$SRC_DIR\", then re-run init-project." >&2
+  exit 1
+fi
+
 # --- Config identity ---
 # A normalized record of the configured decisions, written once, before any
 # further mutation below. A retry with the same --config resumes
@@ -853,19 +926,20 @@ if [[ -n "$DESKTOP_FRAMEWORK" ]]; then
 fi
 bash "$SCRIPT_DIR/init-repo.sh" "${INIT_REPO_ARGS[@]}"
 
-# --- The project container's agent user ---
-# The UID and GID that own this project's checkout (./src, the container's
-# /workspace). The project image creates its `vertair` user with exactly
-# these (the build args below; `Docker Templates/Dockerfile-*.template`), so
-# an agent can write, commit and clean in /workspace on any host, whatever
-# user owns the checkout there. Read from the checkout itself, the same way
-# scripts/startup/entrypoint.sh picks the user Vertair's own container runs
-# as. GNU stat first; BSD stat (macOS) takes -f. The checkout exists by now
-# unless the project folder predates this run; made here so it is never
-# left for Docker to create, as root, at the first `up`.
-mkdir -p "$SRC_DIR"
-AGENT_UID="$(stat -c %u "$SRC_DIR" 2>/dev/null || stat -f %u "$SRC_DIR")"
-AGENT_GID="$(stat -c %g "$SRC_DIR" 2>/dev/null || stat -f %g "$SRC_DIR")"
+# --- The project's trees directory (Writer Working Trees REQ-13) ---
+# Each writer's own repository lives in /trees/<thread id>, a bind mount of
+# this directory beside src. Created on every run, so a project set up before
+# trees existed gets it, and left owned by whoever owns src, so the agent
+# user can write in it. Never made by Docker, as root, at the first `up`.
+TREES_DIR="$PROJECT_DIR/trees"
+mkdir -p "$TREES_DIR"
+if [[ "$(stat -c %u "$TREES_DIR" 2>/dev/null || stat -f %u "$TREES_DIR")" != "$AGENT_UID" \
+   || "$(stat -c %g "$TREES_DIR" 2>/dev/null || stat -f %g "$TREES_DIR")" != "$AGENT_GID" ]]; then
+  if ! chown "$AGENT_UID:$AGENT_GID" "$TREES_DIR"; then
+    echo "Error: could not give $TREES_DIR to $AGENT_UID:$AGENT_GID, the owner of $SRC_DIR." >&2
+    exit 1
+  fi
+fi
 
 # --- This project's subdirectory of the shared harness volume ---
 # Created whether or not docker-compose.yml already exists, so a volume
@@ -873,11 +947,20 @@ AGENT_GID="$(stat -c %g "$SRC_DIR" 2>/dev/null || stat -f %g "$SRC_DIR")"
 # start a container whose volume subpath is missing, and with a subpath
 # mount it is this directory, not the image, that carries the ownership of
 # what the harness writes: the agent user's UID and GID above, which the
-# project image creates its `vertair` user with (REQ-01). Made with Memory's
-# own image, which is present wherever Memory's stack has been brought up.
-if ! docker run --rm --user 0:0 --entrypoint sh -v "$HARNESS_VOLUME:/harness" vertair-memory \
+# project image creates its `vertair` user with (REQ-01).
+#
+# The volume is created first when it is absent; `docker volume create`
+# leaves an existing one, and what it holds, as it is. The subdirectory is
+# made with redis:7-alpine, the image Vertair's own Redis runs
+# (services/redis/), so it is present on every install and Memory need not
+# have run.
+if ! docker volume create "$HARNESS_VOLUME" > /dev/null; then
+  echo "Error: could not create the shared harness volume '$HARNESS_VOLUME' with 'docker volume create'. Check that the Docker daemon is running and this user may use it, then re-run this script." >&2
+  exit 1
+fi
+if ! docker run --rm --user 0:0 --entrypoint sh -v "$HARNESS_VOLUME:/harness" redis:7-alpine \
     -c "mkdir -p \"/harness/\$1\" && chown $AGENT_UID:$AGENT_GID \"/harness/\$1\"" sh "$PROJECT_NAME" > /dev/null; then
-  echo "Error: could not create $PROJECT_NAME's subdirectory of the shared harness volume '$HARNESS_VOLUME' (with Memory's image, vertair-memory — start Memory first)." >&2
+  echo "Error: could not create $PROJECT_NAME's subdirectory of the shared harness volume '$HARNESS_VOLUME' (with the image redis:7-alpine)." >&2
   exit 1
 fi
 echo "Harness volume: $HARNESS_VOLUME/$PROJECT_NAME (owned by $AGENT_UID:$AGENT_GID)"
@@ -900,6 +983,8 @@ services:
     env_file: .env
     volumes:
       - ./src:/workspace
+      # Each writer's own repository, /trees/<thread id>, beside src.
+      - ./trees:/trees
       - ../../setup:/agent-docs:ro
       # The agent harness's session folder, and nothing else of its
       # configuration: this project's subdirectory of the shared harness
@@ -924,6 +1009,32 @@ volumes:
     name: ${HARNESS_VOLUME}
 COMPOSE
   echo "Created: $PROJECT_DIR/docker-compose.yml"
+fi
+
+# A compose file written before trees existed has no /trees mount. Add that one
+# line, after the src mount and with its indentation, when it is missing, and
+# change nothing else in the file, which an operator may have edited. A file
+# that already mounts /trees, or has no src mount to anchor on, is left alone.
+# Only a list item counts as a mount: a line whose first character after spaces
+# is `-`. A comment after the mount is allowed; a commented-out line is not one.
+if ! grep -Eq '^[[:space:]]*-[[:space:]]+["'"'"']?[^#"'"'"']+:/trees(:[A-Za-z,]+)?["'"'"']?[[:space:]]*(#.*)?$' "$PROJECT_DIR/docker-compose.yml"; then
+  if grep -Eq '^[[:space:]]*-[[:space:]]+["'"'"']?\./src:/workspace' "$PROJECT_DIR/docker-compose.yml"; then
+    trees_tmp="$(mktemp "$PROJECT_DIR/.docker-compose.yml.XXXXXX")"
+    awk '
+      { print }
+      !done && /^[[:space:]]*-[[:space:]]+["'"'"']?\.\/src:\/workspace/ {
+        match($0, /^[[:space:]]*/)
+        print substr($0, 1, RLENGTH) "- ./trees:/trees"
+        done = 1
+      }
+    ' "$PROJECT_DIR/docker-compose.yml" > "$trees_tmp"
+    cat "$trees_tmp" > "$PROJECT_DIR/docker-compose.yml"
+    rm -f "$trees_tmp"
+    echo "Updated: $PROJECT_DIR/docker-compose.yml (added the /trees mount; recreate the container to apply it)"
+  else
+    echo "  ** $PROJECT_DIR/docker-compose.yml has no ./src:/workspace mount to add /trees after;" >&2
+    echo "     add '- ./trees:/trees' to the dev service's volumes by hand." >&2
+  fi
 fi
 
 if [[ ! -f "$PROJECT_DIR/.env" ]]; then
@@ -951,6 +1062,60 @@ ENVFILE
     echo "     Repository access: this repo only"
     echo "     Required permissions: Contents (read/write), Pull requests (read/write), Commit statuses (read/write), Actions (read/write), Administration (read/write), Metadata (read)"
   fi
+else
+  # The project's .env already exists, so a credential changed since it was
+  # created would otherwise never reach the project: its agents would fail
+  # with a 401 while the install reported success. Only the Claude
+  # credential's line is touched. Every other line keeps its bytes and its
+  # order — GH_TOKEN included, since a project may carry its own GitHub
+  # token — and an empty value never replaces a stored one. The value is
+  # data: it is compared and written with printf '%s', never handed to
+  # sed, awk or a shell as a pattern or as code, and it is never printed.
+  # The file is rebuilt beside the original and moved over it in one step,
+  # created 0600 so it is never readable by anyone but its owner.
+  new_credential="${!CREDENTIAL_VAR:-}"
+  if [[ -n "$new_credential" && "$new_credential" == *$'\n'* ]]; then
+    echo "  ** $CREDENTIAL_VAR in $HQ_ENV spans more than one line — $PROJECT_DIR/.env was left unchanged."
+  elif [[ -n "$new_credential" ]]; then
+    stored_credential=""
+    stored_found=false
+    if stored_credential="$(read_env_value "$PROJECT_DIR/.env" "$CREDENTIAL_VAR")"; then
+      stored_found=true
+    fi
+    if [[ "$stored_found" != "true" || "$stored_credential" != "$new_credential" ]]; then
+      # The line read_env_value reads is the last match, so that is the
+      # line replaced; with no match the line is appended.
+      target_line=0
+      line_no=0
+      while IFS= read -r env_line || [[ -n "$env_line" ]]; do
+        line_no=$((line_no + 1))
+        [[ "$env_line" =~ ^[[:space:]]*"$CREDENTIAL_VAR"= ]] && target_line=$line_no
+      done < "$PROJECT_DIR/.env"
+      env_tmp="$(umask 077; mktemp "$PROJECT_DIR/.env.XXXXXX")"
+      {
+        line_no=0
+        ends_with_newline=true
+        while IFS= read -r env_line || { [[ -n "$env_line" ]] && ends_with_newline=false; }; do
+          line_no=$((line_no + 1))
+          if [[ $line_no -eq $target_line ]]; then
+            printf '%s=%s' "$CREDENTIAL_VAR" "$new_credential"
+          else
+            printf '%s' "$env_line"
+          fi
+          [[ "$ends_with_newline" == "true" ]] && printf '\n'
+        done < "$PROJECT_DIR/.env"
+        if [[ $target_line -eq 0 ]]; then
+          [[ "$ends_with_newline" == "true" ]] || printf '\n'
+          printf '%s=%s\n' "$CREDENTIAL_VAR" "$new_credential"
+        fi
+      } > "$env_tmp"
+      chmod 600 "$env_tmp"
+      mv -f "$env_tmp" "$PROJECT_DIR/.env"
+      echo "Updated $CREDENTIAL_VAR in $PROJECT_DIR/.env"
+    fi
+    unset stored_credential stored_found target_line line_no env_line env_tmp ends_with_newline
+  fi
+  unset new_credential
 fi
 
 # --- The project's token for Core's API (Agent Runtime REQ-03, C13) ---
@@ -999,22 +1164,14 @@ unset core_token env_token file_token
 # --- Generate CLAUDE.md stub ---
 if [[ ! -f "$SRC_DIR/CLAUDE.md" ]]; then
   cat > "$SRC_DIR/CLAUDE.md" <<CLAUDEMD
-# ${PROJECT_NAME} — Project Map
+# ${PROJECT_NAME} — Project Notes
 
 <!-- Fill in each section before the first agent runs.
-     Agents use this file to locate files efficiently — keep it concise.
-     Update at the directory/pattern level when structure changes; not individual files. -->
+     Write only what the code cannot tell an agent. Agents find the layout of the project
+     by listing and searching the tree, so do not list directories, entry points or agents. -->
 
 ## Framework / Runtime
 <!-- e.g. Node 22 + Express, plain HTML/CSS, React + Vite, Python 3.11 + FastAPI -->
-
-## Key Directories
-<!--
-- src/           — application source
--->
-
-## Entry Points
-<!-- e.g. src/index.html, src/index.js, src/app.py -->
 
 ## Conventions
 <!-- Non-obvious patterns agents need to follow:
@@ -1243,7 +1400,7 @@ if [[ "$CONNECT_JIRA" != "true" ]]; then
   echo ""
 fi
 echo "Next steps:"
-echo "  1. Fill in $SRC_DIR/CLAUDE.md (framework, key directories, entry points, conventions)"
+echo "  1. Fill in $SRC_DIR/CLAUDE.md (framework, conventions, test framework)"
 next_step=2
 # Adding the Dockerfile by hand is the interactive path's step. A
 # --config caller installs it from the stack's template itself, straight
@@ -1256,6 +1413,18 @@ fi
 echo "  $next_step. docker compose build && docker compose up -d"
 next_step=$((next_step + 1))
 echo "  $next_step. docker compose exec dev tini -s -- node /agent-docs/runtime/main.ts &"
+next_step=$((next_step + 1))
+# The PM Agents container reads projects.json and the Core tokens under
+# services/pm-agents/credentials/ once, when it starts, so a project added
+# here has no PM Agent until it restarts. This script does not restart it:
+# that would end the work the container has in hand, and only a person knows
+# whether that is acceptable. The full install restarts it in its own step
+# (scripts/startup/start-project.sh), but a hand run with --config looks the
+# same from here, so the step is printed in every mode.
+echo "  $next_step. docker restart pm-agents"
+echo "     pm-agents reads the project list and Core tokens only when it starts, so"
+echo "     $PROJECT_NAME has no PM Agent until it restarts. A restart ends the work it has"
+echo "     in hand. The full install (scripts/startup/) does this restart by itself."
 echo ""
 if [[ -z "${GITHUB_URL:-}" ]]; then
   LOCAL_BRANCH=$(git -C "$SRC_DIR" symbolic-ref --quiet --short HEAD) || LOCAL_BRANCH="<branch>"

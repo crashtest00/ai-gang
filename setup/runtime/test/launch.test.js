@@ -3,10 +3,14 @@
 // block's two new fields. The subscriber is removed (REQ-14), so what it
 // launched is recorded here: every block v10.0's subscriber accepted launches
 // the same session here, and every block it refused is refused with the same
-// message.
+// message. Then what points a session at its own skills (Concurrent Sessions
+// REQ-04).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractPrompt, readToolTable, sessionCommand, sessionLaunch } from '../launch.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { extractPrompt, launchWithSkills, readToolTable, removeHomeSkills, sessionCommand, sessionLaunch } from '../launch.ts';
 
 const TABLE = readToolTable();
 const TOOLS = Object.keys(TABLE);
@@ -101,4 +105,36 @@ test('REQ-06: the session command runs the harness directly, or through the PM A
 test('extractPrompt joins a message\'s text parts, and answers null without one', () => {
   assert.equal(extractPrompt({ parts: [{ kind: 'text', text: 'a' }, { kind: 'data', data: {} }, { kind: 'text', text: 'b' }] }), 'a\n\nb');
   assert.equal(extractPrompt({ parts: [{ kind: 'data', data: {} }] }), null);
+});
+
+function scratch(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('Concurrent Sessions REQ-04: a launch is given its own dispatch\'s skills, in a folder inside the dispatch directory, before the prompt', t => {
+  const dispatchDir = scratch(t);
+  const commonsDir = path.join(dispatchDir, 'commons');
+  fs.mkdirSync(path.join(commonsDir, 'skills', 'one'), { recursive: true });
+  fs.writeFileSync(path.join(commonsDir, 'skills', 'one', 'SKILL.md'), 'the skill');
+  const launch = sessionLaunch(block(), TABLE);
+  const given = launchWithSkills(launch, { dispatchDir, commonsDir });
+  const folder = path.join(dispatchDir, 'session-skills');
+  assert.deepEqual(given, { ...launch, args: [...launch.args.slice(0, -1), `--add-dir=${folder}`, '-'] });
+  assert.deepEqual(fs.readdirSync(path.join(folder, '.claude', 'skills')), ['one']);
+  assert.equal(fs.readFileSync(path.join(folder, '.claude', 'skills', 'one', 'SKILL.md'), 'utf8'), 'the skill');
+});
+
+test('Concurrent Sessions REQ-04: removing the skills an earlier version left in a home leaves the transcripts, the credential and the settings', t => {
+  const home = scratch(t);
+  const kept = ['projects/a/transcript.jsonl', '.credentials.json', 'settings.json'];
+  for (const file of [...kept, 'skills/old/SKILL.md']) {
+    fs.mkdirSync(path.dirname(path.join(home, '.claude', file)), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', file), '');
+  }
+  removeHomeSkills(home);
+  assert.equal(fs.existsSync(path.join(home, '.claude', 'skills')), false);
+  for (const file of kept) assert.ok(fs.existsSync(path.join(home, '.claude', file)), file);
+  removeHomeSkills(home);
 });

@@ -33,6 +33,12 @@ class StatusCore:
         # artifact id -> the record's updatedAt, as Core's artifact record
         # returns it (set by a test; an artifact not set reads 404).
         self.artifacts: dict = {}
+        # The rest of an artifact's record: its lifecycle status (absent:
+        # null), the artifacts that supersede it in the order Core returns the
+        # links, and an HTTP status its record's read fails with.
+        self.artifact_status: dict = {}
+        self.superseded_by: dict = {}
+        self.artifact_errors: dict = {}
         base = core.server.RequestHandlerClass
         outer = self
 
@@ -72,12 +78,31 @@ class StatusCore:
             return send(200, record) if record else send(404, {'error': 'not found'})
         if len(parts) == 2 and parts[0] == 'artifacts' and query.get('record') == ['true']:
             self.access_log.append(('getArtifact', actor, parts[1]))
+            if parts[1] in self.artifact_errors:
+                return send(self.artifact_errors[parts[1]], {'error': 'failed'})
             updated = self.artifacts.get(parts[1])
             if updated is None:
                 return send(404, {'error': 'not found'})
             return send(200, {'id': parts[1], 'path': f'x/{parts[1]}', 'originalFilename': 'f',
-                              'uploadedBy': 'admin', 'createdAt': updated, 'updatedAt': updated})
+                              'uploadedBy': 'admin', 'createdAt': updated, 'updatedAt': updated,
+                              **self.artifact_metadata(parts[1])})
         return False
+
+    def supersede(self, superseded, superseding):
+        """Record in Core that ``superseding`` supersedes ``superseded``."""
+        self.superseded_by.setdefault(str(superseded), []).append(str(superseding))
+
+    def artifact_metadata(self, artifact_id) -> dict:
+        """The metadata half of an artifact's record, with the keys of
+        ``services/core/artifacts/readstore.py``'s ``artifact_metadata``."""
+        def links(ids):
+            return [{'id': n, 'artifactId': other, 'actor': 'admin', 'addedAt': '2026-01-01T00:00:00+00:00'}
+                    for n, other in enumerate(ids, 1)]
+        return {'documentType': None, 'status': self.artifact_status.get(artifact_id), 'statusHistory': [],
+                'latestCommit': None,
+                'supersedes': links([old for old, new in self.superseded_by.items() if artifact_id in new]),
+                'supersededBy': links(self.superseded_by.get(artifact_id, [])),
+                'governingPrd': None, 'governingPrdHistory': []}
 
     # The keys services/core/workitems/serializers.py's serialize_comment and
     # serialize_artifact write; the enumeration's own records carry more.

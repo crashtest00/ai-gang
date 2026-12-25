@@ -52,12 +52,12 @@ function writePlatformConfig(root, authMethod = 'api-key') {
   return file;
 }
 
-// scripts/init-project.sh checks for Memory's shared harness volume ahead of
-// every prompt, and creates the project's subdirectory of it, both through
-// `docker` (Durable Agent Session Record REQ-01). This stand-in answers both
-// without a daemon or the volume: `docker volume inspect` succeeds unless
-// VERTAIR_TEST_NO_HARNESS_VOLUME is set, `docker run` succeeds, and every
-// call is logged to VERTAIR_TEST_DOCKER_ARGV.
+// scripts/init-project.sh creates the shared harness volume when it is
+// absent, then the project's subdirectory of it, both through `docker`
+// (Durable Agent Session Record REQ-01). This stand-in answers both without a
+// daemon or the volume: `docker volume create` succeeds unless
+// VERTAIR_TEST_HARNESS_VOLUME_CREATE_FAILS is set, `docker run` succeeds, and
+// every call is logged to VERTAIR_TEST_DOCKER_ARGV.
 function stubDockerForHarness(root) {
   const bin = path.join(root, 'docker-bin');
   fs.mkdirSync(bin, { recursive: true });
@@ -65,8 +65,8 @@ function stubDockerForHarness(root) {
   fs.writeFileSync(stub, [
     '#!/usr/bin/env bash',
     'printf "%s\\n" "$*" >> "$VERTAIR_TEST_DOCKER_ARGV"',
-    'if [[ "$1" == "volume" && "$2" == "inspect" ]]; then',
-    '  [[ -n "${VERTAIR_TEST_NO_HARNESS_VOLUME:-}" ]] && exit 1',
+    'if [[ "$1" == "volume" && "$2" == "create" ]]; then',
+    '  [[ -n "${VERTAIR_TEST_HARNESS_VOLUME_CREATE_FAILS:-}" ]] && exit 1',
     '  exit 0',
     'fi',
     'exit 0',
@@ -413,7 +413,16 @@ test('an environment variable cannot override a configured decision', () => {
 });
 
 test('without --config, the interactive flow still prompts and still works', () => {
-  const { root, projectsDir, env } = makeIsolatedEnv();
+  // An interactive run is asked for its GitHub URL only after the git
+  // identity check (BF-088), so it is checked even though this run leaves
+  // the URL blank and never commits. The identity is given here, since this
+  // host may have none of its own.
+  const { root, projectsDir, env } = makeIsolatedEnv({
+    GIT_AUTHOR_NAME: 'Vertair Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Vertair Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  });
   void root;
 
   const result = runScript(['--deployment', 'web'], {
@@ -658,29 +667,46 @@ function dockerCalls(env) {
     : [];
 }
 
-test('without the shared harness volume the script refuses, naming Memory, before any prompt or write', () => {
-  const { root, projectsDir, projectsConfigPath, env } = makeIsolatedEnv({ VERTAIR_TEST_NO_HARNESS_VOLUME: '1' });
+test('with no shared harness volume the script creates it, makes the subdirectory without Memory\'s image, and generates the project (BF-048)', () => {
+  const { root, projectsDir, projectsConfigPath, env } = makeIsolatedEnv();
+  const configPath = writeConfigFile(root, 'config.json', VALID_CONFIG);
+
+  const result = runScript(['--config', configPath], { env });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+
+  // Nothing asks whether the volume exists: it is created, then the
+  // subdirectory is made in it, in that order.
+  const calls = dockerCalls(env);
+  assert.ok(!calls.some((call) => call.startsWith('volume inspect')), calls.join('\n'));
+  const create = calls.indexOf('volume create vertair-harness');
+  const run = calls.findIndex((call) => call.startsWith('run '));
+  assert.ok(create >= 0, `the volume is created: ${calls.join('\n')}`);
+  assert.ok(run > create, `the subdirectory is made after the volume is created: ${calls.join('\n')}`);
+  // Memory need not have run: its image is never used.
+  assert.doesNotMatch(calls.join('\n'), /vertair-memory/);
+  assert.match(calls[run], / redis:7-alpine /);
+  assert.match(calls[run], /-v vertair-harness:\/harness/);
+  assert.match(calls[run], / acceptance-project$/);
+
+  // The project is generated.
+  assert.ok(fs.existsSync(path.join(projectsDir, 'acceptance-project', 'docker-compose.yml')));
+  assert.equal(readProjectsConfig(projectsConfigPath).projects.filter((p) => p.name === 'acceptance-project').length, 1);
+  assert.doesNotMatch(result.stderr, /Memory/);
+});
+
+test('a failed docker volume create stops the run before the subdirectory or the compose file (BF-048)', () => {
+  const { root, projectsDir, env } = makeIsolatedEnv({ VERTAIR_TEST_HARNESS_VOLUME_CREATE_FAILS: '1' });
   const configPath = writeConfigFile(root, 'config.json', VALID_CONFIG);
 
   const result = runScript(['--config', configPath], { env });
 
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /vertair-harness/);
-  assert.match(result.stderr, /Memory/);
-  assert.doesNotMatch(result.stdout, /Continue\? \[y\/N\]/, 'no prompt is reached');
-  assert.deepEqual(fs.readdirSync(projectsDir), [], 'no project directory is created');
-  assert.deepEqual(readProjectsConfig(projectsConfigPath).projects, []);
+  assert.match(result.stderr, /could not create the shared harness volume 'vertair-harness'/);
   const calls = dockerCalls(env);
-  assert.deepEqual(calls, ['volume inspect vertair-harness'], 'the volume is checked, never created');
-});
-
-test('the interactive flow refuses without the volume before asking anything', () => {
-  const { projectsDir, env } = makeIsolatedEnv({ VERTAIR_TEST_NO_HARNESS_VOLUME: '1' });
-  const result = runScript([], { env, input: 'interactive-project\n\ny\n' });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Memory/);
-  assert.doesNotMatch(result.stdout, /Project name/);
-  assert.deepEqual(fs.readdirSync(projectsDir), []);
+  assert.ok(calls.includes('volume create vertair-harness'), calls.join('\n'));
+  assert.ok(!calls.some((call) => call.startsWith('run ')), 'no subdirectory is made');
+  assert.equal(fs.existsSync(path.join(projectsDir, 'acceptance-project', 'docker-compose.yml')), false, 'no compose file is generated');
+  assert.doesNotMatch(result.stdout, /Harness volume:/);
 });
 
 test("the generated compose file mounts the project's own subdirectory of the shared volume at the harness's projects/ directory only", () => {

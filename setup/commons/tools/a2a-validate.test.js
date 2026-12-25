@@ -297,6 +297,51 @@ const FIELD_CASES = [
     payload: () => withSubtaskData({ artifactLinks: ['ART-2', ''] }),
     expect: /data\.artifactLinks is present but is not an array/,
   },
+  // Refinement Blockers and Write Sets REQ-03, REQ-04: the format of a declared
+  // path, and the refusal of an empty list.
+  ...[
+    ['an empty entry', '', /data\.writesFiles entry "" is empty/],
+    ['a leading slash', '/src/api', /data\.writesFiles entry "\/src\/api" starts with "\/"/],
+    ['a leading ./', './src', /data\.writesFiles entry "\.\/src" has a "\." or "\.\." segment/],
+    ['a .. segment', 'src/../lib', /data\.writesFiles entry "src\/\.\.\/lib" has a "\." or "\.\." segment/],
+    ['an empty segment', 'src//api', /data\.writesFiles entry "src\/\/api" has an empty path segment/],
+    ['a backslash', 'src\\api', /data\.writesFiles entry "src\\api" contains a backslash/],
+    ['a wildcard', 'src/*.ts', /data\.writesFiles entry "src\/\*\.ts" contains "\*"/],
+  ].map(([what, entry, expect]) => ({
+    id: `create_subtask with a write-set path that has ${what}`,
+    payload: () => withSubtaskData({ writesFiles: ['src/ok.ts', entry] }),
+    expect,
+  })),
+  {
+    id: 'create_subtask with an empty writesFiles list',
+    payload: () => withSubtaskData({ writesFiles: [] }),
+    expect: /data\.writesFiles is present but is not a non-empty array of path strings/,
+  },
+  {
+    id: 'create_subtask with an empty writesServices list',
+    payload: () => withSubtaskData({ writesFiles: ['db/'], writesServices: [] }),
+    expect: /data\.writesServices is present but is not a non-empty array of service names/,
+  },
+  {
+    id: 'create_subtask with writesServices and no writesFiles',
+    payload: () => withSubtaskData({ writesServices: ['database'] }),
+    expect: /data\.writesServices is given without writesFiles/,
+  },
+  {
+    id: 'create_subtask with a service name that is not lower-case words',
+    payload: () => withSubtaskData({ writesFiles: ['db/'], writesServices: ['Data_Base'] }),
+    expect: /data\.writesServices entry "Data_Base" is not a service name/,
+  },
+  {
+    id: 'create_subtask with blockedBy that is a string',
+    payload: () => withSubtaskData({ blockedBy: 'x' }),
+    expect: /data\.blockedBy is present but is not a non-empty array/,
+  },
+  {
+    id: 'create_subtask with a subtaskId that is not a UUID',
+    payload: () => withSubtaskData({ subtaskId: 'backend' }),
+    expect: /data\.subtaskId is present but is not a UUID/,
+  },
   {
     id: 'reassign with no agentFieldValue',
     payload: () => {
@@ -376,6 +421,30 @@ test('REQ-02/REQ-05: the two optional create_subtask references publish when wel
   const [published] = await entries();
   assert.deepEqual(published.payload.message.parts[1].data.specificationLink, { artifactId: 'ART-1', requirementId: 'REQ-03' });
   assert.deepEqual(published.payload.message.parts[1].data.artifactLinks, ['ART-2', 'ART-3']);
+});
+
+test('REQ-03/REQ-04: well-formed write sets, blockers and a subtask id publish unchanged', async () => {
+  const declared = {
+    subtaskId: '5f0c1c0e-6a39-4d0e-9c52-3a1d2b7e8f10',
+    blockedBy: ['0b9d6a52-1f3c-4c0e-8f1a-2d5e6a7b8c9d'],
+    writesFiles: ['src/api/', 'src/api/users.ts', 'CLAUDE.md', 'src/app/[id]/page.tsx'],
+    writesServices: ['database'],
+  };
+  const result = await publish(withSubtaskData(declared));
+  assert.equal(result.code, 0, result.stderr);
+  const [published] = await entries();
+  const data = published.payload.message.parts[1].data;
+  for (const [field, value] of Object.entries(declared)) assert.deepEqual(data[field], value, field);
+});
+
+test('REQ-03: a write set of files alone, and a subtask with neither list (undeclared), publish', async () => {
+  assert.equal((await publish(withSubtaskData({ writesFiles: ['db/schema.sql'] }))).code, 0);
+  assert.equal((await publish(withSubtaskData({}))).code, 0);
+  assert.equal(await client.xLen(STREAM), 2);
+  const [, undeclared] = await entries();
+  const data = undeclared.payload.message.parts[1].data;
+  assert.equal('writesFiles' in data, false);
+  assert.equal('writesServices' in data, false);
 });
 
 test('REQ-05: a bare-string reference still publishes — formatReference accepts one, so this tool must not refuse it', async () => {

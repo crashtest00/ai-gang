@@ -283,9 +283,9 @@ def test_a_subtask_first_seen_on_an_update_at_done_is_mirrored_done_and_rolls_it
 
     subtask = row_for('TP-60')
     assert subtask is not None and subtask.status == 'done'
-    # Every child done, so the parent's rollup pushed Done to Jira (Jira
-    # mode records the parent's own `done` only from its webhook).
-    assert jira_instance.status_of('TP-1') == 'Done'
+    # Every child done, so the parent story's rollup pushed In Review to Jira
+    # (Jira mode records the story's own `in-review` only from its webhook).
+    assert jira_instance.status_of('TP-1') == 'In Review'
     assert store.get_work_item(parent).status == 'in-progress', 'not recorded until its own webhook'
 
 
@@ -631,10 +631,10 @@ def test_a_link_event_of_another_type_reconciles_nothing(clean_db, jira_instance
     assert WebhookFailure.objects.count() == 0
 
 
-def test_a_storys_last_subtask_reaching_done_pushes_the_story_to_done(clean_db, jira_instance):  # noqa: F811
-    """REQ-11's acceptance: "moving a Story's last subtask to Done moves the
-    Story to Done in Jira and then, from that webhook, to `done` in
-    `core`"."""
+def test_a_storys_last_subtask_reaching_done_pushes_the_story_to_in_review(clean_db, jira_instance):  # noqa: F811
+    """Moving a Story's last subtask to Done moves the Story to In Review in
+    Jira and then, from that webhook, to `in-review` in `core`, where it
+    waits for a person (subtask-completion.md REQ-03)."""
     parent = make_parent(jira_instance, status='in-progress', jira_status='In Progress')
     jira_mode()
     root = proposal('Root')
@@ -645,13 +645,13 @@ def test_a_storys_last_subtask_reaching_done_pushes_the_story_to_done(clean_db, 
     deliver(jira_instance, key_of(root), event='jira:issue_updated',
             changelog=[{'field': 'status', 'fromString': 'Shovel Ready', 'toString': 'Done'}])
 
-    assert jira_instance.status_of('TP-1') == 'Done', 'the rollup pushed it'
+    assert jira_instance.status_of('TP-1') == 'In Review', 'the rollup pushed it'
     assert store.get_work_item(parent).status == 'in-progress'
 
     deliver(jira_instance, 'TP-1', event='jira:issue_updated',
-            changelog=[{'field': 'status', 'fromString': 'In Progress', 'toString': 'Done'}])
+            changelog=[{'field': 'status', 'fromString': 'In Progress', 'toString': 'In Review'}])
 
-    assert store.get_work_item(parent).status == 'done'
+    assert store.get_work_item(parent).status == 'in-review'
 
 
 def test_a_project_returned_to_local_mode_still_counts_the_records_pairs(clean_db, jira_instance):  # noqa: F811

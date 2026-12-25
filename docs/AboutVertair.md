@@ -35,7 +35,7 @@ Refinement Agent decomposes the story into subtasks
         ↓
 Each subtask's event → ScrumMaster dispatches the right dev agent
         ↓
-Dev agent works in /workspace
+Dev agent works in its own directory under /trees
   → reads agent definition from this dispatch's own snapshot of /agent-docs
   → writes code, runs tests, opens a pull request
   → reports back via the gateway Redis Stream, vertair:gateway:{project}
@@ -81,7 +81,7 @@ The platform automates code → test → PR → merge → deploy. Humans handle 
 - Writing stories (the PM's job — Vertair doesn't write requirements)
 - One-time setup, if you connect Jira: Jira service account and custom fields (done once per Jira instance)
 - Per-project setup: Cloudflare tunnel, infrastructure services, containers (guided by `ClaudeInstructions.md`)
-- Filling in `/workspace/CLAUDE.md` — the project map agents use to navigate the codebase
+- Filling in `/workspace/CLAUDE.md` — the project notes: framework, conventions and test framework
 - Reviewing in the `dev` environment and accepting the work item
 - Approving the final `beta → prod` pull request
 

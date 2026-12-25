@@ -90,9 +90,16 @@ const op = (data, text) => [...(text === undefined ? [] : [buildTextPart(text)])
 function fakeRedisClient() {
   const keys = new Map();
   const sets = new Map();
+  const ends = new Map();
+  let seconds = 0;
   return {
     keys,
     sets,
+    // Time passes: a set whose life has ended is gone.
+    pass(more) {
+      seconds += more;
+      for (const [key, end] of ends) if (end <= seconds) { sets.delete(key); ends.delete(key); }
+    },
     async set(key, value, opts = {}) {
       if (opts.NX && keys.has(key)) return null;
       keys.set(key, value);
@@ -104,7 +111,7 @@ function fakeRedisClient() {
       sets.get(key).add(member);
       return 1;
     },
-    async expire() { return true; },
+    async expire(key, life) { ends.set(key, seconds + life); return true; },
     async sMembers(key) { return [...(sets.get(key) || [])]; },
   };
 }
@@ -112,8 +119,8 @@ function fakeRedisClient() {
 // `assignee` is the work item's current agent assignee as Core reports it.
 // `children` is what Core's list read by parentId returns. `others` are other
 // work items the gateway may read (a record task's open decision).
-function harness(t, { assignee = 'pm-drafting-agent', children = [], links = [], others = {}, readFails = false, fakeRedis = fakeRedisClient() } = {}) {
-  const out = { commands: [], verdicts: [], redis: fakeRedis, children };
+function harness(t, { assignee = 'pm-drafting-agent', type = 'task', status = 'in-progress', children = [], links = [], others = {}, readFails = false, fakeRedis = fakeRedisClient() } = {}) {
+  const out = { commands: [], verdicts: [], redis: fakeRedis, children, status };
   t.mock.method(redis, 'getClient', () => fakeRedis);
   t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload, opts) => {
     if (payload.command === 'recordA2AVerdict') out.verdicts.push(payload);
@@ -123,7 +130,7 @@ function harness(t, { assignee = 'pm-drafting-agent', children = [], links = [],
   t.mock.method(canonicalWorkItems, 'getWorkItem', async (id) => {
     if (readFails) throw new Error('core is unreachable');
     if (id === WORK_ITEM_ID) {
-      return { id, project: PROJECT, type: 'task', status: 'in-progress', assignee_agent_id: assignee, links, comments: [], history: [] };
+      return { id, project: PROJECT, type, status: out.status, assignee_agent_id: assignee, links, comments: [], history: [] };
     }
     return others[id] || null;
   });
@@ -294,6 +301,14 @@ test('REQ-24: a PM Agent task with a child that is not done stays as it is', asy
   }
 });
 
+test("SC REQ-04: a PM Agent's own completed item of type story gets the comment and no move", async (t) => {
+  registerTask('pm-drafting-agent');
+  const out = harness(t, { type: 'story', children: [{ id: 'c-1', status: 'done' }] });
+  await handleA2ASubmission(completed(), PROJECT);
+  assert.match(commandsOf(out, 'appendComment')[0].payload.body, /PRD drafted/);
+  assert.equal(commandsOf(out, 'transitionStatus').length, 0, 'only a person moves a story to done');
+});
+
 test('REQ-24: a requested subtask Core has not created yet holds the task open; all children done closes it', async (t) => {
   registerTask('pm-drafting-agent');
   const fakeRedis = fakeRedisClient();
@@ -303,7 +318,7 @@ test('REQ-24: a requested subtask Core has not created yet holds the task open; 
   assert.deepEqual([...fakeRedis.sets.get(`vertair:gateway:task-subtasks:${WORK_ITEM_ID}`)], [subtaskId]);
 
   // Core has not applied the create_subtask yet: the list has no such child.
-  await handleA2ASubmission(completed(), PROJECT);
+  await assert.rejects(handleA2ASubmission(completed(), PROJECT), { retryWithoutAttempt: true });
   assert.equal(commandsOf(out, 'transitionStatus').length, 0);
   t.mock.restoreAll();
 
@@ -312,6 +327,48 @@ test('REQ-24: a requested subtask Core has not created yet holds the task open; 
   out = harness(t, { fakeRedis, children: [{ id: subtaskId, status: 'done' }] });
   await handleA2ASubmission(completed(), PROJECT);
   assert.deepEqual(commandsOf(out, 'transitionStatus').map(c => c.payload.status), ['done']);
+});
+
+test('REQ-24, SC REQ-13: a requested subtask that Core refused keeps the task open for 25 minutes, and the report then closes it', async (t) => {
+  registerTask('pm-drafting-agent');
+  const fakeRedis = fakeRedisClient();
+  const out = harness(t, { fakeRedis, children: [{ id: 'c-1', status: 'done' }] });
+  await handleA2ASubmission(envelope({ parts: subtask('pm-adjudicating-agent') }), PROJECT);
+  const report = completed();
+  for (const minutes of [0, 12, 12]) {
+    fakeRedis.pass(minutes * 60);
+    await assert.rejects(handleA2ASubmission(report, PROJECT), { retryWithoutAttempt: true });
+    assert.equal(commandsOf(out, 'transitionStatus').length, 0);
+  }
+  fakeRedis.pass(2 * 60);
+  await handleA2ASubmission(report, PROJECT);
+  assert.deepEqual(commandsOf(out, 'transitionStatus').map(c => c.payload.status), ['done']);
+  const sources = new Set(commandsOf(out, 'appendComment').map(c => c.payload.sourceMessageId));
+  assert.equal(sources.size, 1, 'Core stores the comment once');
+});
+
+test('REQ-24: a report that waited leaves a task that a person has cancelled', async (t) => {
+  registerTask('pm-drafting-agent');
+  const fakeRedis = fakeRedisClient();
+  const out = harness(t, { fakeRedis });
+  await handleA2ASubmission(envelope({ parts: subtask('pm-adjudicating-agent') }), PROJECT);
+  const report = completed();
+  await assert.rejects(handleA2ASubmission(report, PROJECT), { retryWithoutAttempt: true });
+  out.status = 'cancelled';
+  fakeRedis.pass(26 * 60);
+  await handleA2ASubmission(report, PROJECT);
+  assert.equal(commandsOf(out, 'transitionStatus').length, 0);
+});
+
+test('REQ-24: a subtask Core created keeps the task open after the recorded id has expired', async (t) => {
+  registerTask('pm-drafting-agent');
+  const fakeRedis = fakeRedisClient();
+  const out = harness(t, { fakeRedis });
+  await handleA2ASubmission(envelope({ parts: subtask('pm-adjudicating-agent') }), PROJECT);
+  out.children = [{ id: commandsOf(out, 'materializeDecomposition')[0].payload.message.subtasks[0].id, status: 'in-progress' }];
+  fakeRedis.pass(24 * 60 * 60);
+  await handleA2ASubmission(completed(), PROJECT);
+  assert.equal(commandsOf(out, 'transitionStatus').length, 0);
 });
 
 test('REQ-24: a PM Agent task reporting completed with a pull-request artifact keeps its status and gets the PR comment', async (t) => {
