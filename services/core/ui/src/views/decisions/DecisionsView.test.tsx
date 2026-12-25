@@ -113,6 +113,20 @@ describe('REQ-03: the Decisions view', () => {
   });
 });
 
+describe('REQ-13: the number of each decision in the list', () => {
+  it('shows "Decision N" in each row, before the question, and no number for a decision from an older Core', async () => {
+    const old = decision('a2', { created_at: '2026-12-20T02:00:00Z' });
+    delete old.decisionNumber;
+    setup('#/decisions', [decision('a1', { created_at: '2026-12-20T01:00:00Z', decisionNumber: 3 }), old]);
+    await rows(['a1', 'a2']);
+    const number = row('a1').querySelector('[data-field="decision-number"]')!;
+    expect(number).toHaveTextContent(/^Decision 3$/);
+    expect(number.compareDocumentPosition(row('a1').querySelector('[data-field="question"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row('a2').querySelector('[data-field="decision-number"]')).toBeNull();
+    expect(row('a2').textContent).not.toContain('undefined');
+  });
+});
+
 describe('REQ-03: the number beside the Decisions entry', () => {
   it('counts the open decisions put to the person in every project, on any view, and reads again on a change of view', async () => {
     const { core, user } = setup('#/tasks');

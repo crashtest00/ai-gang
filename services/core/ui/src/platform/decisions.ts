@@ -1,4 +1,4 @@
-// The decisions a person answers in the UI: the two reads and the answer write (Decision Card REQ-01, REQ-06).
+// The decisions a person answers in the UI: the two reads and the answer write (Decision Card REQ-01, REQ-06, REQ-14).
 import { getJson, postJson } from './api';
 import type { WorkItem, WorkItemComment } from './workItems';
 
@@ -16,6 +16,8 @@ export interface DecisionAnswer {
 
 /** A decision as GET /api/decisions and GET /api/decisions/<id> return it: the work item's fields and these. */
 export interface Decision extends WorkItem {
+  /** The number a person says and types (REQ-13): 1, 2, 3 across the installation. An older Core sends none. */
+  decisionNumber?: number;
   description: string | null;
   created_at: string;
   /** Oldest first. */
@@ -52,7 +54,20 @@ export function readDecision(id: string): Promise<Decision> {
   return getJson<Decision>(`/api/decisions/${encodeURIComponent(id)}`);
 }
 
-/** Answers a decision with one option; blank text is no reason and is not sent. Resolves the decision as it then reads. */
-export function answerDecision(id: string, option: number, reason: string): Promise<Decision> {
-  return postJson<Decision>(`/api/decisions/${encodeURIComponent(id)}/answer`, reason.trim() === '' ? { option } : { option, reason });
+/** One option with the text in the box as its reason, or the person's own answer in that text (REQ-14). */
+export type DecisionChoice = { option: number; reason: string } | { own: string };
+
+/**
+ * Answers a decision with one option, where blank text is no reason and is not sent, or with an own answer, which never
+ * carries a reason. Resolves the decision as it then reads.
+ */
+export function answerDecision(id: string, choice: DecisionChoice): Promise<Decision> {
+  const body = 'own' in choice ? { own: choice.own } : choice.reason.trim() === '' ? { option: choice.option } : choice;
+  return postJson<Decision>(`/api/decisions/${encodeURIComponent(id)}/answer`, body);
+}
+
+/** "Decision N" for a decision that has a number, else null: an older Core sends none (REQ-13). */
+export function decisionLabel(decision: Pick<Decision, 'decisionNumber'>): string | null {
+  const n = decision.decisionNumber;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? `Decision ${n}` : null;
 }
