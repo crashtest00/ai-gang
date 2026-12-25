@@ -413,7 +413,7 @@ def records_env(settings, meta_core):
     settings.MEMORY_API_URL = archive.url
     settings.MEMORY_REDIS_URL = REDIS_TEST_URL
     settings.MEMORY_SEMANTICS_RECORD_LAG_CHECK_SECONDS = 0
-    settings.MEMORY_INDEX_STREAM_DISCOVERY_SECONDS = 0.01
+    settings.MEMORY_INDEX_STREAM_DISCOVERY_SECONDS = 0
     client = redis.Redis.from_url(REDIS_TEST_URL, decode_responses=True)
     client.delete(STREAM)
     yield loopback, archive

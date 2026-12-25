@@ -19,7 +19,11 @@ primary key (the artifact id) allows only one record per artifact.
 written, Core's record is read once more. If its ``updatedAt`` is no longer
 the stamp's, or the extraction record already holds a later stamp, the job
 ends ``superseded`` and its result is discarded: it never displaces text
-from newer content.
+from newer content. An in-place edit moves no ``updatedAt``, so a result can
+tie with the record on it and differ in its hash. The present bytes decide a
+tie (projection-integrity.md REQ-07): the result is written only if its hash
+is theirs. They are hashed before the record's row is locked, and the check
+starts over if the record's stamp has changed by the time it is.
 
 **Attempts (REQ-06, REQ-07; brief I-26).** A job whose state lives in the
 database survives the worker: a worker killed mid-file leaves its job
@@ -65,6 +69,7 @@ RELEASE_BACKOFF_SECONDS = 15
 
 FORMAT_MAX_LENGTH = 255
 REASON_MAX_LENGTH = 2000
+VERSION_MAX_LENGTH = 255
 _RESULT_OUTCOMES = (OUTCOME_EXTRACTED, OUTCOME_FAILED, 'lost')
 
 
@@ -86,6 +91,9 @@ def _malformed(result) -> Optional[str]:
     fmt = result.get('format')
     if fmt is not None and not (isinstance(fmt, str) and len(fmt) <= FORMAT_MAX_LENGTH):
         return 'the result has an invalid format'
+    version = result.get('extractorVersion')
+    if version is not None and not (isinstance(version, str) and len(version) <= VERSION_MAX_LENGTH):
+        return 'the result has an invalid extractor version'
     if outcome == OUTCOME_EXTRACTED:
         if not isinstance(result.get('text'), str):
             return 'a successful result has no text'
@@ -201,9 +209,34 @@ def _read_stamp(job: ExtractionJob, spool: Spool, name: str):
 
 
 def _complete(job: ExtractionJob, record: core_client.ArtifactRecord, sha: Optional[str], *, outcome: str,
-              fmt: Optional[str], text: Optional[str] = None, reason: Optional[str] = None) -> str:
+              fmt: Optional[str], text: Optional[str] = None, reason: Optional[str] = None,
+              version: Optional[str] = None) -> str:
     """Write the result unless it is no longer current (REQ-03, REQ-07).
     Returns the job's final state."""
+    while True:
+        state = _try_complete(job, record, sha, {
+            'source_updated_at': record.updated_at, 'source_sha256': sha, 'outcome': outcome,
+            'format': fmt, 'text': text if outcome == OUTCOME_EXTRACTED else None,
+            'failure_reason': reason if outcome == OUTCOME_FAILED else None,
+            'original_filename': record.original_filename, 'extractor_version': version})
+        if state is not None:
+            return state
+
+
+def _present_sha(artifact_id) -> Optional[str]:
+    """The SHA-256 of the bytes Core serves now; None when the file is
+    missing from the volume, as in a stamp."""
+    try:
+        return core_client.read_bytes(artifact_id, None)
+    except core_client.FileMissing:
+        return None
+
+
+def _try_complete(job: ExtractionJob, record: core_client.ArtifactRecord, sha: Optional[str],
+                  values: dict) -> Optional[str]:
+    """One pass of the completion check. Returns the job's final state, or
+    None when another job wrote the extraction record during the pass, so
+    the check has to run again."""
     present = core_client.get_record(job.artifact_id)
     if present is None:
         _finish(job, JOB_DONE, 'artifact no longer in Core; nothing recorded')
@@ -213,20 +246,40 @@ def _complete(job: ExtractionJob, record: core_client.ArtifactRecord, sha: Optio
                 f'superseded: artifact re-uploaded (updatedAt {present.updated_at.isoformat()}) '
                 f'while content of {record.updated_at.isoformat()} was extracted; result discarded')
         return JOB_SUPERSEDED
+    seen = (ExtractionRecord.objects.filter(artifact_id=job.artifact_id)
+            .values_list('source_updated_at', 'source_sha256').first())
+    refused = False
+    if seen is not None and seen[0] == record.updated_at and seen[1] != sha:
+        # A tie. Hashing the bytes takes as long as the file is large, so it
+        # is done here, with no row locked.
+        try:
+            refused = _present_sha(job.artifact_id) != sha
+        except FileNotFoundError:
+            _finish(job, JOB_DONE, 'artifact no longer in Core; nothing recorded')
+            return JOB_DONE
     with transaction.atomic():
         existing = ExtractionRecord.objects.select_for_update().filter(artifact_id=job.artifact_id).first()
+        if (existing.stamp() if existing is not None else None) != seen:
+            return None
         if existing is not None and existing.source_updated_at > record.updated_at:
             _finish(job, JOB_SUPERSEDED, 'superseded: the extraction record already holds newer content')
             return JOB_SUPERSEDED
-        ExtractionRecord.objects.update_or_create(
-            artifact_id=job.artifact_id,
-            defaults={
-                'source_updated_at': record.updated_at, 'source_sha256': sha, 'outcome': outcome,
-                'format': fmt, 'text': text if outcome == OUTCOME_EXTRACTED else None,
-                'failure_reason': reason if outcome == OUTCOME_FAILED else None,
-                'original_filename': record.original_filename, 'extracted_at': timezone.now(),
-            })
-        _finish(job, JOB_DONE, f'recorded: {outcome}' + (f' ({reason})' if reason else ''))
+        if refused:
+            _finish(job, JOB_SUPERSEDED,
+                    'superseded: the file was edited in place while it was extracted, and the present bytes are not '
+                    'the ones this result came from; result discarded')
+            return JOB_SUPERSEDED
+        values = {**values, 'extracted_at': timezone.now()}
+        if existing is None:
+            _, created = ExtractionRecord.objects.get_or_create(artifact_id=job.artifact_id, defaults=values)
+            if not created:  # another job inserted it after the lock found no row
+                return None
+        else:
+            for field, value in values.items():
+                setattr(existing, field, value)
+            existing.save(update_fields=list(values))
+        _finish(job, JOB_DONE, f"recorded: {values['outcome']}"
+                + (f" ({values['failure_reason']})" if values['failure_reason'] else ''))
     return JOB_DONE
 
 
@@ -298,16 +351,18 @@ def run(job: ExtractionJob, spool: Spool) -> str:
             _release(job, f"attempt {job.attempts} ended without a result: {result.get('reason') or 'lost'}"
                      [:REASON_MAX_LENGTH])
             return job.state
+        version = result.get('extractorVersion')
+        version = database_safe(version) if version is not None else None
         if result['outcome'] == OUTCOME_EXTRACTED:
             try:
                 return _complete(job, record, sha, outcome=OUTCOME_EXTRACTED, fmt=result['format'],
-                                 text=database_safe(result['text']))
+                                 text=database_safe(result['text']), version=version)
             except DatabaseError as err:  # the database refused this file's text: a failure, not a crash
                 log.warning('extraction job %s: the database refused the extracted text: %s', job.id, err)
                 return _record_malformed(job, record, sha, f'the database refused the text ({type(err).__name__})')
         reason = database_safe(result.get('reason') or 'extraction failed with no reason given')
         return _complete(job, record, sha, outcome=OUTCOME_FAILED, fmt=result.get('format'),
-                         reason=reason[:REASON_MAX_LENGTH])
+                         reason=reason[:REASON_MAX_LENGTH], version=version)
     except core_client.CoreUnavailable as err:
         _release(job, f'Core unavailable: {err}', RELEASE_BACKOFF_SECONDS)
         return job.state

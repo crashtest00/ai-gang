@@ -23,6 +23,9 @@ Results (``outcome``):
                 found it in ``work/`` when it started again. Not a verdict
                 on the file: the dispatcher counts it as an attempt and
                 tries again, up to its attempt limit (brief I-26)
+
+Every result also carries ``extractorVersion``, the version of the code and
+the parser that produced it (``extractor.version``).
 """
 
 from __future__ import annotations
@@ -38,13 +41,17 @@ import sys
 import time
 from pathlib import Path
 
+from extractor import version
+
 PACKAGE_PARENT = Path(__file__).resolve().parent.parent
 
 LOST_REASON = 'the extractor stopped while this file was being parsed'
+# Of the code this process started with.
+VERSION = version()
 
 
 def _write_result(spool: Path, name: str, result: dict) -> None:
-    result = {**result, 'name': name}
+    result = {**result, 'name': name, 'extractorVersion': VERSION}
     tmp = spool / 'results' / f'.{name}.tmp'
     tmp.write_text(json.dumps(result))
     os.replace(tmp, spool / 'results' / f'{name}.json')
