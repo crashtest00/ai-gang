@@ -6,7 +6,7 @@
   "main": "lib/index.js",
   "scripts": {
     "pretest": "node preflight.js",
-    "test": "node --test"
+    "test": "sh test/run-suite.sh"
   },
   "dependencies": {
     "js-yaml": "^4.1.0"
