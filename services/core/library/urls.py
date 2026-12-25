@@ -6,7 +6,7 @@ with neither a session nor a token is answered 401, not 404 (REQ-11)."""
 
 from django.urls import path, re_path
 
-from . import chat, decisions, prototypes, semantics, statuses, views, work_items
+from . import activity, chat, decisions, prototypes, semantics, statuses, views, work_items
 
 urlpatterns = [
     path('api/me', views.me),
@@ -31,6 +31,7 @@ urlpatterns = [
     path('api/semantics/assertions/<int:assertion_id>', semantics.assertion),
     path('api/semantics/assertion-calls', semantics.assertion_calls),
     path('api/semantics/lifecycle', semantics.lifecycle),
+    path('api/projects/<str:project>/activity', activity.read),
     path('api/projects/<str:project>/statuses', statuses.read),
     path('api/projects/<str:project>/statuses/<str:status>', statuses.write),
     path('api/prototypes', prototypes.read),

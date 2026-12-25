@@ -32,7 +32,7 @@ def test_req01_the_migration_drops_the_lock_and_can_go_back_and_forward_again(th
     old = MigrationExecutor(connection)
     drop = old.loader.get_migration_by_prefix('workitems', '0018')
     [operation] = drop.operations
-    back, forward = drop.dependencies, [('workitems', drop.name)]
+    back, forward = drop.dependencies, old.loader.graph.leaf_nodes('workitems')
     assert threads and back == [('workitems', '0017_comment_relayed_by')]
     try:
         old.migrate(back)

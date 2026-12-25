@@ -17,7 +17,7 @@ import uuid
 import pytest
 from django.db import connection
 
-from workitems import jira_writer, project_config, store, write_gate
+from workitems import jira_writer, project_config, registry, store, write_gate
 from workitems.command_consumer import handle_command
 from workitems.envelope import Kind, build_envelope
 from workitems.models import WebhookFailure, WorkItemComment
@@ -328,3 +328,46 @@ def test_the_evidence_comment_appears_once_in_core_in_both_modes(clean_db, fixtu
     }))
 
     assert len(posted_comment_texts()) == 1
+
+
+# ---------------------------------------------------------------------------
+# delivery-monitoring.md REQ-07 — a failure marked as the infrastructure's
+# ---------------------------------------------------------------------------
+
+def _pipeline_failure(**fields):
+    return {
+        'command': 'recordPipelineFailure', 'sourceMessageId': 'gw-infra', 'type': 'pipeline_retry',
+        'pull_requests': [PR_URL], 'failure_text': 'Pipeline failed on the PR build.', 'failed_stage': 'Resolve',
+        'failure_log': 'connection reset', 'build_url': 'https://ci.test/job/pr/9/', 'build_number': '9', **fields,
+    }
+
+
+@pytest.mark.parametrize('status', ['in-progress', 'in-review'])
+def test_an_infrastructure_failure_gives_one_comment_no_retry_and_no_status_change(clean_db, redis_client, status):
+    item_id = make_item(status=status)
+    store.attach_artifact(item_id, 'pull_request', PR_URL)
+    payload = _pipeline_failure(infrastructure=True, head_commit='0' * 40)
+
+    handle_command(command(payload))
+    handle_command(command(payload))
+
+    comment = WorkItemComment.objects.get()
+    assert (str(comment.work_item_id), comment.author, comment.source_message_id) == (
+        str(item_id), 'jenkins', f'gw-infra:{item_id}')
+    assert comment.body == (
+        'The CI infrastructure failed during a build of this pull request. The failure does not come from the '
+        "project's code. The build will not be started again by itself.\n\n"
+        'Failed stage: Resolve\n\nBuild log: https://ci.test/job/pr/9/'
+    )
+    assert store.get_work_item(item_id).status == status
+    assert redis_client.xlen(registry.gateway_stream_name(PROJECT)) == 0
+
+
+def test_an_unmarked_failure_still_asks_for_a_fix_and_publishes_its_retry(clean_db, redis_client):
+    item_id = make_item(status='in-progress')
+    store.attach_artifact(item_id, 'pull_request', PR_URL)
+
+    handle_command(command(_pipeline_failure()))
+
+    assert WorkItemComment.objects.get().body.endswith('Please review and fix.')
+    assert redis_client.xlen(registry.gateway_stream_name(PROJECT)) == 1

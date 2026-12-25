@@ -18,7 +18,8 @@ Neither payload names work by tracker key: Jenkins carries the promoted
 **pull requests** (a promoted commit with no merged PR is carried as its
 SHA), and `core` resolves each reference to the work item that recorded it
 through REQ-02's resolver. A reference that resolves to nothing is logged at
-error level as unresolved and dispatches nobody.
+error level as unresolved and dispatches nobody. `unclaimed` then surfaces it,
+as a comment or in the project's activity (delivery-monitoring.md REQ-08).
 
 The relay carries the GATEWAY envelope's `messageId` as `sourceMessageId`,
 not the command envelope's own `messageId`, which `publishCommand` mints
@@ -35,7 +36,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from . import envelope as envelope_module
-from . import jira_writer, project_config, redis_client, registry, status_vocabulary, store, write_gate
+from . import jira_writer, project_config, redis_client, registry, status_vocabulary, store, unclaimed, write_gate
 from .models import BetaDeploymentRecord, WebhookFailure, WorkItem
 from .streams import publish
 
@@ -67,16 +68,21 @@ def _references(payload: dict[str, Any]) -> list[str]:
     return [str(reference).strip() for reference in raw if str(reference).strip()]
 
 
-def resolve_references(payload: dict[str, Any], *, message: str) -> list[str]:
+def resolve_references(payload: dict[str, Any], *, message: str) -> tuple[list[str], list[str]]:
     """Each reference through REQ-02's resolver, de-duplicated across
     references (two promoted pull requests can belong to one work item), in
-    the order the references arrived."""
+    the order the references arrived. The second list holds the references
+    that no work item recorded."""
     work_item_ids: list[str] = []
+    unclaimed_references: list[str] = []
     for reference in _references(payload):
-        for work_item_id in store.resolve_work_items_for_reference(reference, message=message):
+        resolved = store.resolve_work_items_for_reference(reference, message=message)
+        if not resolved:
+            unclaimed_references.append(reference)
+        for work_item_id in resolved:
             if work_item_id not in work_item_ids:
                 work_item_ids.append(work_item_id)
-    return work_item_ids
+    return work_item_ids, unclaimed_references
 
 
 # ---------------------------------------------------------------------------
@@ -115,7 +121,7 @@ def record_beta_deployment(payload: dict[str, Any], project: str, *,
         return {'deduped': True, 'workItemIds': []}
 
     message = f'beta_deployed {source_message_id or "(no source messageId)"}'
-    work_item_ids = resolve_references(payload, message=message)
+    work_item_ids, unclaimed_references = resolve_references(payload, message=message)
 
     for work_item_id in work_item_ids:
         apply_beta_deployment_to_work_item(
@@ -128,6 +134,11 @@ def record_beta_deployment(payload: dict[str, Any], project: str, *,
     # `attach_artifact` makes the repeat a no-op. An event without
     # `merged_commits` pairs nothing and reports nothing.
     store.pair_merged_commits(payload.get('merged_commits'), message=message)
+
+    # delivery-monitoring.md REQ-08. Also before the deployment record, so that
+    # a redelivery finishes the references a crash left.
+    unclaimed.surface(unclaimed_references, payload, project, event=unclaimed.DEPLOYMENT,
+                      source_message_id=source_message_id)
 
     try:
         with transaction.atomic():
@@ -327,6 +338,18 @@ def failure_comment_body(payload: dict[str, Any]) -> str:
     return body
 
 
+def infrastructure_comment_body(payload: dict[str, Any]) -> str:
+    """delivery-monitoring.md REQ-07 — the comment for a failure that the
+    build marked as the infrastructure's. It carries no log and does not ask
+    for a fix, because the project's code did not fail."""
+    body = unclaimed.INFRASTRUCTURE_FAILURE_TEXT
+    if payload.get('failed_stage'):
+        body += f'\n\nFailed stage: {payload["failed_stage"]}'
+    if payload.get('build_url'):
+        body += f'\n\nBuild log: {payload["build_url"]}'
+    return body
+
+
 def record_pipeline_failure(payload: dict[str, Any], project: str, *,
                              source_message_id: Optional[str] = None) -> dict[str, Any]:
     """Resolve the failed build's pull requests, append the failure comment
@@ -337,11 +360,16 @@ def record_pipeline_failure(payload: dict[str, Any], project: str, *,
     `core` publishes one retry per resolved work item, onto the project's
     gateway stream (`vertair:gateway:<project>`, kind `gateway_operation`).
     ScrumMaster tells `core`'s retry from Jenkins' by that canonical
-    `workItemId`, which only `core`'s carries."""
-    message = f'pipeline_retry {source_message_id or "(no source messageId)"}'
-    work_item_ids = resolve_references(payload, message=message)
+    `workItemId`, which only `core`'s carries.
 
-    body = failure_comment_body(payload)
+    A failure marked `infrastructure` gets its own comment and publishes no
+    retry (delivery-monitoring.md REQ-07). A pull request that no work item
+    recorded is surfaced, marked or not (REQ-08)."""
+    message = f'pipeline_retry {source_message_id or "(no source messageId)"}'
+    work_item_ids, unclaimed_references = resolve_references(payload, message=message)
+
+    infrastructure = unclaimed.is_infrastructure_failure(payload)
+    body = infrastructure_comment_body(payload) if infrastructure else failure_comment_body(payload)
     client = None
     stream = registry.gateway_stream_name(project)
 
@@ -354,6 +382,8 @@ def record_pipeline_failure(payload: dict[str, Any], project: str, *,
             work_item_id, PIPELINE_FAILURE_AUTHOR, body,
             source_message_id=f'{source_message_id}:{work_item_id}' if source_message_id else None,
         )
+        if infrastructure:
+            continue
 
         if client is None:
             client = redis_client.new_client()
@@ -384,5 +414,9 @@ def record_pipeline_failure(payload: dict[str, Any], project: str, *,
             # second line rather than the only one.
             dedupe_key=f'pipeline-retry:{source_message_id}:{work_item_id}' if source_message_id else None,
         )
+
+    # Last, so that a comment that fails here holds back no retry above.
+    unclaimed.surface(unclaimed_references, payload, project, event=unclaimed.FAILURE,
+                      source_message_id=source_message_id)
 
     return {'workItemIds': work_item_ids}

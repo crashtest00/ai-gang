@@ -1336,3 +1336,32 @@ class ThreadLease(models.Model):
 
     def __str__(self) -> str:
         return f'lease on {self.thread_id} by {self.holder}'
+
+
+class ProjectActivity(models.Model):
+    """What happened in a project that no work item holds
+    (quota-aware-dispatch.md REQ-07; delivery-monitoring.md REQ-08). Rows are
+    written only by ``activity.record_activity`` and are append-only: a
+    trigger (migration 0019) rejects any UPDATE or DELETE, as migration 0002
+    does for ``work_item_history``.
+
+    ``kind`` has no closed list, so a new kind needs no migration.
+    ``source_message_id`` is unique: a repeated message adds no row."""
+
+    KIND_MAX_LENGTH = 64
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.TextField()
+    kind = models.CharField(max_length=KIND_MAX_LENGTH)
+    occurred_at = models.DateTimeField()
+    detail = models.JSONField()
+    source_message_id = models.TextField(unique=True)
+
+    class Meta:
+        db_table = 'project_activity'
+        indexes = [
+            models.Index(fields=['project', 'occurred_at'], name='idx_project_activity_project'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.project}: {self.kind} at {self.occurred_at}'
