@@ -174,8 +174,8 @@ function jsonBlock(text) {
 // fixture tables map to `fixture-model-1`, unless its step names one. Its
 // manifest entry adds `thread-state` and `maxSessionTurns: 1` (Agent Runtime
 // REQ-11, REQ-14).
-const PM_TOOLS = 'read-file,edit-file,write-file,search-files,run-shell,fetch-web,search-web,a2a-submit,request-artifact,thread-state';
-const PM_SKILLS = 'a2a-submit,comment-threads,requirements-first';
+const PM_TOOLS = 'read-file,edit-file,write-file,search-files,run-shell,fetch-web,search-web,a2a-submit,request-artifact,thread-state,memory-query';
+const PM_SKILLS = 'a2a-submit,comment-threads,memory-query,requirements-first';
 const pmBlock = (agentId, model = 'fixture-model-1') =>
   `## DISPATCH\nAgent id: ${agentId}\nModel: ${model}\nTools: ${PM_TOOLS}\nSkills: ${PM_SKILLS}\nMax session turns: 1`;
 const escapeRe = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

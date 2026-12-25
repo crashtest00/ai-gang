@@ -721,8 +721,8 @@ test('REQ-07: one checker, two entry points — both require the same validator 
   }
 
   const executables = files.filter(f => fs.readFileSync(path.join(__dirname, f), 'utf8').startsWith('#!'));
-  assert.deepEqual(executables.sort(), ['a2a-submit.js', 'gateway-publish.js', 'request-artifact.js', 'thread-state.js'],
-    'no third gateway entry point exists: thread-state.js reaches Core, not the gateway (Agent Runtime REQ-11)');
+  assert.deepEqual(executables.sort(), ['a2a-submit.js', 'gateway-publish.js', 'memory-query.js', 'request-artifact.js', 'thread-state.js'],
+    'no third gateway entry point exists: thread-state.js reaches Core (Agent Runtime REQ-11) and memory-query.js reaches Memory (Agent Memory Query REQ-01), not the gateway');
 });
 
 // ---------------------------------------------------------------------------

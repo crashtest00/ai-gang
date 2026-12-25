@@ -16,7 +16,8 @@
 //   2. assemble the context, in §4's order (CP-07): interpolate the system
 //      prompt, after_system_message, a stable snapshot of the eligible
 //      persisted messages, filter_messages once, transform to provider
-//      messages, prefilter_llm_history, then the provider request. The
+//      messages, prefilter_llm_history, then the provider request. Each
+//      recorded tool result is read among the messages, at its place. The
 //      snapshot is the set of messages persisted when filter_messages starts
 //      (CP-08, CP-09); a message queued after it waits for the next
 //      assembly (CP-10), and queuing one restarts nothing (CP-11). Hooks are
@@ -181,13 +182,21 @@ async function assemble(spec: PromptSideSpec, prompt: any, offered: Map<string, 
   // A turn record of this side repeats its last model answer, which the
   // model record already holds, so that copy is not read twice.
   const repeated = (s: any, m: any) => s.detail?.side === 'prompt' && m?.role === 'agent';
-  const snapshot = steps.flatMap((s: any) => (s.messages || []).filter((m: any) => !repeated(s, m)).map((m: any) => ({ step: s.id, message: m })));
+  // A tool's result is recorded apart from the messages, and is read at its
+  // record's place (Agent Memory Query REQ-08).
+  const snapshot = steps.flatMap((s: any) => [
+    ...(s.messages || []).filter((m: any) => !repeated(s, m)).map((m: any) => ({ step: s.id, message: m, result: null })),
+    ...(s.toolResults || []).map((r: ToolResult) => ({ step: s.id, message: null, result: r })),
+  ]);
   // 4. filter_messages, once, over the snapshot.
   parts.push('filter_messages');
   const filtered = snapshot;
-  // 5. The provider's messages.
+  // 5. The provider's messages. A tool's result is one line of JSON, so no
+  // text in it can start a line of the request.
   parts.push('provider_messages');
-  const messages = filtered.map(({ message }) => ({ role: message.role === 'agent' ? 'assistant' : (message.role || 'user'), text: text(message) }));
+  const messages = filtered.map(({ message, result }) => (result
+    ? { role: 'tool', text: JSON.stringify({ name: result.name, status: result.status, result: result.result }) }
+    : { role: message.role === 'agent' ? 'assistant' : (message.role || 'user'), text: text(message) }));
   // 6. prefilter_llm_history.
   parts.push('prefilter_llm_history');
   const history = messages;
@@ -202,7 +211,7 @@ async function assemble(spec: PromptSideSpec, prompt: any, offered: Map<string, 
   ].join('\n');
   return {
     request,
-    record: { parts, system, snapshot: snapshot.map(s => s.message.messageId ?? null), messages: history, tools: tools.map(t => t.name) },
+    record: { parts, system, snapshot: snapshot.filter(s => s.message).map(s => s.message.messageId ?? null), messages: history, tools: tools.map(t => t.name) },
   };
 }
 
@@ -265,6 +274,7 @@ export function promptSide(spec: PromptSideSpec) {
         let handoff: string | null = null;
         await executeToolCalls(calls, {
           state: spec.state,
+          caller: { agentId: agent.id, threadId, session },
           offered,
           handoff: id => { handoff = id; },
           runPromptTool: async (toolPrompt, args) => {

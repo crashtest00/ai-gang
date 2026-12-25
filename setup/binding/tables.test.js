@@ -106,8 +106,8 @@ test('the table\'s script-tool rows and the union of every module\'s tools.ts de
   assert.deepStrictEqual(rows, [...declared].sort());
   assert.deepStrictEqual(
     [...declared].sort(),
-    ['a2a-submit', 'alphaxiv', 'html2md', 'qe-report', 'request-artifact', 'thread-state', 'tweet', 'xarticle'],
-    'the core module\'s three, the Quality Engineer\'s one and the Archivist\'s four',
+    ['a2a-submit', 'alphaxiv', 'html2md', 'memory-query', 'qe-report', 'request-artifact', 'thread-state', 'tweet', 'xarticle'],
+    'the core module\'s four, the Quality Engineer\'s one and the Archivist\'s four',
   );
   assert.ok(!('gateway-publish' in TABLES.tools), 'the raw entry point is declared for no agent');
 });

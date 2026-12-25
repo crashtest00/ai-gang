@@ -29,6 +29,9 @@ const canonicalWorkItems = require('../src/canonicalWorkItems');
 const RUN_FORMAT = 'semantic-evaluation-run/2';
 const LABELS = ['on', 'off', 'degraded'];
 const RETRIEVAL_LIMIT = 10;
+// Every request the harness sends states it as the caller, one made through
+// retrieveForDispatch included (Agent Memory Query REQ-10).
+const CALLER = { kind: 'evaluation' };
 
 // ScrumMaster's builders take an agent only to print its name and its
 // instruction files' paths; the harness launches none.
@@ -43,7 +46,7 @@ function slimPassage(p) {
 }
 
 async function ask(session, memoryUrl, question, timeoutMs) {
-  const body = await callJson(session, 'POST', `${memoryUrl}/retrieve`, { body: { question, limit: RETRIEVAL_LIMIT }, timeoutMs });
+  const body = await callJson(session, 'POST', `${memoryUrl}/retrieve`, { body: { question, limit: RETRIEVAL_LIMIT, caller: CALLER }, timeoutMs });
   if (!body || !Array.isArray(body.passages)) throw new Error(`memory-api answered "${question}" with no passages list`);
   return body;
 }
@@ -144,7 +147,7 @@ async function runSet({ setDir, mapFile, label, memoryUrl, coreUrl, krSetFile, d
     const full = await canonicalWorkItems.getWorkItem(id, { full: true });
     if (!full) throw new Error(`Core holds no work item ${id} (${item.work_item}); load the set first`);
     const issue = issueLikeFromCanonical(full, null);
-    const { retrieved, record } = await retrieveForDispatch(issue);
+    const { retrieved, record } = await retrieveForDispatch(issue, { caller: CALLER });
     if (!['placed', 'empty'].includes(record.status)) failures.push({ workItem: item.key, status: record.status, reason: record.reason });
     const rendered = prompts(issue, retrieved);
     for (const [name, text] of rendered) promptTexts.push({ key: item.key, prompt: name, text });

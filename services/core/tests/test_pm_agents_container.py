@@ -864,7 +864,7 @@ def _dispatch_prompt(agent: str) -> str:
 
 
 # Agent Migration REQ-04: a PM Agent session's skills directory holds exactly these.
-PM_AGENT_SKILLS = ['a2a-submit', 'comment-threads', 'requirements-first']
+PM_AGENT_SKILLS = ['a2a-submit', 'comment-threads', 'memory-query', 'requirements-first']
 
 
 def test_each_pm_agent_session_runs_as_its_own_user_with_its_own_home(pm_runtime):

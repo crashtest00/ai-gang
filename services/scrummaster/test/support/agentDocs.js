@@ -18,7 +18,7 @@ const path = require('path');
 const SETUP = path.resolve(__dirname, '..', '..', '..', '..', 'setup');
 
 // The fixture tables: every Vertair tool name the core module's agents
-// request, each mapped to invented harness tools; the two script tools map to
+// request, each mapped to invented harness tools; the script tools map to
 // none (REQ-08). One model reference, `standard`.
 const FIXTURE_TABLES = Object.freeze({
   tools: {
@@ -32,6 +32,7 @@ const FIXTURE_TABLES = Object.freeze({
     'a2a-submit': [],
     'request-artifact': [],
     'thread-state': [],
+    'memory-query': [],
   },
   models: { standard: 'fixture-model-1' },
 });

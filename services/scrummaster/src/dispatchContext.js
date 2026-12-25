@@ -162,14 +162,17 @@ function failure(status, reason, startedAt, extra = {}) {
 
 // The request carries the dispatched work item's canonical id (`issue.key`,
 // set from the canonical row's id) beside the question (Semantic Retrieval
-// REQ-07). No scope; the limit is unchanged.
-function requestBody(issue, question) {
+// REQ-07). No scope; the limit is unchanged. `caller` states who asks:
+// ScrumMaster for this work item, unless another caller of this function
+// states itself (Agent Memory Query REQ-10).
+function requestBody(issue, question, caller) {
   const body = { question, limit: REQUEST_LIMIT };
   if (typeof issue.key === 'string' && issue.key) body.workItemId = issue.key;
+  body.caller = caller || { kind: 'scrummaster', ...(body.workItemId ? { workItemId: body.workItemId } : {}) };
   return body;
 }
 
-async function retrieveForDispatch(issue, { client = axios } = {}) {
+async function retrieveForDispatch(issue, { client = axios, caller } = {}) {
   const startedAt = Date.now();
   const base = memoryBaseUrl();
   if (!base) return failure('skipped', 'MEMORY_API_URL is empty, so retrieval has no address', startedAt);
@@ -180,7 +183,7 @@ async function retrieveForDispatch(issue, { client = axios } = {}) {
   let response;
   try {
     // No `scope`: dispatch covers both `project` and `platform` (REQ-07).
-    const result = await postWithDeadline(client, `${base}/retrieve`, requestBody(issue, question), timeoutMs());
+    const result = await postWithDeadline(client, `${base}/retrieve`, requestBody(issue, question, caller), timeoutMs());
     response = result && result.data;
   } catch (err) {
     if (err instanceof RetrievalTimeout) return failure('timeout', err.message, startedAt);

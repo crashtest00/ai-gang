@@ -110,6 +110,16 @@ test('the work items go through ScrumMaster\'s own retrieval and all three promp
   assert.equal(w.placed.length, workItems[0].relevant.length);
 });
 
+test('Agent Memory Query REQ-10: every request states the evaluation harness as its caller, for a plain question and for a work item question', async () => {
+  const mem = await memory({ layer: true, cover: all });
+  await runSet(options(mem, 'on'));
+  const asked = mem.seen.filter(r => r.method === 'POST').map(r => JSON.parse(r.body));
+  const plain = asked.filter(r => !('workItemId' in r));
+  const dispatched = asked.filter(r => 'workItemId' in r);
+  assert.deepEqual([plain.length, dispatched.length], [questions.length, workItems.length]);
+  for (const request of asked) assert.deepEqual(request.caller, { kind: 'evaluation' });
+});
+
 test('a passage the 6,000-character bound leaves out is not in the prompt, so it does not count toward prompt recall', async () => {
   const target = workItems[0];
   assert.ok(target.relevant.length >= 2);

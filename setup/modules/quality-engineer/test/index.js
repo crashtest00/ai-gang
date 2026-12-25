@@ -27,7 +27,7 @@ const defs = await import('../definitions.ts');
 const toolsModule = await import('../tools.ts');
 
 const ID = 'quality-engineer-agent';
-const FIVE_TOOLS = ['read-file', 'search-files', 'run-shell', 'fetch-web', 'qe-report'];
+const SIX_TOOLS = ['read-file', 'search-files', 'run-shell', 'fetch-web', 'memory-query', 'qe-report'];
 const entry = manifest.vertair.agents[ID];
 const prompt = defs.prompts[entry.prompt];
 
@@ -83,8 +83,8 @@ test('definition loads with v10.0\'s validation, maxSessionTurns 3, tools, skill
   assert.equal('stopOnResponse' in agent.sideA, false);
   assert.equal('maxSteps' in agent.sideA, false);
   assert.equal(prompt.model, 'standard');
-  assert.deepEqual(prompt.tools, FIVE_TOOLS);
-  assert.deepEqual(prompt.skills, ['quality-engineer']);
+  assert.deepEqual(prompt.tools, SIX_TOOLS);
+  assert.deepEqual(prompt.skills, ['quality-engineer', 'memory-query']);
 });
 
 test('a project registered after the module is added does not enable quality-engineer-agent (REQ-01)', () => {

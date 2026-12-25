@@ -113,8 +113,8 @@
         "instructions": "instructions/pm-drafting-agent.md",
         "model": "standard",
         "maxSessionTurns": 1,
-        "tools": ["read-file", "edit-file", "write-file", "search-files", "run-shell", "fetch-web", "search-web", "a2a-submit", "request-artifact", "thread-state"],
-        "skills": ["a2a-submit", "comment-threads", "requirements-first"]
+        "tools": ["read-file", "edit-file", "write-file", "search-files", "run-shell", "fetch-web", "search-web", "a2a-submit", "request-artifact", "thread-state", "memory-query"],
+        "skills": ["a2a-submit", "comment-threads", "memory-query", "requirements-first"]
       },
       "pm-adjudicating-agent": {
         "displayName": "PM Adjudicating Agent",
@@ -136,8 +136,8 @@
         "instructions": "instructions/pm-adjudicating-agent.md",
         "model": "standard",
         "maxSessionTurns": 1,
-        "tools": ["read-file", "edit-file", "write-file", "search-files", "run-shell", "fetch-web", "search-web", "a2a-submit", "request-artifact", "thread-state"],
-        "skills": ["a2a-submit", "comment-threads", "requirements-first"]
+        "tools": ["read-file", "edit-file", "write-file", "search-files", "run-shell", "fetch-web", "search-web", "a2a-submit", "request-artifact", "thread-state", "memory-query"],
+        "skills": ["a2a-submit", "comment-threads", "memory-query", "requirements-first"]
       }
     }
   }

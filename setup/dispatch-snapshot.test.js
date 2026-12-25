@@ -814,6 +814,7 @@ const REAL_COMMONS_TREE = {
   files: [
     'skills/a2a-submit/SKILL.md',
     'skills/comment-threads/SKILL.md',
+    'skills/memory-query/SKILL.md',
     // Not executable: the story contract a Story Foundry task's description
     // carries, read by pm-drafting-agent sessions at $VERTAIR_COMMONS_DIR/story-contract.md.
     'story-contract.md',
@@ -824,6 +825,8 @@ const REAL_COMMONS_TREE = {
     'tools/a2a-validate.test.js',
     'tools/envelope.js',
     'tools/gateway-publish.js',
+    'tools/memory-query.js',
+    'tools/memory-query.test.js',
     'tools/request-artifact.js',
     'tools/request-artifact.test.js',
     'tools/streams.js',
@@ -832,7 +835,7 @@ const REAL_COMMONS_TREE = {
     'tools/thread-state.js',
     'tools/thread-state.test.js',
   ],
-  directories: ['skills', 'skills/a2a-submit', 'skills/comment-threads', 'tools'],
+  directories: ['skills', 'skills/a2a-submit', 'skills/comment-threads', 'skills/memory-query', 'tools'],
 };
 
 test('the real commons/ is classified to its full depth, not just as a top-level entry', () => {
