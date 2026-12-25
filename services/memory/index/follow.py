@@ -16,7 +16,7 @@ import hashlib
 import json
 import logging
 from datetime import datetime
-from typing import Callable, Optional
+from typing import Callable, NamedTuple, Optional
 
 from django.conf import settings
 from django.db import transaction
@@ -319,19 +319,30 @@ def _stamp(updated_at, sha256) -> dict:
 def library_behind() -> list[str]:
     """Artifacts whose extraction record differs from what the index last
     built from them: a new or replaced extraction, or a failure whose
-    earlier text is still indexed."""
+    earlier text is still indexed.
+
+    Files with a recorded failure come last, the one that failed longest
+    ago first. A file that fails is recorded with the time it failed
+    (``_guarded``), so on the next turn of a bounded pass
+    (``follow_library``) every file without a failure is tried before it,
+    and it cannot hold back the files after it. Within the same pass it is
+    not tried again at all (``follow_library``'s ``since``)."""
     indexed = {key[len('artifact:'):]: stamp for key, stamp in
                IndexSource.objects.filter(source_key__startswith='artifact:').values_list('source_key', 'stamp')}
-    failed = set(IndexFailure.objects.filter(source_key__startswith='artifact:')
-                 .values_list('source_key', flat=True))
-    behind = []
-    for artifact_id, updated_at, sha, outcome in ExtractionRecord.objects.values_list(
-            'artifact_id', 'source_updated_at', 'source_sha256', 'outcome'):
+    failed = dict(IndexFailure.objects.filter(source_key__startswith='artifact:')
+                  .values_list('source_key', 'last_failed_at'))
+    behind, behind_failed = [], []
+    for artifact_id, updated_at, sha, outcome in ExtractionRecord.objects.order_by(
+            'source_updated_at', 'artifact_id').values_list('artifact_id', 'source_updated_at', 'source_sha256',
+                                                            'outcome'):
         artifact_id = str(artifact_id)
         want = {**_stamp(updated_at, sha), 'outcome': outcome}
-        if indexed.get(artifact_id) != want or f'artifact:{artifact_id}' in failed:
+        failed_at = failed.get(f'artifact:{artifact_id}')
+        if failed_at is not None:
+            behind_failed.append((failed_at, artifact_id))
+        elif indexed.get(artifact_id) != want:
             behind.append(artifact_id)
-    return behind
+    return behind + [artifact_id for _, artifact_id in sorted(behind_failed)]
 
 
 def index_library_file(artifact_id: str) -> None:
@@ -355,15 +366,53 @@ def index_library_file(artifact_id: str) -> None:
     store.replace_units(key, store.library_class(artifact_id), {**stamp, 'outcome': record.outcome}, units)
 
 
-def follow_library() -> int:
+class LibraryPass(NamedTuple):
+    """What one call of ``follow_library`` did: how many files it tried, and
+    whether it ended without being limited: every file left behind, if
+    any, was tried earlier in the same pass and failed."""
+    tried: int
+    finished: bool
+
+
+def follow_library(*, limit: Optional[Callable[[], bool]] = None, since: Optional[datetime] = None) -> LibraryPass:
+    """Index every library file that is behind (``library_behind``).
+
+    ``limit``, when given, is asked between files, never during one: once it
+    returns True the pass ends there, the file in hand having finished, and
+    the files left are behind still, for the next call. The first file is
+    always tried, so every call makes progress. Without ``limit`` the pass
+    tries every file.
+
+    ``since`` is when the pass began, given when this call continues one
+    that an earlier call ended early. A file whose failure was recorded at
+    or after it was tried in this pass already and is not tried again in
+    it; ``retry_failures`` and the next pass try it again. So a file that
+    keeps failing neither holds back the files after it nor keeps a pass
+    from finishing.
+
+    Only a finished pass records the library as caught up (its cursor's
+    ``caught_up`` and ``last_round_at``), so ``index.status`` reads "not
+    indexed yet" until a first pass has tried every file."""
     behind = library_behind()
+    tried_in_pass = set()
+    if since is not None:
+        tried_in_pass = {key[len('artifact:'):] for key in IndexFailure.objects.filter(
+            source_key__startswith='artifact:', last_failed_at__gte=since).values_list('source_key', flat=True)}
+    tried, finished = 0, True
     for artifact_id in behind:
+        if artifact_id in tried_in_pass:
+            continue
+        if tried and limit is not None and limit():
+            finished = False
+            break
         _guarded(f'artifact:{artifact_id}', store.library_class(artifact_id), {'read': LIBRARY,
                  'artifactId': artifact_id}, lambda a=artifact_id: index_library_file(a))
+        tried += 1
     _settle_pending()
-    IndexCursor.objects.get_or_create(name=LIBRARY)
-    IndexCursor.objects.filter(name=LIBRARY).update(caught_up=True, last_round_at=timezone.now())
-    return len(behind)
+    if finished:
+        IndexCursor.objects.get_or_create(name=LIBRARY)
+        IndexCursor.objects.filter(name=LIBRARY).update(caught_up=True, last_round_at=timezone.now())
+    return LibraryPass(tried, finished)
 
 
 def _settle_pending() -> None:
@@ -523,6 +572,6 @@ def rebuild() -> dict:
     counts = {name: catch_up_core(name) for name in reads.CORE_ENUMERATIONS}
     counts[SESSIONS] = follow_sessions()
     counts[NOTES] = follow_notes()
-    counts[LIBRARY] = follow_library()
+    counts[LIBRARY] = follow_library().tried
     counts[PLATFORM] = follow_platform(force=True)
     return counts

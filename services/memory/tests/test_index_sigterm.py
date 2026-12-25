@@ -60,9 +60,9 @@ def _stub(monkeypatch, *, library):
     monkeypatch.setattr(run_indexer.follow, 'follow_notes', step('notes'))
     monkeypatch.setattr(run_indexer.follow, 'retry_failures', step('retry'))
 
-    def follow_library():
+    def follow_library(**kwargs):
         calls.append('library')
-        return library(calls)
+        return run_indexer.follow.LibraryPass(library(calls), True)
 
     monkeypatch.setattr(run_indexer.follow, 'follow_library', follow_library)
     return calls
