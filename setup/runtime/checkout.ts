@@ -1,31 +1,30 @@
-// The project's checkout: one writer at a time, and a verifier reads a
-// snapshot (Agent Runtime REQ-12, REQ-13).
+// The project's checkout, which no session works in: a writer has a working
+// tree of its own, and a verifier reads a snapshot (Agent Runtime REQ-12;
+// Writer Working Trees REQ-01).
 //
-// A step whose grant holds `edit-file` or `write-file` is a writer. It holds
-// the project's checkout lock, a per-project record in Core, for its whole
-// turn, and a second writer waits for it. The lock never expires: the runtime
-// releases it once the writer's processes are confirmed ended, and otherwise
-// an operator removes it through Core's admin site.
+// A step whose grant holds `edit-file` or `write-file` is a writer. Its tree
+// (setup/runtime/trees.ts) and a verifier's snapshot both borrow the
+// checkout's git objects. Of the checkout itself, the runtime changes only its
+// objects, its remote-tracking branches and git's clean-up settings.
 //
 // Any other step, `run-shell` included, is a read-only verifier. It runs in a
 // snapshot of the checkout with no remote configured, and its environment
 // carries no repository credential, so a file its shell changes stays in the
 // snapshot and it cannot push. The snapshot is made at the commit the
 // dispatch block's `Pin` names, fetched from the project's remote into the
-// checkout with the runtime's own credential, or at the checkout's `HEAD`
-// with no `Pin`.
+// checkout with the runtime's own credential, or, with no `Pin`, at the tip
+// of the remote's development branch, `dev`, as it is now (Writer Working
+// Trees REQ-12).
 //
-// A step where the runtime has no checkout takes no lock and gets no
+// A step where the runtime has no checkout gets neither a tree nor a
 // snapshot: in the PM Agents container, whose sessions run through its
 // launcher (services/pm-agents/Dockerfile: "No project checkout at
 // /workspace"), and wherever the checkout directory does not exist.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createCoreClient } from './core-client.ts';
 import type { Launch } from './launch.ts';
 import { threadDir } from './thread-dir.ts';
 
@@ -39,8 +38,6 @@ const WRITER_TOOLS = ['edit-file', 'write-file'];
 // environment file gives it (.env.template), left out of a verifier's
 // environment.
 const REPOSITORY_CREDENTIALS = ['GH_TOKEN', 'GITHUB_TOKEN'];
-// How often a writer asks again for a lock another writer holds.
-const LOCK_WAIT_MS = 2000;
 const GIT_TIMEOUT_MS = 120 * 1000;
 
 export type CheckoutRole =
@@ -48,74 +45,82 @@ export type CheckoutRole =
   | { kind: 'verifier'; dir: string }
   | { kind: 'none' };
 
-export function checkoutRole(launch: Launch, env: NodeJS.ProcessEnv = process.env): CheckoutRole {
-  if (env.VERTAIR_SESSION_LAUNCHER) return { kind: 'none' };
+// The project's checkout, or null where the runtime has none.
+export function checkoutDir(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.VERTAIR_SESSION_LAUNCHER) return null;
   const dir = env.VERTAIR_CHECKOUT_DIR || CHECKOUT_DIR;
-  if (!fs.existsSync(dir)) return { kind: 'none' };
+  return fs.existsSync(dir) ? dir : null;
+}
+
+export function checkoutRole(launch: Launch, env: NodeJS.ProcessEnv = process.env): CheckoutRole {
+  const dir = checkoutDir(env);
+  if (!dir) return { kind: 'none' };
   return launch.tools.some(tool => WRITER_TOOLS.includes(tool)) ? { kind: 'writer', dir } : { kind: 'verifier', dir };
 }
 
 // ---------------------------------------------------------------------------
-// The writer's lock
+// Git, and the checkout's own store
 // ---------------------------------------------------------------------------
 
-export interface CheckoutLock {
-  lockId: string;
-  release(): Promise<void>;
+export async function git(cwd: string, args: string[], timeout = GIT_TIMEOUT_MS): Promise<string> {
+  const { stdout } = await run('git', ['-C', cwd, ...args], {
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    timeout,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return stdout.trim();
 }
 
-// Takes the project's checkout lock for a writer's turn, waiting while
-// another writer holds it. Resolves to null when the turn is cancelled while
-// it waits.
-export async function takeCheckoutLock(token: string, threadId: string, cancelled: () => boolean): Promise<CheckoutLock | null> {
-  // The Core client the runtime's main process builds (setup/runtime/main.ts),
-  // from the same address and the same project token.
-  const core = createCoreClient({ baseUrl: process.env.VERTAIR_CORE_URL || 'http://core:9100', token });
-  const holder = `${os.hostname()}/${process.pid}/${threadId}`;
-  let waiting = false;
-  for (;;) {
-    if (cancelled()) return null;
-    const answer = await core.takeCheckoutLock(threadId, holder);
-    if (answer.held) {
-      console.log(`[runtime] ${threadId} holds the checkout lock ${answer.lockId}`);
-      const lockId: string = answer.lockId;
-      return {
-        lockId,
-        async release() {
-          for (let attempt = 1; ; attempt += 1) {
-            try {
-              await core.releaseCheckoutLock(lockId);
-              console.log(`[runtime] ${threadId} released the checkout lock ${lockId}`);
-              return;
-            } catch (err: any) {
-              if (attempt >= 3) {
-                console.error(`[runtime] Could not release the checkout lock ${lockId}: ${err.message}; an operator must remove it`);
-                return;
-              }
-              await new Promise(resolve => setTimeout(resolve, 1000));
-            }
-          }
-        },
-      };
-    }
-    if (!waiting) console.log(`[runtime] The checkout is locked by thread ${answer.threadId ?? 'unknown'}; ${threadId} waits for it`);
-    waiting = true;
-    await new Promise(resolve => setTimeout(resolve, LOCK_WAIT_MS));
+// The checkout's object store, which a writer's tree and a verifier's snapshot
+// borrow through git's alternates.
+export async function objectStore(checkout: string): Promise<string> {
+  return path.join(await git(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'objects');
+}
+
+// Every branch of `origin`, into remote-tracking branches, and nothing else:
+// no local branch, index, file, tag or FETCH_HEAD changes. A branch that is
+// gone from `origin` goes here too. A fetch may start git's own clean-up in
+// the background, which must not run in the checkout (below), nor in a tree
+// whose turn is over.
+export function fetchBranches(dir: string): Promise<string> {
+  return git(dir, ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--quiet', '--prune', '--no-tags', '--no-write-fetch-head',
+    'origin', '+refs/heads/*:refs/remotes/origin/*']);
+}
+
+// Git's automatic clean-up deletes objects that no branch of the checkout
+// needs, and it cannot know that a tree still borrows them (Writer Working
+// Trees REQ-07).
+const NO_CLEAN_UP = [['gc.auto', '0'], ['maintenance.auto', 'false']];
+
+async function refresh(checkout: string): Promise<void> {
+  for (const [name, value] of NO_CLEAN_UP) {
+    const set = await git(checkout, ['config', '--local', '--get', name]).catch(() => null);
+    if (set !== value) await git(checkout, ['config', '--local', name, value]);
   }
+  await fetchBranches(checkout);
+}
+
+// Brings the checkout's remote-tracking branches up to date, one fetch at a
+// time in this runtime (Writer Working Trees REQ-02). A caller that arrives
+// while a fetch runs is given the next one, which starts after it asked and
+// serves every caller that waits.
+let fetching: Promise<void> | null = null;
+let nextFetch: Promise<void> | null = null;
+export function fetchCheckout(checkout: string): Promise<void> {
+  if (fetching) {
+    nextFetch ??= fetching.catch(() => { /* its own callers' failure */ }).then(() => {
+      nextFetch = null;
+      return fetchCheckout(checkout);
+    });
+    return nextFetch;
+  }
+  fetching = refresh(checkout).finally(() => { fetching = null; });
+  return fetching;
 }
 
 // ---------------------------------------------------------------------------
 // The verifier's snapshot
 // ---------------------------------------------------------------------------
-
-async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
-  const { stdout } = await run('git', ['-C', cwd, ...args], {
-    env: { ...env, GIT_TERMINAL_PROMPT: '0' },
-    timeout: GIT_TIMEOUT_MS,
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  return stdout.trim();
-}
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
 
@@ -124,7 +129,7 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
 // a full ref name (`refs/...`, such as a pull request's `refs/pull/<n>/head`,
 // Quality Engineer REQ-02) is resolved on the remote and fetched by that name;
 // a branch or tag is resolved on the remote first. None writes a ref or
-// FETCH_HEAD in the checkout, which a writer may be using.
+// FETCH_HEAD in the checkout.
 async function pinnedCommit(checkout: string, pin: string): Promise<string> {
   let commit = pin;
   if (pin.startsWith('refs/')) {
@@ -165,10 +170,11 @@ export interface Snapshot {
 // through git's alternates, so nothing is copied, and anything written in it
 // stays in it.
 export async function makeSnapshot(checkout: string, threadId: string, pin: string | null): Promise<Snapshot> {
+  if (!pin) await fetchCheckout(checkout);
   const commit = pin
     ? await pinnedCommit(checkout, pin)
-    : await git(checkout, ['rev-parse', '--verify', 'HEAD^{commit}']);
-  const objects = path.join(await git(checkout, ['rev-parse', '--path-format=absolute', '--git-common-dir']), 'objects');
+    : await git(checkout, ['rev-parse', '--verify', 'refs/remotes/origin/dev^{commit}']);
+  const objects = await objectStore(checkout);
   const dir = path.join(threadDir(threadId).dir, 'snapshots', crypto.randomUUID());
   const remove = () => fs.rmSync(dir, { recursive: true, force: true });
   try {

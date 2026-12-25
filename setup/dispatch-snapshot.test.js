@@ -710,6 +710,34 @@ test('two dispatches of one mount stamp the same version, though their rewritten
   );
 });
 
+test('Writer Working Trees REQ-08: a writer\'s snapshot names its working tree wherever a document or the prompt names the checkout, and nothing else changes', () => {
+  const body = [
+    'Your checkout is `/workspace`. Run `cd /workspace/src && ls`.',
+    'It is at /workspace.',
+    'file:/workspace/README, "/workspace", (/workspace)',
+  ].join('\n');
+  const kept = 'Left alone: /workspaces/x, /workspace-old, /workspace.bak, /var/jenkins_home/workspace, $HOME/workspace, <project>/workspace.';
+  const source = makeMount({ [BACKEND]: `${body}\n${kept}\n`, 'commons/tools/envelope.js': "// /workspace/x\n" });
+  const tree = '/trees/T-$&-1';
+  const snapshot = createSnapshot({ source, root: makeRoot(), tree });
+  const written = fs.readFileSync(path.join(snapshot.dispatchDir, BACKEND), 'utf8');
+
+  assert.strictEqual(written, `${body.split('/workspace').join(tree)}\n${kept}\n`);
+  assert.strictEqual(rewriteAgentPaths(`${body}\n${kept}\n`, snapshot), written, 'the prompt is rewritten the same way');
+  assert.strictEqual(fs.readFileSync(path.join(snapshot.dispatchDir, 'commons/tools/envelope.js'), 'utf8'), '// /workspace/x\n', 'only Markdown is rewritten');
+  assert.strictEqual(fs.readFileSync(path.join(source, BACKEND), 'utf8'), `${body}\n${kept}\n`, 'the mount is unchanged');
+});
+
+test('Writer Working Trees REQ-08: two writers\' snapshots and a verifier\'s carry the same version, and the verifier\'s keeps the checkout\'s path', () => {
+  const source = makeMount({ [BACKEND]: 'Your checkout is `/workspace`.\n' });
+  const [one, two, verifier] = ['/trees/one', '/trees/two', undefined].map(tree => createSnapshot({ source, root: makeRoot(), tree }));
+  const read = snapshot => fs.readFileSync(path.join(snapshot.dispatchDir, BACKEND), 'utf8');
+
+  assert.deepStrictEqual([one, two, verifier].map(read), ['/trees/one', '/trees/two', '/workspace'].map(p => `Your checkout is \`${p}\`.\n`));
+  assert.strictEqual(one.version, two.version);
+  assert.strictEqual(one.version, verifier.version);
+});
+
 test('a mount missing a handbook fails the dispatch and leaves nothing behind', () => {
   const source = makeMount();
   fs.rmSync(path.join(source, 'DESKTOP_HANDBOOK_v1.md'));
@@ -1045,9 +1073,9 @@ test('the runtime rewrites the prompt it received before writing it to the sessi
   // prompt that reaches the session is the rewritten one, and the rewrite
   // happens after the snapshot it rewrites onto exists.
   const turn = fs.readFileSync(path.join(__dirname, 'runtime', 'turn.ts'), 'utf8');
-  const created = turn.indexOf('snapshot = snapshots.createSnapshot({ skills: spec.launch.skills });');
+  const created = turn.indexOf('snapshot = snapshots.createSnapshot({ skills: spec.launch.skills, tree: workTree?.dir });');
   assert.notStrictEqual(created, -1, 'the runtime snapshots the dispatch\'s effective skills');
-  const rewritten = turn.indexOf('const sessionPrompt = snapshots.rewriteAgentPaths(spec.prompt, snapshot);');
+  const rewritten = turn.indexOf('let sessionPrompt: string = snapshots.rewriteAgentPaths(spec.prompt, snapshot);');
   const written = turn.indexOf('child.stdin!.write(sessionPrompt);');
   assert.notStrictEqual(rewritten, -1, 'the runtime rewrites the prompt');
   assert.notStrictEqual(written, -1, 'and writes the rewritten prompt, not the one it received');

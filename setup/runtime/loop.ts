@@ -247,6 +247,10 @@ export function createLoop(options: LoopOptions) {
     try {
       let step = first;
       let turn = 1;
+      // The queued message the running turn answers: its step's end records
+      // it again before the answer, because Core replaces a step's messages
+      // with the end's, and a queued message stays on the thread (CP-22).
+      let answering: any[] = [];
       let input: TurnInput = { prompt: launch.prompt, lastMessageId: envelope.payload?.messageId };
       for (;;) {
         const result = await side.run(input, step, t => lease.watch(t));
@@ -266,7 +270,7 @@ export function createLoop(options: LoopOptions) {
         }
         const end: Record<string, unknown> = {
           outcome: result.outcome,
-          messages: [{ role: 'agent', text: result.output }],
+          messages: [...answering, { role: 'agent', text: result.output }],
           detail: {
             turn,
             side: side.kind,
@@ -300,6 +304,7 @@ export function createLoop(options: LoopOptions) {
         });
         if (started.duplicate) throw new Error(`queued message ${queuedId} already has a step on ${threadId}`);
         step = started;
+        answering = next;
         input = {
           prompt: next.map(m => extractPrompt(m) ?? (typeof m.text === 'string' ? m.text : JSON.stringify(m))).join('\n\n'),
           lastMessageId: queuedId ?? input.lastMessageId,

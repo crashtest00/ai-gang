@@ -4,6 +4,7 @@
 // (REQ-11). No defineTool exists in the core module, so this module declares
 // its function tools as plain objects of that shape.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { defineAgent, defineHandler, definePrompt } from '../../../../../modules/core/define.ts';
 import { threadDir } from '../../../../thread-dir.ts';
@@ -60,15 +61,18 @@ export const handlers = {
     async execute(state) { await state.execution.runHarnessTurn(); },
   }),
   // A child: records the attachments it was given, writes one of its own and
-  // answers with it. `SLOW <ms>` in its message makes it wait first.
+  // answers with it. `AFTER THE PARENT` in its message makes it wait first,
+  // until the conformance driver has marked its parent's session as settled.
   child_turn: defineHandler({
     description: 'A subagent that answers with an attachment.',
     async execute(state, message) {
-      const wait = /SLOW (\d+)/.exec(message.text);
-      if (wait) await sleep(Number(wait[1]));
+      const parent = await state.parent();
+      if (message.text.startsWith('AFTER THE PARENT')) {
+        const settled = path.join(os.tmpdir(), `settled-${parent.id}`);
+        while (!fs.existsSync(settled)) await sleep(20);
+      }
       const dir = threadDir(state.threadId).attachments;
       const given = message.text.split('\n').filter((line: string) => line.startsWith('/'));
-      const parent = await state.parent();
       fs.writeFileSync(path.join(dir, 'seen.json'), JSON.stringify({
         given: given.map((p: string) => ({ path: p, text: fs.readFileSync(p, 'utf8') })),
         parentId: parent?.id ?? null,

@@ -733,18 +733,3 @@ def get_thread(request, thread_id: str):
     """``GET /a2a/threads/<thread>`` (REQ-09): a thread with its steps,
     messages, parent link, children by relationship name, and values."""
     return _thread_call(request, lambda project: store.get_thread(thread_id, project))
-
-
-@csrf_exempt
-@require_http_methods(['POST', 'DELETE'])
-def checkout_lock(request):
-    """``POST``, ``DELETE /projects/checkout-lock`` (REQ-12, REQ-13): take or
-    release the token's project's checkout lock. A take answers 201 with
-    ``held`` true and the ``lockId``, or 409 with ``held`` false and the
-    holder's ``threadId``. The lock never expires; an operator removes a
-    lock its writer cannot release in Core's admin."""
-    if request.method == 'POST':
-        return _thread_call(request, lambda project: store.take_checkout_lock(project, _thread_body(request)),
-                            status=201)
-    return _thread_call(request, lambda project: store.release_checkout_lock(
-        project, {'lockId': request.GET.get('lockId'), **_thread_body(request)}))

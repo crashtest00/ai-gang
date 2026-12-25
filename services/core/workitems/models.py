@@ -1336,23 +1336,3 @@ class ThreadLease(models.Model):
 
     def __str__(self) -> str:
         return f'lease on {self.thread_id} by {self.holder}'
-
-
-class CheckoutLock(models.Model):
-    """REQ-12, REQ-13 — a project checkout's one writer. The project is the
-    primary key, so a project has at most one lock. It never expires: the
-    runtime releases it by its ``lock_id`` once the writer's processes are
-    confirmed ended, and otherwise an operator deletes it in Core's admin."""
-
-    project = models.TextField(primary_key=True)
-    lock_id = models.UUIDField(default=uuid.uuid4)
-    thread = models.ForeignKey(RuntimeThread, on_delete=models.PROTECT, db_column='thread_id',
-                               related_name='checkout_locks')
-    holder = models.TextField(null=True, blank=True)
-    acquired_at = models.DateTimeField(default=timezone.now)
-
-    class Meta:
-        db_table = 'checkout_lock'
-
-    def __str__(self) -> str:
-        return f'checkout lock of {self.project}, held by thread {self.thread_id}'

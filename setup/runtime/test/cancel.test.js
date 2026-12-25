@@ -35,10 +35,12 @@ import { killTree } from '../cancel.ts';
 
 // The harness stand-in these tests run, written over support.js's in the
 // test's bin/. It records, as JSON lines in TEST_RECORD, its start (its pid,
-// its parent's command line, its working directory, whether the repository
-// credential reached it) and what each directive did. Directives, one per
+// its parent's command line, its working directory, its prompt, whether the
+// repository credential reached it) and what each directive did. Directives, one per
 // line, run in order:
 //   DO write <name>    write <name> in the working directory
+//   DO sh <command>    run <command> with sh, and record its status and output
+//   DO serve           start a web server on PORT that answers with the thread
 //   DO setsid-shell    start a shell in a new session whose child sleeps
 //   DO setsid-orphan   the same, but the shell starts its child in the
 //                      background and exits at once
@@ -72,6 +74,7 @@ const git = args => spawnSync('git', args, { encoding: 'utf8' });
     parent: fs.readFileSync('/proc/' + process.ppid + '/cmdline', 'utf8').split('\\0').filter(Boolean),
     argv: process.argv.slice(2), cwd: process.cwd(), threadId: process.env.VERTAIR_THREAD_ID,
     credential: ['GH_TOKEN', 'GITHUB_TOKEN'].filter(name => name in process.env),
+    prompt, treeId: process.env.VERTAIR_TREE_ID, port: process.env.PORT,
   });
   process.stdout.write('turn output for ' + process.env.A2A_TASK_ID + '\\n');
   let hang = false;
@@ -79,6 +82,15 @@ const git = args => spawnSync('git', args, { encoding: 'utf8' });
     const [, verb, arg] = /^DO (\\S+) ?(.*)$/.exec(line) || [];
     if (!verb) continue;
     if (verb === 'write') { fs.writeFileSync(arg, 'partial edit\\n'); record({ kind: 'wrote', file: path.resolve(arg) }); }
+    if (verb === 'sh') {
+      const ran = spawnSync('sh', ['-c', arg], { encoding: 'utf8' });
+      record({ kind: 'sh', command: arg, threadId: process.env.VERTAIR_THREAD_ID, status: ran.status, out: ran.stdout.trim(), err: ran.stderr.trim() });
+    }
+    if (verb === 'serve') {
+      const server = require('http').createServer((req, res) => res.end(process.env.VERTAIR_THREAD_ID));
+      await new Promise((resolve, reject) => server.on('error', reject).listen(process.env.PORT, resolve));
+      record({ kind: 'serving', threadId: process.env.VERTAIR_THREAD_ID, port: server.address().port });
+    }
     if (verb === 'setsid-shell') {
       const id = Math.random().toString(36).slice(2);
       const shellFile = path.join(scratch, id + '.shell'), childFile = path.join(scratch, id + '.child');
@@ -147,7 +159,8 @@ export function cancelHome() {
   return home;
 }
 
-// A project checkout: a clone of a bare origin with one commit, its HEAD.
+// A project checkout: a clone of a bare origin with one commit, its HEAD,
+// which is the origin's `main` and `dev`, beside an empty trees directory.
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.invalid' };
 export function gitIn(dir, ...args) {
   return execFileSync('git', ['-C', dir, ...args], { env: GIT_ENV, encoding: 'utf8' }).trim();
@@ -156,13 +169,15 @@ export function makeCheckout() {
   const root = tempDir('runtime-checkout-');
   const origin = path.join(root, 'origin.git');
   const checkout = path.join(root, 'checkout');
+  const trees = path.join(root, 'trees');
+  fs.mkdirSync(trees);
   execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=main', origin]);
   execFileSync('git', ['clone', '--quiet', origin, checkout], { stdio: 'ignore' });
   fs.writeFileSync(path.join(checkout, 'README'), 'base\n');
   gitIn(checkout, 'add', 'README');
   gitIn(checkout, 'commit', '--quiet', '-m', 'base');
-  gitIn(checkout, 'push', '--quiet', 'origin', 'HEAD:main');
-  return { root, origin, checkout, head: gitIn(checkout, 'rev-parse', 'HEAD') };
+  gitIn(checkout, 'push', '--quiet', 'origin', 'HEAD:main', 'HEAD:dev');
+  return { root, origin, checkout, trees, head: gitIn(checkout, 'rev-parse', 'HEAD') };
 }
 
 // Kills a process a failed test left behind, only if it is still one of this
@@ -188,14 +203,10 @@ let redis;
 const projects = [];
 const runtimes = [];
 const strays = [];
-const lockAnswers = [];
 
 before(async () => {
   core = await startFakeCore();
   redis = await redisClient();
-  core.hooks.afterWrite = ({ method, path: route, status, answer }) => {
-    if (route === '/projects/checkout-lock') lockAnswers.push({ at: Date.now(), method, status, answer });
-  };
 });
 
 after(async () => {
@@ -227,10 +238,10 @@ async function runtimeFor(ctx, options = {}) {
 
 const WRITER = ['read-file', 'edit-file', 'write-file', 'run-shell'];
 
-test('REQ-13: a writer cancelled while its shell, started in a new session, runs a live child: every process ends within 10 s, the late result is not kept, the edit stays in the checkout, and the lock is held until the processes are gone', async () => {
+test('REQ-13: a writer cancelled while its shell, started in a new session, runs a live child: every process ends within 10 s, the late result is not kept, the edit stays in the working tree, and the step ends only once the processes are gone', async () => {
   const ctx = setup('t4cancel');
   const repo = makeCheckout();
-  const runtime = await runtimeFor(ctx, { timings: { cancelGraceMs: 1500 }, env: { VERTAIR_CHECKOUT_DIR: repo.checkout } });
+  const runtime = await runtimeFor(ctx, { timings: { cancelGraceMs: 1500 }, env: { VERTAIR_CHECKOUT_DIR: repo.checkout, VERTAIR_TREES_DIR: repo.trees } });
   const envelope = taskEnvelope(ctx.project, ctx.taskId,
     dispatchPrompt('DO write edit.txt\nDO setsid-shell\nDO late\nDO hang', { tools: WRITER }));
   await addEntry(redis, ctx.project, envelope);
@@ -238,23 +249,21 @@ test('REQ-13: a writer cancelled while its shell, started in a new session, runs
   const [start] = ctx.home.of('start');
   strays.push(start.ppid, start.pid, shell.shellPid, shell.childPid);
 
-  // The turn runs under the init program in its subreaper mode, in the
-  // checkout, and its shell is in a session of its own, as the harness's is.
+  // The turn runs under the init program in its subreaper mode, in its
+  // working tree, and its shell is in a session of its own, as the harness's is.
   assert.match(start.parent.join(' '), /tini -s -- /, 'the harness\'s parent is `tini -s`');
   assert.equal(start.sid, start.ppid, 'the init program leads the turn\'s own session');
-  assert.equal(start.cwd, repo.checkout, 'a writer runs in the checkout');
+  const tree = path.join(repo.trees, ctx.taskId);
+  assert.equal(start.cwd, tree, 'a writer runs in its working tree');
   assert.equal(shell.shell.sid, shell.shellPid, 'the shell started a new session');
   assert.notEqual(shell.shell.sid, start.sid);
   assert.equal(shell.child.sid, shell.shellPid, 'the live child is in the shell\'s session');
-  const ours = () => lockAnswers.filter(l => l.answer && l.answer.project === ctx.project);
-  const taken = ours().filter(l => l.method === 'POST' && l.answer.threadId === ctx.taskId && l.answer.held);
-  assert.equal(taken.length, 1, 'the writer holds the checkout lock');
 
   core.setStatus(ctx.taskId, 'cancelled');
   const [late] = await waitFor(() => (ctx.home.of('late').length ? ctx.home.of('late') : null), 30000, 'the SIGTERM', runtime.log);
-  // Between the SIGTERM and the end of the last process, the lock stays held.
+  // Between the SIGTERM and the end of the last process, the step goes on.
   assert.ok(alive(start.pid), 'the harness outlives SIGTERM');
-  assert.equal(ours().filter(l => l.method === 'DELETE').length, 0, 'the lock is held while a process of the turn runs');
+  assert.equal(core.thread(ctx.taskId).steps[0].endedAt, null, 'the step has not ended while a process of the turn runs');
 
   const pids = [start.ppid, start.pid, shell.shellPid, shell.childPid];
   await waitFor(() => pids.every(pid => !alive(pid)), 10000, 'every process of the turn to end', runtime.log);
@@ -271,11 +280,10 @@ test('REQ-13: a writer cancelled while its shell, started in a new session, runs
   const log = fs.readFileSync(logFile, 'utf8');
   assert.doesNotMatch(log, /LATE RESULT/, 'nor in the step\'s output file');
   assert.match(log, /output after this point is not kept/);
-  assert.equal(fs.readFileSync(path.join(repo.checkout, 'edit.txt'), 'utf8'), 'partial edit\n', 'the edit stays in the checkout');
+  assert.equal(fs.readFileSync(path.join(tree, 'edit.txt'), 'utf8'), 'partial edit\n', 'the edit stays in the working tree');
+  assert.equal(gitIn(repo.checkout, 'status', '--porcelain'), '', 'and not in the checkout');
 
-  const released = await waitFor(() => ours().find(l => l.method === 'DELETE' && l.status === 200), 10000, 'the lock\'s release', runtime.log);
-  assert.equal(released.answer.released, true);
-  assert.ok(released.at >= late.at + 1500 - 50, 'released after the grace period, once the processes were gone');
+  assert.ok(Date.parse(step.endedAt) >= late.at + 1500 - 50, 'ended after the grace period, once the processes were gone');
   assert.match(runtime.log(), /The cancelled turn on .* ended: \d+ processes gone/);
   await sleep(500);
   assert.deepEqual(await statuses(redis, ctx.project, ctx.taskId), [], 'a cancelled work item gets no task status');
@@ -618,15 +626,13 @@ test('Concurrent Sessions REQ-05: a directory whose recorded process id now name
 // The step's output file is in place before the turn opens it: Core's answer
 // to the step's start is held until it is.
 function outputFileOf(ctx, taskId, place) {
-  const lockHook = core.hooks.afterWrite;
   core.hooks.afterWrite = async write => {
-    lockHook(write);
     if (write.method !== 'POST' || write.path !== `/a2a/tasks/${taskId}/steps` || write.status !== 201) return;
     const steps = path.join(ctx.home.dir, 'tmp', 'vertair-threads', taskId, 'steps');
     fs.mkdirSync(steps, { recursive: true });
     place(path.join(steps, `${write.answer.id}.log`));
   };
-  return () => { core.hooks.afterWrite = lockHook; };
+  return () => { core.hooks.afterWrite = null; };
 }
 
 for (const [what, place, error] of [

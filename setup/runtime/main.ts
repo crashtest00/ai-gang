@@ -20,11 +20,14 @@
 //   VERTAIR_RUNTIME_TIMINGS a JSON object overriding the timings below, in
 //                           milliseconds; for tests
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { checkoutDir } from './checkout.ts';
 import { createCoreClient, readProjectToken } from './core-client.ts';
 import { removeHomeSkills } from './launch.ts';
 import { createLoop } from './loop.ts';
 import { createQueue } from './queue.ts';
+import { checkLeftTrees, removeEndedTrees, treesRoot } from './trees.ts';
 import { endLeftTurn } from './turn.ts';
 
 const require = createRequire(import.meta.url);
@@ -48,6 +51,9 @@ const DEFAULT_TIMINGS = {
   streamLeaseMs: 35 * 60 * 1000,
   streamReclaimMs: 60 * 1000,
   streamRetryDelayMs: 10 * 60 * 1000,
+  // The time between two passes over the writers' working trees (Writer
+  // Working Trees REQ-04).
+  treePassMs: 10 * 60 * 1000,
 };
 
 function timings() {
@@ -119,12 +125,33 @@ async function main() {
   }
 
   const consumerName = process.env.HOSTNAME || `${projectName}-container`;
+  const holder = `${consumerName}/${process.pid}/${crypto.randomUUID().slice(0, 8)}`;
+  let stopping = false;
+
+  // The writers' working trees (Writer Working Trees REQ-04, REQ-05). Those an
+  // earlier runtime left in use are freed or held, after the sweep has ended
+  // what it could, and the first pass removes those of items that left flight,
+  // both before the first consumer starts.
+  if (checkoutDir() && !fs.existsSync(treesRoot())) {
+    console.error(`[runtime] There is no trees directory at ${treesRoot()}: every writer of this project fails until its compose file mounts one`);
+  }
+  const passOverTrees = () => removeEndedTrees({ core, holder: `${holder}/trees`, leaseTtlMs: config.leaseTtlMs, stopping: () => stopping });
+  await checkLeftTrees();
+  await passOverTrees();
+  let pass: Promise<void> = Promise.resolve();
+  let passTimer: NodeJS.Timeout;
+  const nextPass = () => {
+    passTimer = setTimeout(() => { pass = passOverTrees().then(nextPass); }, config.treePassMs);
+    passTimer.unref();
+  };
+  nextPass();
+
   const loop = createLoop({
     core,
     project,
     redisHost,
     token,
-    holder: `${consumerName}/${process.pid}/${crypto.randomUUID().slice(0, 8)}`,
+    holder,
     timings: config,
     async report(envelope, status, messageId) {
       const statusEnvelope = buildEnvelope({
@@ -143,7 +170,6 @@ async function main() {
   const handler = createQueue({ project, runDispatch: envelope => loop.runDispatch(envelope) });
 
   const consumers: any[] = [];
-  let stopping = false;
   // An orderly stop (Concurrent Sessions REQ-11): no further entry is
   // started, every running handler is waited for, and only then is the
   // connection that carries their acknowledgements closed.
@@ -152,7 +178,8 @@ async function main() {
     stopping = true;
     console.log('[runtime] Shutting down — stopping consumers cleanly');
     loop.stop();
-    await Promise.all(consumers.map(c => c.stop()));
+    clearTimeout(passTimer);
+    await Promise.all([pass, ...consumers.map(c => c.stop())]);
     await client.quit();
     process.exit(0);
   };

@@ -6,9 +6,13 @@
 // together when the plan says `parallel`. Once they are settled, the driver
 // stays until the plan's `until` holds (a value is set, or every child of a
 // thread has ended and its completion reached the parent), so a child thread
-// that outlives its parent's session runs to its end. Prints the reports the
-// loop published as JSON.
+// that outlives its parent's session runs to its end. Each dispatch that is
+// settled, its report published, is marked by the file `settled-<thread>` in
+// the temporary directory, which the test module's child can wait for. Prints
+// the reports the loop published as JSON.
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createCoreClient } from '../core-client.ts';
 import { createLoop } from '../loop.ts';
 
@@ -43,6 +47,7 @@ async function run(dispatch: any) {
     while (!loop.injectMessage(dispatch.envelope.taskId, item.message)) await sleep(10);
   }
   await running;
+  fs.writeFileSync(path.join(os.tmpdir(), `settled-${dispatch.envelope.taskId}`), '');
 }
 
 if (plan.parallel) await Promise.all(plan.dispatches.map(run));

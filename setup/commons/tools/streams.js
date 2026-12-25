@@ -547,11 +547,26 @@ function createConsumer(client, {
     }
   }
 
-  async function loop() {
-    await ensureGroup(client, stream, group);
-    readClient = client.duplicate();
-    readClient.on('error', err => console.error(`[streams] read connection error on ${stream}:`, err.message));
-    await readClient.connect();
+  // `settled` is called once the first read is about to go out on an open
+  // connection, or once it is known that it will not be soon: the first
+  // attempt to connect failed (the client goes on trying), or the loop was
+  // stopped or failed before that.
+  async function loop(settled) {
+    try {
+      await ensureGroup(client, stream, group);
+      if (!running) return; // stop() found no readClient to close
+      readClient = client.duplicate();
+      readClient.on('error', err => {
+        console.error(`[streams] read connection error on ${stream}:`, err.message);
+        settled();
+      });
+      await readClient.connect();
+    } catch (err) {
+      if (!running) return; // stop() closed readClient while it was connecting
+      throw err;
+    } finally {
+      settled();
+    }
 
     while (running) {
       let response;
@@ -598,13 +613,18 @@ function createConsumer(client, {
         }
       }
     },
+    // Returns once the consumer reads: its read connection is open, so an
+    // entry added from here on can come to it. While Redis refuses that
+    // connection, returns after the first attempt instead, and the consumer
+    // reads as soon as a later attempt succeeds.
     async start() {
       if (loopPromise) return;
       running = true;
       await ensureGroup(client, stream, group);
       if (!running) return; // stopped meanwhile
-      loopPromise = loop();
+      const settled = new Promise(resolve => { loopPromise = loop(resolve); });
       reclaimTimer = setInterval(() => { reclaimStale(); }, reclaimIntervalMs);
+      await settled;
     },
     // Hand over no further entry, and return once every handler that was
     // called has returned and its entry is settled. Their heartbeats go on
