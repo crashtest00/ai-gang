@@ -49,7 +49,10 @@ OPEN = 'open'
 
 LIST_PARAMETERS = ('project', 'assignee', 'state')
 LIST_VALUES = {'assignee': ('me',), 'state': ('open', 'all')}
-ANSWER_KEYS = {'option', 'reason', 'relay'}
+ANSWER_KEYS = {'option', 'own', 'reason', 'relay'}
+# REQ-14: the fixed start of an own answer's comment. It keeps an answer such
+# as "2 containers at most" from being read as option 2.
+OWN_ANSWER_START = 'Own answer: '
 PUT_TEXTS = ('project', 'assignee', 'question', 'block')
 PUT_KEYS = {'id', 'rePresents', *PUT_TEXTS}
 PUT_PERMISSION = 'workitems.add_workitem'
@@ -168,6 +171,7 @@ def _decision_bodies(items: list[WorkItem]) -> list[dict]:
         since = status_since.get(task.id)
         bodies.append({
             **shared,
+            'decisionNumber': item.decision_number,
             'comments': [serialize_comment(comment) for comment in comments.get(item.id, [])],
             'outcome': outcome,
             'answer': None if not answers else {
@@ -244,16 +248,34 @@ def _put_by(decision_id) -> str | None:
             .order_by('occurred_at').values_list('actor', flat=True).first())
 
 
+def _own_answer(own) -> str:
+    """REQ-14: the comment of an own answer."""
+    if not isinstance(own, str) or not own.strip() or not _is_storable(own):
+        raise _malformed('Your own answer must be text that is not blank.')
+    if store._is_need_more_info(own):
+        # Core refuses a record of this text, so the decision would be stuck.
+        raise _malformed('To ask for more information, choose the Need more info option instead.')
+    return OWN_ANSWER_START + own.strip()
+
+
 def _answer_body(request) -> tuple[str, bool]:
-    """The comment's text and whether the answer is relayed (REQ-06)."""
+    """The comment's text and whether the answer is relayed (REQ-06, REQ-14).
+    The body holds exactly one of ``option`` and ``own``."""
     body = _body(request, ANSWER_KEYS)
-    option, reason, relay = body.get('option'), body.get('reason', ''), body.get('relay', False)
+    relay = body.get('relay', False)
+    if ('option' in body) == ('own' in body):
+        raise _malformed('The answer must hold exactly one of option and own.')
+    if 'own' in body and 'reason' in body:
+        raise _malformed('An own answer takes no reason. Put your words in own.')
+    if not isinstance(relay, bool):
+        raise _malformed('The key relay takes only true or false.')
+    if 'own' in body:
+        return _own_answer(body['own']), relay
+    option, reason = body['option'], body.get('reason', '')
     if isinstance(option, bool) or not isinstance(option, int) or option < 1:
         raise _malformed('The option must be a whole number above zero.')
     if not isinstance(reason, str) or not _is_storable(reason):
         raise _malformed('The reason must be text.')
-    if not isinstance(relay, bool):
-        raise _malformed('The key relay takes only true or false.')
     reason = reason.strip()
     return f'{option}. {reason}' if reason else str(option), relay
 

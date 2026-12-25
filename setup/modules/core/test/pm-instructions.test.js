@@ -65,3 +65,20 @@ test('adjudicating: an outside session\'s decision answered Need more info stays
   assert.match(step, /`update-open-decision` with no `--close`, whose `--text` says that the answer was `Need more info` and that whoever asked will put the decision again/);
   assert.match(step, /The decision stays open\. Report `completed`, and skip the steps below/);
 });
+
+test('adjudicating: an own answer is never read as an option (Decision Card REQ-14)', () => {
+  const step = part(ADJUDICATING, '### 1. Find the answer', '### 2a.');
+  assert.match(step, /A comment that starts with `Own answer: ` is an \*\*own answer\*\*/);
+  assert.match(step, /An own answer names no option, even when its text starts with a number/);
+  assert.match(step, /and it is not `Need more info`, so 2a and 2b do not apply to it\. Record it by \[2c\]/);
+});
+
+test('adjudicating: an own answer is recorded as an added option, chosen, and closed (Decision Card REQ-14)', () => {
+  const step = part(ADJUDICATING, '### 2c. An own answer: write the record', '## Handing Over the Replacement');
+  assert.match(step, /one more option added after every row of the menu\. Its `number` is the next one after the menu's last row, its `whatHappens` is the own answer's text verbatim, its `example` is left out, and its `cost` is `Not stated: the owner's own answer`/);
+  assert.match(step, /`chosen`: the added option's number\. `menuPick` stays the number in the menu's `My pick` line/);
+  assert.match(step, /`reason`: `no reason given`/);
+  assert.match(step, /read it back and close the open decision as in 2a/);
+  assert.match(step, /its description quotes the own answer verbatim after the replacement text/);
+  assert.match(step, /You MUST NOT change the own answer's text, in the record or in that quotation, and MUST NOT match it to a similar option/);
+});

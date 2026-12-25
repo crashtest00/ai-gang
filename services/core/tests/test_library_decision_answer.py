@@ -373,3 +373,99 @@ def test_req10_a_comment_by_any_other_caller_has_a_null_relayed_by(lib):
     store.append_comment(item, 'alice', 'a comment')
     [comment] = alice.get(f'/api/work-items/{item}').json()['comments']
     assert comment['relayed_by'] is None
+
+
+# ----------------------------------------------------------------- REQ-14
+
+def test_req14_an_own_answer_is_one_comment_and_readies_the_record_task(lib):
+    alice = person()
+    decision, [task] = new_decision()
+
+    response = answer(alice, decision, {'own': 'Mark items deleted, and keep the rows'})
+
+    assert response.status_code == 200, response.content
+    assert the_comment() == ('alice', 'Own answer: Mark items deleted, and keep the rows', None)
+    assert status_of(task) == 'ready'
+    body = response.json()
+    assert body == read_decision(alice, decision)
+    assert (body['outcome'], body['answer']['body']) == (
+        'answer-taken', 'Own answer: Mark items deleted, and keep the rows')
+
+
+@pytest.mark.parametrize('own, text', [
+    ('2 containers at most', 'Own answer: 2 containers at most'),
+    ('  two  lines,\nkept é \n', 'Own answer: two  lines,\nkept é'),
+    ('Need more info, and a budget', 'Own answer: Need more info, and a budget'),
+])
+def test_req14_the_own_answers_text_keeps_its_fixed_start_and_is_trimmed(lib, own, text):
+    alice = person()
+    decision, _ = new_decision()
+    assert answer(alice, decision, {'own': own}).status_code == 200
+    assert the_comment() == ('alice', text, None)
+
+
+@pytest.mark.parametrize('body', [
+    {'option': 1, 'own': 'x'}, {'own': ' '}, {'own': ''}, {'own': 'x', 'reason': 'y'}, {'own': 'x', 'reason': ''},
+    {'own': 3}, {'own': None}, {'own': ['x']}, {'own': 'a\0b'}, {'own': '\ud800'}, {'own': 'x', 'relay': 'true'},
+    {'reason': 'y'}, {},
+])
+def test_req14_a_malformed_own_answer_answers_400_and_writes_nothing(lib, body):
+    alice = person()
+    decision, [task] = new_decision()
+    refused(answer(alice, decision, body), 400, 'INVALID_REQUEST')
+    assert status_of(task) == 'proposed'
+
+
+@pytest.mark.parametrize('own', ['Need more info', ' need  MORE info ', 'NEED MORE INFO'])
+def test_req14_an_own_answer_of_need_more_info_answers_400_and_names_the_option(lib, own):
+    alice = person()
+    decision, [task] = new_decision()
+    message = refused(answer(alice, decision, {'own': own}), 400, 'INVALID_REQUEST')
+    assert 'Need more info option' in message
+    assert status_of(task) == 'proposed'
+
+
+@pytest.mark.parametrize('first, second', [
+    ({'option': 1}, {'own': 'my words'}), ({'own': 'my words'}, {'option': 1}),
+    ({'own': 'my words'}, {'own': 'other words'}),
+])
+def test_req14_an_answer_after_an_answer_answers_409(lib, first, second):
+    alice = person()
+    decision, _ = new_decision()
+    assert answer(alice, decision, first).status_code == 200
+    refused(answer(alice, decision, second), 409, 'ALREADY_ANSWERED', comments=1)
+
+
+def test_req14_another_persons_own_answer_answers_403(lib):
+    person()
+    bob = person('bob')
+    decision, [task] = new_decision()
+    refused(answer(bob, decision, {'own': 'my words'}), 403, 'NOT_THE_ASSIGNEE')
+    assert status_of(task) == 'proposed'
+
+
+def test_req14_a_relayed_own_answer_names_the_owner_and_the_session(lib, pm_agents):
+    alice, session = person(), manager()
+    decision = put_decision(session)
+
+    response = answer(session, decision, {'own': 'Mark items deleted, and keep the rows', 'relay': True})
+
+    assert response.status_code == 200, response.content
+    assert the_comment() == ('alice', 'Own answer: Mark items deleted, and keep the rows', 'manager')
+    body = response.json()
+    assert (body['answer']['author'], body['answer']['relayedBy']) == ('alice', 'manager')
+    assert body['recordTask']['status'] == 'ready'
+
+
+def test_req14_a_relayed_own_answer_by_the_user_assignee_answers_403(lib, pm_agents):
+    alice, session = person(), manager()
+    decision = put_decision(session)
+    refused(answer(alice, decision, {'own': 'my words', 'relay': True}), 403, 'MAY_NOT_RELAY')
+
+
+def test_req13_an_answer_returns_the_decisions_number_unchanged(lib):
+    alice = person()
+    decision, _ = new_decision()
+    number = read_decision(alice, decision)['decisionNumber']
+    assert answer(alice, decision, {'own': 'my words'}).json()['decisionNumber'] == number
+

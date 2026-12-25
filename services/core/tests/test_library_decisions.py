@@ -25,7 +25,7 @@ from workitems.models import AccessLog, WorkItem
 
 __all__ = ['lib']
 
-ADDED = {'comments', 'outcome', 'answer', 'recordTask', 'record', 'rePresentedBy'}
+ADDED = {'decisionNumber', 'comments', 'outcome', 'answer', 'recordTask', 'record', 'rePresentedBy'}
 
 
 def listed(client: Client, query: str = '') -> list[dict]:
@@ -375,3 +375,86 @@ def test_req02_a_custom_status_whose_baseline_is_proposed_is_answer_taken(lib):
     decision, [task] = new_decision()
     set_status(task, 'queued')
     assert read_decision(alice, decision)['outcome'] == 'answer-taken'
+
+
+# ----------------------------------------------------------------- REQ-13
+
+def number_of(item_id: str):
+    return WorkItem.objects.get(pk=item_id).decision_number
+
+
+def test_req13_each_decision_gets_the_next_number_and_every_read_returns_it(lib):
+    alice = person()
+    decisions = [new_decision()[0] for _ in range(3)]
+    numbers = [number_of(decision) for decision in decisions]
+    assert numbers[0] >= 1 and numbers == [numbers[0], numbers[0] + 1, numbers[0] + 2]
+    listed_numbers = {entry['id']: entry['decisionNumber'] for entry in listed(alice, '?state=all')}
+    for decision, number in zip(decisions, numbers):
+        assert read_decision(alice, decision)['decisionNumber'] == number
+        assert listed_numbers[decision] == number
+        assert isinstance(number, int) and not isinstance(number, bool)
+
+
+def test_req13_one_series_covers_every_project(lib):
+    """A decision in another project still takes the next number of the one
+    series. The project is moved as REQ-01's project filter test moves it."""
+    person()
+    first, [task] = new_decision()
+    WorkItem.objects.filter(id__in=[first, task]).update(project='elsewhere')
+    second, _ = new_decision()
+    assert number_of(second) == number_of(first) + 1
+
+
+def test_req13_only_the_item_a_records_link_points_to_is_numbered(lib):
+    person()
+    decision, [task] = new_decision()
+    blocker, story = new_item(), new_item(type='story')
+    store.create_link(blocker, story, 'blocks', actor='tester')
+    assert number_of(decision) is not None
+    assert (number_of(task), number_of(blocker), number_of(story)) == (None, None, None)
+
+
+def test_req13_a_second_records_link_to_the_same_decision_changes_nothing(lib):
+    person()
+    decision, tasks = new_decision(task_statuses=('proposed', 'proposed'))
+    number = number_of(decision)
+    store.create_link(tasks[0], decision, store.RECORDS_LINK_TYPE, actor='tester')
+    later, _ = new_decision()
+    assert number_of(decision) == number
+    assert number_of(later) == number + 1
+
+
+def test_req13_the_number_stays_after_an_answer_a_close_and_a_reassignment(lib):
+    alice = person()
+    person('bob')
+    decision, _ = new_decision()
+    number = number_of(decision)
+    store.append_comment(decision, 'alice', '1')
+    set_status(decision, 'done')
+    store.assign_work_item(decision, user='bob', actor='admin')
+    assert number_of(decision) == number
+    assert read_decision(alice, decision)['decisionNumber'] == number
+
+
+def test_req13_the_lock_key_is_fixed_and_unlike_every_other_advisory_lock_key():
+    from library import gitrepo
+    assert isinstance(store.DECISION_NUMBER_LOCK_KEY, int)
+    assert -2 ** 63 <= store.DECISION_NUMBER_LOCK_KEY < 2 ** 63
+    assert store.DECISION_NUMBER_LOCK_KEY != gitrepo.LOCK_KEY
+
+
+def test_req13_the_column_is_written_only_by_create_link_and_the_migration():
+    """Every assignment of ``decision_number`` in Core's code, outside the
+    tests, is in ``store._number_decision`` or in migration 0021."""
+    import pathlib
+    import re
+    core = pathlib.Path(__file__).resolve().parent.parent
+    writers = set()
+    for path in core.rglob('*.py'):
+        if 'tests' in path.relative_to(core).parts:
+            continue
+        text = re.sub(r'(?m)^\s*decision_number = models\.\w+Field\(.*$', '', path.read_text(encoding='utf-8'))
+        if re.search(r'decision_number\s*=(?!=)', text):
+            writers.add(path.relative_to(core).as_posix())
+    assert writers == {'workitems/store.py', 'workitems/migrations/0021_decision_number.py'}
+

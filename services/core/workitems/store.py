@@ -58,7 +58,8 @@ from datetime import datetime
 from typing import Any, Optional
 from urllib.parse import urlsplit, urlunsplit
 
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, connection, models, transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from artifacts.models import Artifact
@@ -1619,6 +1620,20 @@ def _append_comment_core(work_item_id, author: str, body: str, *, reference_file
 # migration. It is not a dependency: `_unblock_dependents` reads `blocks` only.
 RECORDS_LINK_TYPE = 'records'
 
+# decision-card.md REQ-13: the key of the transaction-level advisory lock that
+# a `records` link takes before it looks for an existing link or inserts one,
+# so two decisions put at once get two numbers. Eight ASCII bytes read as a
+# signed 64-bit integer, unlike every other advisory lock key in Core.
+DECISION_NUMBER_LOCK_KEY = int.from_bytes(b'decisnum', 'big', signed=True)
+
+
+def _number_decision(work_item_id) -> None:
+    """REQ-13: give the item a `records` link points to the next decision
+    number, only where it has none. The caller holds
+    `DECISION_NUMBER_LOCK_KEY` until its transaction ends."""
+    highest = WorkItem.objects.aggregate(highest=Max('decision_number'))['highest'] or 0
+    WorkItem.objects.filter(id=work_item_id, decision_number__isnull=True).update(decision_number=highest + 1)
+
 
 def _ready_record_tasks_on_answer(item: WorkItem, author: str) -> None:
     """PM Agents REQ-17: when the open decision's User Assignee comments,
@@ -1688,6 +1703,12 @@ def _create_link_core(from_work_item_id, to_work_item_id, link_type: str, *,
     if not from_item or not to_item:
         raise ValidationError('createLink: both work items must exist')
 
+    if link_type == RECORDS_LINK_TYPE:
+        # REQ-13: the lock comes before the lookup and before the insert.
+        # Taken after either, two puts at once can deadlock.
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT pg_advisory_xact_lock(%s)', [DECISION_NUMBER_LOCK_KEY])
+
     existing = WorkItemLink.objects.filter(
         from_work_item_id=from_work_item_id, to_work_item_id=to_work_item_id, link_type=link_type,
     ).first()
@@ -1700,6 +1721,8 @@ def _create_link_core(from_work_item_id, to_work_item_id, link_type: str, *,
         id=uuid.uuid4(), from_work_item_id=from_work_item_id, to_work_item_id=to_work_item_id,
         link_type=link_type, created_at=timezone.now(),
     )
+    if link_type == RECORDS_LINK_TYPE:
+        _number_decision(to_work_item_id)
     _append_history(to_work_item_id, 'work_item_link', None, f'{link_type}:{from_work_item_id}', actor or 'system')
     _write_outbox_event(
         project=from_item.project, event_type='work_item.link_created', work_item_id=to_work_item_id,
