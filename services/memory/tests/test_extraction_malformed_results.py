@@ -95,6 +95,26 @@ def test_a_result_that_breaks_the_contract_is_a_recorded_failure(core, spool_dir
     assert record.failure_reason
 
 
+def test_a_failure_whose_reason_is_only_nul_is_stored_with_the_fixed_reason(core, spool_dir, redis_events, settings):
+    # BF-086: cleaning removes every character, and the database refuses an empty reason.
+    raw = json.dumps({'outcome': 'failed', 'format': 'pdf', 'reason': '\x00\x00\x00'})
+    artifact_id = _run_through_worker(core, spool_dir, settings, raw)
+    record = ExtractionRecord.objects.get(artifact_id=artifact_id)
+    assert (record.outcome, record.format, record.failure_reason) == ('failed', 'pdf', jobs.NO_REASON_GIVEN)
+
+
+@pytest.mark.parametrize('result, expected', [
+    ({'outcome': 'failed', 'format': 'p\x00df', 'reason': 'encrypted'}, ('failed', 'pdf', 'encrypted')),
+    ({'outcome': 'extracted', 'format': 'p\x00df', 'text': 'words'}, ('extracted', 'pdf', None)),
+])
+def test_a_nul_in_the_format_is_removed_and_the_record_is_stored(
+        core, spool_dir, redis_events, settings, result, expected):
+    # BF-086: the format is cleaned the same way as the reason.
+    artifact_id = _run_through_worker(core, spool_dir, settings, json.dumps(result))
+    record = ExtractionRecord.objects.get(artifact_id=artifact_id)
+    assert (record.outcome, record.format, record.failure_reason) == expected
+
+
 def test_the_extractor_child_replaces_a_surrogate_it_cannot_encode(tmp_path, monkeypatch):
     from extractor import child
     from extractor.formats import Extracted
