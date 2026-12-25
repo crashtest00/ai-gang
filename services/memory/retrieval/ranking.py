@@ -223,7 +223,7 @@ def _lexical(question: str, scope: Optional[str], params: Params) -> tuple[list[
                      f'FROM ({hits}) AS hit GROUP BY id) AS matches '
                      'JOIN index_unit AS u ON u.id = matches.id WHERE u.current ')
             if scope is not None:
-                inner += 'AND u.scope = %s '
+                inner += 'AND scope = %s '
                 args.append(scope)
             sql = ('SELECT id, source_class, scope, source_key, work_item_id, reference, text, written_at, '
                    'matched, terms FROM (SELECT *, row_number() OVER '
