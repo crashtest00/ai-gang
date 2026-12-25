@@ -489,3 +489,19 @@ test('RB REQ-13: backend, frontend and DevOps tell the agent that an old list in
     assert.match(instructionText(name), /A list of folders, start files or agents in (it|that file) may be out of date\. Check the tree, and do not update such a list\./, name);
   }
 });
+
+test('RB REQ-14: the Refinement Agent requests no delivery and still names and declares each artifact\'s path', () => {
+  const text = instructionText('refinement-agent.md');
+  assert.doesNotMatch(text, /request-artifact|[Rr]equesting|request its delivery|artifact delivery/);
+  assert.match(text, /The agent that builds the subtask requests the file itself, at that path\./);
+  assert.ok(text.includes('--artifact-link'));
+});
+
+test('RB REQ-14: each building agent requests the artifacts its work needs before it starts', () => {
+  for (const name of ['backend-agent.md', 'frontend-agent.md', 'devops-agent.md']) {
+    const text = instructionText(name).replace(/\s+/g, ' ');
+    assert.match(text, /Before you start the work, request each linked artifact your work needs\. When the description names a path for it, request it at that path\./, name);
+    assert.doesNotMatch(text, /may request it directly/, name);
+    assert.ok(text.includes('request-artifact.js $PROJECT_NAME <artifact-id> <requested-path>'), name);
+  }
+});

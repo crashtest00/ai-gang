@@ -92,6 +92,7 @@ function runHelper(args, extraEnv = {}) {
   return new Promise(resolve => {
     const env = { ...process.env, REDIS_HOST: '127.0.0.1', REDIS_PORT: REDIS_PORT, PROJECT_NAME: 'test-project' };
     delete env.AGENT_DISPLAY_NAME;
+    delete env.VERTAIR_TREE_ID;
     Object.assign(env, extraEnv);
     execFile('node', [HELPER_PATH, ...args], { env, timeout: 15000 }, (err, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr });
@@ -187,6 +188,28 @@ test('destinationRepo is the project name unmodified — never lowercased', asyn
   const result = await helperPromise;
   assert.equal(result.code, 0);
 });
+
+// Writer Working Trees REQ-10. An empty value is sent as it is, so that the
+// librarian refuses it; left out, the file would land in the shared `src`.
+for (const [label, env, expected] of [
+  ['a writer\'s session sends the name of its tree as treeId', { VERTAIR_TREE_ID: 'wi-1%2Ea' }, 'wi-1%2Ea'],
+  ['an empty VERTAIR_TREE_ID is sent, not dropped', { VERTAIR_TREE_ID: '' }, ''],
+  ['a session with no tree sends no treeId', {}, undefined],
+]) {
+  test(`WT REQ-10: ${label}`, async () => {
+    const cursor = await lastId(REQUEST_STREAM);
+    const artifactId = crypto.randomUUID();
+
+    const helperPromise = runHelper(['proj-alpha', artifactId, 'mockup.png', '--timeout-ms', '4000'], env);
+    const request = await awaitRequestEnvelope(cursor, artifactId);
+    assert.equal(request.payload.treeId, expected);
+    assert.equal('treeId' in request.payload, expected !== undefined);
+    assert.equal(request.payload.destinationRepo, 'proj-alpha');
+
+    await publishResponse({ correlationId: request.messageId, status: 'delivered', path: 'mockup.png', action: 'copied' });
+    assert.equal((await helperPromise).code, 0);
+  });
+}
 
 test('AGENT_DISPLAY_NAME wins over PROJECT_NAME for requestedBy when both are set', async () => {
   const cursor = await lastId(REQUEST_STREAM);

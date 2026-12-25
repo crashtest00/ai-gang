@@ -81,9 +81,11 @@ repository is a payload field, so there is exactly one place it is stated.
 | `destinationRepo` | yes | The repository to deliver into — see "Repositories" below. |
 | `requestedPath` | yes | Where the requester *wants* it, repository-relative. Not where it ends up: that is the answer (REQ-04). |
 | `taskId` | no | The work item or A2A task this is for. Echoed back, and recorded. |
+| `treeId` | no | The writer's working tree. When it is present, the file goes to `<project>/trees/<treeId>` and every returned path is relative to that tree. A value that names no tree is answered `unknown_destination_repo`, never delivered into `src`. |
 
 `librarian.md` REQ-01 names these fields `requested_by`, `artifact_id`,
-`destination_repo`, `requested_path` and `task_id`. Every other payload on
+`destination_repo`, `requested_path` and `task_id`; `tree_id` comes from Writer
+Working Trees REQ-10. Every other payload on
 this platform is camelCase, so the librarian **publishes camelCase and
 accepts either spelling** on the way in. A requester written from the
 specification's words works, and so does one written to the convention.

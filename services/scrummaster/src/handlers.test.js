@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 
 require('../test/support/agentDocs').useAgentDocs();
 process.env.PROJECTS_CONFIG_PATH = path.join(__dirname, '../config/projects.json');
@@ -15,7 +16,7 @@ const jenkins = require('./jenkins');
 const canonicalWorkItems = require('./canonicalWorkItems');
 const taskStore = require('./a2a/taskStore');
 const schema = require('./a2a/schema');
-const { dispatchTask, handleDone, handleReleaseRequested, handleReleaseAbandoned } = require('./handlers');
+const { dispatchTask, handleDone, handleReleaseRequested, handleReleaseAbandoned, findBlockedMarker } = require('./handlers');
 
 // The shape dispatchConsumer.js's issueLikeFromCanonical builds, which from
 // v5.1 is the only issue-like object any dispatch path passes in: `key` is the
@@ -235,6 +236,81 @@ test('every agent role document teaches the marker format findBlockedMarker sear
     assert.doesNotMatch(doc, /BLOCKED GANG-/,
       `${name} must not teach a marker keyed on a tracker key`);
   }
+});
+
+// Writer Working Trees REQ-11 — the marker is read from the work item's own
+// tree. `files` maps a path under the projects mount to its content.
+function projectsMount(t, files, items = { 'wi-1': 'hello-web', 'wi-2': 'hello-web' }) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'blocked-marker-')));
+  const before = process.env.PROJECTS_BASE_PATH;
+  process.env.PROJECTS_BASE_PATH = root;
+  t.after(() => {
+    if (before === undefined) delete process.env.PROJECTS_BASE_PATH;
+    else process.env.PROJECTS_BASE_PATH = before;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  for (const [file, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), content);
+  }
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async (id) => (items[id] ? { id, project: items[id] } : null));
+  return root;
+}
+
+test('WT REQ-11: each of two trees gives its own marker, with a path relative to the tree', async (t) => {
+  const both = '// BLOCKED wi-1 merged long ago\n// BLOCKED wi-2 merged long ago\n';
+  projectsMount(t, {
+    'hello-web/trees/wi-1/src/auth.js': 'one\n  // BLOCKED wi-1 waiting for: the auth endpoint\n',
+    'hello-web/trees/wi-2/lib/pay.js': '# BLOCKED wi-2 which currency?\n',
+    'hello-web/src/old.js': both,
+  });
+
+  assert.deepEqual(await findBlockedMarker('wi-1'),
+    { file: 'src/auth.js', line: 2, text: '// BLOCKED wi-1 waiting for: the auth endpoint' });
+  assert.deepEqual(await findBlockedMarker('wi-2'),
+    { file: 'lib/pay.js', line: 1, text: '# BLOCKED wi-2 which currency?' });
+});
+
+test('WT REQ-11: a marker in src, in another item\'s tree or in another project is not found', async (t) => {
+  const marker = '// BLOCKED wi-1 question\n';
+  projectsMount(t, {
+    'hello-web/src/a.js': marker,
+    'hello-web/trees/wi-2/a.js': marker,
+    'hello-web/trees/wi-1.json': marker,
+    'hello-desktop/trees/wi-1/a.js': marker,
+  });
+  assert.equal(await findBlockedMarker('wi-1'), null, 'the item has no tree');
+
+  projectsMount(t, { 'hello-web/src/a.js': marker, 'hello-web/trees/wi-2/a.js': marker, 'hello-web/trees/wi-1/a.js': 'clean\n' });
+  assert.equal(await findBlockedMarker('wi-1'), null, 'the item has a tree with no marker');
+});
+
+test('WT REQ-11: a marker quoted in git\'s own files is not the marker', async (t) => {
+  projectsMount(t, {
+    'hello-web/trees/wi-1/.git/COMMIT_EDITMSG': 'BLOCKED wi-1 in a commit message\n',
+    'hello-web/trees/wi-1/z.js': '// BLOCKED wi-1 the real one\n',
+  });
+  assert.equal((await findBlockedMarker('wi-1')).file, 'z.js');
+});
+
+test('WT REQ-11: a link in place of the tree is not followed', async (t) => {
+  const root = projectsMount(t, { 'hello-web/trees/wi-2/a.js': '// BLOCKED wi-1 question\n' });
+  fs.symlinkSync('wi-2', path.join(root, 'hello-web/trees/wi-1'));
+  assert.equal(await findBlockedMarker('wi-1'), null);
+});
+
+test('WT REQ-11: the tree is found by the encoded id, and the id is searched as plain text', async (t) => {
+  const id = '../a.b c';
+  projectsMount(t, {
+    'hello-web/trees/%2E%2E%2Fa%2Eb%20c/a.js': `// BLOCKED ../aXb c no\n// BLOCKED ${id} yes\n`,
+    'hello-web/a.b c/a.js': `// BLOCKED ${id} outside\n`,
+  }, { [id]: 'hello-web' });
+  assert.deepEqual(await findBlockedMarker(id), { file: 'a.js', line: 2, text: `// BLOCKED ${id} yes` });
+});
+
+test('WT REQ-11: an item that Core does not know has no marker', async (t) => {
+  projectsMount(t, { 'hello-web/trees/wi-9/a.js': '// BLOCKED wi-9 question\n' });
+  assert.equal(await findBlockedMarker('wi-9'), null);
 });
 
 // Durable A2A Message Record REQ-04 — a controlled reopen turns every `failed`

@@ -100,6 +100,16 @@ test('no builder labels the work item\'s own id as a tracker key', () => {
   }
 });
 
+test('WT REQ-11: the unblock prompt names the marker\'s file by its path in the working tree', () => {
+  const marker = { file: 'src/auth.js', line: 42, text: '// BLOCKED wi-1 waiting for the endpoint' };
+  const found = buildUnblockPrompt(baseIssue(), AGENT, TASK, MESSAGE, marker);
+  assert.ok(found.includes('\nFile: src/auth.js\nLine: 42\nYour note: // BLOCKED wi-1 waiting for the endpoint\n'), found);
+
+  const none = buildUnblockPrompt(baseIssue(), AGENT, TASK, MESSAGE, null);
+  assert.ok(none.includes('(No BLOCKED marker found in codebase'), none);
+  assert.doesNotMatch(none, /^File: /m);
+});
+
 test('buildUnblockPrompt and buildRetryPrompt render the same reference lines — one shared builder', () => {
   const issue = baseIssue({
     specificationLink: { artifactId: 'art-spec-2', requirementId: 'REQ-3' },

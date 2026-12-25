@@ -83,7 +83,8 @@ function buildTaskPrompt(issue, agent, context = {}) {
 }
 
 // Build the Claude Code prompt for an unblocked (continuation) A2A dispatch.
-// blockedMarker: { file, line, text } or null
+// blockedMarker: { file, line, text } or null; `file` is relative to the
+// working tree, which is the agent's working directory.
 // retrieved (optional): what dispatchContext.js assembled for this dispatch.
 function buildUnblockPrompt(issue, agent, task, message, blockedMarker, retrieved) {
   const lines = [];
