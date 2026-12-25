@@ -67,14 +67,17 @@ MAX_COLLISION_ATTEMPTS = 200
 
 @dataclass(frozen=True)
 class DeliveryRequest:
-    """REQ-01's field contract, parsed. ``task_id`` is the only optional
-    one."""
+    """REQ-01's field contract, parsed. ``task_id`` and ``tree_id`` are the
+    optional ones."""
 
     requested_by: str
     artifact_id: str
     destination_repo: str
     requested_path: str
     task_id: Optional[str] = None
+    # The writer's working tree (Writer Working Trees REQ-10), as it came:
+    # ``paths.resolve_repository`` refuses anything that is not a tree's name.
+    tree_id: Any = None
 
 
 # The order fields are checked, which is the order REQ-01 names them.
@@ -99,7 +102,8 @@ def parse_request(payload: dict[str, Any]) -> DeliveryRequest:
         values[snake] = str(value).strip()
 
     task_id = read_field(payload, 'taskId', 'task_id')
-    return DeliveryRequest(task_id=str(task_id) if task_id is not None else None, **values)
+    return DeliveryRequest(task_id=str(task_id) if task_id is not None else None,
+                           tree_id=read_field(payload, 'treeId', 'tree_id'), **values)
 
 
 def deliver(request: DeliveryRequest, *, correlation_id: str) -> Optional[dict[str, Any]]:
@@ -129,7 +133,7 @@ def deliver(request: DeliveryRequest, *, correlation_id: str) -> Optional[dict[s
     a file step 5 has already copied — and is treated the same way.
     """
     artifact = _artifact_or_failure(request.artifact_id)
-    repository = paths.resolve_repository(request.destination_repo)
+    repository = paths.resolve_repository(request.destination_repo, request.tree_id)
     requested = paths.resolve_requested_path(repository, request.requested_path)
     source = _source_file(artifact)
 
@@ -190,7 +194,7 @@ def _resolve(request: DeliveryRequest, artifact, repository: paths.Repository, r
              source: StoredSource) -> dict[str, Any]:
     # Every path below — the record's, the search's and the copy's — is
     # relative to the repository's working tree, which is the requesting
-    # agent's /workspace (paths.py).
+    # agent's working directory (paths.py).
     repository_dir = repository.directory
     record = ArtifactDelivery.objects.filter(artifact_id=artifact.id, repository=repository.name).first()
 
@@ -227,7 +231,11 @@ def _copy_into(source: StoredSource, repository_dir: Path, requested: str) -> st
     # already there.
     created_directories = _missing_ancestors(destination_parent, repository_dir)
     try:
-        destination_parent.mkdir(parents=True, exist_ok=True)
+        # One by one from the outermost, and never the repository itself: a
+        # writer's tree can be removed while its request waits, and a
+        # directory made again in its place would be taken for a tree.
+        for directory in reversed(created_directories):
+            directory.mkdir(exist_ok=True)
     except OSError as err:
         raise DeliveryFailure(failures.COPY_FAILED,
                               f'could not create directory for {requested!r}: {err}') from err
@@ -268,8 +276,7 @@ def _copy_into(source: StoredSource, repository_dir: Path, requested: str) -> st
 
 def _missing_ancestors(path: Path, boundary: Path) -> list[Path]:
     """Every prefix of ``path``, innermost first, that does not exist yet —
-    exactly the directories ``path.mkdir(parents=True)`` is about to create
-    as a side effect. Stops at ``boundary`` (the repository's working tree,
+    exactly the directories ``_copy_into`` is about to create. Stops at ``boundary`` (the repository's working tree,
     which ``resolve_repository`` already guarantees exists), so the walk
     always terminates even when a planted symlink makes an intermediate
     component "exist" by pointing somewhere else entirely — ``exists()``
@@ -284,7 +291,7 @@ def _missing_ancestors(path: Path, boundary: Path) -> list[Path]:
 
 
 def _remove_directories_this_delivery_created(directories: list[Path]) -> None:
-    """``rmdir`` each directory ``mkdir(parents=True)`` created for this
+    """``rmdir`` each directory ``_copy_into`` created for this
     delivery, innermost first, and only while still empty — so a directory
     that picked up an unrelated entry from anywhere else in the meantime is
     left alone rather than silently deleted. Best-effort: this runs after
@@ -302,7 +309,7 @@ def _remove_directories_this_delivery_created(directories: list[Path]) -> None:
 
 def _refuse_a_file_that_left_the_repository(repository_dir: Path, destination: Path, candidate: str) -> None:
     """The containment check in ``paths.py`` runs before the lock is even
-    taken, and both ``mkdir(parents=True)`` and ``os.link`` follow symlinks
+    taken, and both ``mkdir`` and ``os.link`` follow symlinks
     in the parent components. A symlink planted into the working tree
     between the check and the write would therefore have landed the
     artifact in another project's repository, with this librarian

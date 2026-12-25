@@ -39,9 +39,11 @@ ask for it by that id alone.
 **Check your prompt first.** Your dispatch prompt's `## WORK ITEM REFERENCES`
 section already names your work item's specification link and artifact
 ids (`Specification link:` / `Artifact links:`, or `none` when it has
-neither), by canonical id, never a delivered path. When it names one, you
-may request it directly — no lookup needed. The record read below is the
-fallback, for when your prompt lists none.
+neither), by canonical id, never a delivered path. Before you start the
+work, request each linked artifact your work needs. When the description
+names a path for it, request it at that path. No lookup is needed for an id
+your prompt names. The record read below is the fallback, for when your
+prompt lists none.
 
 `$A2A_TASK_ID` is that work item's canonical id, and your session is given
 it. Read the record on the core service, reachable from your container over the

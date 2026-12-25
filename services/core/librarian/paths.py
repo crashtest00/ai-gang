@@ -26,6 +26,14 @@ directory with no such subdirectory is not a repository this librarian can
 deliver into, and is answered ``unknown_destination_repo`` rather than
 written beside the scaffolding.
 
+**A writer's request goes to that writer's tree.** A request that names a
+``treeId`` resolves to ``<PROJECTS_ROOT>/<name>/trees/<treeId>`` instead:
+the writer's own repository, mounted at ``/trees/<treeId>`` in the
+project's container (Writer Working Trees REQ-10). It is never answered
+from ``src``: a ``treeId`` that names no tree is
+``unknown_destination_repo``. Everything below this line about a
+repository holds for a tree unchanged.
+
 **The discipline.** ``artifacts/storage.py`` never lets a client-supplied
 string become a path component: it re-derives the path from a parsed
 ``uuid.UUID``. A repository name and a requested path cannot be re-derived
@@ -39,7 +47,9 @@ remembered.
 
 from __future__ import annotations
 
+import os
 import posixpath
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -51,6 +61,15 @@ from .failures import DeliveryFailure
 # A repository is one directory name, so none of these may appear in it.
 _FORBIDDEN_IN_REPO_NAME = ('/', '\\', '\x00')
 
+# The project's directory of writers' trees, beside ``src``.
+TREES_SUBDIR = 'trees'
+
+# A tree's name is a thread id as ``encodeURIComponent`` writes it, with ``.``
+# as ``%2E`` (setup/runtime/thread-dir.ts). A dot therefore never appears in
+# one, and the entries of the trees directory that are not trees all have one.
+# The name is used as it is and never decoded.
+_TREE_NAME = re.compile(r"[A-Za-z0-9_~!*'()%-]+")
+
 
 @dataclass(frozen=True)
 class Repository:
@@ -60,8 +79,11 @@ class Repository:
     Both are needed and neither substitutes for the other. ``name`` is
     what the delivery record and the advisory lock key on — it is the
     project, and it stays ``hello-web`` rather than becoming ``src`` for
-    every project on the machine. ``directory`` is where files are read,
-    searched and written, and every path in an answer is relative to it.
+    every project on the machine. For a writer's tree it is
+    ``hello-web/trees/<treeId>``, so each tree has a record and a lock of
+    its own; no project's name can hold a slash. ``directory`` is where
+    files are read, searched and written, and every path in an answer is
+    relative to it.
     """
 
     name: str
@@ -76,13 +98,15 @@ def projects_root() -> Path:
     return Path(settings.PROJECTS_ROOT).resolve()
 
 
-def resolve_repository(destination_repo) -> Repository:
-    """The destination repository a request names.
+def resolve_repository(destination_repo, tree_id=None) -> Repository:
+    """The destination repository a request names: the project's ``src``, or
+    the tree ``tree_id`` of that project when the request has one.
 
     Raises ``DeliveryFailure(UNKNOWN_DESTINATION_REPO)`` for a name that is
     not a single component, is not present under the projects root, is not
     a directory, resolves (through a symlink) to somewhere outside it, or
-    holds no ``settings.PROJECTS_REPO_SUBDIR`` working tree.
+    holds no ``settings.PROJECTS_REPO_SUBDIR`` working tree — and for a
+    ``tree_id`` that is not a tree's name or names no tree of this project.
     """
     if not isinstance(destination_repo, str) or not destination_repo.strip():
         raise DeliveryFailure(failures.UNKNOWN_DESTINATION_REPO,
@@ -98,6 +122,9 @@ def resolve_repository(destination_repo) -> Repository:
         raise DeliveryFailure(failures.UNKNOWN_DESTINATION_REPO,
                               f'no repository named {name!r} is mounted under the projects root')
 
+    if tree_id is not None:
+        return _resolve_tree(name, project_dir, tree_id)
+
     subdir = settings.PROJECTS_REPO_SUBDIR
     working_tree = (project_dir / subdir).resolve()
     if working_tree.parent != project_dir or not working_tree.is_dir():
@@ -109,12 +136,27 @@ def resolve_repository(destination_repo) -> Repository:
     return Repository(name=name, directory=working_tree)
 
 
+def _resolve_tree(name: str, project_dir: Path, tree_id) -> Repository:
+    """The writer's tree ``tree_id`` of one project. The tree must be a real
+    directory at exactly that place: the project's container can write in the
+    trees directory, so a link there could lead anywhere, another writer's
+    tree included."""
+    if not isinstance(tree_id, str) or not _TREE_NAME.fullmatch(tree_id):
+        raise DeliveryFailure(failures.UNKNOWN_DESTINATION_REPO,
+                              f'tree {tree_id!r} is not the name of a working tree')
+    tree = project_dir / TREES_SUBDIR / tree_id
+    if os.path.realpath(tree) != str(tree) or not os.path.isdir(tree):
+        raise DeliveryFailure(failures.UNKNOWN_DESTINATION_REPO,
+                              f'project {name!r} has no working tree {tree_id!r}')
+    return Repository(name=f'{name}/{TREES_SUBDIR}/{tree_id}', directory=tree)
+
+
 def resolve_requested_path(repository: Repository, requested_path) -> str:
     """The repository-relative path a request asks for, normalized.
 
     Returns a forward-slash relative path with no ``.`` or ``..``
     components, relative to the repository's working tree — which is the
-    requesting agent's ``/workspace``, so what a request asks for and what
+    requesting agent's working directory, so what a request asks for and what
     it is answered are in the frame the agent already works in.
 
     Raises ``DeliveryFailure(PATH_OUTSIDE_REPOSITORY)`` when the request

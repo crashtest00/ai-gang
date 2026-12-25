@@ -82,7 +82,7 @@ The dev agent receives only the subtask. Include enough context that the agent c
 - Reference to the parent ticket key
 - Any artifact this subtask depends on — never copy an artifact id or a
   requirement id into the description. References live on a work item's
-  own record; see "Deriving and Requesting Artifacts" below for how a
+  own record; see "Deriving Artifacts" below for how a
   subtask gets its own.
 
 ---
@@ -104,7 +104,7 @@ Pass `--blocked-by <subtask id>` once for each blocker. The id is one of two thi
 Pass `--writes-file <path>` once for each file or directory the subtask will change, and `--writes-service <name>` once for each service. A path is relative to the repository root and uses `/`. A path that ends with `/` is a directory and covers everything below it. A service name is lower-case letters, digits and single hyphens, such as `database`. Give a service only together with at least one file.
 
 - **How to predict.** Read the file list of the project's integration branch before you declare. Declare every file the subtask is expected to create, change or delete, tests included. Use a directory where the exact names are unknown but the directory is not.
-- **Artifact files.** For each artifact link you give a subtask, choose the path where the file will be delivered. Write that path in the description, without the artifact's id. Declare it in the write set too, because the building agent commits the delivered file. If the librarian prints a different path because yours is taken, the file is outside the declared set. Treat it as any other wrong prediction.
+- **Artifact files.** For each artifact link you give a subtask, choose the path where the file will be delivered. The agent that builds the subtask requests the file itself, at that path. Write that path in the description, without the artifact's id. Declare it in the write set too, because the building agent commits the delivered file. If the librarian prints a different path because yours is taken, the file is outside the declared set. Treat it as any other wrong prediction.
 - **Shared files.** A dependency manifest with its lock file, or a route table, is a shared file. Declare it on each subtask that is expected to change it, and on no other.
 - **No file is exempt.** There is no list of shared files that you may leave out. A subtask that will change a shared file waits for other work that changes it. A subtask that will not is not slowed by it.
 
@@ -118,7 +118,7 @@ When the story itself calls for a convention for the whole project, give the wor
 
 ---
 
-## Deriving and Requesting Artifacts
+## Deriving Artifacts
 
 Before you create any subtask, read the story's own record — your
 prompt's `## WORK ITEM REFERENCES` already names it (`Specification link:` /
@@ -148,22 +148,6 @@ Never write an artifact id or a requirement id into a subtask's
 `--description` — the subtask's own record carries them, and the
 description must stand on its own without them.
 
-**Requesting delivery.** For every artifact link you assign to a subtask,
-request its delivery into the project's repository through the librarian
-*before* you submit that subtask's request, so the file
-is already there once the subtask is dispatched. The helper is first on your
-`PATH`, so invoke it by that bare name — no `node`, no directory, no path:
-
-```bash
-request-artifact.js $PROJECT_NAME <artifact-id> <requested-path>
-```
-
-A failed delivery does not stop you from creating the subtask — the link
-is still recorded on it, and the building agent can request the same
-artifact again once dispatched (the same helper, the same path returned
-either way). Report every artifact's outcome — the path it was delivered
-to, or the failure reason — in your final `completed` summary message.
-
 ---
 
 ## Output Format
@@ -180,8 +164,7 @@ You use two operations:
   dispatched for, so you never name it, and your own work stays open while you
   create them.
 - `completed`, once, after every subtask is created: a summary of what you
-  decomposed the story into, and the outcome of every artifact delivery you
-  requested.
+  decomposed the story into.
 
 If the story cannot be decomposed as written, use `input-required` with the
 precise question instead, and create nothing.
