@@ -245,6 +245,39 @@ if [[ -n "$CONFIG_FILE" ]]; then
   DEPLOYMENT="$CONFIG_PROJECT_TYPE"
 fi
 
+# --- Git identity ---
+# Setup commits the project's files in src/ once a GitHub remote is set.
+# Without an author and a committer that commit fails with git's own
+# message, after every question has been answered and the files written,
+# so the identity is checked here, ahead of every prompt and every write.
+# Whether a commit will happen is known this early only for a --config run
+# with no "repository" object and no terminal: that run never sets a remote
+# and so never commits, and skips the check. Every other run may commit,
+# and is checked. `git var` reads the identity the way `git commit` does,
+# from the configuration and from the GIT_AUTHOR_*/GIT_COMMITTER_*
+# variables. It runs from / so a repository the caller happens to stand in
+# does not lend it an identity src/ will not have. The script sets no
+# identity of its own.
+if [[ -n "$CONFIG_FILE" && -z "$CONFIG_REPOSITORY_URL" && "$INTERACTIVE" != "true" ]]; then
+  WILL_COMMIT=false
+else
+  WILL_COMMIT=true
+fi
+if [[ "$WILL_COMMIT" == "true" ]]; then
+  if ! command -v git &> /dev/null; then
+    echo "Error: this script initialises the project's repository with 'git', but it was not found on PATH." >&2
+    exit 1
+  fi
+  if ! git -C / var GIT_AUTHOR_IDENT > /dev/null 2>&1 || ! git -C / var GIT_COMMITTER_IDENT > /dev/null 2>&1; then
+    echo "Error: git has no author or committer identity on this host." >&2
+    echo "Setup commits the new project's files in its repository, and git refuses a commit without a name and an email." >&2
+    echo "Nothing has been created. Set an identity, then re-run this script:" >&2
+    echo "  git config --global user.name \"Your Name\"" >&2
+    echo "  git config --global user.email \"you@example.com\"" >&2
+    exit 1
+  fi
+fi
+
 if [[ -z "$DEPLOYMENT" ]]; then
   read -rp "Deployment target (web/mobile/desktop/extension/mcp/other): " DEPLOYMENT
 fi
