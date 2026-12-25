@@ -13,7 +13,9 @@
 #                     (http://core:9100)
 #   - relay         — outbox relay, its own container so it can be
 #                     killed/restarted independently of api/consumers
-#   - consumers     — Streams command + webhook consumers, plus the
+#   - consumers     — Streams command + webhook consumers, the
+#                     work-tracker writer's event-stream consumer
+#                     (`jira-writer`), one of each per project, plus the
 #                     A2A archive consumers (`core-a2a-archive`, one per
 #                     gateway/agent-channel stream)
 #   - librarian     — artifact-delivery subscriber, its own container
