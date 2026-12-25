@@ -147,6 +147,10 @@ services:
       - MEMORY_ARCHIVE_ROOT=/var/lib/vertair/memory/archive
     volumes:
       - memory-archive:/var/lib/vertair/memory/archive:ro
+      # The installed agent modules, read-only, where a memory credential's
+      # agent id is checked at every use (Agent Memory Query REQ-03):
+      # VERTAIR_MODULES_PATH defaults here, as in Core.
+      - ../../setup/modules:/agent-docs/modules:ro
     networks:
       vertair:
         aliases:

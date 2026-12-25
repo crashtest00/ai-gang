@@ -17,5 +17,6 @@ urlpatterns = [
     path('lifecycle', lifecycle.lifecycle),
     path('profile', lifecycle_profile.profile),
     path('retrieve', retrieval.retrieve),
+    path('retrieve/queries', retrieval.query_list),
     path('retrieve/queries/<int:query_id>', retrieval.query_entry),
 ]
