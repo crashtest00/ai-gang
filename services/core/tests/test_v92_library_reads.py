@@ -90,6 +90,12 @@ def _internal(**query) -> list:
     return response.json()
 
 
+def _library(items: list) -> list:
+    """What the library API adds to the internal fields (Work Item Modal REQ-06). The seeded items have no
+    specification link, so both are ``null``; ``test_library_work_item_governing`` covers the rule."""
+    return [{**item, 'feature': None, 'prd': None} for item in items]
+
+
 def _api(client: Client, **query):
     return client.get('/api/work-items', query)
 
@@ -98,7 +104,7 @@ def test_req04_with_no_parameter_the_answer_is_get_work_items_whole(seeded):
     response = _api(person('alice'))
     assert response.status_code == 200
     assert response['Content-Type'].startswith('application/json')
-    assert response.json() == _internal()
+    assert response.json() == _library(_internal())
     assert len(response.json()) == 7
 
 
@@ -126,12 +132,12 @@ def test_req04_each_parameter_alone_and_in_combination_returns_exactly_the_match
         expected = [item for item in expected if keep(item)]
     response = _api(person('alice'), **query)
     assert response.status_code == 200, response.content
-    assert response.json() == expected  # the same items, fields and order
+    assert response.json() == _library(expected)  # the same items, fields and order
 
 
 def test_req04_assignee_me_is_the_session_person_not_a_name_in_the_request(seeded):
     bob = person('bob')
-    assert _api(bob, assignee='me').json() == _internal(assigneeUser='bob')
+    assert _api(bob, assignee='me').json() == _library(_internal(assigneeUser='bob'))
     assert {item['assignee_user'] for item in _api(bob, assignee='me').json()} == {'bob'}
 
 
