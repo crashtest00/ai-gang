@@ -484,6 +484,68 @@ async function redispatchImplementationOwner(workItemId, evidence, { dispatchId,
   return { workItemId, agentId: agent.id };
 }
 
+// The Task a submission names, or null when Core has no such work item or no
+// dispatch for it. After a restart this process holds no Task, so the record is
+// built from Core's work item and Core's A2A record of the Task. Core is also
+// read when the Task is held and the message its report refers to is not, or
+// has no outcome here: that message may be from before the restart, and Core
+// archives a message and its outcome a moment after the fact.
+//
+// A failed read raises, so the entry is redelivered and the report is not lost.
+// For a held Task it is logged, and the lineage check decides, which defers a
+// message whose predecessor is still in work without using up an attempt.
+async function findTask(taskId, referenceMessageId) {
+  const held = taskStore.getTaskById(taskId);
+  if (held && (!referenceMessageId || taskStore.hasSettled(taskId, referenceMessageId))) return held;
+
+  const item = held ? null : await canonicalWorkItems.getWorkItem(taskId);
+  if (!held && !item) return null;
+  let archived;
+  try {
+    archived = await canonicalWorkItems.getA2ATask(taskId);
+  } catch (err) {
+    if (!held) throw err;
+    console.warn(`[gateway] Could not read Core's A2A record of task ${taskId}: ${err.message}`);
+    return held;
+  }
+  const rows = archived?.messages || [];
+  const lastDispatch = rows.findLastIndex(row => row.direction === 'dispatch');
+  // A dispatch may have registered the Task during the reads.
+  if (lastDispatch < 0) return taskStore.getTaskById(taskId);
+
+  const messages = [];
+  const artifacts = [];
+  let state = 'working';
+  rows.forEach((row, i) => {
+    const { messageId, message } = row;
+    if (row.direction === 'dispatch') messages.push({ messageId, message, outcome: 'succeeded' });
+    else if (row.verdict === 'applied') {
+      // A dispatch supersedes the failures before it, as handlers.js's reopen does.
+      const outcome = row.outcome === 'failed' && i < lastDispatch ? 'superseded' : row.outcome;
+      messages.push({ messageId, message, outcome });
+      artifacts.push(...(row.artifacts || []).map(({ artifact }) => artifact));
+      if (i > lastDispatch) state = row.state;
+    } else if (row.reason === 'dead_lettered') {
+      messages.push({ messageId, outcome: i < lastDispatch ? 'superseded' : 'failed' });
+    }
+  });
+  // A reference Core does not hold may be a newer dispatch it has not archived
+  // yet, so the Task is not taken as finished.
+  if (referenceMessageId && !messages.some(m => m.messageId === referenceMessageId)) state = 'working';
+
+  return taskStore.restore({
+    id: taskId,
+    contextId: archived.contextId || item?.parent_id || taskId,
+    metadata: {
+      projectName: item?.project || archived.project,
+      agentId: rows[lastDispatch].metadata?.effectiveConfiguration?.agentId || item?.assignee_agent_id,
+    },
+    state,
+    messages,
+    artifacts,
+  });
+}
+
 // Apply an incoming agent submission to the stored A2A Task, then translate
 // the resulting state/message/artifacts into canonical-state side effects
 // (comment, needs-clarification, assign, create_subtask, open_pr), routed
@@ -536,7 +598,7 @@ async function handleA2ASubmission(envelope, projectName) {
   }
 
   const taskId = envelope.taskId;
-  const record = taskStore.getTaskById(taskId);
+  const record = await findTask(taskId, msg.message.referenceMessageId);
   if (!record) {
     console.warn(`[gateway] Unknown task ${taskId} on ${registry.gatewayStreamName(projectName)} — dropping`);
     await refuse('unknown_task');

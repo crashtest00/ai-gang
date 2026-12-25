@@ -252,8 +252,7 @@ test('SC REQ-13: the same report twice gives one comment and one move', async (t
   // A restart that lost the outcome record: the item is still at in-progress in
   // this Core, so only the keys of the two effects stop a second one.
   taskStore._reset();
-  registerTask();
-  report.payload.message.referenceMessageId = undefined;
+  coreTask(t, [dispatchRow(report.payload.message.referenceMessageId)]);
   await handleA2ASubmission(report, PROJECT_NAME);
   assert.deepEqual(world.names(), ['appendComment', 'transitionStatus']);
 });
@@ -1931,9 +1930,12 @@ test('REQ-04: each early refusal publishes refused with its reason and nothing e
     const restore = t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload) => {
       (payload.command === 'recordA2AVerdict' ? verdicts : calls).push({ project, payload });
     });
+    // Core has no item by the id no Task here has.
+    const item = t.mock.method(canonicalWorkItems, 'getWorkItem', async id => (id === WORK_ITEM_ID ? { id, status: 'ready' } : null));
     const env = build(registerTask(overrides));
     const outcome = await handleA2ASubmission(env, PROJECT_NAME);
     restore.mock.restore();
+    item.mock.restore();
 
     assert.equal(outcome, null, reason);
     assert.deepEqual(calls, [], `${reason}: no projection`);
@@ -2020,4 +2022,199 @@ test('REQ-04: a failed refusal or outcome publication is logged and the handler 
 
   assert.ok(errors.some(line => /outcome "succeeded".*could not|Could not publish the outcome "succeeded"/i.test(line)));
   assert.ok(errors.some(line => /Could not publish the verdict "refused"/.test(line)));
+});
+
+// ---------------------------------------------------------------------------
+// A report for a Task this process does not hold, after a restart
+// ---------------------------------------------------------------------------
+
+// Core's A2A record of the Task: `rows` are its messages in order, as
+// GET /a2a/tasks/<id> serves them. JSONB does not keep the order of an
+// object's keys, so each stored message has them sorted.
+function coreTask(t, rows) {
+  const sorted = value => (Array.isArray(value) ? value.map(sorted)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])])) : value);
+  const core = { down: false, reads: 0, rows };
+  t.mock.method(canonicalWorkItems, 'getA2ATask', async () => {
+    core.reads += 1;
+    if (core.down) throw new Error('core is unreachable');
+    return core.rows && {
+      id: WORK_ITEM_ID, recorded: true, contextId: 'story-1', project: PROJECT_NAME,
+      messages: core.rows.map(row => ({ artifacts: [], verdict: null, reason: null, outcome: null, state: null, ...row, message: sorted(row.message) })),
+    };
+  });
+  return core;
+}
+function dispatchRow(messageId = newMessageId(), agentId = 'backend-agent') {
+  const message = buildMessage({
+    messageId, taskId: WORK_ITEM_ID, contextId: 'story-1', role: 'client', parts: [buildTextPart('dispatch prompt')],
+    metadata: { effectiveConfiguration: { agentId } },
+  });
+  return { messageId, direction: 'dispatch', metadata: message.metadata, message };
+}
+const submissionRow = (env, fields) => ({
+  messageId: env.payload.message.messageId, direction: 'submission', state: env.payload.state, message: env.payload.message, ...fields,
+});
+const restarted = (reference, state, parts, artifacts) =>
+  envelope({ contextId: 'story-1', referenceMessageId: reference, state, parts, artifacts });
+const pullRequest = uri => buildArtifact({
+  artifactId: newArtifactId(), taskId: WORK_ITEM_ID, name: 'pull-request', parts: [{ kind: 'file', file: { uri } }],
+});
+
+test('a restart loses no completed report: the comment, and the move to done', async (t) => {
+  const world = subtaskWorld(t, { item: { project: PROJECT_NAME } });
+  const dispatch = dispatchRow();
+  coreTask(t, [dispatch]);
+  await world.deliver(restarted(dispatch.messageId, 'completed', [buildTextPart('Nothing to change')]));
+  assert.deepEqual(world.names(), ['appendComment', 'transitionStatus']);
+  assert.match(world.effects[0].body, /^\[Backend Agent\] Nothing to change/);
+  assert.equal(world.effects[1].status, 'done');
+  assert.equal(taskStore.getTaskById(WORK_ITEM_ID).state, 'completed');
+});
+
+test('a restart loses no completed report with a pull request: the association is recorded', async (t) => {
+  const world = subtaskWorld(t, { item: { project: PROJECT_NAME } });
+  const dispatch = dispatchRow();
+  coreTask(t, [dispatch]);
+  await world.deliver(restarted(dispatch.messageId, 'completed', [buildTextPart('done')], [pullRequest('https://github.com/o/r/pull/7')]));
+  assert.deepEqual(world.names(), ['attachArtifact', 'appendComment']);
+  assert.equal(world.effects[0].reference, 'https://github.com/o/r/pull/7');
+});
+
+test('a restart loses no input-required, failed or create_subtask message', async (t) => {
+  const cases = [
+    ['input-required', [buildTextPart('which port?')], { command: 'transitionStatus', status: 'needs-clarification' }],
+    ['failed', [buildTextPart('cannot build')], { command: 'transitionStatus', status: 'failed' }],
+    ['working', [buildTextPart('Creating'), buildDataPart({
+      operation: 'create_subtask', summary: 'Backend: the endpoint', description: 'full text', agentFieldValue: 'backend-agent',
+    })], { command: 'materializeDecomposition' }],
+  ];
+  for (const [state, parts, expected] of cases) {
+    taskStore._reset();
+    const world = subtaskWorld(t, { item: { project: PROJECT_NAME, assignee_agent_id: 'refinement-agent' } });
+    t.mock.method(redis, 'getClient', () => ({ ...SET_ONLY_CLIENT, async get() { return null; }, async set() { return 'OK'; } }));
+    const dispatch = dispatchRow(undefined, 'refinement-agent');
+    coreTask(t, [dispatch]);
+    await handleA2ASubmission(restarted(dispatch.messageId, state, parts), PROJECT_NAME);
+    const effect = world.effects.find(e => e.command === expected.command);
+    assert.ok(effect, `${state}: ${expected.command}`);
+    assert.equal(effect.status, expected.status, state);
+    t.mock.restoreAll();
+  }
+});
+
+test('after a restart a report is refused as unknown_task only when Core has no such item or no dispatch for it', async (t) => {
+  const cases = {
+    'no item': { item: null, rows: [dispatchRow()] },
+    'no A2A record': { item: { id: WORK_ITEM_ID, project: PROJECT_NAME }, rows: null },
+    'no dispatch': { item: { id: WORK_ITEM_ID, project: PROJECT_NAME }, rows: [] },
+  };
+  for (const [name, { item, rows }] of Object.entries(cases)) {
+    taskStore._reset();
+    const calls = mockCanonicalWrites(t);
+    t.mock.method(canonicalWorkItems, 'getWorkItem', async () => item);
+    coreTask(t, rows);
+    const env = restarted(newMessageId(), 'completed', [buildTextPart('done')]);
+    assert.equal(await handleA2ASubmission(env, PROJECT_NAME), null, name);
+    assert.deepEqual([...calls], [], name);
+    assert.deepEqual(calls.verdicts, [verdict(env, { verdict: 'refused', reason: 'unknown_task' })], name);
+    t.mock.restoreAll();
+  }
+});
+
+test('after a restart a failed read of Core raises, and the redelivered report is applied', async (t) => {
+  for (const down of ['the item', 'the A2A record']) {
+    taskStore._reset();
+    const world = subtaskWorld(t, { item: { project: PROJECT_NAME } });
+    const read = canonicalWorkItems.getWorkItem;
+    const dispatch = dispatchRow();
+    const core = coreTask(t, [dispatch]);
+    const item = { down: down === 'the item' };
+    core.down = !item.down;
+    t.mock.method(canonicalWorkItems, 'getWorkItem', async (...args) => {
+      if (item.down) throw new Error('core is unreachable');
+      return read(...args);
+    });
+    const report = restarted(dispatch.messageId, 'completed', [buildTextPart('done')]);
+    await assert.rejects(world.deliver(report), /core is unreachable/, down);
+    assert.deepEqual(world.names(), [], down);
+    item.down = core.down = false;
+    await world.deliver(report);
+    assert.deepEqual(world.names(), ['appendComment', 'transitionStatus'], down);
+    t.mock.restoreAll();
+  }
+});
+
+test('after a restart a report on another project\'s stream is refused as before', async (t) => {
+  const calls = mockCanonicalWrites(t);
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async id => ({ id, project: 'hello-desktop', assignee_agent_id: 'backend-agent' }));
+  const dispatch = dispatchRow();
+  coreTask(t, [dispatch]);
+  const env = restarted(dispatch.messageId, 'completed', [buildTextPart('done')]);
+  assert.equal(await handleA2ASubmission(env, PROJECT_NAME), null);
+  assert.deepEqual([...calls], []);
+  assert.deepEqual(calls.verdicts, [verdict(env, { verdict: 'refused', reason: 'wrong_project' })]);
+});
+
+test('after a restart the reference may name any message Core holds; an unknown one raises', async (t) => {
+  const world = subtaskWorld(t, { item: { project: PROJECT_NAME } });
+  t.mock.method(redis, 'getClient', () => ({ async xRange() { return []; }, async sMembers() { return []; } }));
+  const dispatch = dispatchRow();
+  const note = restarted(dispatch.messageId, 'working', [buildTextPart('half way')]);
+  const failed = restarted(dispatch.messageId, 'working', [buildTextPart('bad request')]);
+  const dead = restarted(dispatch.messageId, 'working', [buildTextPart('never applied')]);
+  const core = coreTask(t, [dispatch,
+    submissionRow(failed, { verdict: 'applied', outcome: 'failed' }),
+    submissionRow(dead, { verdict: 'refused', reason: 'dead_lettered' })]);
+  const after = env => handleA2ASubmission(restarted(env.payload.message.messageId, 'completed', [buildTextPart('all done')]), PROJECT_NAME);
+
+  await assert.rejects(after(failed), taskStore.A2ACausalDependencyFailedError);
+  await assert.rejects(after(dead), taskStore.A2ACausalDependencyFailedError);
+  await assert.rejects(after(note), taskStore.A2AReferenceError, 'Core has not archived it yet');
+  core.rows.push(submissionRow(note, { verdict: 'applied', outcome: 'pending' }));
+  await assert.rejects(after(note), taskStore.A2ACausalDependencyPendingError, 'its outcome is not in Core yet');
+  core.down = true;
+  await assert.rejects(after(note), taskStore.A2ACausalDependencyPendingError, 'a failed read of a held Task still defers');
+  core.down = false;
+  core.rows[3].outcome = 'succeeded';
+  await after(note);
+  assert.deepEqual(world.names(), ['appendComment', 'transitionStatus']);
+});
+
+test('after a restart and a new dispatch, a report of the earlier turn is accepted', async (t) => {
+  const world = subtaskWorld(t, { item: { project: PROJECT_NAME } });
+  const dispatch = dispatchRow();
+  coreTask(t, [dispatch]);
+  registerTask();
+  await handleA2ASubmission(restarted(dispatch.messageId, 'completed', [buildTextPart('done')]), PROJECT_NAME);
+  assert.deepEqual(world.names(), ['appendComment', 'transitionStatus']);
+});
+
+test('after a restart a finished Task stays finished, unless its newest dispatch is not in Core yet', async (t) => {
+  const world = subtaskWorld(t, { item: { project: PROJECT_NAME } });
+  t.mock.method(redis, 'getClient', () => ({ async xRange() { return []; }, async sMembers() { return []; } }));
+  const dispatch = dispatchRow();
+  const done = restarted(dispatch.messageId, 'completed', [buildTextPart('done')]);
+  const core = coreTask(t, [dispatch, submissionRow(done, { verdict: 'applied', outcome: 'succeeded' })]);
+  const late = await handleA2ASubmission(restarted(done.payload.message.messageId, 'working', [buildTextPart('late')]), PROJECT_NAME);
+  assert.equal(late.alreadyFinished, 'completed');
+
+  taskStore._reset();
+  world.effects.length = 0;
+  const second = dispatchRow();
+  const report = restarted(second.messageId, 'completed', [buildTextPart('second turn')]);
+  await assert.rejects(handleA2ASubmission(report, PROJECT_NAME), taskStore.A2AReferenceError);
+  core.rows.push(second);
+  await handleA2ASubmission(report, PROJECT_NAME);
+  assert.deepEqual(world.names(), ['appendComment', 'transitionStatus']);
+});
+
+test('after a restart a report that was applied and not finished is applied once more, not refused', async (t) => {
+  const world = subtaskWorld(t, { item: { project: PROJECT_NAME } });
+  const dispatch = dispatchRow();
+  const report = restarted(dispatch.messageId, 'completed', [buildTextPart('done')]);
+  coreTask(t, [dispatch, submissionRow(report, { verdict: 'applied', outcome: 'pending' })]);
+  await world.deliver(report);
+  assert.deepEqual(world.names(), ['appendComment', 'transitionStatus']);
+  assert.equal(taskStore.getTaskById(WORK_ITEM_ID).messages.length, 2);
 });

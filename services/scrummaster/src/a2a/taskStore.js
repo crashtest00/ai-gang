@@ -5,12 +5,14 @@
 //
 // This store is intentionally in-memory only and does not survive a
 // ScrumMaster restart. Durable, restart-safe Task state is a separate
-// concern handled by Redis Streams; this module defines the object model
-// and lifecycle rules, not their persistence. A restart while Tasks are in
-// flight loses in-memory Task identity — the guarantee that a continuation
-// must not create a new assignment therefore only holds within one
+// concern handled by Redis Streams and Core's A2A record; this module defines
+// the object model and lifecycle rules, not their persistence. When a report
+// names a Task this process does not hold, gateway.js reads it from Core and
+// puts it back with `restore`. A dispatch does not, so the guarantee that a
+// continuation must not create a new assignment holds only within one
 // ScrumMaster process lifetime.
 
+const { isDeepStrictEqual } = require('node:util');
 const schema = require('./schema');
 
 class A2ATaskNotFoundError extends Error {
@@ -171,6 +173,42 @@ function register(task) {
   return record;
 }
 
+// Put back what Core holds of a Task. `messages` are Core's, in order, each
+// `{ messageId, message, outcome }`; a message that was dead-lettered before it
+// was applied has an outcome and no `message`. A Task already held keeps its
+// state and its settled outcomes, and gains the earlier messages it lacks.
+function restore({ id, contextId, metadata, state, messages, artifacts }) {
+  let record = tasksById.get(id);
+  if (!record) {
+    record = { id, contextId, metadata, state, messages: [], artifacts: [] };
+    tasksById.set(id, record);
+    messageOutcomesByTask.set(id, new Map());
+  }
+  const held = new Set(record.messages.map(message => message.messageId));
+  record.messages.unshift(...messages.filter(m => m.message && !held.has(m.messageId)).map(m => m.message));
+  const outcomes = messageOutcomesByTask.get(id);
+  for (const { messageId, outcome } of messages) {
+    if (!isSettled(outcomes.get(messageId))) outcomes.set(messageId, outcome);
+  }
+  const heldArtifacts = new Set(record.artifacts.map(artifact => artifact.artifactId));
+  record.artifacts.unshift(...artifacts.filter(artifact => !heldArtifacts.has(artifact.artifactId)));
+  return record;
+}
+
+const isSettled = outcome => outcome !== undefined && outcome !== 'pending';
+
+// Whether this process knows how a message of the Task ended.
+function hasSettled(taskId, messageId) {
+  return isSettled(messageOutcomesByTask.get(taskId)?.get(messageId));
+}
+
+// Whether two messages are the same. The order of an object's keys does not
+// count, because Core does not keep it.
+function sameMessage(a, b) {
+  const plain = message => JSON.parse(JSON.stringify(message));
+  return isDeepStrictEqual(plain(a), plain(b));
+}
+
 function getTaskById(taskId) {
   return tasksById.get(taskId) || null;
 }
@@ -199,7 +237,7 @@ function applyTransition(taskId, {
   const existingMessage = message
     ? record.messages.find(candidate => candidate.messageId === message.messageId)
     : null;
-  if (existingMessage && JSON.stringify(existingMessage) !== JSON.stringify(message)) {
+  if (existingMessage && !sameMessage(existingMessage, message)) {
     throw new A2AReferenceError(`Message id ${message.messageId} was already used with different content`);
   }
 
@@ -340,6 +378,8 @@ module.exports = {
   A2ACausalDependencyFailedError,
   contextFor,
   register,
+  restore,
+  hasSettled,
   getTaskById,
   applyTransition,
   markMessageSucceeded,
