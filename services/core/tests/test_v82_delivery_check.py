@@ -1,7 +1,8 @@
 """
 Story Foundry REQ-10 and REQ-11 (v8.2): Definition Work Tracking REQ-16's
 Delivered task. A work item with a specification link that reaches ``done``
-by any path, a caller's transition or Core's parent rollup, gets one task for
+by any path, a caller's transition or Core's parent rollup (which stops a
+story at ``in-review`` until a person accepts it), gets one task for
 ``pm-drafting-agent``, linked to it by ``delivery-check-for``; none in a
 project whose agents list does not name ``pm-drafting-agent`` (Decision 4);
 none while one is open.
@@ -54,13 +55,16 @@ def test_req10_a_story_moved_to_done_gets_one_delivered_task(audit_env):
     assert not WorkItem.objects.filter(parent_id=story_id).exists()
 
 
-def test_req10_a_story_closed_by_the_rollup_gets_one_too(audit_env):
+def test_req10_a_story_the_rollup_brought_to_review_gets_one_when_a_person_accepts_it(audit_env):
     story_id = story(audit_env, status='in-progress')
     child = make('task', 'implement', parent=story_id, agent='backend-agent', status='ready')
     move(child, 'in-progress', 'done')
 
-    assert item(story_id).status == 'done'
-    assert item(story_id).history.filter(field='status', new_value='done').get().actor == 'system:rollup'
+    assert item(story_id).status == 'in-review'
+    assert item(story_id).history.filter(field='status', new_value='in-review').get().actor == 'system:rollup'
+    assert delivered_tasks(story_id) == []
+
+    move(story_id, 'done')
     (task,) = delivered_tasks(story_id)
     assert task.parent_id is None and task.assignee_agent_id == DRAFTING
 

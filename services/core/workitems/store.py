@@ -579,9 +579,10 @@ def _recompute_parent_rollup(parent_id, actor: Optional[str]) -> None:
     """Recompute a parent's canonical status against its
     children's CURRENT states, synchronously, in the same transaction as
     the triggering child transition. Default policy: all children done =>
-    parent done. Any child cancelled/failed => parent holds its last
-    non-terminal status (no automatic resolution). Recurses if the parent
-    itself has a parent."""
+    parent done, except that a story stops at `in-review`, because only a
+    person accepts a story (subtask-completion.md REQ-03, REQ-04). Any child
+    cancelled/failed => parent holds its last non-terminal status (no
+    automatic resolution). Recurses if the parent itself has a parent."""
     parent = WorkItem.objects.filter(id=parent_id).first()
     if not parent:
         return
@@ -620,11 +621,18 @@ def _recompute_parent_rollup(parent_id, actor: Optional[str]) -> None:
     if target == 'done' and audit_story.done_refusal(parent):
         target = None
 
+    # subtask-completion.md REQ-03: a finished story waits for a person, and
+    # one a person has accepted, closed or is already reviewing is left alone.
+    if target == 'done' and parent.type == 'story':
+        settled = ('in-review', *status_vocabulary.TERMINAL_STATUSES)
+        parent_baseline = status_vocabulary.baseline_of(parent.status, custom_statuses)
+        target = None if parent_baseline in settled else 'in-review'
+
     if target and target != parent.status:
         if verdict == write_gate.PUSH:
             # No canonical change: the writer's `transition_issue` is
             # registered with `transaction.on_commit`, and `core` records the
-            # parent's `done` from that issue's own webhook. A grandparent's
+            # parent's new status from that issue's own webhook. A grandparent's
             # rollup runs then, not now. §4 states the cost: the chain is one
             # webhook round trip longer, and a lost webhook or a failed push
             # stalls it.
@@ -679,15 +687,42 @@ def _release_event_kind(previous_status: str, new_status: str) -> Optional[str]:
 
 
 def _release_beta_queue_outstanding(project: str) -> list[WorkItem]:
-    """Local-mode equivalent of
-    `services/scrummaster/src/handlers.js`'s `handleReleaseRequested` JQL check
-    (`issuetype != Release AND status = "In Review"`): any non-release work
-    item on the target project still sitting in tester-acceptance review.
-    Literal status comparison rather than baseline resolution, matching
-    `_blockers_of`'s precedent elsewhere in this module — this check doesn't
-    ask for baseline resolution and the Jira-mode check it mirrors doesn't
-    do it either."""
-    return list(WorkItem.objects.filter(project=project, status='in-review').exclude(type='release'))
+    """The work items that hold a release of this project, each once
+    (subtask-completion.md REQ-11):
+
+    1. any non-release work item still sitting in tester-acceptance review.
+       A literal status comparison rather than baseline resolution, matching
+       `_blockers_of`'s precedent elsewhere in this module;
+    2. any open story delivered in part: one with a direct child that is
+       `done` and has a recorded pull request. Such a child completed itself
+       on beta, so nothing at `in-review` shows that the story's commits are
+       there. This rule compares baselines, as the parent rollup does. It
+       reads the pull request association, because no deployment record lists
+       the pull requests it contained."""
+    in_review = list(WorkItem.objects.filter(project=project, status='in-review').exclude(type='release'))
+
+    custom_statuses = project_config.get_custom_statuses(project)
+    delivered_children = WorkItemArtifact.objects.filter(
+        artifact_type='pull_request', work_item__parent__project=project, work_item__parent__type='story',
+    ).values_list('work_item__parent_id', 'work_item__status').distinct()
+    story_ids = {parent_id for parent_id, child_status in delivered_children
+                 if status_vocabulary.baseline_of(child_status, custom_statuses) == 'done'}
+    delivered_in_part = [
+        story for story in WorkItem.objects.filter(id__in=story_ids).exclude(status='in-review')
+        .order_by('created_at', 'id')
+        if status_vocabulary.baseline_of(story.status, custom_statuses) not in status_vocabulary.TERMINAL_STATUSES
+    ]
+    return in_review + delivered_in_part
+
+
+def _outstanding_line(item: WorkItem) -> str:
+    """One listed item of a release refusal. An item at `in-review` awaits
+    acceptance; any other is a story listed by the partial-delivery rule of
+    `_release_beta_queue_outstanding`, so its line says why it is there."""
+    line = f'  - {item.display_name} ({item.external_key or item.id})'
+    if item.status != 'in-review':
+        line += f': delivered in part, status {item.status}'
+    return line
 
 
 class ReleaseRefusal:
@@ -730,9 +765,7 @@ def _release_rejection_text(refusal: ReleaseRefusal) -> str:
     instruction (REQ-11)."""
     body = f'[system] release request rejected: {refusal.message}'
     if refusal.outstanding:
-        body += '\n\n' + '\n'.join(
-            f'  - {o.display_name} ({o.external_key or o.id})' for o in refusal.outstanding
-        )
+        body += '\n\n' + '\n'.join(_outstanding_line(o) for o in refusal.outstanding)
     return body + '\n\nResolve this and request the release again.'
 
 

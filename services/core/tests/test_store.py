@@ -153,7 +153,7 @@ def test_create_link_idempotent(clean_db):
     assert WorkItemLink.objects.filter(from_work_item_id=a).count() == 1
 
 
-def test_req20_parent_rolls_up_to_done_only_when_all_children_done(clean_db):
+def test_req20_parent_story_rolls_up_to_in_review_only_when_all_children_done(clean_db):
     parent = uuid.uuid4()
     c1, c2, c3 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     story_detail = {'behavior': 'b', 'acceptanceCriteria': 'ac', 'constraints': 'c', 'edgeCases': 'e', 'outOfScope': 'oos'}
@@ -171,7 +171,8 @@ def test_req20_parent_rolls_up_to_done_only_when_all_children_done(clean_db):
     store.transition_status(c2, 'done', actor='tester')
     store.transition_status(c3, 'done', actor='tester')
 
-    assert WorkItem.objects.get(id=parent).status == 'done'
+    # A story stops here until a person accepts it (subtask-completion.md REQ-03).
+    assert WorkItem.objects.get(id=parent).status == 'in-review'
 
     events = outbox_events_for(parent)
     assert any(e.event_type == 'work_item.status_changed' for e in events)
