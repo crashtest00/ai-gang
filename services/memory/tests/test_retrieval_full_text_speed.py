@@ -10,14 +10,15 @@ sequential scans and JIT off for those reads only.
    values afterwards: inside an open transaction, outside one, and when a
    read fails.
 
-The units are written directly (no embedding): only full-text search runs.
+The units are written directly (a zero embedding): only full-text search runs.
 """
 
 import pytest
 from django.db import connection, transaction
 from django.utils import timezone
 
-from index.models import CLASS_PLATFORM, CLASS_SESSION, CLASS_SPECIFICATION, IndexUnit, SCOPE_PLATFORM, SCOPE_PROJECT
+from index.models import (CLASS_PLATFORM, CLASS_SESSION, CLASS_SPECIFICATION, EMBEDDING_BYTES, IndexUnit,
+                          SCOPE_PLATFORM, SCOPE_PROJECT)
 from retrieval import ranking
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -26,6 +27,11 @@ pytestmark = pytest.mark.django_db(transaction=True)
 # zebra (in no current unit).
 QUESTION = 'Does the gateway retry each delivery with an idempotency key, like a zebra?'
 UNITS = 480
+# The database refuses a unit without whole vectors; no embedding is read here.
+EMBEDDING = bytes(EMBEDDING_BYTES)
+# The keys the database asks of these three classes' references.
+REFERENCE = dict.fromkeys(('sessionId', 'file', 'turn', 'lines', 'artifactId', 'commit', 'path', 'lineStart', 'lineEnd',
+                           'offset', 'end'), 0) | {'stamp': {'updatedAt': '', 'sha256': ''}}
 
 
 def _text(n: int) -> str:
@@ -54,12 +60,12 @@ def corpus():
     for n in range(UNITS):
         source_class, scope = classes[n % 3]
         rows.append(IndexUnit(source_class=source_class, scope=scope, source_key=f'bf045:{n}',
-                              reference={'n': n}, text=_text(n), indexed_at=now, embedding=b''))
+                              reference=REFERENCE | {'n': n}, text=_text(n), indexed_at=now, embedding=EMBEDDING))
     for n in range(6):
         source_class, scope = classes[n % 3]
         rows.append(IndexUnit(source_class=source_class, scope=scope, source_key=f'bf045:old:{n}',
-                              reference={'n': n}, text='gateway retry delivery key idempotency zebra.',
-                              indexed_at=now, embedding=b'', current=False))
+                              reference=REFERENCE | {'n': n}, text='gateway retry delivery key idempotency zebra.',
+                              indexed_at=now, embedding=EMBEDDING, current=False))
     IndexUnit.objects.bulk_create(rows)
 
 
