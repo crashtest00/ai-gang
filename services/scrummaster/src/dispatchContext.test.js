@@ -199,7 +199,8 @@ for (const c of CASES) {
     assert.ok(prompt.indexOf('## WORK ITEM REFERENCES') < prompt.indexOf('## RETRIEVED REFERENCE MATERIAL'),
       'the section is added after the work item references block');
     assert.equal('scope' in memory.requests[0].body, false, 'dispatch declares no scope (REQ-07)');
-    assert.deepEqual(Object.keys(memory.requests[0].body).sort(), ['limit', 'question', 'workItemId']);
+    assert.deepEqual(Object.keys(memory.requests[0].body).sort(), ['caller', 'limit', 'question', 'workItemId']);
+    assert.deepEqual(memory.requests[0].body.caller, { kind: 'scrummaster', workItemId: c.full.id }, 'the request states ScrumMaster as its caller (Agent Memory Query REQ-10)');
     assert.equal(memory.requests[0].body.workItemId, c.full.id, 'the request names the dispatched work item (Semantic Retrieval REQ-07)');
     assert.equal(memory.requests[0].body.limit, 20);
     assert.equal(metadata.memoryRetrieval.status, 'placed');
@@ -207,6 +208,17 @@ for (const c of CASES) {
     assert.deepEqual(metadata.memoryRetrieval.placedUnitIds, ['unit-1', 'unit-2']);
   });
 }
+
+test('Agent Memory Query REQ-10: a work item with no canonical id is left out of the caller, and a caller given as an option replaces ScrumMaster\'s', async (t) => {
+  const { retrieveForDispatch } = require('./dispatchContext');
+  const memory = await startMemory(t, () => answer([passage(1)]));
+  await retrieveForDispatch({ summary: 'no id' });
+  await retrieveForDispatch({ key: 'wi-1', summary: 'measured' }, { caller: { kind: 'evaluation' } });
+  assert.deepEqual(memory.requests.map(r => r.body), [
+    { question: 'no id', limit: 20, caller: { kind: 'scrummaster' } },
+    { question: 'measured', limit: 20, workItemId: 'wi-1', caller: { kind: 'evaluation' } },
+  ]);
+});
 
 // ---------------------------------------------------------------------------
 // REQ-02: with memory unreachable every path's prompt is byte-identical to the
