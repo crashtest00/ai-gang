@@ -33,11 +33,12 @@ export function listedDocuments(listing: Listing): ListedDocument[] {
 
 const num = (row: Row, name: string) => (row[name] === undefined ? undefined : Number(row[name]!.value));
 
-/** The source reference one row of the sources query names, or null for a statement with none. */
+/** The source reference one row of the sources query names, or null for a statement with none. A record's row carries an
+ *  empty artifact id. */
 export function sourceOfRow(row: Row): SourceRef | null {
   const v = (name: string) => row[name]?.value;
   const artifact = v('artifact');
-  if (artifact !== undefined) return { kind: 'library', artifactId: artifact, lineStart: num(row, 'lineStart'), lineEnd: num(row, 'lineEnd') };
+  if (artifact !== undefined && artifact !== '') return { kind: 'library', artifactId: artifact, lineStart: num(row, 'lineStart'), lineEnd: num(row, 'lineEnd') };
   const owner = v('sourceOwner');
   const recordClass = v('recordClass');
   const recordId = v('recordId');

@@ -27,7 +27,8 @@ describe('source references (Ontology View REQ-05)', () => {
 
   it('reads a library reference, a record reference and a bare one from the sources rows', () => {
     expect(sourceOfRow({ artifact: lit('id-a'), lineStart: lit('3'), lineEnd: lit('5') })).toEqual({ kind: 'library', artifactId: 'id-a', lineStart: 3, lineEnd: 5 });
-    expect(sourceOfRow({ sourceOwner: lit('core'), recordClass: lit('work_item'), recordId: lit('w-7'), recordField: lit('id') })).toEqual({
+    // Memory sends a record reference with an empty artifact id.
+    expect(sourceOfRow({ artifact: lit(''), sourceOwner: lit('core'), recordClass: lit('work_item'), recordId: lit('w-7'), recordField: lit('id') })).toEqual({
       kind: 'record',
       owner: 'core',
       recordClass: 'work_item',
