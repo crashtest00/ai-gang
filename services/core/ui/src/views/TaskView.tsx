@@ -119,7 +119,9 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
   const visible = useMemo(() => underPrd.filter((i) => matches(i, 'feature', feature)), [underPrd, feature]);
   const columns = useMemo(() => statusOrder(board ?? []), [board]);
   const shown = route.status === undefined ? columns : columns.filter((s) => route.status!.includes(s));
-  const set = (patch: Partial<TasksRoute>) => go({ ...route, project, ...patch });
+  // A filter change drops a PRD or a feature that the loaded items do not have; while they load, it is not known which those are.
+  const governing = board === null ? {} : { prd, feature };
+  const set = (patch: Partial<TasksRoute>) => go({ ...route, project, ...governing, ...patch });
   const setPrd = (value: string) => {
     const chosen = value === '' ? undefined : value;
     const stays = choicesOf(loaded.filter((i) => matches(i, 'prd', chosen)), 'feature', 'No feature').some((c) => c.value === route.feature);
