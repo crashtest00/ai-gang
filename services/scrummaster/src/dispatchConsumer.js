@@ -663,9 +663,11 @@ async function dispatchRework(full, dispatchId) {
 }
 
 // A cleared block on a dev-agent work item already mid-implementation —
-// redispatch as a continuation using the BLOCKED-marker search, without
-// touching status (Django never attempted a status transition for this
-// case — see webhook_consumer.py's `_handle_blocked_field_change`).
+// redispatch as a continuation using the BLOCKED-marker search. Django makes
+// no status transition for this case (webhook_consumer.py's
+// `_handle_blocked_field_change`). The admission gate can hold the dispatch,
+// and it moves an admitted item to `in-progress` when the item was `failed` or
+// not in flight.
 async function handleBlockedClearedSideEffect(workItemId, envelope) {
   if (!workItemId) return;
   const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
