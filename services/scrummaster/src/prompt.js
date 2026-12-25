@@ -464,7 +464,7 @@ function buildRetrievedSection(retrieved) {
     lines.push('The index was complete when this was retrieved.');
   }
   if (retrieved.withheldCount > 0) {
-    lines.push(`Memory withheld ${retrieved.withheldCount} passage(s) because their source is gone or no longer current.`);
+    lines.push(`Memory withheld ${retrieved.withheldCount} passage(s) because their source is gone, no longer current or superseded.`);
   }
   if (retrieved.omittedCount > 0) {
     lines.push(
