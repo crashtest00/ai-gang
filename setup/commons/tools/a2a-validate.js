@@ -499,6 +499,26 @@ const DEFINITIONS = [
     },
   },
   {
+    // Jenkins' jenkins/scripts/merged-branches.sh, which found a commit on the
+    // branch of a pull request that had already merged -> gateway.js's relay ->
+    // core's recordLateBranchPush, which comments on the work items that
+    // recorded the pull request (Repository Hygiene REQ-04). core deduplicates
+    // the comment on the pull request and the commit, so the commit must be
+    // the full hash.
+    id: 'late_branch_push',
+    matches: payload => payload.type === 'late_branch_push',
+    check(payload, errors) {
+      for (const field of ['pull_request', 'branch', 'head_commit']) {
+        if (!isNonEmptyString(payload[field])) {
+          errors.push(`${field} must be a non-empty string for a "late_branch_push" message`);
+        }
+      }
+      if (isNonEmptyString(payload.head_commit) && !/^[0-9a-f]{40}$/.test(payload.head_commit)) {
+        errors.push('head_commit must be a full commit hash of 40 hexadecimal characters for a "late_branch_push" message');
+      }
+    },
+  },
+  {
     id: 'a2a_submission',
     check: checkA2ASubmission,
   },

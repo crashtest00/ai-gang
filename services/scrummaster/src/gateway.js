@@ -194,6 +194,9 @@ async function handleGatewayEnvelope(envelope, projectName) {
 //  - type=pipeline_retry: Jenkins-originated too, in two shapes on one
 //    stream — Jenkins' own, which is relayed to core, and core's own, which
 //    carries the canonical workItemId and is the one this service acts on.
+//  - type=late_branch_push: Jenkins-originated, relayed to core (Repository
+//    Hygiene REQ-04). ScrumMaster decides nothing about it and dispatches
+//    nobody.
 //  - everything else: agent-authored A2A content — comment, reassign,
 //    create_subtask, blocked, and completed (with an optional pull-request
 //    Artifact) all arrive here as one canonical
@@ -215,6 +218,10 @@ async function dispatchGatewayOperation(envelope, projectName) {
 
   if (msg.type === 'pipeline_retry') {
     return handlePipelineRetry(msg, envelope, projectName);
+  }
+
+  if (msg.type === 'late_branch_push') {
+    return relayToCore('recordLateBranchPush', msg, envelope, projectName);
   }
 
   return handleA2ASubmission(envelope, projectName);
