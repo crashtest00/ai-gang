@@ -321,6 +321,11 @@ see The Full Lifecycle and Production Promotion below for the full flow.
    - Re-runs install/test/build on dev's merged tip
    - Promotes that exact commit to beta (fast-forward)
    - Deploys beta's new build to the Beta VM automatically — no human step
+   - Records the deployed commit in `refs/vertair/beta-deployed`, a ref that
+     is neither a branch nor a tag. The next build promotes, deploys and
+     names the pull requests from that record, not from `beta`, so a build
+     whose deploy failed after it pushed `beta` deploys and publishes when it
+     is re-run (BF-056)
    - Publishes a canonical event naming the promoted pull requests, the
      deployed SHA, the build identifier and the Beta URL, with no tracker
      identifier; `core` resolves each to a work item, posts the Beta URL
