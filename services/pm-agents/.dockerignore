@@ -2,5 +2,6 @@
 # list and read credential are mounted at run time, never built into the
 # image.
 credentials
+memory-credentials
 harness
 code

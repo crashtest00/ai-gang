@@ -55,6 +55,15 @@ def test_req03_issue_prints_the_token_once_alone_on_standard_output(modules):
     assert credential.agent_id == AGENT and credential.revoked_at is None and credential.issued_at
     assert credential.token_hash == hashlib.sha256(out.strip().encode()).hexdigest()
     assert str(credential.id) in err and AGENT in err and out.strip() not in err
+    # REQ-04: a PM Agent's token goes where no project container reads it.
+    assert f'services/memory/credentials/{AGENT};' in err
+    assert f'only to services/pm-agents/memory-credentials/{AGENT}\n' in err
+
+
+def test_req04_the_issue_commands_example_writes_a_file_only_its_owner_reads():
+    from retrieval.management.commands import issue_memory_credential
+    example = re.search(r'\n\n    (\(.*?\))\n\n', issue_memory_credential.__doc__, re.S).group(1)
+    assert example.startswith('(umask 077; docker exec memory-api ')
 
 
 def test_req03_issue_refuses_an_id_no_installed_module_offers(modules):
