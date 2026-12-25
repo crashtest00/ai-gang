@@ -28,6 +28,9 @@ services:
       # (scripts/init-project.sh does both).
       - ./trees:/trees
 
+      # The agents' memory credentials, one file per agent id (read-only)
+      - ../../services/memory/credentials:/run/secrets/memory:ro
+
       # Mount shared agent definitions (read-only)
       # All containers can see these best practices
       - ../../setup:/agent-docs:ro
