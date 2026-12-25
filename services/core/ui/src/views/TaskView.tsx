@@ -63,8 +63,8 @@ function Card({ item }: { item: WorkItem }) {
 }
 
 /**
- * The task view (UI Core Views REQ-07): one project's work items as cards in one column per status. Its four
- * filters live in the fragment; the status filter hides columns without a new read.
+ * The task view (UI Core Views REQ-07): one project's work items as cards in one column per status. Its six
+ * filters live in the fragment; the status, PRD and Feature filters work on the loaded items without a new read.
  */
 export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) => void }) {
   const [projects, setProjects] = useState<string[] | null>(null);

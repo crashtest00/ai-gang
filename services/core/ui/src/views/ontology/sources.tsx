@@ -1,6 +1,6 @@
 // Source references, and where each opens (Ontology View REQ-05). A library reference opens its document in the
 // document view, found by its artifact id in GET /api/documents, with its lines named beside the link. A Core work
-// item's record opens the item's admin page, as the task view's cards do. Any other reference is text.
+// item's record opens the item in the modal, as the task view's cards do. Any other reference is text.
 import type { Listing, TreeEntry } from '../../platform/library';
 import type { Evidence, Row } from '../../platform/semantics';
 import { formatRoute, itemHref } from '../../route';
