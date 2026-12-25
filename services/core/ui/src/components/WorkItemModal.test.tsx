@@ -250,6 +250,16 @@ describe('REQ-04: the modal shows the work item', () => {
     expect(d.querySelector('[data-field="priority"]')).toHaveTextContent('none');
   });
 
+  it('says the same for an empty and for a blank description', async () => {
+    setup('#/tasks?project=alpha&item=a1', { details: { a1: { description: '' }, a2: { description: ' \n' } } });
+    expect(await within(await dialog()).findByText('No description.')).toBeInTheDocument();
+    act(() => {
+      window.location.hash = '#/tasks?project=alpha&item=a2';
+    });
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveAccessibleName('Alpha task'));
+    expect(within(await dialog()).getByText('No description.')).toBeInTheDocument();
+  });
+
   it('renders a description holding **bold** as bold text, and runs nothing for a script tag', async () => {
     setup('#/tasks?project=alpha&item=a1', { details: { a1: { description: 'Plain **bold** and <script>window.__ran = 1</script>' } } });
     const d = await dialog();

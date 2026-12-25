@@ -61,6 +61,12 @@ describe('REQ-04: the card shows the decision', () => {
     expect(box()).toBeNull();
   });
 
+  it('shows a decision with no description as one that cannot be answered here', async () => {
+    setup(decision('d1', { description: null }));
+    expect(await card()).toHaveTextContent(UNREADABLE);
+    expect(controls()).toHaveLength(0);
+  });
+
   it('is read-only text: typing in the description changes nothing', async () => {
     const { user } = setup(decision('d1'));
     const text = within(await card()).getByRole('region', { name: 'Description' });

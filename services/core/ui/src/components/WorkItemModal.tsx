@@ -38,6 +38,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 function Details({ item }: { item: WorkItemDetail }) {
+  const description = item.description ?? '';
   const assignee = item.assignee_user ?? item.assignee_agent_id ?? 'unassigned';
   return (
     <>
@@ -57,7 +58,7 @@ function Details({ item }: { item: WorkItemDetail }) {
       </p>
       {item.decision === null && (
         <section aria-label="Description" className="flex shrink-0 flex-col overflow-x-auto [&_.cm-content]:!px-0 [&_.cm-content]:!pb-2 [&_.cm-content]:!pt-0">
-          {item.description.trim() === '' ? <p className="m-0 text-muted-foreground">No description.</p> : <MarkdownView text={item.description} />}
+          {description.trim() === '' ? <p className="m-0 text-muted-foreground">No description.</p> : <MarkdownView text={description} />}
         </section>
       )}
     </>

@@ -53,7 +53,8 @@ export interface WorkItemComment {
 
 /** One work item as GET /api/work-items/<id> returns it (Work Item Modal REQ-03). */
 export interface WorkItemDetail extends WorkItem {
-  description: string;
+  /** Null when the item was written with none. */
+  description: string | null;
   comments: WorkItemComment[];
   /** `open` or `closed` for a decision, null for any other item. */
   decision: 'open' | 'closed' | null;

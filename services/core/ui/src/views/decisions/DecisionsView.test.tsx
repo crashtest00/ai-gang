@@ -45,6 +45,13 @@ describe('REQ-03: the Decisions view', () => {
     expect(row('z1').querySelector('[data-field="outcome"]')).toHaveTextContent('Recorded');
   });
 
+  it('lists a decision with no description beside the others', async () => {
+    setup('#/decisions', [decision('a1'), decision('n1', { description: null, created_at: '2026-12-21T00:00:00Z' })]);
+    await rows(['a1', 'n1']);
+    expect(row('n1').querySelector('[data-field="outcome"]')).toHaveTextContent('Waiting for an answer');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('takes its filters from the fragment, so that a reload keeps them', async () => {
     setup('#/decisions?project=alpha&mine=0&closed=1');
     await rows(['a1', 'a3', 'b1', 'z1']);
