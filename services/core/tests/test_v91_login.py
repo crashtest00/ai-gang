@@ -175,7 +175,7 @@ def test_req01_the_admin_login_redirects_to_accounts_login_and_a_login_there_rea
     assert b'Site administration' in final.content
 
 
-def test_req01_a_login_with_no_next_address_opens_vertairs_page_not_the_admin(db, clock):
+def test_req01_a_login_with_no_next_address_opens_vertairs_page_not_the_admin(db, clock, settings):
     # BF-085: the login page opened directly, with no `next`, used to land
     # in Django's admin after the second factor.
     secret = give_second_factor(make_user())
@@ -184,6 +184,9 @@ def test_req01_a_login_with_no_next_address_opens_vertairs_page_not_the_admin(db
     assert response.status_code == 302 and response['Location'].startswith(AUTHENTICATE), response
     response = post_code(client, totp(secret, clock.now))
     assert response.status_code == 302 and response['Location'] == '/', response
+    # The page's files may not be built in this checkout.
+    settings.STORAGES = {**settings.STORAGES,
+                         'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'}}
     final = client.get(response['Location'])
     assert final.status_code == 200
     assert b'Site administration' not in final.content
