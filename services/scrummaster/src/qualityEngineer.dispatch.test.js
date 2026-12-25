@@ -180,7 +180,7 @@ test("REQ-02: the runtime's own launch reads each form's block and takes its Pin
     assert.equal(ok.agentId, QE);
     assert.equal(ok.pin, pin);
     assert.equal(ok.maxSessionTurns, 3);
-    assert.deepEqual(ok.tools, ['read-file', 'search-files', 'run-shell', 'fetch-web', 'qe-report']);
+    assert.deepEqual(ok.tools, ['read-file', 'search-files', 'run-shell', 'fetch-web', 'memory-query', 'qe-report']);
   }
 });
 
@@ -256,7 +256,7 @@ test("REQ-01: the dispatch block's Model, Tools and Skills are the quality-engin
 test('REQ-03: the recorded effective grant holds neither edit-file nor write-file', async (t) => {
   const out = await dispatchOne(t, QE);
   const { tools } = out.dispatched[0].metadata.effectiveConfiguration;
-  assert.deepEqual(tools.granted, ['read-file', 'search-files', 'run-shell', 'fetch-web', 'qe-report']);
+  assert.deepEqual(tools.granted, ['read-file', 'search-files', 'run-shell', 'fetch-web', 'memory-query', 'qe-report']);
   for (const list of [tools.requested, tools.granted]) {
     assert.ok(!list.includes('edit-file'));
     assert.ok(!list.includes('write-file'));
@@ -266,6 +266,6 @@ test('REQ-03: the recorded effective grant holds neither edit-file nor write-fil
 test('REQ-06: the recorded effective skills include quality-engineer with its version', async (t) => {
   const out = await dispatchOne(t, QE);
   const config = out.dispatched[0].metadata.effectiveConfiguration;
-  assert.deepEqual(config.skills, ['quality-engineer']);
+  assert.deepEqual(config.skills, ['quality-engineer', 'memory-query']);
   assert.match(config.versions['skill quality-engineer'], /^[0-9a-f]{64}$/);
 });
