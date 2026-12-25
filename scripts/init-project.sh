@@ -982,7 +982,9 @@ fi
 # line, after the src mount and with its indentation, when it is missing, and
 # change nothing else in the file, which an operator may have edited. A file
 # that already mounts /trees, or has no src mount to anchor on, is left alone.
-if ! grep -Eq ':/trees(:[A-Za-z,]+)?["'"'"']?[[:space:]]*$' "$PROJECT_DIR/docker-compose.yml"; then
+# Only a list item counts as a mount: a line whose first character after spaces
+# is `-`. A comment after the mount is allowed; a commented-out line is not one.
+if ! grep -Eq '^[[:space:]]*-[[:space:]]+["'"'"']?[^#"'"'"']+:/trees(:[A-Za-z,]+)?["'"'"']?[[:space:]]*(#.*)?$' "$PROJECT_DIR/docker-compose.yml"; then
   if grep -Eq '^[[:space:]]*-[[:space:]]+["'"'"']?\./src:/workspace' "$PROJECT_DIR/docker-compose.yml"; then
     trees_tmp="$(mktemp "$PROJECT_DIR/.docker-compose.yml.XXXXXX")"
     awk '

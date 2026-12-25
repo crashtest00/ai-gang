@@ -5,7 +5,8 @@ deployment-target boilerplate, paralleling `projects/hello-desktop/`'s role
 for the desktop target.
 
 This top-level `Dockerfile`/`docker-compose.yml` is the generic Vertair
-agent dev container (mounts `./src` as `/workspace`, same as every other
+agent dev container (mounts `./src` as `/workspace` and `./trees` as `/trees`,
+where each coding agent works in its own directory, same as every other
 project under `projects/`) — it is not the app itself. The actual boilerplate
 app — the thing `scripts/init-repo.sh --deployment web` scaffolds into a new
 project — lives in `src/` and is a copy of `templates/web/`. See

@@ -87,7 +87,7 @@ ScrumMaster does not make decisions about work. It routes, fetches context, cons
 │  │  Context Builder                                      │  │
 │  │   - Reads the full work item from core's read API      │  │
 │  │   - Resolves agent definition path from registry      │  │
-│  │   - Searches codebase for BLOCKED markers             │  │
+│  │   - Searches the item's own tree for BLOCKED markers  │  │
 │  │   - Constructs Claude Code prompt                     │  │
 │  │                                                       │  │
 │  │  Stream Dispatcher                                     │  │
@@ -133,7 +133,8 @@ ScrumMaster does not make decisions about work. It routes, fetches context, cons
 │  │   - Claude Code (invoked by ScrumMaster prompt)       │  │
 │  │   - Streams consumer (setup/runtime/main.ts), reading  │  │
 │  │     its project's explicit agent Stream(s)             │  │
-│  │   - /workspace (project codebase)                     │  │
+│  │   - /workspace (project checkout; agents read it)     │  │
+│  │   - /trees (each writing agent's own directory)       │  │
 │  │   - /agent-docs (agent definitions, read-only)        │  │
 │  └───────────────────────────────────────────────────────┘  │
 │                                                             │
@@ -374,8 +375,12 @@ record that a dev-agent ticket's block was lifted (`dispatchConsumer.js`'s
 
 1. Read the full canonical work item from `core`'s read API
 2. Prepare the dispatch, as Handler 1 does (see Dispatch Preparation)
-3. Search project codebase for a `BLOCKED {work item id}` marker, keyed on
-   the work item's own canonical id, to identify the resume point
+3. Search the work item's own working tree,
+   `{PROJECTS_BASE_PATH}/{project}/trees/{encoded work item id}`, for a
+   `BLOCKED {work item id}` marker, keyed on the work item's own canonical
+   id, to identify the resume point. The agent wrote there, not in the
+   project's checkout at `/workspace`; no other tree is searched, because a
+   marker that was committed and merged is in other items' trees too
 4. Construct Claude Code prompt (see Prompt Construction) including the
    comment thread and the marker's file/line, if found
 5. Durably dispatch prompt to `vertair:agent:{project}:{suffix}`
@@ -929,7 +934,7 @@ ScrumMaster runs as a persistent container on the HQ droplet alongside Jenkins a
 - Network access to Django/`core` (Docker network) — ScrumMaster's source of
   canonical work-item events and destination for canonical commands
 - Network access to Redis container (Docker network)
-- Read access to project container workspaces (for BLOCKED marker search)
+- Read access to each project's `trees` directory (for BLOCKED marker search)
 - Read access to `setup/` at `/agent-docs`: the modules, the commons skills,
   the binding's tables and the snapshot module
 - No network access to Atlassian Cloud and no exposed port: Django/`core` is
@@ -943,7 +948,7 @@ REDIS_HOST           # Redis container hostname on Docker network
 REDIS_PORT           # Default 6379
 VERTAIR_MODULES_PATH  # Where the installed modules are; default /agent-docs/modules
 PROJECTS_CONFIG_PATH  # Path to projects.json (per-project allowed agents and tool policy)
-PROJECTS_BASE_PATH    # Path to ~/vertair/projects/ for BLOCKED marker search
+PROJECTS_BASE_PATH    # Path to ~/vertair/projects/; BLOCKED markers are searched in <project>/trees/<item>
 RUNNABLE_MODELS       # Comma-separated models the agent harness can run; empty by default.
                       # A PM Agent step naming a model not listed here is not dispatched.
 WORKITEM_SERVICE_URL  # core's HTTP API; default http://core:9100 (work items, A2A archive)

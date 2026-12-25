@@ -7,6 +7,7 @@ services:
     env_file: .env
     volumes:
       - ./src:/workspace
+      - ./trees:/trees
       - ../../setup:/agent-docs:ro
     command: sh -c "gh auth setup-git && tail -f /dev/null"
     restart: unless-stopped
