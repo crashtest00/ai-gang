@@ -83,6 +83,10 @@ function envelope({ contextId, referenceMessageId, state, parts, artifacts }) {
   };
 }
 
+// The only Redis calls a create_subtask makes itself: it records the
+// subtask's id, which a later `completed` report reads.
+const SET_ONLY_CLIENT = { async sAdd() { return 1; }, async expire() { return true; } };
+
 test.beforeEach(() => taskStore._reset());
 
 // From v5.1 every gateway side effect is a canonical command on core's
@@ -170,6 +174,125 @@ test('completed with no artifact and a summary appends only the closing comment'
     'completion appends a comment and moves nothing');
 });
 
+// ---------------------------------------------------------------------------
+// Subtask Completion REQ-13 — a subtask completed with no pull request
+// ---------------------------------------------------------------------------
+
+// Core as the rule reads it. A comment is stored once per sourceMessageId and a
+// command once per dedupeKey, as Core and the command stream do. `down` names
+// the read that fails: 'item', 'parent' or 'children'.
+function subtaskWorld(t, { item = {}, parent = { type: 'story' }, children = [], requested = [], down = null } = {}) {
+  const world = { effects: [], down, reads: 0 };
+  const sources = new Set();
+  const keys = new Map();
+  const full = {
+    id: WORK_ITEM_ID, type: 'task', status: 'in-progress', baseline: 'in-progress', parent_id: 'story-1',
+    assignee_agent_id: 'backend-agent', artifacts: [], ...item,
+  };
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(redis, 'getClient', () => ({
+    async get(key) { return keys.has(key) ? keys.get(key) : null; },
+    async set(key, value) { keys.set(key, value); return 'OK'; },
+    async sMembers() { return requested; },
+  }));
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async (id, { full: whole } = {}) => {
+    if ((id === WORK_ITEM_ID && whole && world.down === 'item') || (id === 'story-1' && world.down === 'parent')) {
+      throw new Error('core is unreachable');
+    }
+    if (id === WORK_ITEM_ID) return { ...full };
+    return parent && { id, ...parent };
+  });
+  t.mock.method(canonicalWorkItems, 'listChildren', async () => {
+    if (world.down === 'children') throw new Error('core is unreachable');
+    return children;
+  });
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload, { dedupeKey } = {}) => {
+    if (payload.command === 'recordA2AVerdict') return { deduped: false };
+    const source = payload.command === 'appendComment' ? payload.sourceMessageId : dedupeKey;
+    if (source && sources.has(source)) return { deduped: true };
+    if (source) sources.add(source);
+    world.effects.push(payload);
+    return { deduped: false };
+  });
+  // One delivery of the entry, as the gateway's consumer makes it.
+  world.deliver = env => idempotency.once(redis.getClient(), 'gateway', env.messageId, () => handleA2ASubmission(env, PROJECT_NAME));
+  world.report = () => {
+    const { contextId, messageId } = registerTask();
+    return envelope({ contextId, referenceMessageId: messageId, state: 'completed', parts: [buildTextPart('Checked, nothing to change')] });
+  };
+  world.names = () => world.effects.map(e => e.command);
+  return world;
+}
+
+test('SC REQ-13: a subtask of a story completed with no pull request gets the comment, then one move to done by its agent', async (t) => {
+  const world = subtaskWorld(t, { children: [{ id: 'c-1', status: 'done' }] });
+  await world.deliver(world.report());
+  assert.deepEqual(world.names(), ['appendComment', 'transitionStatus'], 'the comment is first');
+  const [comment, move] = world.effects;
+  assert.match(comment.body, /Checked, nothing to change/);
+  assert.deepEqual(move, { command: 'transitionStatus', actor: comment.actor, workItemId: WORK_ITEM_ID, status: 'done' });
+  assert.equal(move.actor, registry.getAgent('backend-agent').displayName);
+});
+
+test('SC REQ-13: an item at ready, and one whose custom status stands for in-progress, move too', async (t) => {
+  for (const item of [{ status: 'ready', baseline: 'ready' }, { status: 'proving', baseline: 'in-progress' }]) {
+    taskStore._reset();
+    const world = subtaskWorld(t, { item });
+    await world.deliver(world.report());
+    assert.deepEqual(world.names(), ['appendComment', 'transitionStatus'], item.status);
+    t.mock.restoreAll();
+  }
+});
+
+test('SC REQ-13: the same report twice gives one comment and one move', async (t) => {
+  const world = subtaskWorld(t);
+  const report = world.report();
+  await world.deliver(report);
+  assert.equal((await world.deliver(report)).duplicate, true);
+  // A restart that lost the outcome record: the item is still at in-progress in
+  // this Core, so only the keys of the two effects stop a second one.
+  taskStore._reset();
+  registerTask();
+  report.payload.message.referenceMessageId = undefined;
+  await handleA2ASubmission(report, PROJECT_NAME);
+  assert.deepEqual(world.names(), ['appendComment', 'transitionStatus']);
+});
+
+test('SC REQ-13, REQ-04: every other item gets the comment and no move', async (t) => {
+  const cases = {
+    'a recorded pull request': { item: { artifacts: [{ artifact_type: 'pull_request', reference: 'https://github.com/o/r/pull/1' }] } },
+    'no parent': { item: { parent_id: null } },
+    'a parent that is not a story': { parent: { type: 'epic' } },
+    'needs-clarification': { item: { status: 'needs-clarification', baseline: 'needs-clarification' } },
+    'already done': { item: { status: 'done', baseline: 'done' } },
+    'a custom status that stands for in-review': { item: { status: 'proving', baseline: 'in-review' } },
+    'an open child': { children: [{ id: 'c-1', status: 'done' }, { id: 'c-2', status: 'in-progress' }] },
+    'a requested child Core has not created yet': { requested: ['c-9'] },
+    'a story under a story (REQ-04)': { item: { type: 'story' } },
+  };
+  for (const [name, options] of Object.entries(cases)) {
+    taskStore._reset();
+    const world = subtaskWorld(t, options);
+    await world.deliver(world.report());
+    assert.deepEqual(world.names(), ['appendComment'], name);
+    t.mock.restoreAll();
+  }
+});
+
+test('SC REQ-13: a failed read of the item, its parent or its children moves nothing, and the redelivered report finishes', async (t) => {
+  for (const down of ['item', 'parent', 'children']) {
+    taskStore._reset();
+    const world = subtaskWorld(t, { down });
+    const report = world.report();
+    await assert.rejects(world.deliver(report), /core is unreachable/, `${down}: raising keeps the entry pending`);
+    assert.deepEqual(world.names(), ['appendComment'], down);
+    world.down = null;
+    await world.deliver(report);
+    assert.deepEqual(world.names(), ['appendComment', 'transitionStatus'], `${down}: no second comment, and the move`);
+    t.mock.restoreAll();
+  }
+});
+
 test('reassign with no agentFieldValue reports the rejection on the work item instead of dropping silently', async (t) => {
   const calls = mockCanonicalWrites(t);
   const { contextId, messageId } = registerTask();
@@ -203,7 +326,7 @@ test('a pending create_subtask side effect blocks dependent completion until its
   let startedCreate;
   const createStarted = new Promise(resolve => { startedCreate = resolve; });
 
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(streams, 'publish', async () => ({ deduped: false, entryId: '0-1' }));
   t.mock.method(idempotency, 'getOutcome', async () => {
     startedCreate();
@@ -448,7 +571,7 @@ test('the argument the skill teaches for a subtask\'s owner is the field the gat
     '--description', 'full desc',
   ], { contextId, messageId });
 
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(idempotency, 'getOutcome', async () => undefined);
   t.mock.method(idempotency, 'recordOutcome', async () => {});
 
@@ -496,7 +619,7 @@ test('the skill documents a subtask\'s two references as optional, and they trav
   t.mock.method(canonicalWorkItems, 'publishCommand', async (_project, c) => {
     if (c.command !== 'recordA2AVerdict') command = c;
   });
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(idempotency, 'getOutcome', async () => undefined);
   t.mock.method(idempotency, 'recordOutcome', async () => {});
 
@@ -523,7 +646,7 @@ test('a subtask request that leaves both references out is created all the same 
   t.mock.method(canonicalWorkItems, 'publishCommand', async (_project, c) => {
     if (c.command !== 'recordA2AVerdict') command = c;
   });
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(idempotency, 'getOutcome', async () => undefined);
   t.mock.method(idempotency, 'recordOutcome', async () => {});
 
@@ -544,7 +667,7 @@ const BLOCKER_ID = '0b9d6a52-1f3c-4c0e-8f1a-2d5e6a7b8c9d';
 async function submitSubtask(t, calls, data) {
   const { contextId, messageId } = registerTask({ agentId: 'refinement-agent' });
   const outcomes = new Map();
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(idempotency, 'getOutcome', async (_client, kind, id) => outcomes.get(`${kind}:${id}`));
   t.mock.method(idempotency, 'recordOutcome', async (_client, kind, id, value) => { outcomes.set(`${kind}:${id}`, value); });
   const submission = envelope({
@@ -624,7 +747,7 @@ test('RB REQ-03/REQ-05: the write set the constructor publishes arrives in the c
   ], { contextId, messageId });
   const minted = submission.payload.message.parts.find(p => p.kind === 'data').data.subtaskId;
 
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(idempotency, 'getOutcome', async () => undefined);
   t.mock.method(idempotency, 'recordOutcome', async () => {});
   await handleA2ASubmission(submission, PROJECT_NAME);
@@ -815,7 +938,7 @@ test('a task with no failed submission is still reported completed', async (t) =
 test('a redispatch supersedes an earlier rejection so the task can complete cleanly afterward', async (t) => {
   mockCanonicalWrites(t);
   const { contextId, messageId } = registerTask({ agentId: 'refinement-agent' });
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(streams, 'publish', async () => ({ deduped: false, entryId: '0-1' }));
 
   const rejected = envelope({
@@ -1440,7 +1563,7 @@ test('the gateway module holds no assignment check and no rejection report of it
 
 test('create_subtask publishes a single-subtask materializeDecomposition command and does not dispatch directly', async (t) => {
   const calls = mockCanonicalWrites(t);
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(idempotency, 'getOutcome', async () => undefined);
   let recorded = null;
   t.mock.method(idempotency, 'recordOutcome', async (_client, _ns, _id, outcome) => { recorded = outcome; });
@@ -1474,7 +1597,7 @@ test('create_subtask publishes a single-subtask materializeDecomposition command
 
 test('create_subtask reuses the previously-minted id on a from-scratch retry, without re-publishing', async (t) => {
   const calls = mockCanonicalWrites(t);
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(idempotency, 'getOutcome', async () => 'already-minted-id');
   t.mock.method(idempotency, 'recordOutcome', async () => { throw new Error('must not re-record on a reused outcome'); });
 
@@ -1497,7 +1620,7 @@ test('create_subtask reuses the previously-minted id on a from-scratch retry, wi
 
 test('create_subtask without agentFieldValue derives the agent from the summary role prefix', async (t) => {
   const calls = mockCanonicalWrites(t);
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(idempotency, 'getOutcome', async () => undefined);
   t.mock.method(idempotency, 'recordOutcome', async () => {});
 
@@ -1527,7 +1650,7 @@ test('create_subtask without agentFieldValue derives the agent from the summary 
 
 test('create_subtask forwards a well-formed specificationLink and artifactLinks onto the materialized subtask', async (t) => {
   const calls = mockCanonicalWrites(t);
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(idempotency, 'getOutcome', async () => undefined);
   t.mock.method(idempotency, 'recordOutcome', async () => {});
 
@@ -1560,7 +1683,7 @@ test('create_subtask forwards a well-formed specificationLink and artifactLinks 
 
 test('create_subtask with neither reference materializes a subtask entry carrying neither key', async (t) => {
   const calls = mockCanonicalWrites(t);
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(idempotency, 'getOutcome', async () => undefined);
   t.mock.method(idempotency, 'recordOutcome', async () => {});
 
@@ -1645,7 +1768,7 @@ test('create_subtask with a malformed artifactLinks rejects the whole request an
 
 test('create_subtask with an invalid agent is forwarded to core unchecked, its actor the requesting agent', async (t) => {
   const calls = mockCanonicalWrites(t);
-  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(redis, 'getClient', () => SET_ONLY_CLIENT);
   t.mock.method(idempotency, 'getOutcome', async () => undefined);
   t.mock.method(idempotency, 'recordOutcome', async () => {});
   // The actor is the work item's CURRENT agent assignee, read from Core

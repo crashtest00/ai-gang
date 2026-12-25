@@ -929,4 +929,6 @@ module.exports = {
   // display line, REQ-09's kept exception) stays the only one.
   prepareDispatch,
   preparedIssueLike,
+  // Exported for conflictRecovery.js's reading of the open pull requests.
+  projectRepository,
 };

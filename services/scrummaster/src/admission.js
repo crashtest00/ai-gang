@@ -795,6 +795,7 @@ module.exports = {
   listProjectWorkItems,
   isCancelled,
   isFinished,
+  hasEnded,
   isStopped: full => STOPPED.includes(baselineStatus(full)),
   asOffer,
   hasLeftHeldStatus,
