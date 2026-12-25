@@ -324,7 +324,7 @@ test('an entry whose handler runs past retryDelayMs is not taken over by a secon
     await sleep(timing.leaseMs * 3);
     assert.deepEqual(calls, ['c1'], 'c2 must not take over an entry c1 is still running');
     const [pending] = await client.xPendingRange(stream, 'g', '-', '+', 10);
-    assert.equal(pending.consumer, 'c1');
+    assert.equal(pending.owner, 'c1');
     release();
     await waitFor(async () => (await client.xPending(stream, 'g')).pending === 0);
   } finally {

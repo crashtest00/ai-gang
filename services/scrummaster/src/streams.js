@@ -23,7 +23,10 @@ const DEFAULTS = Object.freeze({
   // running — by re-claiming it to itself every heartbeatIntervalMs (see
   // createConsumer), so the lease runs out only for an entry whose consumer
   // died, or stalled for this long (BF-068, the port of BF-052).
-  leaseMs: 35 * 60 * 1000,      // default: 35 minutes
+  // ScrumMaster's handlers finish in seconds, so 10 minutes is ample here;
+  // the runtime, whose handler is a whole agent turn, uses 35. Work that was
+  // in progress when ScrumMaster stopped waits this long.
+  leaseMs: 10 * 60 * 1000,      // default: 10 minutes
   // How long an entry whose handler has returned without settling it waits
   // before it is retried, measured the same way: one whose attempt failed
   // transiently, or one deferred with `retryWithoutAttempt`. Such an entry is
