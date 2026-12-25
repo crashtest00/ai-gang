@@ -306,7 +306,7 @@ test('REQ-05/04: a many-passage answer with oversized text is bounded by the sec
 test('REQ-05/I-20: retrievals queued behind a single worker past the timeout time out, and every dispatch still happens', async (t) => {
   process.env.MEMORY_RETRIEVAL_TIMEOUT_MS = '350';
   const items = ['wi-case-queued-1', 'wi-case-queued-2', 'wi-case-queued-3']
-    .map(id => ({ ...CASES[0], full: { ...CASES[0].full, id } }));
+    .map(id => ({ ...CASES[0], full: { ...CASES[0].full, id, writes_files: [`src/${id}/`] } }));
   // One synchronous worker: each query takes 150 ms behind the ones before it,
   // so the third is answered at 450 ms, after the 350 ms deadline.
   let free = Date.now();
