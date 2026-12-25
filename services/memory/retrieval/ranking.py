@@ -78,7 +78,7 @@ from dataclasses import dataclass, replace
 from typing import Optional
 
 import numpy as np
-from django.db import connection
+from django.db import connection, transaction
 
 from index import embedding
 from index.models import CLASS_SESSION
@@ -156,15 +156,17 @@ def question_terms(question: str) -> list[str]:
 
 
 def _document_frequencies(terms: list[str]) -> tuple[int, dict]:
+    """How many current units there are, and how many hold each of
+    ``terms``: exact counts, in one statement. ``_lexical`` runs this with
+    sequential scans off, so each word's count is read through the text
+    index, never by decompressing every unit's ``search`` vector again."""
+    parts = ['SELECT 0, count(*) FROM index_unit WHERE current']
+    parts += [f"SELECT {number}, count(*) FROM index_unit WHERE current AND search @@ to_tsquery('simple', %s)"
+              for number in range(1, len(terms) + 1)]
     with connection.cursor() as cur:
-        cur.execute('SELECT count(*) FROM index_unit WHERE current')
-        total = cur.fetchone()[0]
-        dfs = {}
-        for term in terms:
-            cur.execute("SELECT count(*) FROM index_unit WHERE current AND search @@ to_tsquery('simple', %s)",
-                        [_quote(term)])
-            dfs[term] = cur.fetchone()[0]
-    return total, dfs
+        cur.execute(' UNION ALL '.join(parts), [_quote(term) for term in terms])
+        counts = dict(cur.fetchall())
+    return counts[0], {term: counts[number] for number, term in enumerate(terms, start=1)}
 
 
 def idf(total: int, df: int) -> float:
@@ -174,42 +176,69 @@ def idf(total: int, df: int) -> float:
 def _lexical(question: str, scope: Optional[str], params: Params) -> tuple[list[Candidate], int]:
     """Full-text search's candidates, unweighted and unfloored, best first,
     and how many of the question's words the corpus holds. Each candidate's
-    ``score`` is its idf sum."""
+    ``score`` is its idf sum.
+
+    Both reads run with sequential scans and JIT compilation off (BF-045).
+    For a common word the planner otherwise scans every unit and decompresses
+    its ``search`` vector once per word; here every word is matched through
+    the text index instead. The settings are ``SET LOCAL`` inside an atomic
+    block: when no transaction is open they end with it; inside an open one
+    they are put back to their earlier values before the block's savepoint
+    is released, and a failed read rolls back to that savepoint, which
+    undoes them too."""
     terms = question_terms(question)
     if not terms:
         return [], 0
-    total, dfs = _document_frequencies(terms)
-    weights = {t: idf(total, df) for t, df in dfs.items()}
-    present = [t for t in terms if dfs[t] > 0]
-    possible = sum(w for t, w in weights.items() if dfs[t] > 0) + params.unseen_weight * sum(
-        w for t, w in weights.items() if dfs[t] == 0)
+    rows, present, possible = [], [], 0.0
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            cur.execute("SELECT current_setting('enable_seqscan'), current_setting('jit')")
+            earlier = cur.fetchone()
+            cur.execute('SET LOCAL enable_seqscan = off')
+            cur.execute('SET LOCAL jit = off')
+        total, dfs = _document_frequencies(terms)
+        weights = {t: idf(total, df) for t, df in dfs.items()}
+        present = [t for t in terms if dfs[t] > 0]
+        possible = sum(w for t, w in weights.items() if dfs[t] > 0) + params.unseen_weight * sum(
+            w for t, w in weights.items() if dfs[t] == 0)
+        if present and possible > 0:
+            # One index-served read per word the corpus holds, instead of
+            # testing every word against every row. A unit's ``matched`` is
+            # the sum of its words' weights, added in the question's word
+            # order (as the old per-row expression added them, so the sum is
+            # the same float), and ``terms`` is how many of them it holds.
+            hits = ' UNION ALL '.join(
+                f"SELECT id, %s::float8 AS weight, {number} AS word FROM index_unit "
+                "WHERE current AND search @@ to_tsquery('simple', %s)"
+                for number in range(len(present)))
+            args = [v for t in present for v in (weights[t], _quote(t))]
+            # REQ-10: the candidate window is taken per weight class, so session
+            # units cannot fill it and cut an authored unit before the class weight
+            # and the session cap are applied. Within one partition every unit has
+            # the same weight, so its best CANDIDATES by ``matched`` are exactly its
+            # best CANDIDATES under any weighting.
+            inner = ('SELECT u.id, u.source_class, u.scope, u.source_key, u.work_item_id, u.reference, u.text, '
+                     'u.written_at, matches.matched, matches.terms '
+                     'FROM (SELECT id, sum(weight ORDER BY word) AS matched, count(*) AS terms '
+                     f'FROM ({hits}) AS hit GROUP BY id) AS matches '
+                     'JOIN index_unit AS u ON u.id = matches.id WHERE u.current ')
+            if scope is not None:
+                inner += 'AND scope = %s '
+                args.append(scope)
+            sql = ('SELECT id, source_class, scope, source_key, work_item_id, reference, text, written_at, '
+                   'matched, terms FROM (SELECT *, row_number() OVER '
+                   '(PARTITION BY source_class = %s ORDER BY matched DESC, id) AS place '
+                   f'FROM ({inner}) AS found) AS windowed WHERE place <= %s ORDER BY matched DESC, id')
+            # Placeholders in text order: the partition's class, the inner query's, the window.
+            args = [CLASS_SESSION] + args + [CANDIDATES]
+            with connection.cursor() as cur:
+                cur.execute(sql, args)
+                rows = cur.fetchall()
+        with connection.cursor() as cur:
+            cur.execute("SELECT set_config('enable_seqscan', %s, true), set_config('jit', %s, true)",
+                        list(earlier))
     if not present or possible <= 0:
         return [], 0
-
-    match_sql = ' + '.join("%s * (search @@ to_tsquery('simple', %s))::int" for _ in present)
-    match_args = [v for t in present for v in (weights[t], _quote(t))]
-    count_sql = ' + '.join("(search @@ to_tsquery('simple', %s))::int" for _ in present)
-    match_args += [_quote(t) for t in present]
-    # REQ-10: the candidate window is taken per weight class, so session
-    # units cannot fill it and cut an authored unit before the class weight
-    # and the session cap are applied. Within one partition every unit has
-    # the same weight, so its best CANDIDATES by ``matched`` are exactly its
-    # best CANDIDATES under any weighting.
-    inner = (f'SELECT id, source_class, scope, source_key, work_item_id, reference, text, written_at, '
-             f'({match_sql}) AS matched, ({count_sql}) AS terms FROM index_unit '
-             "WHERE current AND search @@ to_tsquery('simple', %s) ")
-    args = match_args + [' | '.join(_quote(t) for t in present)]
-    if scope is not None:
-        inner += 'AND scope = %s '
-        args.append(scope)
-    sql = ('SELECT id, source_class, scope, source_key, work_item_id, reference, text, written_at, matched, terms '
-           'FROM (SELECT *, row_number() OVER (PARTITION BY source_class = %s ORDER BY matched DESC, id) AS place '
-           f'FROM ({inner}) AS found) AS windowed WHERE place <= %s ORDER BY matched DESC, id')
-    # Placeholders in text order: the partition's class, the inner query's, the window.
-    args = [CLASS_SESSION] + args + [CANDIDATES]
-    with connection.cursor() as cur:
-        cur.execute(sql, args)
-        rows = cur.fetchall()
 
     found = []
     for (unit_id, source_class, unit_scope, source_key, work_item_id, reference, text, written_at,
