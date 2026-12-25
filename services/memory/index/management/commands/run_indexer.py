@@ -20,11 +20,22 @@ it loops:
 
 ``--once`` runs each of those once, after draining every event, and exits.
 
+The library pass is bounded (BF-080). In the running loop it indexes files
+until about LIBRARY_TURN_SECONDS have gone or SIGTERM has arrived, checked
+between files; a file in hand always finishes. When files are left, the next
+turn of the loop writes the heartbeat, reads events without blocking, runs
+the other due steps and continues the pass, without waiting for
+MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS; that interval applies again once
+nothing is left. A file that failed in a pass is not tried again in it. A
+pass that ended early does not record the library as caught up. ``--once``
+runs the pass to its end, stopping between files only on SIGTERM.
+
 SIGTERM (``docker compose stop``) lets the step in hand finish, so an
 in-flight unit write completes, skips the rest of that pass and returns, so
-the process exits 0. A step that outlasts the stop grace period, such as a
-library pass over many changed files, is still killed; the next start reads
-again what it had not recorded. The handler is installed
+the process exits 0. Inside the library pass it stops after the file in
+hand. A single step that outlasts the stop grace period, such as one Core
+catch-up over many records, is still killed; the next start reads again what
+it had not recorded. The handler is installed
 only on the main thread: the tests run the command in a thread, where
 ``signal.signal`` is refused.
 """
@@ -47,6 +58,10 @@ from index.models import IndexCursor, IndexState
 from index.status import index_status
 
 log = logging.getLogger('memory.index')
+
+# How long one turn of the running loop gives the library pass before it
+# reads events and writes the heartbeat again (BF-080).
+LIBRARY_TURN_SECONDS = 10.0
 
 
 def _heartbeat():
@@ -80,6 +95,16 @@ def _reembed():
     except embedding.ModelUnavailable as err:
         log.warning('units of another embedding model: %s; tried again on the next pass', err)
     return None
+
+
+def _library_limit(stop, once):
+    """The ``limit`` one library pass is given: SIGTERM, and in the running
+    loop also LIBRARY_TURN_SECONDS from now. ``--once`` has no time limit."""
+    until = None if once else time.monotonic() + LIBRARY_TURN_SECONDS
+
+    def limit():
+        return stop.requested or (until is not None and time.monotonic() >= until)
+    return limit
 
 
 class _Stop:
@@ -127,7 +152,7 @@ class Command(BaseCommand):
             follow.follow_platform()
         due = {'discover': 0.0, 'archive': 0.0, 'library': 0.0, 'retry': time.monotonic(), 'reembed': 0.0,
                'status': 0.0}
-        started, idle = time.monotonic(), False
+        started, idle, library_left, library_since = time.monotonic(), False, False, None
         log.info('memory-indexer started (consumer %s)', consumer.consumer)
         while not stop.requested and (max_seconds is None or time.monotonic() - started < max_seconds):
             close_old_connections()
@@ -157,9 +182,14 @@ class Command(BaseCommand):
                     due['archive'] = now + settings.MEMORY_INDEX_ARCHIVE_FOLLOW_SECONDS
                 if stop.requested:
                     return
-                if once or now >= due['library']:
-                    work += follow.follow_library()
-                    due['library'] = now + settings.MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS
+                if once or library_left or now >= due['library']:
+                    if not library_left:
+                        library_since = timezone.now()   # a new pass begins
+                    library = follow.follow_library(limit=_library_limit(stop, once), since=library_since)
+                    work += library.tried
+                    library_left = not library.finished
+                    if library.finished:
+                        due['library'] = now + settings.MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS
                 if stop.requested:
                     return
                 if once or now >= due['retry']:
@@ -179,4 +209,4 @@ class Command(BaseCommand):
                 due['status'] = now + 60
             if once:
                 return
-            idle = handled == 0 and not work
+            idle = handled == 0 and not work and not library_left
