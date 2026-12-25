@@ -88,9 +88,11 @@ def one_project(settings, tmp_path):
     from workitems import registry
     (tmp_path / 'projects.json').write_text(json.dumps({'projects': [
         {'name': 'acme', 'jiraProjectKey': 'AC', 'agents': []}]}))
+    original = settings.PROJECTS_CONFIG_PATH
     settings.PROJECTS_CONFIG_PATH = str(tmp_path / 'projects.json')
     registry.load(force=True)
     yield
+    settings.PROJECTS_CONFIG_PATH = original
     registry.load(force=True)
 
 
