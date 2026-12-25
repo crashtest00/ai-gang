@@ -425,7 +425,7 @@ def check_governing_prd(artifact: Artifact, new_type: str | None, governing_prd,
             raise MetadataRefused(PRD_REQUIRED)
         return artifact.governing_prd
     if governing_prd is None:
-        raise MetadataRefused(PRD_NOT_EMPTIED)
+        raise MetadataRefused(PRD_REQUIRED if retyped else PRD_NOT_EMPTIED)
     if governing_prd == artifact.pk:
         raise MetadataRefused(PRD_WRONG_TYPE)
     return require_prd(records.get(governing_prd))

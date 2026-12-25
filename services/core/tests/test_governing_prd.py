@@ -341,7 +341,7 @@ def test_req04_a_registration_that_names_its_prd_stores_the_link(world):
     ({'documentType': FEATURE}, models.PRD_REQUIRED),
     ({'documentType': FEATURE, 'governingPrd': 'BRIEF'}, models.PRD_WRONG_TYPE),
     ({'documentType': FEATURE, 'governingPrd': str(uuid.uuid4())}, models.PRD_NO_RECORD),
-    ({'documentType': FEATURE, 'governingPrd': None}, None),
+    ({'documentType': FEATURE, 'governingPrd': None}, models.PRD_REQUIRED),
     ({'documentType': FEATURE, 'governingPrd': 'strategy/x/PRD.md'}, None),
     ({'documentType': BRIEF, 'governingPrd': 'PRD'}, models.PRD_ONLY_FOR_FEATURE),
     ({'governingPrd': 'PRD'}, models.PRD_ONLY_FOR_FEATURE),
@@ -497,6 +497,9 @@ def test_req06_a_retype_into_a_specification_needs_its_prd_and_stores_both(world
         before = row_state()
         refused, text = _retype(world, route, artifact, FEATURE)
         assert refused and models.PRD_REQUIRED in text
+        assert row_state() == before
+        named_null = status_call(artifact.id, {'type': FEATURE, 'governingPrd': None}, client=world.admin)
+        assert (named_null.status_code, named_null.json()['error']) == (400, models.PRD_REQUIRED)
         assert row_state() == before
 
         refused, text = _retype(world, route, artifact, FEATURE, world.prd)
