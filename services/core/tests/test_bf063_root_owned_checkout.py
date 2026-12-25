@@ -124,8 +124,8 @@ def test_the_chown_falls_back_to_the_sudo_user_when_projects_is_root_owned(tmp_p
 def test_a_root_owned_checkout_stops_before_any_build_or_write(tmp_path):
     result, project_dir, docker_calls = run_init_project(tmp_path, ('0', '0'), ('4321', '8765'))
     assert result.returncode != 0
-    # Only the harness-volume preflight reached Docker: no build, no run.
-    assert docker_calls and all(c.startswith('volume inspect ') for c in docker_calls), docker_calls
+    # Nothing reached Docker: no volume, no build, no run.
+    assert docker_calls == []
     assert not (project_dir / 'docker-compose.yml').exists()
     assert not (project_dir / '.env').exists()
     assert not (project_dir / '.vertair-config-identity.json').exists()
