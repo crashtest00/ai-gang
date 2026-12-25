@@ -83,10 +83,14 @@ def test_no_record_field_is_derived_from_content(artifact_env):
         'document_type', 'status', 'latest_commit', 'status_changes', 'supersedes_links', 'superseded_by_links',
         # v8.0 Agent Document Access: where the file came from.
         'source',
+        # Governing PRD Link REQ-01, REQ-02: a specification's PRD, the
+        # specifications a PRD governs, and the link's history.
+        'governing_prd', 'governed_specifications', 'governing_prd_changes',
     }
     for artifact in (first, second):
         assert artifact.document_type is None
         assert artifact.status is None
+        assert artifact.governing_prd is None
         assert artifact.source == 'upload'
 
 

@@ -23,6 +23,7 @@ from artifacts.models import Artifact, ArtifactSupersession, DocumentType
 from tests.artifacts_support import (  # noqa: F401 - artifact_env is a fixture
     MARKDOWN_BYTES, admin_client, artifact_env, change_url, give_second_factor, post_upload, retrieve_url, upload,
 )
+from tests.test_library_access_support import new_prd
 
 SEEDED_TYPES = [
     ('Build Brief', 'TEMPLATE-BUILD-BRIEF.md', False),
@@ -173,7 +174,8 @@ def test_an_unknown_type_is_refused_by_the_call_and_changes_nothing(env):
 def test_set_a_status_and_read_it_back_with_actor_time_and_previous_value(env):
     client = admin_client('curator')
     artifact = new_artifact(client)
-    assert call(client, artifact, type='Feature Specification', status='Draft').status_code == 200
+    assert call(client, artifact, type='Feature Specification', governingPrd=new_prd(),
+                status='Draft').status_code == 200
     assert call(client, artifact, status='WIP').status_code == 200
 
     rec = record(artifact)
@@ -202,7 +204,7 @@ def test_each_status_a_person_may_set_is_accepted(env, status):
 def test_a_misspelled_status_is_refused_and_the_record_is_unchanged(env):
     client = admin_client()
     artifact = new_artifact(client)
-    call(client, artifact, type='Feature Specification', status='Draft')
+    call(client, artifact, type='Feature Specification', governingPrd=new_prd(), status='Draft')
 
     response = call(client, artifact, status='Ready for Audti')
 
@@ -237,7 +239,7 @@ def test_a_status_is_refused_on_a_build_brief_and_on_an_untyped_document(env):
 def test_a_retype_to_a_type_without_a_status_clears_it_with_history(env):
     client = admin_client('curator')
     artifact = new_artifact(client)
-    call(client, artifact, type='Feature Specification', status='Ready for Audit')
+    call(client, artifact, type='Feature Specification', governingPrd=new_prd(), status='Ready for Audit')
 
     assert call(client, artifact, type='Build Brief').status_code == 200
 
@@ -263,7 +265,7 @@ def test_removing_the_type_clears_the_status_with_history(env):
 def test_a_retype_in_the_admin_clears_the_status_the_same_way(env):
     client = admin_client('curator')
     artifact = new_artifact(client)
-    call(client, artifact, type='Feature Specification', status='Draft')
+    call(client, artifact, type='Feature Specification', governingPrd=new_prd(), status='Draft')
 
     response = client.post(change_url(artifact.id), {'original_filename': 'spec.md', 'document_type': 'Build Brief'})
 
@@ -276,7 +278,7 @@ def test_a_retype_in_the_admin_clears_the_status_the_same_way(env):
 def test_editing_or_reuploading_the_file_leaves_the_status_unchanged(env):
     client = admin_client()
     artifact = new_artifact(client)
-    call(client, artifact, type='Feature Specification', status='Ready for Audit')
+    call(client, artifact, type='Feature Specification', governingPrd=new_prd(), status='Ready for Audit')
 
     response = post_upload(client, content=b'# v2\n', filename='spec.md', url=change_url(artifact.id))
     assert response.status_code == 302
@@ -350,7 +352,8 @@ def test_setting_type_status_and_links_does_not_move_updated_at(env):
     artifact = new_artifact(client, 'b.md')
     before = record(artifact)['updatedAt']
 
-    assert call(client, artifact, type='Feature Specification', status='Draft', supersedes=[str(older.id)]).status_code == 200
+    assert call(client, artifact, type='Feature Specification', governingPrd=new_prd(),
+                status='Draft', supersedes=[str(older.id)]).status_code == 200
     assert call(client, artifact, status='WIP').status_code == 200
     assert call(client, artifact, type='Build Brief').status_code == 200
     # and through the admin's type choice
@@ -395,7 +398,8 @@ def test_a_link_to_a_missing_artifact_is_refused_and_nothing_in_the_call_is_writ
     a = new_artifact(client)
     b = new_artifact(client)
 
-    response = call(client, b, type='Feature Specification', supersedes=[str(a.id), '3f2c1e5a-7b41-4f0a-9d2e-6c8b0a1d4e77'])
+    response = call(client, b, type='Feature Specification', governingPrd=new_prd(),
+                    supersedes=[str(a.id), '3f2c1e5a-7b41-4f0a-9d2e-6c8b0a1d4e77'])
 
     assert response.status_code == 400
     assert ArtifactSupersession.objects.count() == 0

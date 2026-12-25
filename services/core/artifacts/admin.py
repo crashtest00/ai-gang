@@ -21,6 +21,10 @@ edge cases; I-1). A record whose ``source`` is ``git`` reads ``main``'s bytes
 in the library's git repository, and ``main`` is written only by the
 library's merge. A re-upload of one is refused, naming the working tree, and
 the record and its bytes are left as they were.
+
+**The governing PRD** (Governing PRD Link REQ-05, REQ-06) is a choice of the
+library's Major-version PRDs by path. The form refuses what the metadata call
+refuses, in the same words, before anything is written.
 """
 
 from __future__ import annotations
@@ -33,7 +37,8 @@ from django.db import models, transaction
 from django.utils import timezone
 
 from . import events, storage
-from .models import SOURCE_GIT, Artifact, ArtifactAccessLog, ArtifactSupersession, DocumentType, apply_metadata
+from .models import (PRD_TYPE, SOURCE_GIT, UNSET, Artifact, ArtifactAccessLog, ArtifactSupersession, DocumentType,
+                     MetadataRefused, apply_metadata, check_governing_prd, lock_records)
 
 GIT_REUPLOAD_REFUSAL = (
     "This document is in the library's git portion: Core serves the bytes on main. Change it in the "
@@ -52,12 +57,25 @@ def _actor(request) -> str:
     return username or 'admin-ui'
 
 
+class GoverningPrdField(forms.ModelChoiceField):
+    def label_from_instance(self, obj):
+        return obj.path
+
+
 class ArtifactAdminForm(forms.ModelForm):
     """Refuses a re-upload of a ``source`` ``git`` record before anything
     is written (I-1), and a re-upload over a stored file that resolves
     through a symbolic link (§4 Security; row 36). The second check names
     the refusal; the write itself (``ArtifactFileStorage._save``) follows no
-    link whatever happens after it."""
+    link whatever happens after it.
+
+    A type or governing PRD the metadata call would refuse is refused here
+    too, on the field (Governing PRD Link REQ-05, REQ-06). The two records are
+    locked for it, and stay locked until the change view's transaction ends,
+    so what was checked is what ``save_model`` writes."""
+
+    # The governing PRD the form changes the link to, for ``apply_metadata``.
+    governing_prd = UNSET
 
     def clean(self):
         cleaned = super().clean()
@@ -68,7 +86,42 @@ class ArtifactAdminForm(forms.ModelForm):
                 reason = _stored_file_refusal(self.instance.pk)
                 if reason is not None:
                     self.add_error('file', reason)
+        if self.instance.pk and not {'document_type', 'governing_prd'} & set(self.errors):
+            self._check_governing_prd(cleaned)
         return cleaned
+
+    def _get_validation_exclusions(self):
+        # The form's type and PRD are not a pair the record will hold: a retype
+        # posts the stored PRD, which it then clears. ``clean`` checks what
+        # will be written, so ck_artifact_governing_prd is not checked here.
+        return super()._get_validation_exclusions() | {'governing_prd'}
+
+    def _check_governing_prd(self, cleaned):
+        chosen = cleaned.get('governing_prd')
+        with transaction.atomic():
+            records = lock_records([self.instance.pk, chosen.pk if chosen is not None else None])
+            stored = records.get(self.instance.pk)
+            if stored is None:
+                return  # the add form: there is no record yet
+            new_type = stored.document_type_id
+            if self.retypes():
+                new_type = cleaned['document_type'].pk if cleaned['document_type'] is not None else None
+            # A form that does not post the field leaves the link as it is, and
+            # so does one that posts the stored PRD: a retype then clears it.
+            if 'governing_prd' in self.data:
+                chosen_id = chosen.pk if chosen is not None else None
+                if chosen_id != stored.governing_prd_id:
+                    self.governing_prd = chosen_id
+            try:
+                check_governing_prd(stored, new_type, self.governing_prd, records)
+            except MetadataRefused as err:
+                self.add_error('document_type' if err.http_status == 409 else 'governing_prd', str(err))
+
+    def retypes(self) -> bool:
+        """Whether the form changes the type. One that does not post the type
+        field (a script re-uploading the file) leaves the type as it is, not
+        removes it."""
+        return 'document_type' in self.changed_data and 'document_type' in self.data
 
 
 def _stored_file_refusal(artifact_id) -> str | None:
@@ -107,10 +160,24 @@ class ArtifactAdmin(admin.ModelAdmin):
             # rest is assigned by the service and has no value to show yet.
             return ('file', 'original_filename')
         # The type is a single choice from Core's valid-types table (REQ-08).
-        # The status and the links are shown, not edited here: they are set
+        # So is a Feature Specification's governing PRD.
+        # The status and the supersession links are shown, not edited here: they are set
         # through the authenticated call (REQ-04, REQ-05).
-        return ('file', 'original_filename', 'document_type', 'status', 'latest_commit', 'supersedes_list',
+        return ('file', 'original_filename', 'document_type', 'governing_prd', 'status', 'latest_commit', 'supersedes_list',
                 'superseded_by_list', 'id', 'path', 'source', 'uploaded_by', 'created_at', 'updated_at')
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == 'governing_prd':
+            kwargs.update(form_class=GoverningPrdField,
+                          queryset=Artifact.objects.filter(document_type=PRD_TYPE).order_by('file'))
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name == 'governing_prd':
+            # The choice names a document; it does not add or edit one.
+            field.widget.can_add_related = field.widget.can_change_related = field.widget.can_view_related = False
+        return field
 
     @admin.display(description='Supersedes')
     def supersedes_list(self, obj):
@@ -129,14 +196,20 @@ class ArtifactAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         file_uploaded = 'file' in form.changed_data
-        # A retype goes through apply_metadata, so it clears a status the new
-        # type cannot hold and is announced; the plain save below must not
-        # carry the new type on its own. A form that does not post the type field (a script re-uploading the
-        # file) leaves the type as it is, not removes it.
-        retype = change and 'document_type' in form.changed_data and 'document_type' in form.data
+        # A retype or a new governing PRD goes through apply_metadata, so it
+        # clears what the new type cannot hold, is in the history and is
+        # announced; the plain save below must not carry either on its own.
+        metadata = {}
         if change:
-            new_type = obj.document_type_id
-            obj.document_type_id = Artifact.objects.values_list('document_type_id', flat=True).get(pk=obj.pk)
+            if form.retypes():
+                metadata['document_type'] = obj.document_type_id
+            if form.governing_prd is not UNSET:
+                metadata['governing_prd'] = form.governing_prd
+            # ``obj`` was loaded before the form's check locked the record, and
+            # the save writes every column. So the ones the form does not edit
+            # are read again too: a call the lock waited for may have set them.
+            obj.refresh_from_db(fields=['document_type', 'governing_prd', 'status', 'latest_commit', 'uploaded_by',
+                                        'updated_at'])
 
         if file_uploaded:
             obj.uploaded_by = _actor(request)
@@ -161,9 +234,9 @@ class ArtifactAdmin(admin.ModelAdmin):
             super().save_model(request, obj, form, change)
             if file_uploaded:
                 events.record_upload(obj, created=not change)
-            if retype:
-                apply_metadata(obj.pk, actor=_actor(request), document_type=new_type)
-                obj.refresh_from_db(fields=['document_type', 'status'])
+            if metadata:
+                apply_metadata(obj.pk, actor=_actor(request), **metadata)
+                obj.refresh_from_db(fields=['document_type', 'status', 'governing_prd'])
 
 
 @admin.register(ArtifactAccessLog)

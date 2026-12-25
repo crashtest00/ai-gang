@@ -5,7 +5,8 @@ An agent writes a file under ``_incoming/<agentId>/`` on the library volume,
 then calls ``POST /artifacts/register``. In one step Core assigns a canonical
 id, moves the file to its id path with a same-volume rename, creates the
 record (``source`` ``agent``, ``uploaded_by`` ``<agentId>:<sessionId>``, and
-the document type when one is given) and writes the ``artifact.uploaded``
+the document type when one is given, with a Feature Specification's governing
+PRD, Governing PRD Link REQ-04) and writes the ``artifact.uploaded``
 event to the outbox in the same transaction. Nothing else makes an agent's
 file an artifact: a file with no call has no record.
 
@@ -35,7 +36,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from . import events, in_progress, storage
-from .models import SOURCE_AGENT, Artifact, DocumentType
+from .models import (SOURCE_AGENT, UNSET, Artifact, DocumentType, MetadataRefused, check_governing_prd,
+                     lock_records, record_governing_prd)
 
 
 class RegistrationRefused(Exception):
@@ -77,15 +79,31 @@ def _confined_source(agent_id: str, incoming_path: str) -> str:
     return candidate
 
 
+def _governing_prd(document_type: str | None, governing_prd) -> Artifact | None:
+    """The PRD a file registered with this type links, or the refusal
+    (Governing PRD Link REQ-04). Its row is locked until the caller's
+    transaction ends."""
+    try:
+        with transaction.atomic():
+            records = {} if governing_prd is UNSET else lock_records([governing_prd])
+            return check_governing_prd(Artifact(), document_type, governing_prd, records)
+    except MetadataRefused as err:
+        raise RegistrationRefused(err.http_status, str(err)) from None
+
+
 def register_incoming(*, agent_id: str, session_id: str, incoming_path: str, original_filename: str,
-                      document_type: str | None) -> Artifact:
-    """REQ-05's one step. Raises ``RegistrationRefused`` and leaves the file
+                      document_type: str | None, governing_prd=UNSET) -> Artifact:
+    """REQ-05's one step. ``governing_prd`` is the PRD's artifact id: a
+    Feature Specification needs one and no other document has one (Governing
+    PRD Link REQ-04). It is checked with the type, before the file moves, and
+    again with its row locked when the record is created. Raises ``RegistrationRefused`` and leaves the file
     where it was when anything is refused or fails."""
     type_row = None
     if document_type is not None:
         type_row = DocumentType.objects.filter(pk=document_type).first()
         if type_row is None:
             raise RegistrationRefused(400, f'{document_type!r} is not a valid document type')
+    _governing_prd(document_type, governing_prd)
 
     source = _confined_source(agent_id, incoming_path)
     root = os.path.realpath(settings.ARTIFACT_ROOT)
@@ -147,11 +165,14 @@ def register_incoming(*, agent_id: str, session_id: str, incoming_path: str, ori
             os.fchmod(fd, storage.FILE_MODE)
             now = timezone.now()
             with transaction.atomic():
+                prd = _governing_prd(document_type, governing_prd)
                 artifact = Artifact.objects.create(
                     id=artifact_id, file=relative, original_filename=original_filename,
                     uploaded_by=f'{agent_id}:{session_id}', created_at=now, updated_at=now,
-                    document_type=type_row, source=SOURCE_AGENT,
+                    document_type=type_row, source=SOURCE_AGENT, governing_prd=prd,
                 )
+                if prd is not None:
+                    record_governing_prd(artifact, previous=None, new=prd, actor=artifact.uploaded_by, changed_at=now)
                 events.record_upload(artifact, created=True)
                 in_progress.trigger(artifact)
         except BaseException:

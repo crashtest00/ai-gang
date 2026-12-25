@@ -5,17 +5,22 @@ REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
   GET  /api/me                        the session's person and CSRF token (REQ-23)
   GET  /api/documents                 the git portion as a tree, each file with a
                                       record carrying its ``id``, ``documentType``
-                                      and ``status`` and each repository its
+                                      and ``status``, a Feature Specification also
+                                      its ``governingPrd`` (Governing PRD Link
+                                      REQ-07), and each repository its
                                       ``unmerged`` count, and the other artifacts
                                       by original filename (REQ-09; UI Core Views
                                       REQ-05, ``library.documents.listing``)
   GET  /api/documents/<ref>           a document's bytes, with its ETag (REQ-09)
   PUT  /api/documents/<ref>           save; If-Match required (REQ-09, REQ-15)
-  GET  /api/documents/<id>/status     status, history, type and content hint (REQ-24)
-  POST /api/documents/<id>/status     set a status as the session's person (REQ-24)
+  GET  /api/documents/<id>/status     status, type, ``governingPrd``, the history of
+                                      status and PRD, and content hint (REQ-24;
+                                      Governing PRD Link REQ-07)
+  POST /api/documents/<id>/status     set a status or a governing PRD as the session's
+                                      person (REQ-24; Governing PRD Link REQ-05)
   POST /api/merge                     Merge to main (REQ-16, REQ-17)
 
-``library/urls.py`` routes five more groups, each listed in its own module:
+``library/urls.py`` routes six more groups, each listed in its own module:
 
   /api/semantics/...                  the relays to Memory: the graph query, the
                                       vocabulary and the assertion reads
@@ -30,6 +35,13 @@ REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
   GET  /api/work-items                work items, filtered by ``project``, ``type``,
                                       ``status`` and ``assignee=me`` (UI Core Views
                                       REQ-04; ``library.work_items``)
+  GET  /api/work-items/<id>           one work item, with its comments (Work Item
+                                      Modal REQ-03; ``library.work_items``)
+  POST /api/work-items/<id>/comments  a comment by the session's person (Work Item
+                                      Modal REQ-05; ``library.work_items``)
+  /api/decisions...                   the decisions: the list, one decision, a put
+                                      and an answer (Decision Card REQ-01, REQ-06,
+                                      REQ-09; ``library.decisions`` lists them)
   /api/chat/sessions...               the six chat routes (Chat Panel REQ-02;
                                       ``library.chat`` lists them)
 
@@ -53,16 +65,16 @@ from django.middleware.csrf import get_token
 from django.views.decorators.csrf import csrf_exempt
 
 from artifacts import readstore
-from artifacts.models import CALLER_PERSON, SCOPE_MERGE, Artifact, MetadataRefused, apply_metadata
-from artifacts.views import delivered_keys, refusal_response
+from artifacts.models import CALLER_PERSON, SCOPE_MERGE, UNSET, Artifact, MetadataRefused, apply_metadata
+from artifacts.views import delivered_keys, governing_prd_key, refusal_response
 
 from . import auth, content_hints, documents, gitrepo
-from .merge import MergeRefused, merge as merge_working_tree, validate_document_types
+from .merge import MergeRefused, merge as merge_working_tree, validate_document_types, validate_governing_prds
 
 # REQ-12: a body may name an actor; it is never read.
 IGNORED_ACTOR_KEY = 'actor'
-MERGE_KEYS = {'repo', 'documentTypes', 'sessionId', IGNORED_ACTOR_KEY}
-STATUS_KEYS = {'status', 'taskId', 'basis', IGNORED_ACTOR_KEY}
+MERGE_KEYS = {'repo', 'documentTypes', 'governingPrds', 'sessionId', IGNORED_ACTOR_KEY}
+STATUS_KEYS = {'status', 'governingPrd', 'taskId', 'basis', IGNORED_ACTOR_KEY}
 CONTENT_TYPE = 'application/octet-stream'
 
 
@@ -71,6 +83,15 @@ def _json_object(request) -> dict:
     if not isinstance(body, dict):
         raise ValueError('body must be a JSON object')
     return body
+
+
+def _is_storable(text: str) -> bool:
+    """False for text that PostgreSQL cannot hold: a NUL character, or half
+    of a surrogate pair, which JSON can carry."""
+    try:
+        return b'\0' not in text.encode()
+    except UnicodeEncodeError:
+        return False
 
 
 def _error(err) -> JsonResponse:
@@ -142,7 +163,8 @@ def _status_body(artifact_id, *, with_hint: bool = False) -> dict:
     artifact = Artifact.objects.get(pk=artifact_id)
     metadata = readstore.artifact_metadata(artifact)
     body = {'id': str(artifact.id), 'documentType': metadata['documentType'], 'status': metadata['status'],
-            'statusHistory': metadata['statusHistory']}
+            'statusHistory': metadata['statusHistory'], 'governingPrd': metadata['governingPrd'],
+            'governingPrdHistory': metadata['governingPrdHistory']}
     if with_hint:
         body['contentHint'] = content_hints.content_hint(artifact)
     return body
@@ -153,7 +175,9 @@ def document_status(request, caller, artifact_id):
     """REQ-24. The set is Core's status call made in-process, with the
     session's person as the actor and the caller class a person's (Definition
     Work Tracking REQ-10); Core's refusal is returned as it is, a coded
-    refusal's ``error`` being its code (REQ-09, REQ-10).
+    refusal's ``error`` being its code (REQ-09, REQ-10). The set also takes
+    ``governingPrd``, a PRD's artifact id, and then ``status`` is optional
+    (Governing PRD Link REQ-05).
 
     The read's body carries ``contentHint`` (REQ-13; the set's does not):
     ``null`` when there is nothing to show, else the status the content suggests with its reasons, or that
@@ -169,15 +193,19 @@ def document_status(request, caller, artifact_id):
         unknown = set(body) - STATUS_KEYS
         if unknown:
             return JsonResponse({'error': f'unknown keys: {sorted(unknown)}'}, status=400)
-        if not isinstance(body.get('status'), str):
+        # With a governing PRD the status may be left out; one that is given is a
+        # string either way.
+        if not isinstance(body.get('status'), str) and ('status' in body or 'governingPrd' not in body):
             return JsonResponse({'error': 'status (a string) is required'}, status=400)
         try:
             task_id, basis = delivered_keys(body)
+            governing_prd = governing_prd_key(body)
         except ValueError as err:
             return JsonResponse({'error': str(err)}, status=400)
         try:
-            apply_metadata(artifact_id, actor=caller.actor(), caller=CALLER_PERSON, status=body['status'],
-                           task_id=task_id, basis=basis)
+            apply_metadata(artifact_id, actor=caller.actor(), caller=CALLER_PERSON,
+                           status=body['status'] if 'status' in body else UNSET,
+                           task_id=task_id, basis=basis, governing_prd=governing_prd)
         except MetadataRefused as err:
             return refusal_response(err)
     return JsonResponse(_status_body(artifact_id, with_hint=request.method == 'GET'))
@@ -187,7 +215,9 @@ def document_status(request, caller, artifact_id):
 def merge(request, caller):
     """REQ-16. Body: ``repo`` (optional when the library has one
     repository), ``documentTypes`` (optional ``{path: type}`` for files the
-    merge adds), ``sessionId`` (an agent's session, required with an agent
+    merge adds), ``governingPrds`` (``{path: PRD}``, the PRD's path in the
+    repository or its artifact id, required for each added Feature
+    Specification; Governing PRD Link REQ-03), ``sessionId`` (an agent's session, required with an agent
     token), ``actor`` (ignored).
 
     A chat session's token (Chat Panel REQ-05) may omit ``sessionId``, and
@@ -216,7 +246,9 @@ def merge(request, caller):
     try:
         repo = gitrepo.Repo(name)
         document_types = validate_document_types(body.get('documentTypes'))
+        governing_prds = validate_governing_prds(body.get('governingPrds'))
         result = merge_working_tree(repo, actor=caller.actor(session_id), document_types=document_types,
+                                    governing_prds=governing_prds,
                                     on_behalf_of=chat_session['username'] if chat_session is not None else None)
     except gitrepo.BadPath as err:
         return JsonResponse({'error': str(err)}, status=400)

@@ -1,21 +1,47 @@
 import { useEffect, useMemo, useState } from 'react';
 import { GateError } from '../platform/api';
 import { refusalText } from '../platform/library';
-import { readWorkItems, type WorkItem } from '../platform/workItems';
-import type { Route } from '../route';
+import { readWorkItems, type GoverningDocument, type WorkItem } from '../platform/workItems';
+import { itemHref, type Route } from '../route';
 import { projectsOf, statusOrder } from './counts';
 
 type TasksRoute = Extract<Route, { view: 'tasks' }>;
 
-/** A work item's page in Django's admin: the board's only way to act on an item (it is read-only). */
-const adminItemHref = (id: string) => `/django-admin/workitems/workitem/${encodeURIComponent(id)}/change/`;
+/** The value of the "No PRD" and "No feature" choices, as the fragment writes it (Work Item Modal REQ-07). */
+const NONE = 'none';
+
+interface Choice {
+  value: string;
+  label: string;
+}
+
+/**
+ * The choices of one governing-document filter over the given items: each different document, told apart by id and
+ * sorted by label (a label two documents share shows its id), then "No ..." when an item has none.
+ */
+function choicesOf(items: WorkItem[], key: 'prd' | 'feature', none: string): Choice[] {
+  const documents = new Map<string, GoverningDocument>();
+  let unlinked = false;
+  for (const item of items) {
+    const document = item[key];
+    if (document) documents.set(document.id, document);
+    else unlinked = true;
+  }
+  const sorted = [...documents.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const labels = sorted.map((d) => d.name);
+  const choices = sorted.map((d) => ({ value: d.id, label: labels.filter((l) => l === d.name).length > 1 ? `${d.name} (${d.id})` : d.name }));
+  return unlinked ? [...choices, { value: NONE, label: none }] : choices;
+}
+
+const matches = (item: WorkItem, key: 'prd' | 'feature', chosen: string | undefined) =>
+  chosen === undefined || (chosen === NONE ? !item[key] : item[key]?.id === chosen);
 
 function Card({ item }: { item: WorkItem }) {
   const assignee = item.assignee_user ?? item.assignee_agent_id ?? 'unassigned';
   return (
     <li>
       <a
-        href={adminItemHref(item.id)}
+        href={itemHref(item.id)}
         aria-label={item.display_name}
         className="block rounded-control border border-border bg-surface p-2 text-foreground no-underline hover:border-primary"
       >
@@ -37,8 +63,8 @@ function Card({ item }: { item: WorkItem }) {
 }
 
 /**
- * The task view (UI Core Views REQ-07): one project's work items as cards in one column per status. Its four
- * filters live in the fragment; the status filter hides columns without a new read.
+ * The task view (UI Core Views REQ-07): one project's work items as cards in one column per status. Its six
+ * filters live in the fragment; the status, PRD and Feature filters work on the loaded items without a new read.
  */
 export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) => void }) {
   const [projects, setProjects] = useState<string[] | null>(null);
@@ -83,9 +109,24 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
     };
   }, [project, route.type, route.mine]);
 
+  // The PRD and Feature filters work on the loaded items and make no read. A value that is no choice counts as "All".
+  const loaded = board ?? [];
+  const prdChoices = useMemo(() => choicesOf(loaded, 'prd', 'No PRD'), [board]);
+  const prd = prdChoices.some((c) => c.value === route.prd) ? route.prd : undefined;
+  const underPrd = useMemo(() => loaded.filter((i) => matches(i, 'prd', prd)), [board, prd]);
+  const featureChoices = useMemo(() => choicesOf(underPrd, 'feature', 'No feature'), [underPrd]);
+  const feature = featureChoices.some((c) => c.value === route.feature) ? route.feature : undefined;
+  const visible = useMemo(() => underPrd.filter((i) => matches(i, 'feature', feature)), [underPrd, feature]);
   const columns = useMemo(() => statusOrder(board ?? []), [board]);
   const shown = route.status === undefined ? columns : columns.filter((s) => route.status!.includes(s));
-  const set = (patch: Partial<TasksRoute>) => go({ ...route, project, ...patch });
+  // A filter change drops a PRD or a feature that the loaded items do not have; while they load, it is not known which those are.
+  const governing = board === null ? {} : { prd, feature };
+  const set = (patch: Partial<TasksRoute>) => go({ ...route, project, ...governing, ...patch });
+  const setPrd = (value: string) => {
+    const chosen = value === '' ? undefined : value;
+    const stays = choicesOf(loaded.filter((i) => matches(i, 'prd', chosen)), 'feature', 'No feature').some((c) => c.value === route.feature);
+    set({ prd: chosen, feature: stays ? route.feature : undefined });
+  };
   const toggleStatus = (status: string) => {
     const current = route.status ?? columns;
     const next = current.includes(status) ? current.filter((s) => s !== status) : columns.filter((s) => s === status || current.includes(s));
@@ -106,7 +147,7 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
           <form aria-label="Filters" className="score-ui mb-4 flex flex-wrap items-end gap-4" onSubmit={(e) => e.preventDefault()}>
             <label className="flex flex-col gap-1">
               Project
-              <select value={project} onChange={(e) => set({ project: e.target.value, type: undefined })} className="rounded-control border border-border bg-surface-sunken px-2 py-1">
+              <select value={project} onChange={(e) => set({ project: e.target.value, type: undefined, prd: undefined, feature: undefined })} className="rounded-control border border-border bg-surface-sunken px-2 py-1">
                 {[...new Set([...projects, project])].sort().map((p) => (
                   <option key={p}>{p}</option>
                 ))}
@@ -118,6 +159,28 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
                 <option value="">All</option>
                 {[...new Set([...types, ...(route.type === undefined ? [] : [route.type])])].sort().map((t) => (
                   <option key={t}>{t}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              PRD
+              <select value={prd ?? ''} onChange={(e) => setPrd(e.target.value)} className="rounded-control border border-border bg-surface-sunken px-2 py-1">
+                <option value="">All</option>
+                {prdChoices.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              Feature
+              <select value={feature ?? ''} onChange={(e) => set({ feature: e.target.value === '' ? undefined : e.target.value })} className="rounded-control border border-border bg-surface-sunken px-2 py-1">
+                <option value="">All</option>
+                {featureChoices.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
                 ))}
               </select>
             </label>
@@ -140,7 +203,7 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
           ) : (
             <div role="list" aria-label="Board" className="flex min-h-0 flex-1 gap-3 overflow-x-auto pb-2">
               {shown.map((status) => {
-                const cards = board.filter((i) => i.status === status);
+                const cards = visible.filter((i) => i.status === status);
                 return (
                   <section role="listitem" key={status} aria-label={`Column ${status}`} className="flex w-[240px] shrink-0 flex-col rounded-control bg-surface-sunken p-2">
                     <h2 className="score-label m-0 mb-2 flex justify-between uppercase text-muted-foreground">

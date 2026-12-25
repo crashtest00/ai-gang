@@ -1052,6 +1052,16 @@ if [[ -n "$GITHUB_URL" ]]; then
     git -C "$SRC_DIR" remote set-url origin "$GITHUB_URL"
   echo "  Remote 'origin' → $GITHUB_URL"
 
+  # The branch src/ has checked out is the one pushed, and the one a missing
+  # dev, beta or prod is created from. A repository cloned into src/ before
+  # this script ran may have no main or master at all.
+  # Checked before the commit below, which a detached HEAD would strand.
+  if ! DEFAULT_BRANCH=$(git -C "$SRC_DIR" symbolic-ref --quiet --short HEAD); then
+    echo "Error: $SRC_DIR has no branch checked out (detached HEAD)." >&2
+    echo "Check out the branch to push, then re-run this script." >&2
+    exit 1
+  fi
+
   git -C "$SRC_DIR" add .
   if ! git -C "$SRC_DIR" diff --cached --quiet; then
     git -C "$SRC_DIR" commit -q -m "chore: initialise project"
@@ -1059,7 +1069,7 @@ if [[ -n "$GITHUB_URL" ]]; then
   fi
 
   if [[ -n "$GH_TOKEN" ]]; then
-    # Pushes with the fine-grained PAT authenticating over HTTPS, without
+    # Runs git with the fine-grained PAT authenticating over HTTPS, without
     # ever putting the token on git's own command line — an argument there
     # sits in the host's process table, readable by any local user for as
     # long as the call lasts, the same exposure create-admin.sh's
@@ -1068,15 +1078,18 @@ if [[ -n "$GITHUB_URL" ]]; then
     # helper subshell reads GH_TOKEN from its own inherited environment
     # when git actually invokes it, and GH_TOKEN is exported only to that
     # one command.
-    git_push_with_token() {
+    git_with_token() {
       GH_TOKEN="$GH_TOKEN" git -C "$SRC_DIR" \
         -c 'credential.helper=!f() { echo username=oauth2; echo "password=$GH_TOKEN"; }; f' \
-        push "$@"
+        "$@"
     }
 
-    echo "  Pushing to GitHub..."
-    git_push_with_token --set-upstream origin main 2>/dev/null || \
-      git_push_with_token --set-upstream origin master
+    echo "  Pushing '$DEFAULT_BRANCH' to GitHub..."
+    if ! push_output=$(git_with_token push --set-upstream origin "refs/heads/$DEFAULT_BRANCH" 2>&1); then
+      echo "Error: could not push '$DEFAULT_BRANCH' to $GITHUB_URL:" >&2
+      echo "$push_output" >&2
+      exit 1
+    fi
     echo "  Pushed to GitHub."
 
     # --- Create dev/beta/prod branches + branch protection ---
@@ -1088,7 +1101,6 @@ if [[ -n "$GITHUB_URL" ]]; then
     echo ""
     echo "  Setting up dev/beta/prod branches..."
 
-    DEFAULT_BRANCH=$(git -C "$SRC_DIR" symbolic-ref --short HEAD)
     OWNER_REPO=$(echo "$GITHUB_URL" | sed -E 's#^https://github\.com/##; s#\.git$##')
 
     if [[ -z "$OWNER_REPO" || "$OWNER_REPO" == "$GITHUB_URL" ]]; then
@@ -1099,10 +1111,16 @@ if [[ -n "$GITHUB_URL" ]]; then
       echo "  Create dev/beta/prod and apply protection manually per setup/JenkinsConfig.md §7."
     else
       for branch in dev beta prod; do
-        if git -C "$SRC_DIR" ls-remote --exit-code --heads origin "$branch" > /dev/null 2>&1; then
+        # Only exit code 2 means the branch is missing. Any other failure
+        # leaves that unknown, and a push then could move an existing branch.
+        lookup_status=0
+        git_with_token ls-remote --exit-code origin "refs/heads/$branch" > /dev/null 2>&1 || lookup_status=$?
+        if [[ "$lookup_status" -eq 0 ]]; then
           echo "  Branch '$branch' already exists on origin — skipping creation."
+        elif [[ "$lookup_status" -ne 2 ]]; then
+          echo "  Warning: could not check whether branch '$branch' exists on origin — skipping creation. If it is missing, create it manually from $DEFAULT_BRANCH."
         else
-          git_push_with_token origin "${DEFAULT_BRANCH}:refs/heads/${branch}" 2>/dev/null \
+          git_with_token push origin "refs/heads/${DEFAULT_BRANCH}:refs/heads/${branch}" 2>/dev/null \
             && echo "  Created branch '$branch'." \
             || echo "  Warning: could not create branch '$branch' — create it manually from $DEFAULT_BRANCH."
         fi
@@ -1114,7 +1132,7 @@ if [[ -n "$GITHUB_URL" ]]; then
     echo ""
     echo "  Skipping push — GH_TOKEN not provided."
     echo "  When ready, fill in GH_TOKEN in $PROJECT_DIR/.env and push manually:"
-    echo "    git -C $SRC_DIR push -u origin main"
+    echo "    git -C $SRC_DIR push -u origin $DEFAULT_BRANCH"
     echo "  Then create dev/beta/prod and apply protection per setup/JenkinsConfig.md §7."
   fi
 fi
@@ -1240,9 +1258,10 @@ next_step=$((next_step + 1))
 echo "  $next_step. docker compose exec dev tini -s -- node /agent-docs/runtime/main.ts &"
 echo ""
 if [[ -z "${GITHUB_URL:-}" ]]; then
+  LOCAL_BRANCH=$(git -C "$SRC_DIR" symbolic-ref --quiet --short HEAD) || LOCAL_BRANCH="<branch>"
   echo "  Git: repository initialised locally. When you've created the GitHub repo:"
   echo "    git -C $SRC_DIR remote add origin https://github.com/org/repo.git"
-  echo "    git -C $SRC_DIR push -u origin main"
+  echo "    git -C $SRC_DIR push -u origin $LOCAL_BRANCH"
   echo "  Then create dev/beta/prod and apply protection per setup/JenkinsConfig.md §7."
   echo ""
 fi

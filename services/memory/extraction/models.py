@@ -11,6 +11,9 @@ successful extraction with no text is ``extracted`` with ``text = ''``, so
 it can never be mistaken for a failure, and a failure always carries its
 reason and never any text (REQ-06). The database enforces all of that:
 ``extraction_record_*`` CHECK constraints in ``Meta`` and migration 0001.
+``extractor_version`` names the extractor that produced the outcome
+(projection-integrity.md REQ-06). It says where a record came from and
+nothing about whether it is current: no version difference queues a job.
 
 **Currency** (REQ-03) is not stored: a record is current only while its
 ``source_updated_at`` equals the ``updatedAt`` on Core's present record,
@@ -62,6 +65,10 @@ class ExtractionRecord(models.Model):
     # decision may use; opaque, as V4 keeps it.
     original_filename = models.TextField(blank=True, default='')
     extracted_at = models.DateTimeField()
+    # The version the extractor put in its result; null when it is unknown (a
+    # record from before the column, or a result that carried none) and for a
+    # failure recorded without a usable extractor result.
+    extractor_version = models.CharField(max_length=255, null=True, blank=True)
 
     class Meta:
         db_table = 'extraction_record'

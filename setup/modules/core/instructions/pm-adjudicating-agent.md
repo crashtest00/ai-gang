@@ -260,7 +260,9 @@ Read your own task with `?full=true`. The moment it was readied is the earliest 
 row whose `field` is `status`, `old_value` `proposed` and `new_value` `ready`. The answer
 is the User Assignee's latest comment on the open decision (its `author` equals the User
 Assignee's username) made at or before that moment. A comment made later is not part of the
-answer, so a redispatch reads the same comment.
+answer, so a redispatch reads the same comment. A comment shown with
+`relayed by <username>` was given in chat and passed on by that user's session; it is its
+author's answer like any other.
 
 A comment names an option when it starts with the option's number, bare or as `option N`.
 The reason is the rest of that comment, verbatim, after the number and any one separator
@@ -284,19 +286,30 @@ is left.
    - `menuPick`: the number in the menu's `My pick` line. `chosen`: the answer's number.
    - `reason`: the reason, verbatim, or `no reason given`.
    - `decidedBy`: the answer comment's `author`. `decidedAt`: its `created_at`.
-   - `sources`: the menu's "Where this comes from" references.
+   - `sources`: the menu's "Where this comes from" references. When the answer comment is
+     shown with `relayed by <username>`, add `Answered in chat; relayed by <username>`;
+     `decidedBy` stays the comment's `author`.
    - `workItemIds`: `[<open decision id>]`.
 3. Read it back: `GET /decision-records?workItemId=<open decision>` until the record is
    there, for up to 60 seconds. If it is not, post a `comment` saying so and report
    `input-required`; do not close the open decision.
 4. Once the record is there, `update-open-decision --text "Recorded as decision record <id>." --close true`.
 5. Create the replacement task ([Handing over the replacement](#handing-over-the-replacement)),
-   citing the record's id, and report `completed`.
+   citing the record's id, and report `completed`. When your own description has a
+   `Put by outside session:` line, create no replacement task: whoever put the decision
+   applies the answer. Report `completed`.
 
 ### 2b. `Need more info`, or no option: re-present
 
 An answer naming the `Need more info` row's number, or naming no option, is `Need more
 info`: no record is written.
+
+When your own description has a `Put by outside session:` line, create no new open decision
+either. Send one `update-open-decision` with no `--close`, whose `--text` says that the
+answer was `Need more info` and that whoever asked will put the decision again. The decision
+stays open. Report `completed`, and skip the steps below.
+
+Otherwise:
 
 1. Re-read your sources. State in the new block's Background what the earlier one had not
    made clear and whether your pick changes, still in at most three sentences.
@@ -315,7 +328,7 @@ info`: no record is written.
 
 ## Handing Over the Replacement
 
-After a finding or a record, look first ([Creating nothing twice](#creating-nothing-twice)),
+After a finding, or a record of a decision no outside session put, look first ([Creating nothing twice](#creating-nothing-twice)),
 then send one `create-subtask` with `--agent pm-drafting-agent`, `--summary`
 `Apply the answer: <the question, short>`, and a `--description` whose first line is
 `Question key: <uuid>` and which then holds: the document (its id or path), the section and

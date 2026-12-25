@@ -46,6 +46,8 @@ class FakeCore:
         self.record_reads: dict[str, int] = {}
         self.byte_reads: dict[str, int] = {}
         self.after_record_read = None  # callable(artifact_id, nth read), run as a record read is answered
+        self.after_byte_read = None  # callable(artifact_id, nth read), run after the bytes to serve are chosen
+        self.fail_bytes = False  # the byte read answers 503
         self.listing_enabled = True
         self._clock = datetime(2026, 10, 17, 9, 0, tzinfo=dt_timezone.utc)
         core = self
@@ -86,7 +88,12 @@ class FakeCore:
                         core.after_record_read(artifact_id, n)
                     return self._json(200, body)
                 with core.lock:
-                    core.byte_reads[artifact_id] = core.byte_reads.get(artifact_id, 0) + 1
+                    n = core.byte_reads[artifact_id] = core.byte_reads.get(artifact_id, 0) + 1
+                # The reader sees the bytes from before the change it makes.
+                if core.after_byte_read is not None:
+                    core.after_byte_read(artifact_id, n)
+                if core.fail_bytes:
+                    return self._json(503, {'error': 'unavailable'})
                 if artifact['missing']:
                     return self._json(404, {'error': 'artifact file missing', 'path': artifact['path']})
                 self.send_response(200)

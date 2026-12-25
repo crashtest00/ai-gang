@@ -1,0 +1,16 @@
+{% extends "mfa/recovery_codes/index.html" %}
+{% comment %}
+Core's recovery-codes page. allauth's own page shows the codes and links only
+to its download and regenerate pages, so a person who has just enrolled had
+to edit the address to get back to the interface. This one extends allauth's
+page of the same name (Django skips this file when it resolves the
+`extends`), keeps its content unchanged, and adds a link to the interface,
+Core's `root` URL.
+{% endcomment %}
+{% load i18n %}
+{% block content %}
+    {{ block.super }}
+    <p>
+        <a href="{% url 'root' %}" id="back_to_interface">{% translate "Back to the interface" %}</a>
+    </p>
+{% endblock content %}

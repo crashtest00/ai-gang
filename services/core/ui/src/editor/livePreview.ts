@@ -160,6 +160,8 @@ function build(view: EditorView): Built {
           return;
         }
         case 'HTMLTag': {
+          // A read-only view shows every tag as text; only the editor writes, and draws, insertion marks.
+          if (!editable) return;
           const tag = doc.sliceString(n.from, n.to).toLowerCase();
           if (tag === '<ins>') insTags.push({ from: n.from, to: n.to, open: true });
           else if (tag === '</ins>') insTags.push({ from: n.from, to: n.to, open: false });

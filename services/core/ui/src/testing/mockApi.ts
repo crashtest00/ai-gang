@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { vi } from 'vitest';
 import App from '../App';
 import type { DocumentStatus, Listing, TreeEntry } from '../platform/library';
-import type { WorkItem } from '../platform/workItems';
+import type { WorkItem, WorkItemComment, WorkItemDetail } from '../platform/workItems';
 
 /**
  * An in-memory stand-in for Core's library API, installed as `fetch`. It answers the calls the UI makes with
@@ -27,6 +27,8 @@ export interface MockOptions {
   repos?: string[];
   artifacts?: { id: string; originalFilename: string; bytes: Uint8Array }[];
   workItems?: WorkItem[];
+  /** What `GET /api/work-items/<id>` adds to a listed item (Work Item Modal REQ-03), by id; the default is a plain item, commentable, with no comments and the null that Core sends for no description. */
+  details?: Record<string, Partial<Pick<WorkItemDetail, 'description' | 'comments' | 'decision' | 'commentable'>>>;
   unmerged?: Record<string, number>;
 }
 
@@ -62,6 +64,7 @@ export function mockApi(options: MockOptions = {}) {
   /** The same texts alone, for tests that read only what was written. */
   const texts: string[] = [];
   const unmerged = { ...(options.unmerged ?? {}) };
+  const comments: Record<string, WorkItemComment[]> = {};
   let statusSets: { id: string; status: string }[] = [];
 
   function tree(repo: string): TreeEntry[] {
@@ -108,7 +111,36 @@ export function mockApi(options: MockOptions = {}) {
     const { method, path } = req;
     if (path === '/api/me') return { status: 200, body: { username, csrfToken: 'tok' } };
     if (path === '/api/documents' && method === 'GET') return { status: 200, body: listing() };
-    if (path.startsWith('/api/work-items')) {
+    // No decision, unless a test installs `mockDecisions`.
+    if (path.split('?')[0] === '/api/decisions' && method === 'GET') return { status: 200, body: [] };
+    const one = /^\/api\/work-items\/([^/?]+)(\/comments)?$/.exec(path);
+    if (one) {
+      const id = decodeURIComponent(one[1]);
+      const listed = (options.workItems ?? []).find((i) => i.id === id);
+      if (listed === undefined) return { status: 404, body: { error: 'no such work item' } };
+      const extra = (comments[id] ??= [...(options.details?.[id]?.comments ?? [])]);
+      if (one[2] === undefined) {
+        const d = options.details?.[id] ?? {};
+        const detail: WorkItemDetail = { description: null, decision: null, commentable: true, ...d, ...listed, comments: extra } as WorkItemDetail;
+        return { status: 200, body: detail };
+      }
+      if (method !== 'POST') return { status: 405, body: { error: 'POST only.' } };
+      const text = (JSON.parse(String(req.body)) as { body: string }).body;
+      const comment: WorkItemComment = {
+        id: `c${extra.length + 1}`,
+        work_item_id: id,
+        author: username,
+        body: text,
+        reference_file: null,
+        reference_function: null,
+        source_message_id: null,
+        relayed_by: null,
+        created_at: '2026-12-24T10:00:00Z',
+      };
+      extra.push(comment);
+      return { status: 201, body: comment };
+    }
+    if (path.split('?')[0] === '/api/work-items') {
       const q = new URL(path, 'http://x').searchParams;
       let items = options.workItems ?? [];
       if (q.get('project')) items = items.filter((i) => i.project === q.get('project'));

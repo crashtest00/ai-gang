@@ -13,3 +13,22 @@ wall-clock time limit and kernel resource limits, so a file that crashes
 the parser kills only that child: the extractor records the crash as the
 file's result and goes on, and the dispatcher is never touched.
 """
+
+from __future__ import annotations
+
+import hashlib
+from importlib import metadata
+from pathlib import Path
+
+
+def version() -> str:
+    """What produced a result (projection-integrity.md REQ-06): a digest of
+    this package's own Python files, joined with the installed ``pypdf``
+    version. Computed, so a change to either changes it and nobody has to
+    raise a number."""
+    package = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for source in sorted(package.rglob('*.py')):
+        digest.update(f'{source.relative_to(package).as_posix()}\0'.encode())
+        digest.update(hashlib.sha256(source.read_bytes()).digest())
+    return f'{digest.hexdigest()}+pypdf-{metadata.version("pypdf")}'

@@ -139,6 +139,7 @@ def serialize_comment(row: WorkItemComment) -> dict:
         'reference_file': row.reference_file,
         'reference_function': row.reference_function,
         'source_message_id': row.source_message_id,
+        'relayed_by': row.relayed_by,
         'created_at': _iso(row.created_at),
     }
 

@@ -17,8 +17,8 @@ from django.test import Client
 from artifacts.models import Artifact
 from tests.artifacts_support import drain_outbox, read_events
 from tests.test_library_access_support import (  # noqa: F401 - fixtures
-    AGENT, OTHER_AGENT, REGISTER_URL, agent_client, bearer, committed_library_env, issue, library_env, read_bytes,
-    record, register, write_incoming,
+    AGENT, OTHER_AGENT, REGISTER_URL, agent_client, bearer, committed_library_env, issue, library_env, new_prd,
+    read_bytes, record, register, write_incoming,
 )
 
 NOTE = b'# Refinement note\n\nWritten by an agent.\n'
@@ -72,7 +72,7 @@ def test_a_valid_document_type_is_recorded(library_env):
     issued = issue(AGENT)
 
     response = register(issued.token, write_incoming(library_env, AGENT, 'spec.md'),
-                        documentType='Feature Specification')
+                        documentType='Feature Specification', governingPrd=new_prd())
 
     assert response.status_code == 201
     assert record(json.loads(response.content)['id'])['documentType'] == 'Feature Specification'

@@ -150,6 +150,16 @@ test('the corpus is written through Core and the assertions through Core\'s rela
   }
   assert.deepEqual(state.metadata.map(m => m.body.type).sort(), projectDocs.filter(d => d.document_type).map(d => d.document_type).sort());
   assert.ok(state.metadata.every(m => m.csrf), 'the metadata call carries the session and the CSRF token');
+  // Governing PRD Link REQ-08: the PRD is typed first, and each of the seven
+  // specifications is typed with its id; no other document carries one.
+  assert.deepEqual(state.metadata[0], { id: map.documents['product-requirements'], body: { type: 'Major-version PRD' }, csrf: true });
+  const specifications = projectDocs.filter(d => d.document_type === 'Feature Specification');
+  assert.equal(specifications.length, 7);
+  for (const doc of specifications) {
+    assert.deepEqual(state.metadata.find(m => m.id === map.documents[doc.key]).body,
+      { type: 'Feature Specification', governingPrd: map.documents['product-requirements'] }, doc.key);
+  }
+  assert.equal(state.metadata.filter(m => 'governingPrd' in m.body).length, 7);
   assert.deepEqual(map.platformDocuments, ['sampling-temperature'], 'the platform document goes through the platform path, not Core');
 
   // work items, with the link to their requirement, their comments and delivery artifacts
@@ -223,4 +233,44 @@ test('a login Core refuses stops the load before anything is written, and never 
   });
   assert.equal(state.forms.length, 0);
   assert.equal(state.workItems.size, 0);
+});
+
+// Governing PRD Link REQ-08. The recorded digests admit one set only, so another
+// set's documents reach the loader through the reader it calls.
+async function loadWithDocuments(documents, opts) {
+  const evalset = require('../evaluation/evalset');
+  const path = require.resolve('../evaluation/loader');
+  const { readSet: real } = evalset;
+  const cached = require.cache[path];
+  delete require.cache[path];
+  evalset.readSet = dir => ({ ...real(dir), documents });
+  try {
+    return await require('../evaluation/loader').loadSet(opts);
+  } finally {
+    evalset.readSet = real;
+    require.cache[path] = cached;
+  }
+}
+
+test('a set whose Feature Specifications have no PRD, or more than one, stops the load before anything is written', async () => {
+  const prd = set.documents.find(d => d.document_type === 'Major-version PRD');
+  for (const [documents, count] of [
+    [set.documents.filter(d => d !== prd), 0],
+    [[...set.documents, { ...prd, key: 'second-prd' }], 2],
+  ]) {
+    const events = [];
+    const { server: core, state } = await stubCore({ events });
+    const semantics = await stubSemantics();
+    await assert.rejects(loadWithDocuments(documents, options(core, semantics, events)),
+      new RegExp(`holds Feature Specifications and ${count} documents of type "Major-version PRD", expected exactly one`));
+    assert.equal(state.artifacts.length + state.metadata.length + state.workItems.size, 0);
+  }
+});
+
+test('the PRD is typed before the specifications wherever the set lists it', async () => {
+  const events = [];
+  const { server: core, state } = await stubCore({ events });
+  const map = await loadWithDocuments([...set.documents].reverse(), options(core, await stubSemantics(), events));
+  assert.deepEqual(state.metadata[0], { id: map.documents['product-requirements'], body: { type: 'Major-version PRD' }, csrf: true });
+  assert.equal(state.metadata.filter(m => m.body.governingPrd === map.documents['product-requirements']).length, 7);
 });

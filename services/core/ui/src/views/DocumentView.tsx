@@ -395,7 +395,7 @@ export function DocumentView({ username, openRef, go, active }: { username: stri
     );
   };
 
-  // While this view shows: Ctrl/Cmd+S saves, and Ctrl/Cmd+Z and Y outside a text field undo and redo the editor.
+  // While this view shows with no work item modal over it: Ctrl/Cmd+S saves, and Ctrl/Cmd+Z and Y outside a text field undo and redo the editor.
   const saveRef = useRef(save);
   saveRef.current = save;
   useEffect(() => {

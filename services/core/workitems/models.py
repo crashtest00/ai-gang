@@ -395,6 +395,10 @@ class WorkItemComment(models.Model):
     reference_file = models.TextField(null=True, blank=True)
     reference_function = models.TextField(null=True, blank=True)
     source_message_id = models.TextField(unique=True, null=True, blank=True)
+    # decision-card.md REQ-10: the username of the person who relayed an answer
+    # the author gave in chat, null for every other comment. Not editable, so
+    # the admin's comment form cannot claim a relay.
+    relayed_by = models.TextField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(default=timezone.now)
 
     # The enumeration's change cursor (corpus-indexing.md REQ-11): stamped by the

@@ -16,6 +16,12 @@
 #     librarian's `user:` interpolates both, so it writes into a project's
 #     checkout as the user who owns it, on any host.
 #
+#     Alongside that, it checks every projects/*/src against projects/'s
+#     owner. Where one differs, it prints a WARNING to stderr naming the
+#     project and the chown that fixes it, and carries on: that project's
+#     agent image runs as its src/ owner, so the librarian's deliveries into
+#     it would fail or leave files the agent cannot edit.
+#
 #     It also carries every configured JIRA_*_FIELD_ID (workitems/
 #     jira_interpret.py and workitems/webhook_consumer.py both read these
 #     via os.environ — Story schema fields, the five-field Release schema
@@ -26,6 +32,11 @@
 #     .env only when set there; an unset one is left out of the generated
 #     file entirely rather than written empty, same as an unset one is
 #     absent from .env itself.
+#
+#     It also carries the three Jira credentials, JIRA_URL, JIRA_EMAIL and
+#     JIRA_TOKEN (JIRA_CREDENTIAL_VARS below; workitems/jira_client.py reads
+#     them via os.environ). They are optional for the same reason and
+#     copied the same way: only when set.
 #
 #     It also carries the three settings that place Core behind a reverse
 #     proxy (Login and Remote Access REQ-05): CORE_PUBLIC_ORIGINS and
