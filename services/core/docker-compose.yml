@@ -94,7 +94,7 @@ services:
     # every service on the vertair network calls as core:9100, which serves
     # every route; and 9101, core/settings.py's PUBLISHED_CONTAINER_PORT, the
     # only one mapped to the host, which serves person routes only.
-    command: gunicorn core.wsgi:application --bind 0.0.0.0:9100 --bind 0.0.0.0:9101 --worker-class gthread --workers 2 --threads 8 --timeout 3600
+    command: gunicorn core.wsgi:application --bind 0.0.0.0:9100 --bind 0.0.0.0:9101 --worker-class gthread --workers 2 --threads 8 --timeout 3600 --keep-alive 75
     environment:
       # The artifact volume's mount point inside the container; matches
       # core/settings.py's ARTIFACT_ROOT default. Stated here
