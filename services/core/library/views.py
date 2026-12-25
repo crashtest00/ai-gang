@@ -5,18 +5,22 @@ REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
   GET  /api/me                        the session's person and CSRF token (REQ-23)
   GET  /api/documents                 the git portion as a tree, each file with a
                                       record carrying its ``id``, ``documentType``
-                                      and ``status`` and each repository its
+                                      and ``status``, a Feature Specification also
+                                      its ``governingPrd`` (Governing PRD Link
+                                      REQ-07), and each repository its
                                       ``unmerged`` count, and the other artifacts
                                       by original filename (REQ-09; UI Core Views
                                       REQ-05, ``library.documents.listing``)
   GET  /api/documents/<ref>           a document's bytes, with its ETag (REQ-09)
   PUT  /api/documents/<ref>           save; If-Match required (REQ-09, REQ-15)
-  GET  /api/documents/<id>/status     status, history, type and content hint (REQ-24)
+  GET  /api/documents/<id>/status     status, type, ``governingPrd``, the history of
+                                      status and PRD, and content hint (REQ-24;
+                                      Governing PRD Link REQ-07)
   POST /api/documents/<id>/status     set a status or a governing PRD as the session's
                                       person (REQ-24; Governing PRD Link REQ-05)
   POST /api/merge                     Merge to main (REQ-16, REQ-17)
 
-``library/urls.py`` routes five more groups, each listed in its own module:
+``library/urls.py`` routes six more groups, each listed in its own module:
 
   /api/semantics/...                  the relays to Memory: the graph query, the
                                       vocabulary and the assertion reads
@@ -31,6 +35,13 @@ REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
   GET  /api/work-items                work items, filtered by ``project``, ``type``,
                                       ``status`` and ``assignee=me`` (UI Core Views
                                       REQ-04; ``library.work_items``)
+  GET  /api/work-items/<id>           one work item, with its comments (Work Item
+                                      Modal REQ-03; ``library.work_items``)
+  POST /api/work-items/<id>/comments  a comment by the session's person (Work Item
+                                      Modal REQ-05; ``library.work_items``)
+  /api/decisions...                   the decisions: the list, one decision, a put
+                                      and an answer (Decision Card REQ-01, REQ-06,
+                                      REQ-09; ``library.decisions`` lists them)
   /api/chat/sessions...               the six chat routes (Chat Panel REQ-02;
                                       ``library.chat`` lists them)
 
@@ -72,6 +83,15 @@ def _json_object(request) -> dict:
     if not isinstance(body, dict):
         raise ValueError('body must be a JSON object')
     return body
+
+
+def _is_storable(text: str) -> bool:
+    """False for text that PostgreSQL cannot hold: a NUL character, or half
+    of a surrogate pair, which JSON can carry."""
+    try:
+        return b'\0' not in text.encode()
+    except UnicodeEncodeError:
+        return False
 
 
 def _error(err) -> JsonResponse:

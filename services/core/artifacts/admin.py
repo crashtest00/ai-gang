@@ -205,9 +205,11 @@ class ArtifactAdmin(admin.ModelAdmin):
                 metadata['document_type'] = obj.document_type_id
             if form.governing_prd is not UNSET:
                 metadata['governing_prd'] = form.governing_prd
-            stored = Artifact.objects.only('document_type', 'governing_prd').get(pk=obj.pk)
-            obj.document_type_id = stored.document_type_id
-            obj.governing_prd_id = stored.governing_prd_id
+            # ``obj`` was loaded before the form's check locked the record, and
+            # the save writes every column. So the ones the form does not edit
+            # are read again too: a call the lock waited for may have set them.
+            obj.refresh_from_db(fields=['document_type', 'governing_prd', 'status', 'latest_commit', 'uploaded_by',
+                                        'updated_at'])
 
         if file_uploaded:
             obj.uploaded_by = _actor(request)

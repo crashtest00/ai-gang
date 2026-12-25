@@ -39,7 +39,7 @@ from workitems.models import (
 from workitems.serializers import serialize_comment
 
 from . import decision_state
-from .views import _json_object, library_view
+from .views import _is_storable, _json_object, library_view
 from .work_items import library_work_items
 
 RECORDED = 'recorded'
@@ -77,15 +77,6 @@ def _malformed(message: str) -> Refused:
 
 def _not_a_decision() -> Refused:
     return Refused(404, 'NOT_A_DECISION', 'There is no decision with this id.')
-
-
-def _is_storable(text: str) -> bool:
-    """False for text that PostgreSQL cannot hold: a NUL character, or half
-    of a surrogate pair, which JSON can carry."""
-    try:
-        return b'\0' not in text.encode()
-    except UnicodeEncodeError:
-        return False
 
 
 def _body(request, keys: set[str]) -> dict:
@@ -197,7 +188,8 @@ def _decision_body(decision_id) -> dict | None:
     return _decision_bodies(items)[0] if items else None
 
 
-def _listed(request, caller) -> JsonResponse:
+def _selection(request) -> dict:
+    """The list's parameters, or the refusal."""
     unknown = sorted(set(request.GET) - set(LIST_PARAMETERS))
     if unknown:
         raise _malformed(f'The list has no parameters named {unknown}.')
@@ -209,6 +201,16 @@ def _listed(request, caller) -> JsonResponse:
         if name in LIST_VALUES and values[0] not in LIST_VALUES[name]:
             raise _malformed(f'The parameter {name} takes only these values: {list(LIST_VALUES[name])}.')
         selection[name] = values[0]
+    return selection
+
+
+def _listed(request, caller) -> JsonResponse:
+    try:
+        selection = _selection(request)
+    except Refused:
+        # REQ-01: each call writes its row, and so does a refused one.
+        readstore.log_access('listDecisions', actor=caller.username)
+        raise
     rows = decision_state.decisions() if selection.get('state') == 'all' else decision_state.open_decisions()
     if 'project' in selection:
         rows = rows.filter(project=selection['project'])

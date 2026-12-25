@@ -116,6 +116,12 @@ def test_req05_a_body_that_is_not_exactly_one_non_blank_body_string_is_400(lib, 
     assert refused(post_raw(alice, new_item(), data), 400)['error']
 
 
+@pytest.mark.parametrize('data', [b'{"body": "a\\u0000b"}', b'{"body": "a\\ud800b"}'])
+def test_req05_a_body_the_database_cannot_hold_is_400(lib, data):
+    """A NUL character, and half of a surrogate pair."""
+    assert 'cannot be stored' in refused(post_raw(person(), new_item(), data), 400)['error']
+
+
 def test_req05_a_bad_body_is_refused_before_the_item_is_looked_for(lib):
     alice = person()
     refused(post_raw(alice, str(uuid.uuid4()), b'{}'), 400)

@@ -129,11 +129,15 @@ def test_req01_a_custom_status_is_open_or_closed_by_the_baseline_it_declares(lib
     '?status=open', '?assignee=bob', '?assignee=', '?state=closed', '?state=', '?project=', '?project=a&project=b',
     '?state=all&state=all', '?project=%00',
 ])
-def test_req01_any_other_parameter_or_value_answers_400(lib, query):
-    response = person().get(f'/api/decisions{query}')
+def test_req01_any_other_parameter_or_value_answers_400_and_is_logged(lib, query):
+    alice = person()
+    AccessLog.objects.all().delete()
+    response = alice.get(f'/api/decisions{query}')
     assert response.status_code == 400
     assert response.json()['error'] == 'INVALID_REQUEST'
     assert response.json()['message']
+    assert list(AccessLog.objects.values_list('operation', 'project', 'work_item_id', 'actor')) == [
+        ('listDecisions', None, None, 'alice')]
 
 
 def test_req01_the_list_issues_the_same_queries_for_2_decisions_and_for_20(lib):

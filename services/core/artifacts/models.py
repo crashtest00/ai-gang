@@ -383,8 +383,12 @@ def lock_records(ids) -> dict:
     transaction ends. One order, the id's, for every caller, so two calls that
     each take a specification and a PRD wait for each other and never
     deadlock. The lock leaves the key free (``no_key``): a history row that
-    names one of these records as its earlier PRD does not wait for it."""
-    rows = (Artifact.objects.select_for_update(of=('self',), no_key=True).select_related('document_type')
+    names one of these records as its earlier PRD does not wait for it.
+
+    The type is not joined here. A query that waited for a retype to commit
+    returns the new row with the join it made before the wait, so the new
+    type would read as none. ``document_type`` is read after the lock."""
+    rows = (Artifact.objects.select_for_update(no_key=True)
             .filter(pk__in={i for i in ids if i is not None}).order_by('pk'))
     return {row.pk: row for row in rows}
 
@@ -421,7 +425,7 @@ def check_governing_prd(artifact: Artifact, new_type: str | None, governing_prd,
             raise MetadataRefused(PRD_REQUIRED)
         return artifact.governing_prd
     if governing_prd is None:
-        raise MetadataRefused(PRD_NOT_EMPTIED)
+        raise MetadataRefused(PRD_REQUIRED if retyped else PRD_NOT_EMPTIED)
     if governing_prd == artifact.pk:
         raise MetadataRefused(PRD_WRONG_TYPE)
     return require_prd(records.get(governing_prd))

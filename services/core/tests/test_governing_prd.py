@@ -24,6 +24,7 @@ from django.db.models import ProtectedError
 from django.test.utils import CaptureQueriesContext
 
 from artifacts import models
+from artifacts.audited import AuditedDocument, set_audited
 from artifacts.models import Artifact, ArtifactGoverningPrdChange, LibraryCredential, MetadataRefused, apply_metadata
 from library import merge as library_merge
 from tests.artifacts_support import MARKDOWN_BYTES, admin_client, change_url, read_events, upload
@@ -33,6 +34,7 @@ from tests.test_library_access_support import (
 from tests.test_library_app_support import (  # noqa: F401 - lib and committed_lib are fixtures
     committed_lib, csrf, git, head, import_folder, lib, merge, person, record_for,
 )
+from tests.test_library_work_item_comment import finish, in_thread, wait_for_a_blocked_backend
 
 PRD = 'Major-version PRD'
 FEATURE = 'Feature Specification'
@@ -339,7 +341,7 @@ def test_req04_a_registration_that_names_its_prd_stores_the_link(world):
     ({'documentType': FEATURE}, models.PRD_REQUIRED),
     ({'documentType': FEATURE, 'governingPrd': 'BRIEF'}, models.PRD_WRONG_TYPE),
     ({'documentType': FEATURE, 'governingPrd': str(uuid.uuid4())}, models.PRD_NO_RECORD),
-    ({'documentType': FEATURE, 'governingPrd': None}, None),
+    ({'documentType': FEATURE, 'governingPrd': None}, models.PRD_REQUIRED),
     ({'documentType': FEATURE, 'governingPrd': 'strategy/x/PRD.md'}, None),
     ({'documentType': BRIEF, 'governingPrd': 'PRD'}, models.PRD_ONLY_FOR_FEATURE),
     ({'governingPrd': 'PRD'}, models.PRD_ONLY_FOR_FEATURE),
@@ -496,6 +498,9 @@ def test_req06_a_retype_into_a_specification_needs_its_prd_and_stores_both(world
         refused, text = _retype(world, route, artifact, FEATURE)
         assert refused and models.PRD_REQUIRED in text
         assert row_state() == before
+        named_null = status_call(artifact.id, {'type': FEATURE, 'governingPrd': None}, client=world.admin)
+        assert (named_null.status_code, named_null.json()['error']) == (400, models.PRD_REQUIRED)
+        assert row_state() == before
 
         refused, text = _retype(world, route, artifact, FEATURE, world.prd)
         assert not refused, text
@@ -612,6 +617,56 @@ def test_req06_a_link_and_a_retype_of_its_prd_that_meet_never_leave_a_link_to_a_
     assert results == {first: 'done', second: 409 if second == 'retype' else 400}
     assert not Artifact.objects.filter(governing_prd__isnull=False).exclude(governing_prd__document_type=PRD).exists()
     assert (link(world.note) == str(world.prd.id)) == (first == 'link')
+
+
+@pytest.mark.parametrize('retyped', ['note', 'brief'])
+@pytest.mark.parametrize('waiting', ['supersedes', 'governingPrd', 'audited'])
+def test_req06_a_call_that_waited_for_a_retype_reads_the_new_type_and_keeps_it(
+        committed_lib, waiting, retyped):  # noqa: F811
+    """Two real transactions: a retype is held open, and a call that names no
+    type waits on the record's row until the retype commits."""
+    world = _world(committed_lib)
+    document = getattr(world, retyped)
+    commit = Artifact.objects.get(pk=document.pk).latest_commit
+    calls = {
+        'supersedes': lambda: apply_metadata(document.id, actor='two', supersedes=[world.other_prd.id]),
+        'governingPrd': lambda: apply_metadata(document.id, actor='two', governing_prd=world.other_prd.id),
+        'audited': lambda: set_audited([AuditedDocument(document.pk, commit)])[0].audited,
+    }
+
+    with transaction.atomic():
+        apply_metadata(document.id, actor='one', document_type=FEATURE, status='Draft', governing_prd=world.prd.id)
+        thread, outcome = in_thread(calls[waiting])
+        wait_for_a_blocked_backend()
+        assert outcome == {}
+
+    assert finish(thread, outcome) is True
+    stored = record(document.id)
+    assert (stored['documentType'], stored['status'], stored['governingPrd']) == (
+        FEATURE, 'Audited' if waiting == 'audited' else 'Draft',
+        str(world.other_prd.id if waiting == 'governingPrd' else world.prd.id))
+
+
+def test_req06_an_admin_save_that_waited_keeps_what_was_set_meanwhile(committed_lib):  # noqa: F811
+    """Two real transactions: the admin form is loaded with the old status and
+    commit, and waits on the record's row until a change of both commits. The
+    form names neither, so its save changes neither."""
+    world = _world(committed_lib)
+    spec = added_spec(world)
+    fields = {'original_filename': 'renamed.md', 'document_type': FEATURE, 'governing_prd': str(world.prd.id)}
+
+    with transaction.atomic():
+        apply_metadata(spec.id, actor='one', status='Ready for Audit')
+        Artifact.objects.filter(pk=spec.pk).update(latest_commit='f' * 40)
+        thread, outcome = in_thread(lambda: world.admin.post(change_url(spec.id), fields).status_code)
+        wait_for_a_blocked_backend()
+        assert outcome == {}
+
+    assert finish(thread, outcome) == 302
+    stored = record(spec.id)
+    assert (stored['originalFilename'], stored['status'], stored['latestCommit']) == (
+        'renamed.md', 'Ready for Audit', 'f' * 40)
+    assert stored['statusHistory'][-1]['newStatus'] == stored['status']
 
 
 # ------------------------------------------------------------------- REQ-07
