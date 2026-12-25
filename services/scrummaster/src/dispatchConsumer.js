@@ -33,7 +33,7 @@ const streams = require('./streams');
 const canonicalWorkItems = require('./canonicalWorkItems');
 const taskStore = require('./a2a/taskStore');
 const handlers = require('./handlers');
-const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt } = require('./prompt');
+const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt, withLastSessionSection } = require('./prompt');
 const dispatchContext = require('./dispatchContext');
 const lifecycle = require('./lifecycle');
 const { resolveDispatch } = require('./dispatchResolver');
@@ -465,10 +465,11 @@ async function reportVersionChanges(full, configuration, refusalKey) {
 }
 
 // Everything a dispatch needs before its Task is read, on every one of the
-// four dispatch paths, or null when the task must not be dispatched (the
-// comment saying why is already posted, keyed by `refusalKey`), or `{ held }`,
-// the hold record, when the task must wait (Dispatch Admission REQ-05). The
-// third argument is the attempt: { path, dispatchId, evidence }. In order:
+// dispatch paths, or null when the task must not be dispatched (the comment
+// saying why is already posted, keyed by `refusalKey`, unless the item is
+// cancelled or no longer needs its re-prompt), or `{ held }`, the hold record,
+// when the task must wait (Dispatch Admission REQ-05). The third argument is
+// the attempt: { path, dispatchId, evidence }. In order:
 //
 //  - a cancelled item is dispatched on no path and is not held;
 //  - a hold of the item from a status it has left is removed (REQ-08);
@@ -508,6 +509,9 @@ async function passGate(full, refusalKey, attempt) {
     return null;
   }
   if (await admission.settleOldHold(full, attempt)) return null;
+  // Asked again where the attempt is admitted or held. Asked here first, so
+  // that an item that no longer needs its re-prompt gets no refusal comment.
+  if (await admission.isUnwantedRePrompt(full, attempt)) return null;
 
   const agent = registry.getAgent(full.assignee_agent_id);
   if (!agent) {
@@ -516,7 +520,7 @@ async function passGate(full, refusalKey, attempt) {
   }
 
   const blocked = await admission.holdForBlockers(full, attempt);
-  if (blocked) return blocked.clarified ? null : blocked;
+  if (blocked) return blocked.held ? blocked : null;
 
   const repairing = await admission.holdForRepairs(full, attempt);
   if (repairing) return { held: repairing };
@@ -541,6 +545,7 @@ async function passGate(full, refusalKey, attempt) {
   if (pin !== undefined) resolution.dispatch.pin = pin;
 
   const admitted = await admission.admit(full, resolution.effectiveConfiguration.tools.granted, attempt);
+  if (admitted.unwanted) return null;
   if (admitted.held) return admitted;
 
   await reportVersionChanges(full, resolution.effectiveConfiguration, refusalKey);
@@ -693,6 +698,55 @@ async function dispatchClearedBlock(full, dispatchId) {
   });
 }
 
+// The item's last session ended without reporting anything (Delivery Monitoring
+// REQ-04): give its agent the same prompt again, with one more section.
+// `evidence` names the ended dispatch, and holds its path and evidence.
+async function dispatchRePrompt(full, dispatchId, evidence) {
+  const prepared = await prepareDispatch(full, dispatchId, { path: admission.PATHS.RE_PROMPT, dispatchId, evidence });
+  if (!prepared || prepared.held) return;
+  const { agent, effectiveConfiguration } = prepared;
+  await admission.dispatchAdmitted(full, prepared.admission, async () => {
+    const issueLike = await preparedIssueLike(full, prepared);
+    const buildEndedPrompt = await endedPrompt(full, issueLike, agent, evidence);
+    const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
+    await handlers.dispatchTask(issueLike, agent, {
+      dispatchId,
+      promptFactory: (task, message) => withLastSessionSection(buildEndedPrompt(task, message, retrieved)),
+      memoryRecord,
+      effectiveConfiguration,
+    });
+  });
+}
+
+// The prompt that the ended dispatch's path and evidence give, chosen as each
+// path above chooses it.
+async function endedPrompt(full, issueLike, agent, { endedDispatchId, path: endedPath, evidence }) {
+  const { ARRIVAL, REWORK, CLEARED_BLOCK } = admission.PATHS;
+  const isRefinement = full.assignee_agent_id === 'refinement-agent';
+  if ((isRefinement && [ARRIVAL, REWORK].includes(endedPath)) || (endedPath === ARRIVAL && await startedTask(full, endedDispatchId))) {
+    const allowedAgents = isRefinement ? registry.getRefinementAssignableAgents(full.project) : undefined;
+    return (task, message, retrieved) => buildTaskPrompt(issueLike, agent, { allowedAgents, task, message, retrieved });
+  }
+  if (endedPath === ARRIVAL || endedPath === CLEARED_BLOCK) {
+    const blockedMarker = await handlers.findBlockedMarker(issueLike.key);
+    return (task, message, retrieved) => buildUnblockPrompt(issueLike, agent, task, message, blockedMarker, retrieved);
+  }
+  const retry = endedPath === REWORK ? { kind: 'human_rework' } : evidence;
+  return (task, message, retrieved) => buildRetryPrompt(issueLike, agent, retry, task, message, retrieved);
+}
+
+// Whether an arrival's dispatch started its item's Task, and so had the full
+// task prompt. The Task exists now in either case, so Core's archive decides:
+// the message that started a Task refers to no earlier one. A dispatch that
+// Core has not archived counts as a first one, because the full prompt holds
+// everything that the shorter one does except the BLOCKED marker.
+async function startedTask(full, dispatchId) {
+  const sent = await redis.getClient().get(admission.publishClaim(dispatchId));
+  const task = await canonicalWorkItems.getA2ATask(String(full.id));
+  const ended = ((task && task.messages) || []).find(message => message.envelope && message.envelope.messageId === sent);
+  return !ended || !ended.referenceMessageId;
+}
+
 // ---------------------------------------------------------------------------
 // Offers of held work (Dispatch Admission REQ-08, REQ-09)
 //
@@ -792,10 +846,11 @@ async function offerHeldItem(projectName, workItemId) {
 }
 
 function dispatchHeld(full, { path: heldPath, dispatchId, evidence }) {
-  const { ARRIVAL, REWORK, CLEARED_BLOCK } = admission.PATHS;
+  const { ARRIVAL, REWORK, CLEARED_BLOCK, RE_PROMPT } = admission.PATHS;
   if (heldPath === ARRIVAL) return dispatchArrival(full, dispatchId);
   if (heldPath === REWORK) return dispatchRework(full, dispatchId);
   if (heldPath === CLEARED_BLOCK) return dispatchClearedBlock(full, dispatchId);
+  if (heldPath === RE_PROMPT) return dispatchRePrompt(full, dispatchId, evidence);
   // A pipeline retry or a conflict. Required here, because gateway.js requires
   // this module.
   return require('./gateway')._redispatchImplementationOwner(full.id, evidence, { dispatchId, path: heldPath });
@@ -936,6 +991,8 @@ module.exports = {
   // display line, REQ-09's kept exception) stays the only one.
   prepareDispatch,
   preparedIssueLike,
+  // Exported for reprompt.js, which decides when a session was silent.
+  dispatchRePrompt,
   // Exported for conflictRecovery.js's reading of the open pull requests.
   projectRepository,
 };
