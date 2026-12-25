@@ -65,7 +65,8 @@ from django.utils import timezone
 from artifacts.models import Artifact
 
 from . import (
-    assignment, audit_story, delivery_check, jira_writer, parking, project_config, status_vocabulary, write_gate,
+    assignment, audit_story, delivery_check, jira_writer, parking, project_config, status_vocabulary, story_gate,
+    write_gate,
 )
 from .envelope import validate_envelope
 from .models import (
@@ -141,7 +142,8 @@ class ExpectedStatusMismatchError(Exception):
 
 def write_outbox_event(*, project: Optional[str] = None, event_type: Optional[str] = None,
                        work_item_id: Optional[str] = None, payload: Optional[dict] = None,
-                       stream: Optional[str] = None, envelope: Optional[dict] = None) -> str:
+                       stream: Optional[str] = None, envelope: Optional[dict] = None,
+                       event_id: Optional[uuid.UUID] = None) -> str:
     """Write an outbox row in the SAME transaction as the
     datastore change it describes. Callers MUST already be inside a
     transaction.atomic() block. Public: reused directly by catchup.py and
@@ -169,6 +171,9 @@ def write_outbox_event(*, project: Optional[str] = None, event_type: Optional[st
     (``models.OutboxEvent``) refuses a row naming a stream without an
     envelope, or carrying an envelope without a stream, with an
     ``IntegrityError``.
+
+    ``event_id`` gives the row an id that its caller derived, so that the
+    event can exist only once (Story Gate REQ-02).
     """
     if envelope is not None:
         if project is not None or event_type is not None or payload is not None or work_item_id is not None:
@@ -182,7 +187,7 @@ def write_outbox_event(*, project: Optional[str] = None, event_type: Optional[st
         raise TypeError('write_outbox_event: a work-item row needs project, event_type and payload')
     event = OutboxEvent.objects.create(
         project=project, event_type=event_type, work_item_id=work_item_id, payload=payload,
-        stream=stream, envelope=envelope,
+        stream=stream, envelope=envelope, **({'id': event_id} if event_id else {}),
     )
     return str(event.id)
 
@@ -587,14 +592,19 @@ def _apply_status_change(item: WorkItem, new_status: str, actor: Optional[str],
     return {'id': item.id, 'status': new_status, 'previous': old_status}
 
 
-def _recompute_parent_rollup(parent_id, actor: Optional[str]) -> None:
+def _recompute_parent_rollup(parent_id, actor: Optional[str], *, deploying: bool = False) -> None:
     """Recompute a parent's canonical status against its
     children's CURRENT states, synchronously, in the same transaction as
     the triggering child transition. Default policy: all children done =>
     parent done, except that a story stops at `in-review`, because only a
     person accepts a story (subtask-completion.md REQ-03, REQ-04). Any child
     cancelled/failed => parent holds its last non-terminal status (no
-    automatic resolution). Recurses if the parent itself has a parent."""
+    automatic resolution). Recurses if the parent itself has a parent.
+
+    A gated story is not moved (Story Gate REQ-01): its finished work makes a
+    check due instead. `deploying` says that a deployment report caused the
+    change; that deployment is not recorded yet, so the check is evaluated
+    when it is (REQ-02)."""
     parent = WorkItem.objects.filter(id=parent_id).first()
     if not parent:
         return
@@ -633,6 +643,11 @@ def _recompute_parent_rollup(parent_id, actor: Optional[str]) -> None:
     if target == 'done' and audit_story.done_refusal(parent):
         target = None
 
+    if target == 'done' and story_gate.is_gated(parent):
+        if not deploying:
+            story_gate.evaluate(parent.id)
+        return
+
     # subtask-completion.md REQ-03: a finished story waits for a person, and
     # one a person has accepted, closed or is already reviewing is left alone.
     if target == 'done' and parent.type == 'story':
@@ -657,7 +672,7 @@ def _recompute_parent_rollup(parent_id, actor: Optional[str]) -> None:
             # a done blocker, so its `blocks` dependents move too.
             _unblock_dependents(parent.id, actor)
         if changed and parent.parent_id:
-            _recompute_parent_rollup(parent.parent_id, actor)
+            _recompute_parent_rollup(parent.parent_id, actor, deploying=deploying)
 
 
 RELEASE_EVENT_TYPE = 'work_item.jira_release_event'
@@ -710,7 +725,9 @@ def _release_beta_queue_outstanding(project: str) -> list[WorkItem]:
        on beta, so nothing at `in-review` shows that the story's commits are
        there. This rule compares baselines, as the parent rollup does. It
        reads the pull request association, because no deployment record lists
-       the pull requests it contained."""
+       the pull requests it contained;
+    3. any open story whose work is delivered and whose story check has not
+       passed (Story Gate REQ-10)."""
     in_review = list(WorkItem.objects.filter(project=project, status='in-review').exclude(type='release'))
 
     custom_statuses = project_config.get_custom_statuses(project)
@@ -719,21 +736,24 @@ def _release_beta_queue_outstanding(project: str) -> list[WorkItem]:
     ).values_list('work_item__parent_id', 'work_item__status').distinct()
     story_ids = {parent_id for parent_id, child_status in delivered_children
                  if status_vocabulary.baseline_of(child_status, custom_statuses) == 'done'}
-    delivered_in_part = [
-        story for story in WorkItem.objects.filter(id__in=story_ids).exclude(status='in-review')
+    held_stories = [
+        story for story in WorkItem.objects.filter(project=project, type='story').exclude(status='in-review')
         .order_by('created_at', 'id')
         if status_vocabulary.baseline_of(story.status, custom_statuses) not in status_vocabulary.TERMINAL_STATUSES
+        and (story.id in story_ids or story_gate.awaits_check(story))
     ]
-    return in_review + delivered_in_part
+    return in_review + held_stories
 
 
 def _outstanding_line(item: WorkItem) -> str:
     """One listed item of a release refusal. An item at `in-review` awaits
-    acceptance; any other is a story listed by the partial-delivery rule of
-    `_release_beta_queue_outstanding`, so its line says why it is there."""
+    acceptance; any other is a story listed by rule 2 or rule 3 of
+    `_release_beta_queue_outstanding`, so its line says why it is there. Rule
+    3 gives the line when both rules find the story."""
     line = f'  - {item.display_name} ({item.external_key or item.id})'
     if item.status != 'in-review':
-        line += f': delivered in part, status {item.status}'
+        why = 'waiting for its story check' if story_gate.awaits_check(item) else 'delivered in part'
+        line += f': {why}, status {item.status}'
     return line
 
 
@@ -827,7 +847,7 @@ def _assert_expected_status(item: WorkItem, new_status: str, expected_status: Op
 def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = None,
                        origin: str = write_gate.Origins.DIRECT,
                        completion_key: Optional[str] = None,
-                       expected_status: Optional[str] = None):
+                       expected_status: Optional[str] = None, deploying: bool = False):
     """`origin` per write_gate.Origins — webhook_consumer.py passes
     JIRA_WEBHOOK after its own pre-validation; direct callers
     (Streams commands, admin UI in local mode) pass DIRECT/ADMIN_UI.
@@ -864,6 +884,9 @@ def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = N
     `push` only this first comparison applies: nothing is locked, and an item
     already at the requested status is still pushed.
 
+    `deploying` says that a deployment report caused the move
+    (`_recompute_parent_rollup`).
+
     A recorded transition returns the work item, whose `status_changed`
     attribute says whether this call changed the status (REQ-09). It is a
     plain attribute of the returned object, not a column. A pushed one
@@ -893,7 +916,7 @@ def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = N
         return jira_writer.push_status(item, new_status, completion_key=completion_key)
 
     return _transition_status_core(work_item_id, new_status, actor=actor, origin=origin,
-                                    expected_status=expected_status)
+                                    expected_status=expected_status, deploying=deploying)
 
 
 def _validate_transition(item: WorkItem, new_status: str) -> dict:
@@ -949,7 +972,7 @@ def _validate_transition(item: WorkItem, new_status: str) -> dict:
 @transaction.atomic
 def _transition_status_core(work_item_id, new_status: str, *, actor: Optional[str] = None,
                              origin: str = write_gate.Origins.DIRECT,
-                             expected_status: Optional[str] = None) -> WorkItem:
+                             expected_status: Optional[str] = None, deploying: bool = False) -> WorkItem:
     item = WorkItem.objects.select_for_update().filter(id=work_item_id).first()
     if not item:
         raise ValidationError(f'transitionStatus: no work item {work_item_id}')
@@ -959,9 +982,10 @@ def _transition_status_core(work_item_id, new_status: str, *, actor: Optional[st
 
     changed = _apply_status_change(item, new_status, actor or 'system', origin)
     if changed and item.parent_id:
-        _recompute_parent_rollup(item.parent_id, actor)
+        _recompute_parent_rollup(item.parent_id, actor, deploying=deploying)
     if changed and validity['baseline'] == 'done':
         _unblock_dependents(work_item_id, actor)
+        story_gate.after_done(item)
     if changed and item.type == 'release' and origin != write_gate.Origins.JIRA_WEBHOOK:
         # The first of `publish_release_event`'s two callers (REQ-10). The
         # other is `webhook_consumer.py`'s release handlers, which apply a

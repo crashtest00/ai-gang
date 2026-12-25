@@ -55,13 +55,12 @@ def test_req10_a_story_moved_to_done_gets_one_delivered_task(audit_env):
     assert not WorkItem.objects.filter(parent_id=story_id).exists()
 
 
-def test_req10_a_story_the_rollup_brought_to_review_gets_one_when_a_person_accepts_it(audit_env):
+def test_req10_a_story_whose_work_is_finished_gets_one_when_a_person_accepts_it(audit_env):
     story_id = story(audit_env, status='in-progress')
     child = make('task', 'implement', parent=story_id, agent='backend-agent', status='ready')
     move(child, 'in-progress', 'done')
 
-    assert item(story_id).status == 'in-review'
-    assert item(story_id).history.filter(field='status', new_value='in-review').get().actor == 'system:rollup'
+    assert item(story_id).status == 'in-progress'
     assert delivered_tasks(story_id) == []
 
     move(story_id, 'done')
