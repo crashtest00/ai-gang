@@ -1121,22 +1121,14 @@ unset core_token env_token file_token
 # --- Generate CLAUDE.md stub ---
 if [[ ! -f "$SRC_DIR/CLAUDE.md" ]]; then
   cat > "$SRC_DIR/CLAUDE.md" <<CLAUDEMD
-# ${PROJECT_NAME} — Project Map
+# ${PROJECT_NAME} — Project Notes
 
 <!-- Fill in each section before the first agent runs.
-     Agents use this file to locate files efficiently — keep it concise.
-     Update at the directory/pattern level when structure changes; not individual files. -->
+     Write only what the code cannot tell an agent. Agents find the layout of the project
+     by listing and searching the tree, so do not list directories, entry points or agents. -->
 
 ## Framework / Runtime
 <!-- e.g. Node 22 + Express, plain HTML/CSS, React + Vite, Python 3.11 + FastAPI -->
-
-## Key Directories
-<!--
-- src/           — application source
--->
-
-## Entry Points
-<!-- e.g. src/index.html, src/index.js, src/app.py -->
 
 ## Conventions
 <!-- Non-obvious patterns agents need to follow:
@@ -1365,7 +1357,7 @@ if [[ "$CONNECT_JIRA" != "true" ]]; then
   echo ""
 fi
 echo "Next steps:"
-echo "  1. Fill in $SRC_DIR/CLAUDE.md (framework, key directories, entry points, conventions)"
+echo "  1. Fill in $SRC_DIR/CLAUDE.md (framework, conventions, test framework)"
 next_step=2
 # Adding the Dockerfile by hand is the interactive path's step. A
 # --config caller installs it from the stack's template itself, straight

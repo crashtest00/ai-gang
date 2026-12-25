@@ -113,12 +113,14 @@ before treating it as a failure worth blocking on.
 
 The ticket prompt is your spec. Do not re-read it from Jira.
 
-Check for a project map first:
+Check for the project notes first:
 
 ```bash
 cat /workspace/CLAUDE.md   # if it exists — read it before anything else
 git log --oneline -5       # understand recent history
 ```
+
+Follow the conventions in that file. A list of folders, start files or agents in it may be out of date. Check the tree, and do not update such a list.
 
 Then locate the files you need using targeted search — not broad exploration:
 
@@ -167,23 +169,9 @@ If no test framework is configured, complete feature verification manually and n
 
 ---
 
-### Step 5 — Update CLAUDE.md (if project structure changed)
+### Step 5 — Record a new convention (only if you introduced one)
 
-If you introduced a new directory or a new pattern, update `/workspace/CLAUDE.md` to reflect it. Update at the directory/pattern level — not individual files (those are findable by grep).
-
-**Update:**
-```
-# added to Key Directories:
-- src/routes/ — one file per resource, named after the resource
-```
-
-**Do not update for:**
-```
-# too granular — grep handles this:
-- Added src/routes/users.js
-```
-
-Keeping CLAUDE.md accurate is part of leaving the codebase in a clean state for the next agent.
+Add a line to the Conventions section of `/workspace/CLAUDE.md` only when your work introduces a convention that later work must follow and the code does not show. Write the pattern, not the files. Add nothing else to the file.
 
 ---
 

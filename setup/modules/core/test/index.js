@@ -402,3 +402,90 @@ test('migration: each PM Agent\'s entry declares maxSessionTurns 1 and requests 
 test('migration: every migrated entry agent\'s resolved tools include thread-state (Runtime REQ-11)', () => {
   for (const id of STANDARD_IDS) assert.ok(promptOf(id).tools.includes('thread-state'), id);
 });
+
+// ---- Refinement Blockers and Write Sets REQ-09 to REQ-13: the instruction text
+
+const instructionText = (name) => fs.readFileSync(path.join(moduleDir, 'instructions', name), 'utf8').replace(/\s+/g, ' ');
+
+test('RB REQ-09: the Refinement Agent lists the story\'s subtasks first and adds only what is missing', () => {
+  const text = instructionText('refinement-agent.md');
+  assert.ok(text.includes('work-items?parentId=$A2A_TASK_ID'));
+  assert.ok(text.indexOf('List the Existing Subtasks First') < text.indexOf('## Decomposition Rules'));
+  assert.match(text, /Keep every existing subtask\. Create only the work that none of them covers\./);
+  assert.match(text, /name that subtask as a blocker with its `id`\. Do not name one whose `status` is `cancelled` or `failed`/);
+  assert.match(text, /not in a final status, use `input-required` and create nothing\. The question names the subtask and the change\./);
+});
+
+test('RB REQ-09: the two rules of "One subtask per agent role" stay', () => {
+  const text = instructionText('refinement-agent.md');
+  assert.match(text, /A change that a person's comment asks for after the existing subtasks were delivered is missing work\./);
+  assert.match(text, /use `input-required` to ask what to change\. Do not report `completed`\./);
+});
+
+test('RB REQ-10: the Refinement Agent\'s text says how to order, block, predict, declare artifact paths and shared files', () => {
+  const text = instructionText('refinement-agent.md');
+  assert.match(text, /Create a blocker before the subtasks that wait for it\. Make one call at a time, and copy the blocker's id from the tool's output\./);
+  assert.match(text, /Name a blocker only when the subtask cannot be built or verified without the blocker's merged work/);
+  assert.match(text, /Two subtasks that change the same file are kept apart already\. Do not add a blocker for that\./);
+  assert.match(text, /Read the file list of the project's integration branch before you declare\./);
+  assert.match(text, /tests included/);
+  assert.match(text, /Use a directory where the exact names are unknown/);
+  assert.match(text, /Write that path in the description, without the artifact's id\. Declare it in the write set too/);
+  assert.match(text, /If the librarian prints a different path because yours is taken, the file is outside the declared set/);
+  assert.match(text, /Declare it on each subtask that is expected to change it, and on no other\./);
+  assert.match(text, /No file is exempt\./);
+});
+
+test('RB REQ-04: the undeclared form uses the flag names of the submission tool', () => {
+  const text = instructionText('refinement-agent.md');
+  for (const flag of ['--blocked-by', '--writes-file', '--writes-service']) assert.ok(text.includes(flag), flag);
+  assert.match(text, /Give neither `--writes-file` nor `--writes-service`\. The subtask is then undeclared\./);
+  assert.match(text, /Do not declare the whole repository, and do not guess a broad directory\. Never pass an empty list\./);
+  assert.match(text, /Your `completed` summary names each subtask you left undeclared and says why\./);
+  assert.match(text, /A successful `create-subtask` call prints `subtask <id>`\./);
+});
+
+test('RB REQ-12: one subtask records a project-wide convention and declares CLAUDE.md', () => {
+  const text = instructionText('refinement-agent.md');
+  assert.match(text, /give the work of recording it to one subtask, and declare `CLAUDE\.md` in that subtask's write set\. No other subtask declares `CLAUDE\.md`\./);
+});
+
+test('RB REQ-11: both searches of the specification find nothing in the shipped files', () => {
+  const sites = new RegExp(['[Kk]ey [Dd]irectories', 'Entry' + ' Points', 'Available' + ' Agents', '[Pp]roject [Mm]ap\\b'].join('|'));
+  const steps = /Update CLAUDE\.md|Keeping CLAUDE\.md/;
+  const files = (...roots) => roots.flatMap((r) => walk(path.join(repoRoot, r)).filter((f) => !f.includes('node_modules')));
+  for (const f of files('setup/modules', 'scripts', 'docs', 'projects')) {
+    const body = fs.readFileSync(f, 'utf8');
+    assert.doesNotMatch(body, sites, f);
+  }
+  for (const f of files('setup/modules')) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), steps, f);
+});
+
+test('RB REQ-11: backend and frontend Step 5 is the one convention rule, and both still read the file', () => {
+  for (const name of ['backend-agent.md', 'frontend-agent.md']) {
+    const text = instructionText(name);
+    assert.match(text, /Add a line to the Conventions section of `\/workspace\/CLAUDE\.md` only when your work introduces a convention that later work must follow and the code does not show\./, name);
+    assert.ok(text.includes('cat /workspace/CLAUDE.md'), name);
+    assert.ok(text.includes('Follow the conventions in that file.'), name);
+  }
+});
+
+test('RB REQ-11: the init-project.sh stub and the sample projects hold only framework, conventions and test framework', () => {
+  const sections = (text) => [...text.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+  const script = fs.readFileSync(path.join(repoRoot, 'scripts', 'init-project.sh'), 'utf8');
+  const stub = script.slice(script.indexOf("<<CLAUDEMD\n"), script.indexOf('\nCLAUDEMD\n'));
+  assert.deepEqual(sections(stub), ['Framework / Runtime', 'Conventions', 'Test Framework']);
+  for (const p of ['hello-web', 'hello-desktop']) {
+    const body = fs.readFileSync(path.join(repoRoot, 'projects', p, 'src', 'CLAUDE.md'), 'utf8');
+    assert.deepEqual(sections(body), ['Framework / Runtime', 'Conventions', 'Test Framework'], p);
+  }
+  const doc = fs.readFileSync(path.join(repoRoot, 'docs', 'ClaudeInstructions.md'), 'utf8');
+  const s33 = doc.slice(doc.indexOf('### 3.3 '), doc.indexOf('### 3.4 '));
+  assert.ok(s33.startsWith('### 3.3 Project Notes (CLAUDE.md)'));
+});
+
+test('RB REQ-13: backend, frontend and DevOps tell the agent that an old list in CLAUDE.md may be out of date', () => {
+  for (const name of ['backend-agent.md', 'frontend-agent.md', 'devops-agent.md']) {
+    assert.match(instructionText(name), /A list of folders, start files or agents in (it|that file) may be out of date\. Check the tree, and do not update such a list\./, name);
+  }
+});
