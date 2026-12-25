@@ -48,6 +48,14 @@
 // to date" OFF -- with it on, the second of two queued PRs can never
 // auto-merge after the first lands, because nothing updates its branch.
 
+// Matches the project's name in the install's config/projects.json. It is
+// held here, outside `pipeline`, and not only in `environment` below,
+// because the failure handler needs it on a build whose checkout failed:
+// Jenkins then runs `post` outside the agent, and the `environment`
+// directive is applied inside the agent, so on that build env.PROJECT_NAME
+// is never set (BF-057, BF-083).
+def projectName = 'vertair-source'
+
 pipeline {
   agent any
 
@@ -58,8 +66,8 @@ pipeline {
   }
 
   environment {
-    // Matches the project's name in the install's config/projects.json.
-    PROJECT_NAME = 'vertair-source'
+    // Set projectName above the pipeline, not here.
+    PROJECT_NAME = "${projectName}"
   }
 
   stages {
@@ -326,9 +334,24 @@ pipeline {
         // failure on the merged tip is attributed). Other builds (beta/prod
         // verification) have nobody to tell.
         def promotedPrs = (env.PROMOTE_PRS ?: '').tokenize(' ').findAll { it }
+        // BF-057: the declarative checkout runs before any stage, so a PR
+        // build whose checkout fails ("Error cloning remote repo") never
+        // enters Resolve, and PROMOTE_PRS is never set. The multibranch job
+        // still knows the pull request, so take it from CHANGE_URL directly
+        // -- the same value Resolve would have copied -- and say the build
+        // failed before its first stage, naming Jenkins' own checkout stage.
+        // CHECKOUT_FAILED tells the shell to add the checkout's own error,
+        // read from the build log, to the failure text.
+        def checkoutFailed = env.CHANGE_ID && !env.CURRENT_STAGE
+        def failedStage = env.CURRENT_STAGE ?: (checkoutFailed ? 'Declarative: Checkout SCM' : '')
+        if (!promotedPrs && env.CHANGE_ID && env.CHANGE_URL) {
+          promotedPrs = [env.CHANGE_URL]
+        }
         if (promotedPrs) {
           def what = "Pipeline failed on the post-merge dev build (${env.PROMOTE_SHA})."
-          if (env.PIPELINE_KIND == 'pr') {
+          if (checkoutFailed) {
+            what = "Pipeline failed at checkout, before its first stage, on the PR build (PR #${env.CHANGE_ID}, ${env.CHANGE_BRANCH})."
+          } else if (env.PIPELINE_KIND == 'pr') {
             what = "Pipeline failed on the PR build (PR #${env.CHANGE_ID}, ${env.CHANGE_BRANCH})."
           }
           // Jenkins looks nothing up here and writes to no tracker. It
@@ -355,52 +378,89 @@ pipeline {
           // is the only bound (V5.0 audit row 9). If it fires, the handler is
           // cut short and the build stays FAILURE, which is what it already
           // was on entry -- nothing that has published so far is undone.
+          //
+          // BF-057: a build whose checkout failed holds no node here. Jenkins
+          // releases the agent before it runs `post` for a build that reached
+          // no stage, so `sh`, `fileExists` and `readFile` would each fail
+          // for want of a workspace, and nothing would be published. That
+          // build runs the publish inside `node`; every other build already
+          // holds the agent and runs it directly, with no second node. The
+          // publish is written once, as publishRetry, for both. It needs no
+          // file from the repository -- the publish tool is the /agent-docs
+          // mount, the log is under JENKINS_HOME, and the marker is the
+          // shell's own -- so the empty workspace a failed checkout leaves
+          // is enough. Allocating that node is inside the timeout, so a
+          // build waiting for an executor is bounded too.
           timeout(time: 5, unit: 'MINUTES') {
-            withEnv([
-              "FAILED_PRS=${promotedPrs.join(' ')}",
-              "FAILURE_TEXT=${what}",
-              "FAILED_STAGE=${env.CURRENT_STAGE ?: ''}",
-              "RETRY_FAILURE_MARKER=.pipeline-retry-failures"
-            ]) {
-              sh '''
-                rm -f "$RETRY_FAILURE_MARKER"
-                PR_JSON=$(printf '%s\\n' $FAILED_PRS | jq -Rsc 'split("\\n") | map(select(length > 0))')
-                # The tail of this build's own console log, read from its file
-                # under JENKINS_HOME (the build URL is Jenkins' own address and
-                # is not reachable from a project container, so the log has to
-                # travel in the message). Jenkins' console markup and colour
-                # codes are stripped; at most the last 40 lines and 4000
-                # bytes are kept. A log that cannot be read is left out of the
-                # message, which then carries the stage alone.
-                FAILURE_LOG=""
-                LOG_PARENT="${JOB_NAME%/*}"
-                LOG_LEAF="${JOB_NAME##*/}"
-                LOG_FILE="${JENKINS_HOME:-/var/jenkins_home}/jobs/$(printf '%s' "$LOG_PARENT" | sed 's#/#/jobs/#g')/branches/$LOG_LEAF/builds/$BUILD_NUMBER/log"
-                if [ -r "$LOG_FILE" ]; then
-                  FAILURE_LOG=$(tail -n 40 "$LOG_FILE" \\
-                    | sed -e 's/\\x1b\\[8mha:[^\\x1b]*\\x1b\\[0m//g' -e 's/\\x1b\\[[0-9;]*[A-Za-z]//g' \\
-                    | tail -c 4000)
-                fi
-                jq -nc \
-                    --argjson prs "$PR_JSON" \
-                    --arg t "$FAILURE_TEXT" \
-                    --arg u "$BUILD_URL" \
-                    --arg n "$BUILD_NUMBER" \
-                    --arg stage "$FAILED_STAGE" \
-                    --arg log "$FAILURE_LOG" \
-                    '{type:"pipeline_retry",pull_requests:$prs,failure_text:$t,build_url:$u,build_number:$n}
-                     + (if $stage != "" then {failed_stage:$stage} else {} end)
-                     + (if $log != "" then {failure_log:$log} else {} end)' \
-                  | node /agent-docs/commons/tools/gateway-publish.js "$PROJECT_NAME" - \
-                  || { echo "WARN: could not publish pipeline_retry for $FAILED_PRS" >&2; echo "$FAILED_PRS" >> "$RETRY_FAILURE_MARKER"; }
-              '''
-              if (fileExists(env.RETRY_FAILURE_MARKER)) {
-                def unpublished = readFile(env.RETRY_FAILURE_MARKER).split('\n').findAll { it }
-                echo "pipeline_retry could not be published for: ${unpublished.join(', ')} -- " +
-                     "the publish tool's own error is in this step's output above. " +
-                     "No work item has been told, and nobody will be redispatched for this build."
-                currentBuild.result = 'UNSTABLE'
+            def publishRetry = {
+              withEnv([
+                "PROJECT_NAME=${projectName}",
+                "FAILED_PRS=${promotedPrs.join(' ')}",
+                "FAILURE_TEXT=${what}",
+                "FAILED_STAGE=${failedStage}",
+                "CHECKOUT_FAILED=${checkoutFailed ? '1' : ''}",
+                "RETRY_FAILURE_MARKER=.pipeline-retry-failures"
+              ]) {
+                sh '''
+                  rm -f "$RETRY_FAILURE_MARKER"
+                  PR_JSON=$(printf '%s\\n' $FAILED_PRS | jq -Rsc 'split("\\n") | map(select(length > 0))')
+                  # The tail of this build's own console log, read from its file
+                  # under JENKINS_HOME (the build URL is Jenkins' own address and
+                  # is not reachable from a project container, so the log has to
+                  # travel in the message). Jenkins' console markup and colour
+                  # codes are stripped; at most the last 40 lines and 4000
+                  # bytes are kept. A log that cannot be read is left out of the
+                  # message, which then carries the stage alone.
+                  FAILURE_LOG=""
+                  LOG_PARENT="${JOB_NAME%/*}"
+                  LOG_LEAF="${JOB_NAME##*/}"
+                  LOG_FILE="${JENKINS_HOME:-/var/jenkins_home}/jobs/$(printf '%s' "$LOG_PARENT" | sed 's#/#/jobs/#g')/branches/$LOG_LEAF/builds/$BUILD_NUMBER/log"
+                  if [ -r "$LOG_FILE" ]; then
+                    FAILURE_LOG=$(tail -n 40 "$LOG_FILE" \\
+                      | sed -e 's/\\x1b\\[8mha:[^\\x1b]*\\x1b\\[0m//g' -e 's/\\x1b\\[[0-9;]*[A-Za-z]//g' \\
+                      | tail -c 4000)
+                  fi
+                  # BF-057: a checkout that failed before any stage names its
+                  # own error on an `ERROR:` line (the git plugin's "Error
+                  # cloning remote repo ..."). The first one is the cause; the
+                  # later ones only repeat that the checkout gave up. It is
+                  # read from the whole log, not the tail, because the stack
+                  # trace after it can push it out of the last 40 lines.
+                  if [ -n "$CHECKOUT_FAILED" ] && [ -r "$LOG_FILE" ]; then
+                    CHECKOUT_ERROR=$(sed -e 's/\\x1b\\[8mha:[^\\x1b]*\\x1b\\[0m//g' -e 's/\\x1b\\[[0-9;]*[A-Za-z]//g' "$LOG_FILE" \\
+                      | sed -n 's/^ERROR: *//p' | head -n 1 | cut -c 1-500)
+                    if [ -n "$CHECKOUT_ERROR" ]; then
+                      FAILURE_TEXT="$FAILURE_TEXT Checkout error: $CHECKOUT_ERROR"
+                    fi
+                  fi
+                  jq -nc \
+                      --argjson prs "$PR_JSON" \
+                      --arg t "$FAILURE_TEXT" \
+                      --arg u "$BUILD_URL" \
+                      --arg n "$BUILD_NUMBER" \
+                      --arg stage "$FAILED_STAGE" \
+                      --arg log "$FAILURE_LOG" \
+                      '{type:"pipeline_retry",pull_requests:$prs,failure_text:$t,build_url:$u,build_number:$n}
+                       + (if $stage != "" then {failed_stage:$stage} else {} end)
+                       + (if $log != "" then {failure_log:$log} else {} end)' \
+                    | node /agent-docs/commons/tools/gateway-publish.js "$PROJECT_NAME" - \
+                    || { echo "WARN: could not publish pipeline_retry for $FAILED_PRS" >&2; echo "$FAILED_PRS" >> "$RETRY_FAILURE_MARKER"; }
+                '''
+                if (fileExists(env.RETRY_FAILURE_MARKER)) {
+                  def unpublished = readFile(env.RETRY_FAILURE_MARKER).split('\n').findAll { it }
+                  echo "pipeline_retry could not be published for: ${unpublished.join(', ')} -- " +
+                       "the publish tool's own error is in this step's output above. " +
+                       "No work item has been told, and nobody will be redispatched for this build."
+                  currentBuild.result = 'UNSTABLE'
+                }
               }
+            }
+            if (checkoutFailed) {
+              node {
+                publishRetry()
+              }
+            } else {
+              publishRetry()
             }
           }
         }
