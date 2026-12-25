@@ -494,6 +494,12 @@ function repairHasEnded(repair, full) {
   return statusRows(full).some(row => row.finished && row.at > Date.parse(repair.markedAt));
 }
 
+// The repair mark an unfinished item carries, or null.
+async function repairOf(full) {
+  const repair = (await readRepairs(full.project))[String(full.id)];
+  return repair && !repairHasEnded(repair, full) ? repair : null;
+}
+
 // Remove the flight of each item that has finished, or that Core no longer
 // holds. An admission removes such a record too, but only when it meets it: a
 // flight of an agent that delivers no file change is compared with no item.
@@ -828,6 +834,7 @@ module.exports = {
   clarifyForStoppedBlockers,
   holdForBlockers,
   holdForRepairs,
+  repairOf,
   dropEndedFlights,
   dropEndedRepairs,
   admit,

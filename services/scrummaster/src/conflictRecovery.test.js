@@ -30,7 +30,8 @@ const taskStore = require('./a2a/taskStore');
 const admission = require('./admission');
 const conflictRecovery = require('./conflictRecovery');
 const { handleWorkItemEventEnvelope, offerHeldWork, _resetOffers } = require('./dispatchConsumer');
-const { _handlePipelineRetry: handlePipelineRetry } = require('./gateway');
+const { buildArtifact, buildMessage, buildTextPart } = require('./a2a/parts');
+const { _handlePipelineRetry: handlePipelineRetry, _handleA2ASubmission: handleA2ASubmission } = require('./gateway');
 
 // ---------------------------------------------------------------------------
 // The world
@@ -104,6 +105,7 @@ function world(t) {
       return 'OK';
     },
     async get(key) { alive(); return w.redis.has(key) ? w.redis.get(key) : null; },
+    async sMembers() { alive(); return []; },
     async eval(script, { keys: [, idemKey], arguments: [messageId, , ...pairs] }) {
       alive();
       if (w.failSend) throw new Error('Redis went away');
@@ -752,6 +754,64 @@ test('REQ-09: a pull request\'s build, no build, a person\'s task, a refused own
     await delivered(w);
     await run(w);
     assert.deepEqual(marks(w), {}, name);
+  }
+});
+
+// The newest dispatch's agent reports `completed`, with a pull request or not.
+function completed(w, id, { pullRequest = null } = {}) {
+  const { messageId: referenceMessageId } = w.archive[id].at(-1);
+  const { contextId } = taskStore.getTaskById(id);
+  return {
+    schemaVersion: '1', messageId: nextId(), kind: 'gateway_operation', project: PROJECT, taskId: id, contextId, createdAt: new Date().toISOString(),
+    payload: {
+      state: 'completed',
+      message: buildMessage({ messageId: nextId(), taskId: id, contextId, role: 'agent', parts: [buildTextPart('Nothing to change')], referenceMessageId }),
+      ...(pullRequest ? { artifacts: [buildArtifact({
+        artifactId: `pr-${id}`, taskId: id, name: 'pull-request',
+        parts: [{ kind: 'file', file: { name: 'pull-request', mimeType: 'text/uri-list', uri: pullRequest } }],
+      })] } : {}),
+    },
+  };
+}
+const AGAIN = /integration build/;
+
+test('REQ-09: a repair completed with no pull request gets one comment that names the build, and keeps its mark', async t => {
+  const w = world(t);
+  await delivered(w);
+  await retry('A', DEV_BUILD);
+  const report = completed(w, 'A');
+  await handleA2ASubmission(report, PROJECT);
+  await handleA2ASubmission(report, PROJECT);
+  const comments = w.comments('A', AGAIN);
+  assert.equal(comments.length, 1);
+  assert.ok(comments[0].includes(DEV_BUILD));
+  assert.match(comments[0], /run .* again/);
+  assert.match(comments[0], /by hand/);
+  assert.equal(marks(w).A.buildUrl, DEV_BUILD);
+  assert.notEqual(w.items.A.status, 'done');
+});
+
+test('REQ-09: no such comment for a repair with a pull request, one that has finished, one its report finishes, or an item with no mark', async t => {
+  const cases = {
+    'a pull request': async w => { await delivered(w); await retry('A', DEV_BUILD); await handleA2ASubmission(completed(w, 'A', { pullRequest: url(2) }), PROJECT); },
+    finished: async w => { await delivered(w); await retry('A', DEV_BUILD); w.move('A', 'done'); await handleA2ASubmission(completed(w, 'A'), PROJECT); },
+    'moved to done': async w => {
+      w.add('S', { type: 'story', status: 'in-progress' });
+      await delivered(w, 'A', 0, { parent_id: 'S' });
+      await retry('A', DEV_BUILD);
+      w.move('A', 'in-progress');
+      await handleA2ASubmission(completed(w, 'A'), PROJECT);
+      assert.equal(w.items.A.status, 'done');
+    },
+    'no mark': async w => { await delivered(w); await retry('A', PR_BUILD); await handleA2ASubmission(completed(w, 'A'), PROJECT); },
+  };
+  for (const [name, run] of Object.entries(cases)) {
+    const w = world(t);
+    t.mock.method(canonicalWorkItems, 'listChildren', async () => []);
+    w.redis.sMembers = [];
+    await run(w);
+    assert.equal(w.items.A.comments.some(c => c.body.includes('Nothing to change') || c.body.includes('PR opened')), true, name);
+    assert.deepEqual(w.comments('A', AGAIN), [], name);
   }
 });
 

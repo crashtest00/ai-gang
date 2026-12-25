@@ -85,7 +85,9 @@ function envelope({ contextId, referenceMessageId, state, parts, artifacts }) {
 
 // The only Redis calls a create_subtask makes itself: it records the
 // subtask's id, which a later `completed` report reads.
-const SET_ONLY_CLIENT = { async sAdd() { return 1; }, async expire() { return true; } };
+const SET_ONLY_CLIENT = { async sAdd() { return 1; }, async expire() { return true; }, async get() { return null; } };
+// A completed report reads the project's repair marks. No item here has one.
+redis.getClient = () => SET_ONLY_CLIENT;
 
 test.beforeEach(() => taskStore._reset());
 
@@ -1839,6 +1841,23 @@ test('handleTaskStatus (local mode): failed transitions the work item to failed 
   const comment = calls.find(c => c.payload.command === 'appendComment');
   assert.equal(transition.payload.status, 'failed');
   assert.match(comment.payload.body, /timeout/);
+});
+
+test('handleTaskStatus: the comment says retries were exhausted only when that is the reason', async (t) => {
+  const calls = mockCanonicalWrites(t);
+  const { contextId } = registerTask();
+  const comments = {
+    timeout: 'Execution failed for this task.\n\nReason: timeout',
+    retries_exhausted: 'Execution failed for this task and retries were exhausted.\n\nReason: retries_exhausted',
+  };
+  for (const [reason, text] of Object.entries(comments)) {
+    await handleTaskStatus({
+      kind: 'task_status', messageId: newMessageId(), taskId: WORK_ITEM_ID, contextId,
+      payload: { status: 'failed', ticket_key: WORK_ITEM_ID, agent_name: 'backend-agent', reason },
+    }, PROJECT_NAME);
+    const { body } = calls.filter(c => c.payload.command === 'appendComment').at(-1).payload;
+    assert.equal(body, `[backend-agent] ${text}\nTicket: ${WORK_ITEM_ID}`);
+  }
 });
 
 // ---------------------------------------------------------------------------

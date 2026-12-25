@@ -23,6 +23,7 @@ function dispatchModules() {
     dispatchConsumer: require('./dispatchConsumer'),
     buildRetryPrompt: require('./prompt').buildRetryPrompt,
     conflictRecovery: require('./conflictRecovery'),
+    admission: require('./admission'),
   };
 }
 
@@ -331,7 +332,8 @@ async function handleTaskStatus(envelope, projectName) {
   if (status === 'failed') {
     const key = ticket_key || taskId;
     const label = agent_name || 'Agent';
-    let comment = `[${label}] Execution failed for this task and retries were exhausted.\n\nReason: ${reason || '(no reason provided)'}`;
+    const outcome = reason === 'retries_exhausted' ? ' and retries were exhausted' : '';
+    let comment = `[${label}] Execution failed for this task${outcome}.\n\nReason: ${reason || '(no reason provided)'}`;
     if (diagnostic) comment += `\n\nDiagnostic: ${diagnostic}`;
     comment += `\nTicket: ${key}`;
 
@@ -700,8 +702,12 @@ async function handleA2ASubmission(envelope, projectName) {
       outcome = { ticket_key: workItemId };
     } else if (msg.state === 'completed') {
       const closedByPr = await handleCompleted(workItemId, agentName, body, msg.artifacts, ctx);
-      if (pmActor && !closedByPr) await closeCompletedPmTask(workItemId, current.type, pmActor, ctx);
-      else if (!closedByPr) await closeCompletedSubtask(workItemId, agentName, ctx);
+      if (!closedByPr) {
+        const closed = pmActor
+          ? await closeCompletedPmTask(workItemId, current.type, pmActor, ctx)
+          : await closeCompletedSubtask(workItemId, agentName, ctx);
+        if (!closed) await reportUnchangedRepair(workItemId, ctx);
+      }
       outcome = { ticket_key: workItemId };
     } else if (msg.state === 'failed' || msg.state === 'canceled' || msg.state === 'rejected') {
       await handleTerminalFailure(workItemId, agentName, msg.state, body, ctx);
@@ -921,9 +927,9 @@ async function handleTerminalFailure(ticketKey, agentName, state, body, ctx) {
 }
 
 // Read the work item's own persisted status. Only for reporting: the
-// gateway's in-memory Task state is not the work item's status, and nothing
-// in the completion path transitions it, so a log line that names a status
-// has to go and look rather than assert one. A failed read must never turn a
+// gateway's in-memory Task state is not the work item's status, and a report
+// with a pull request does not change that status, so a log line that names a
+// status has to go and look rather than assert one. A failed read must never turn a
 // successful projection into a retry, so it degrades to "not known" and says
 // so.
 async function persistedStatus(ticketKey, ctx) {
@@ -939,9 +945,11 @@ async function persistedStatus(ticketKey, ctx) {
 // Handle a completed Task. A "pull-request" Artifact means the agent opened
 // a PR — record the association and post a comment. Opening a PR must not
 // move the work item out of whatever status it is in, or change its recorded
-// owner: the platform owns the transition into review, firing only after
-// tests pass, merge and beta deploy succeed, so there is no status
-// transition to make here.
+// owner: Core moves it once tests pass and the merge and the beta deploy
+// succeed, a subtask of a story to `done` and any other item into review
+// (Subtask Completion). So there is no status transition to make here. An item
+// completed with no pull request is moved, when it may be, by
+// closeCompletedPmTask or closeCompletedSubtask after this.
 //
 // **The association is V5.2 REQ-03.** The PR url was already parsed out of
 // the Artifact and used only to compose the comment; it is now ALSO recorded
@@ -1335,7 +1343,12 @@ function isNameableSessionId(sessionId) {
 }
 
 // The ids of the subtasks a task's own create_subtask requests published, per
-// work item, kept as long as the idempotency records are.
+// work item. An id is needed only until Core has created the subtask, which
+// takes seconds: from then on Core's own list of children has it. Core creates
+// nothing for a request it refuses, and the id of such a request would keep its
+// parent open, so the ids are kept for one hour after the newest request.
+const PUBLISHED_SUBTASKS_SECONDS = 60 * 60;
+
 function publishedSubtasksKey(workItemId) {
   return `vertair:gateway:task-subtasks:${workItemId}`;
 }
@@ -1343,7 +1356,7 @@ function publishedSubtasksKey(workItemId) {
 async function recordPublishedSubtask(client, workItemId, subtaskId) {
   const key = publishedSubtasksKey(workItemId);
   await client.sAdd(key, String(subtaskId));
-  await client.expire(key, idempotency.DEFAULT_TTL_SECONDS);
+  await client.expire(key, PUBLISHED_SUBTASKS_SECONDS);
 }
 
 // Why the children of an item keep it from closing, as one text, or null when
@@ -1417,6 +1430,23 @@ async function closeCompletedSubtask(workItemId, agentName, ctx) {
   }, { dedupeKey: `${ctx.messageId}:subtask-completed-done` });
   console.log(`[gateway] ${workItemId} reported completed by ${agentName} — moved to done`);
   return true;
+}
+
+// Conflict Recovery REQ-09: a repair of a failed integration build that is
+// reported `completed` with no pull request starts no new build, so nothing
+// would end its mark, and the mark holds the project's new work. Only a person
+// can go on from there, so one comment says what to do. The mark stays. Raises
+// on a failed read, so the entry is redelivered; the comment is posted once
+// (its sourceMessageId).
+async function reportUnchangedRepair(workItemId, ctx) {
+  const { admission } = dispatchModules();
+  const item = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
+  const repair = item && await admission.repairOf(item);
+  if (!repair) return;
+  await postComment(workItemId, { ...ctx, messageId: `${ctx.messageId}:unchanged-repair` }, 'system',
+    `[system] This item repairs the failed integration build ${repair.buildUrl}, and its agent finished without a new pull request, ` +
+    'so no new build starts by itself. New work in this project waits for this item. ' +
+    `A person must run the integration build again, or move this item by hand to \`done\` or \`cancelled\`.\nTicket: ${workItemId}`, null);
 }
 
 function nonEmpty(value) {
