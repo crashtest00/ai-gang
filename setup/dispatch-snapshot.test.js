@@ -824,6 +824,8 @@ const REAL_COMMONS_TREE = {
     'tools/a2a-validate.test.js',
     'tools/envelope.js',
     'tools/gateway-publish.js',
+    'tools/memory-query.js',
+    'tools/memory-query.test.js',
     'tools/request-artifact.js',
     'tools/request-artifact.test.js',
     'tools/streams.js',

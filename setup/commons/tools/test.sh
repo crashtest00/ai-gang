@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The container-side suite. Eight test files:
+# The container-side suite. Its test files:
 #
 #   request-artifact.test.js      the artifact helper, against real Redis
 #   streams.test.js               the Streams consumer's reclaim lease, against
@@ -7,6 +7,8 @@
 #   a2a-validate.test.js          construction-time validation on the raw
 #                                 file/stdin entry point (gateway-publish.js)
 #   a2a-submit.test.js            the constructor an agent invokes (a2a-submit.js)
+#   memory-query.test.js          the tool that asks Memory mid-task, against a
+#                                 stand-in for Memory
 #   ../../dispatch-snapshot.test.js  the per-dispatch commons snapshot
 #   ../../channel-suffixes.test.js  the streams the runtime consumes, from the
 #                                 module manifests
@@ -181,6 +183,7 @@ flock "$LOCK_FILE" node --test \
   streams.test.js \
   a2a-validate.test.js \
   a2a-submit.test.js \
+  memory-query.test.js \
   ../../dispatch-snapshot.test.js \
   ../../channel-suffixes.test.js \
   ../../binding/tables.test.js \
