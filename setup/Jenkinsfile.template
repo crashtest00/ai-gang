@@ -359,9 +359,24 @@ pipeline {
         // failure on the merged tip is attributed). Other builds (beta/prod
         // verification) have nobody to tell.
         def promotedPrs = (env.PROMOTE_PRS ?: '').tokenize(' ').findAll { it }
+        // BF-057: the declarative checkout runs before any stage, so a PR
+        // build whose checkout fails ("Error cloning remote repo") never
+        // enters Resolve, and PROMOTE_PRS is never set. The multibranch job
+        // still knows the pull request, so take it from CHANGE_URL directly
+        // -- the same value Resolve would have copied -- and say the build
+        // failed before its first stage, naming Jenkins' own checkout stage.
+        // CHECKOUT_FAILED tells the shell to add the checkout's own error,
+        // read from the build log, to the failure text.
+        def checkoutFailed = env.CHANGE_ID && !env.CURRENT_STAGE
+        def failedStage = env.CURRENT_STAGE ?: (checkoutFailed ? 'Declarative: Checkout SCM' : '')
+        if (!promotedPrs && env.CHANGE_ID && env.CHANGE_URL) {
+          promotedPrs = [env.CHANGE_URL]
+        }
         if (promotedPrs) {
           def what = "Pipeline failed on the post-merge dev build (beta promotion / deploy for ${env.PROMOTE_SHA})."
-          if (env.PIPELINE_KIND == 'pr') {
+          if (checkoutFailed) {
+            what = "Pipeline failed at checkout, before its first stage, on the PR build (PR #${env.CHANGE_ID}, ${env.CHANGE_BRANCH})."
+          } else if (env.PIPELINE_KIND == 'pr') {
             what = "Pipeline failed on the PR build (PR #${env.CHANGE_ID}, ${env.CHANGE_BRANCH})."
           }
           // Jenkins looks nothing up here and writes to no tracker. It
@@ -392,7 +407,8 @@ pipeline {
             withEnv([
               "FAILED_PRS=${promotedPrs.join(' ')}",
               "FAILURE_TEXT=${what}",
-              "FAILED_STAGE=${env.CURRENT_STAGE ?: ''}",
+              "FAILED_STAGE=${failedStage}",
+              "CHECKOUT_FAILED=${checkoutFailed ? '1' : ''}",
               "RETRY_FAILURE_MARKER=.pipeline-retry-failures"
             ]) {
               sh '''
@@ -413,6 +429,19 @@ pipeline {
                   FAILURE_LOG=$(tail -n 40 "$LOG_FILE" \\
                     | sed -e 's/\\x1b\\[8mha:[^\\x1b]*\\x1b\\[0m//g' -e 's/\\x1b\\[[0-9;]*[A-Za-z]//g' \\
                     | tail -c 4000)
+                fi
+                # BF-057: a checkout that failed before any stage names its
+                # own error on an `ERROR:` line (the git plugin's "Error
+                # cloning remote repo ..."). The first one is the cause; the
+                # later ones only repeat that the checkout gave up. It is
+                # read from the whole log, not the tail, because the stack
+                # trace after it can push it out of the last 40 lines.
+                if [ -n "$CHECKOUT_FAILED" ] && [ -r "$LOG_FILE" ]; then
+                  CHECKOUT_ERROR=$(sed -e 's/\\x1b\\[8mha:[^\\x1b]*\\x1b\\[0m//g' -e 's/\\x1b\\[[0-9;]*[A-Za-z]//g' "$LOG_FILE" \\
+                    | sed -n 's/^ERROR: *//p' | head -n 1 | cut -c 1-500)
+                  if [ -n "$CHECKOUT_ERROR" ]; then
+                    FAILURE_TEXT="$FAILURE_TEXT Checkout error: $CHECKOUT_ERROR"
+                  fi
                 fi
                 jq -nc \
                     --argjson prs "$PR_JSON" \

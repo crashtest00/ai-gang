@@ -151,7 +151,10 @@ function prepareRun({ realTool, stubExitsFor = [] }) {
   return { dir, script, bin, publishLog: path.join(dir, 'published.txt'), marker: path.join(dir, 'marker') };
 }
 
-function runLoop(run, { pullRequests, buildUrl = 'https://ci.test/job/dev/42/', failedStage, jenkinsHome, jobName }) {
+function runLoop(run, {
+  pullRequests, buildUrl = 'https://ci.test/job/dev/42/', failedStage, jenkinsHome, jobName,
+  failureText = 'Pipeline failed on the post-merge dev build.', checkoutFailed,
+}) {
   fs.writeFileSync(run.publishLog, '');
   fs.rmSync(`${run.publishLog}.payloads`, { force: true });
   const result = spawnSync('sh', ['-xe', run.script], {
@@ -161,13 +164,14 @@ function runLoop(run, { pullRequests, buildUrl = 'https://ci.test/job/dev/42/', 
       PATH: `${run.bin}:${process.env.PATH}`,
       NODE_PATH: redisModulePath(),
       FAILED_PRS: pullRequests.join(' '),
-      FAILURE_TEXT: 'Pipeline failed on the post-merge dev build.',
+      FAILURE_TEXT: failureText,
       RETRY_FAILURE_MARKER: run.marker,
       PUBLISH_LOG: run.publishLog,
       PROJECT_NAME: 'hello-world',
       BUILD_URL: buildUrl,
       BUILD_NUMBER: '42',
       ...(failedStage === undefined ? {} : { FAILED_STAGE: failedStage }),
+      ...(checkoutFailed ? { CHECKOUT_FAILED: '1' } : {}),
       ...(jenkinsHome ? { JENKINS_HOME: jenkinsHome } : {}),
       ...(jobName ? { JOB_NAME: jobName } : {}),
     },
@@ -373,7 +377,10 @@ test('BF-027: the template records each stage it enters, and the handler passes 
     const steps = TEMPLATE.slice(TEMPLATE.indexOf('steps {', at), TEMPLATE.indexOf('steps {', at) + 120);
     assert.match(steps, new RegExp(`script \\{ env\\.CURRENT_STAGE = '${stage}' \\}`), `${stage} records itself first`);
   }
-  assert.match(POST_BLOCK, /"FAILED_STAGE=\$\{env\.CURRENT_STAGE \?: ''\}"/);
+  // The stage the shell is given is the last one recorded, or -- from BF-057 --
+  // Jenkins' own checkout stage for a PR build that recorded none.
+  assert.match(POST_BLOCK_CODE, /def failedStage = env\.CURRENT_STAGE \?: \(checkoutFailed \? 'Declarative: Checkout SCM' : ''\)/);
+  assert.match(POST_BLOCK, /"FAILED_STAGE=\$\{failedStage\}"/);
 });
 
 test('BF-027: a failed build publishes the failing stage and the cleaned tail of its log', () => {
@@ -422,4 +429,100 @@ test('BF-027: the real validator accepts the payload with the two new fields', (
   writeBuildLog(jenkinsHome, 'p/PR-3', 42, ['boom']);
   const result = runLoop(run, { pullRequests: [PR_1], failedStage: 'Test', jenkinsHome, jobName: 'p/PR-3' });
   assert.deepEqual(validateGatewayPayload(result.payloads[0]), result.payloads[0]);
+});
+
+// ---------------------------------------------------------------------------
+// BF-057 — a PR build that fails at checkout still publishes its retry
+// ---------------------------------------------------------------------------
+//
+// The declarative checkout runs before any stage, so when it fails Resolve
+// never runs and PROMOTE_PRS is never set. The Groovy half (the CHANGE_URL
+// fallback, the checkout-failed flag and the stage name) is asserted against
+// the template's text, as the script block's other decisions are above; the
+// shell half, which reads the checkout's own error out of the log, is executed.
+
+const PR_7 = 'https://github.com/org/repo/pull/7';
+
+test('BF-057: a PR build that entered no stage falls back to CHANGE_URL before the publish guard', () => {
+  const fallback = POST_BLOCK_CODE.search(
+    /if \(!promotedPrs && env\.CHANGE_ID && env\.CHANGE_URL\) \{\s*promotedPrs = \[env\.CHANGE_URL\]\s*\}/);
+  assert.notEqual(fallback, -1, 'an empty PROMOTE_PRS on a PR build is replaced by the PR the job itself carries');
+  const guard = POST_BLOCK_CODE.indexOf('if (promotedPrs) {');
+  assert.ok(fallback > POST_BLOCK_CODE.indexOf('def promotedPrs = (env.PROMOTE_PRS'), 'after PROMOTE_PRS is read');
+  assert.ok(fallback < guard, 'before the guard that used to skip the publish');
+
+  assert.match(POST_BLOCK_CODE, /def checkoutFailed = env\.CHANGE_ID && !env\.CURRENT_STAGE/,
+    'a PR build that recorded no stage failed before its first one, which is the checkout');
+  assert.match(POST_BLOCK_CODE,
+    /if \(checkoutFailed\) \{\s*what = "Pipeline failed at checkout, before its first stage, on the PR build \(PR #\$\{env\.CHANGE_ID\}, \$\{env\.CHANGE_BRANCH\}\)\."/,
+    'the failure text says the checkout failed, ahead of the generic PR text');
+  assert.match(POST_BLOCK, /"CHECKOUT_FAILED=\$\{checkoutFailed \? '1' : ''\}"/,
+    'the shell is told, so it can add the checkout error');
+  // The fallback must not reach a dev build: it has no CHANGE_ID, and its pull
+  // requests come only from Resolve.
+  assert.doesNotMatch(POST_BLOCK_CODE, /promotedPrs = \[env\.CHANGE_URL\]\s*\}\s*else/);
+});
+
+// What the git plugin writes when a PR build's clone fails, followed by more
+// than 40 lines of stack trace and the checkout giving up.
+function checkoutFailureLog() {
+  const lines = [
+    'Started by GitHub push',
+    ' > git init /var/jenkins_home/workspace/p_PR-7 # timeout=10',
+    "ERROR: Error cloning remote repo 'origin'",
+    'hudson.plugins.git.GitException: Command "git fetch --tags --force --progress -- https://github.com/org/repo.git +refs/pull/7/head:refs/remotes/origin/PR-7" returned status code 128:',
+  ];
+  for (let i = 0; i < 50; i++) lines.push(`\tat org.jenkinsci.plugins.gitclient.Frame${i}(Frame.java:${i})`);
+  lines.push('ERROR: Maximum checkout retry attempts reached, aborting');
+  lines.push('[Pipeline] // stage');
+  return lines;
+}
+
+test('BF-057: a checkout failure publishes pipeline_retry for the PR, with the checkout error as its failure text', () => {
+  const run = prepareRun({ realTool: false });
+  const jenkinsHome = path.join(run.dir, 'jenkins_home');
+  const jobName = 'p/PR-7';
+  writeBuildLog(jenkinsHome, jobName, 42, checkoutFailureLog());
+  const result = runLoop(run, {
+    pullRequests: [PR_7], jenkinsHome, jobName, checkoutFailed: true,
+    failedStage: 'Declarative: Checkout SCM',
+    failureText: 'Pipeline failed at checkout, before its first stage, on the PR build (PR #7, feature/x).',
+  });
+
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.marker, null, result.output);
+  assert.equal(result.payloads.length, 1);
+  const payload = result.payloads[0];
+  assert.equal(payload.type, 'pipeline_retry');
+  assert.deepEqual(payload.pull_requests, [PR_7]);
+  assert.equal(payload.failed_stage, 'Declarative: Checkout SCM');
+  assert.equal(payload.failure_text,
+    "Pipeline failed at checkout, before its first stage, on the PR build (PR #7, feature/x). " +
+    "Checkout error: Error cloning remote repo 'origin'",
+    'the first ERROR line is the cause, even when the stack trace has pushed it out of the log tail');
+  assert.ok(!payload.failure_log.includes('Error cloning'), 'the cause really is outside the 40-line tail');
+  assert.deepEqual(validateGatewayPayload(payload), payload, 'the real validator accepts it');
+});
+
+test('BF-057: with no readable log a checkout failure still publishes, with the Groovy text alone', () => {
+  const run = prepareRun({ realTool: false });
+  const text = 'Pipeline failed at checkout, before its first stage, on the PR build (PR #7, feature/x).';
+  const result = runLoop(run, {
+    pullRequests: [PR_7], jenkinsHome: path.join(run.dir, 'nowhere'), jobName: 'p/PR-7',
+    checkoutFailed: true, failedStage: 'Declarative: Checkout SCM', failureText: text,
+  });
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(result.payloads.map(p => [p.pull_requests, p.failure_text]), [[[PR_7], text]]);
+});
+
+test('BF-057: a build that got past checkout does not have ERROR lines appended to its failure text', () => {
+  const run = prepareRun({ realTool: false });
+  const jenkinsHome = path.join(run.dir, 'jenkins_home');
+  writeBuildLog(jenkinsHome, 'p/PR-7', 42, ['ERROR: script returned exit code 1']);
+  const text = 'Pipeline failed on the PR build (PR #7, feature/x).';
+  const result = runLoop(run, {
+    pullRequests: [PR_7], failedStage: 'Test', jenkinsHome, jobName: 'p/PR-7', failureText: text,
+  });
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.payloads[0].failure_text, text);
 });
