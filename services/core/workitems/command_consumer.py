@@ -156,8 +156,9 @@ def handle_command(envelope: dict[str, Any]) -> Any:
     if command == 'recordLateBranchPush':
         # repository-hygiene.md REQ-04 — no source_message_id: every build
         # that finds the same commit sends a new message, so the comment's
-        # key comes from what the message says.
-        return late_push.record_late_branch_push(payload)
+        # key comes from what the message says. The project is in the key of
+        # a report that no work item claims (delivery-monitoring.md REQ-08).
+        return late_push.record_late_branch_push(payload, envelope['project'])
     if command == 'recordActivity':
         # quota-aware-dispatch.md REQ-07. Not routed: the work tracker has no
         # surface for a project's activity. A malformed one raises

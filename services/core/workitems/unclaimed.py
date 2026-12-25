@@ -1,10 +1,11 @@
 """
-A failure or a deployment that no work item claims (delivery-monitoring.md
-REQ-08).
+A failure, a deployment or a late push that no work item claims
+(delivery-monitoring.md REQ-08).
 
 A build message names pull requests, and `beta_deployment` resolves each one to
 the work items that recorded it. A reference that no work item recorded comes
-here. When the pull request's branch names an item of the project, that item
+here. So does a late push whose pull request no work item recorded
+(repository-hygiene.md REQ-04), through `surface_late_push`. When the pull request's branch names an item of the project, that item
 gets one comment. Otherwise the project's activity gets one row.
 
 The branch name is only a hint: no status moves, no association is recorded
@@ -25,6 +26,7 @@ from .models import WorkItem
 ACTIVITY_KIND = 'delivery-unattributed'
 FAILURE = 'failure'
 DEPLOYMENT = 'deployment'
+LATE_PUSH = 'late-push'
 
 UNCLAIMED_AUTHOR = 'system'
 
@@ -88,6 +90,13 @@ def item_named_by_branch(branch: Optional[str], project: str) -> Optional[WorkIt
     return None
 
 
+# The closing sentences of every comment that a branch name earns.
+CLOSING_TEXT = (
+    'This work item had not recorded the pull request. It gets this comment because the branch names it. '
+    'Its status was not changed, and nobody was dispatched for it. A person decides what happens next.'
+)
+
+
 def comment_body(reference: str, branch: str, event: str, payload: dict[str, Any]) -> str:
     if event == DEPLOYMENT:
         happened = 'This pull request was deployed to beta.'
@@ -100,11 +109,47 @@ def comment_body(reference: str, branch: str, event: str, payload: dict[str, Any
         lines.append(f'Failed stage: {payload["failed_stage"]}')
     if payload.get('build_url'):
         lines.append(f'Build log: {payload["build_url"]}')
-    lines.append(
-        '\nThis work item had not recorded the pull request. It gets this comment because the branch names it. '
-        'Its status was not changed, and nobody was dispatched for it. A person decides what happens next.'
-    )
+    lines.append(f'\n{CLOSING_TEXT}')
     return '\n'.join(lines)
+
+
+def late_push_comment_body(reference: str, branch: str, head_commit: str) -> str:
+    return '\n'.join([
+        'A commit was pushed to the branch after its pull request had merged.\n',
+        f'Pull request: {reference}', f'Branch: {branch}', f'Commit: {head_commit}',
+        f'\n{CLOSING_TEXT}',
+    ])
+
+
+def late_push_key(project: str, reference: str, head_commit: str) -> str:
+    """The key of the comment or the row. Every build that finds the same
+    commit sends a message with an id of its own, so the key comes from what
+    the message says: the project, the normalized pull request and the
+    commit. Both keys are unique across all projects, so the project is in
+    it."""
+    return (f'delivery-unclaimed:{LATE_PUSH}:{registry.normalize_project_name(project)}:'
+            f'{store.normalize_reference(reference)}:{head_commit}')
+
+
+def surface_late_push(reference: str, branch: Optional[str], head_commit: str, project: str) -> None:
+    """One comment on the item of the project that the branch names, or one
+    row of the project's activity. Unlike `surface`, the message's own
+    `branch` is the branch, and there is no build log and no failed stage."""
+    key = late_push_key(project, reference, head_commit)
+    item = item_named_by_branch(branch, project)
+    if item is not None:
+        store.append_comment(
+            item.id, UNCLAIMED_AUTHOR, late_push_comment_body(reference, branch, head_commit), source_message_id=key,
+        )
+        return
+    activity.record_activity(
+        project, ACTIVITY_KIND, timezone.now(),
+        {
+            'reference': reference, 'branch': branch, 'event': LATE_PUSH, 'head_commit': head_commit,
+            'build_url': None, 'failed_stage': None,
+        },
+        key,
+    )
 
 
 def surface(references: list[str], payload: dict[str, Any], project: str, *, event: str,

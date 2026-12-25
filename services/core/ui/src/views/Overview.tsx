@@ -28,7 +28,7 @@ function Address({ address, children }: { address: string; children?: string }) 
   );
 }
 
-/** One activity row: a delivery no work item claims, in words; any other kind by its name and time alone. */
+/** One activity row: a delivery or a late push no work item claims, in words; any other kind by its name and time alone. */
 function ActivityEntry({ row }: { row: ActivityRow }) {
   const time = <time dateTime={row.occurredAt}>{when(row.occurredAt)}</time>;
   if (row.kind !== DELIVERY_UNATTRIBUTED) {
@@ -46,7 +46,9 @@ function ActivityEntry({ row }: { row: ActivityRow }) {
         : `A build failed at the stage ${d.failedStage}`
       : d.event === 'deployment'
         ? 'A deployment was made'
-        : 'A delivery event happened';
+        : d.event === 'late-push'
+          ? 'A commit was pushed after its pull request merged'
+          : 'A delivery event happened';
   return (
     <li data-kind={row.kind} className="score-ui rounded-control border border-border px-2 py-1">
       <p className="m-0">

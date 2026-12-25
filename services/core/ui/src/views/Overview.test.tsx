@@ -157,6 +157,18 @@ test('a build failure and a deployment no work item claims are said in words, wi
   expect(within(d).getByRole('link', { name: 'Open the build' })).toHaveAttribute('href', 'https://ci.example/job/13');
 });
 
+test('a late push no work item claims is said in words, with the reference and the branch, and no build', async () => {
+  const { card } = await activityOf({
+    alpha: [row('l1', { reference: 'https://git.example/pull/16', branch: 'feature/z', event: 'late-push', head_commit: '0123456789abcdef0123456789abcdef01234567', build_url: null, failed_stage: null })],
+  });
+  const [l] = entries(await card('alpha'));
+  expect(l).toHaveTextContent('A commit was pushed after its pull request merged, and no work item claims it.');
+  expect(l).toHaveTextContent('Branch: feature/z');
+  expect(within(l).getByRole('link', { name: 'https://git.example/pull/16' })).toHaveAttribute('href', 'https://git.example/pull/16');
+  expect(l).not.toHaveTextContent('build');
+  expect(l).not.toHaveTextContent('stage');
+});
+
 test('a null branch and a null stage leave them out, and a null or partial detail does not break the view', async () => {
   const { card } = await activityOf({
     alpha: [
