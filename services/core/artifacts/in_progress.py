@@ -59,10 +59,12 @@ class PassResult:
 def _set_in_progress(specification_id) -> bool:
     """Classify one linked Feature Specification and set it if REQ-14 says
     so. The classification is made under the row's lock, so a status set
-    between the read and the write is not overwritten."""
+    between the read and the write is not overwritten, and a specification
+    retyped in between is left as it is."""
     with transaction.atomic():
         spec = Artifact.objects.select_for_update(of=('self',)).get(pk=specification_id)
-        if spec.status in LEFT_AS_IT_IS or spec.superseded_by_links.exists():
+        if (spec.document_type_id != SPECIFICATION_TYPE or spec.status in LEFT_AS_IT_IS
+                or spec.superseded_by_links.exists()):
             return False
         try:
             return apply_metadata(spec.pk, actor=ACTOR, caller=CALLER_CORE, status=IN_PROGRESS)
