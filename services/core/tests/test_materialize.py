@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
+from django.db import DatabaseError, connection, transaction
 
-from workitems import readstore, store
+from workitems import materialize, readstore, store
 from workitems.materialize import (
+    MaterializationForeignBlockerError,
     MaterializationNoProgressError,
     MaterializationUnresolvedArtifactError,
     MaterializationValidationError,
     materialize_decomposition,
 )
-from workitems.models import WorkItemLink
+from workitems.models import OutboxEvent, WorkItem, WorkItemHistory, WorkItemLink
 
 from tests.test_work_item_references_store import make_artifact
+from tests.wait_support import wait_for
 
 PROJECT = 'test-project'
 
@@ -206,3 +212,265 @@ def test_req05_forward_query_enumerates_a_decomposition_created_subtask(clean_db
 
     rows = readstore.list_work_items(project=PROJECT, spec_artifact_id=str(artifact.id), requirement_id='REQ-9')
     assert {r.id for r in rows} == {subtask_id}
+
+
+# ---------------------------------------------------------------------------
+# refinement-blockers-and-write-sets.md REQ-06 and REQ-08. The lock tests use
+# a second real connection: each thread below has its own.
+# ---------------------------------------------------------------------------
+
+
+def _parent():
+    parent_id = uuid.uuid4()
+    store.create_work_item({'id': parent_id, 'project': PROJECT, 'type': 'task', 'displayName': 'Parent'})
+    return parent_id
+
+
+def _entry(blocked_by=(), **fields):
+    return {'id': uuid.uuid4(), 'displayName': 'S', 'description': 's', 'agent': 'backend-agent',
+            'Blocked By': list(blocked_by), **fields}
+
+
+def _materialize(parent_id, *subtasks):
+    materialize_decomposition({'parentWorkItemId': parent_id, 'subtasks': list(subtasks)}, PROJECT,
+                              actor='refinement-agent')
+
+
+def _finish(item_id):
+    store.transition_status(item_id, 'in-progress', actor='tester')
+    store.transition_status(item_id, 'done', actor='tester')
+
+
+def _status(item):
+    return store.get_work_item(item['id']).status
+
+
+class _Connection(threading.Thread):
+    """`work` on a second database connection. `join_ok` re-raises its
+    failure, so that a broken thread fails the test."""
+
+    def __init__(self, work):
+        super().__init__(daemon=True)
+        self._work, self.error = work, None
+        self.start()
+
+    def run(self):
+        try:
+            self._work()
+        except BaseException as err:  # noqa: BLE001 - re-raised by join_ok
+            self.error = err
+        finally:
+            connection.close()
+
+    def join_ok(self):
+        self.join(timeout=20)
+        assert not self.is_alive(), 'the second connection did not finish'
+        if self.error is not None:
+            raise self.error
+
+
+def _waiting_on_a_lock():
+    with connection.cursor() as cursor:
+        # Inside a transaction the activity view is otherwise read once.
+        cursor.execute('SELECT pg_stat_clear_snapshot()')
+        cursor.execute("SELECT count(*) FROM pg_stat_activity "
+                       "WHERE datname = current_database() AND wait_event_type = 'Lock'")
+        return cursor.fetchone()[0]
+
+
+def _wait_until_blocked(sessions=1):
+    wait_for(lambda: _waiting_on_a_lock() == sessions, expected=f'{sessions} session(s) waiting on a row lock',
+             observed=_waiting_on_a_lock)
+
+
+def test_rb_req06_a_subtask_whose_only_blocker_is_done_is_ready_in_the_same_command(clean_db):
+    parent_id, blocker = _parent(), _entry()
+    _materialize(parent_id, blocker)
+    _finish(blocker['id'])
+    dependent = _entry([blocker['id']])
+    _materialize(parent_id, dependent)
+    assert _status(dependent) == 'ready'
+    assert WorkItemLink.objects.filter(from_work_item_id=blocker['id'], to_work_item_id=dependent['id']).count() == 1
+
+
+def test_rb_req06_a_subtask_waits_while_any_of_its_blockers_is_not_done(clean_db):
+    parent_id, done, open_, in_batch = _parent(), _entry(), _entry(), _entry()
+    _materialize(parent_id, done, open_)
+    _finish(done['id'])
+    on_open, on_batch = _entry([done['id'], open_['id']]), _entry([done['id'], in_batch['id']])
+    _materialize(parent_id, on_batch, on_open, in_batch)
+    assert (_status(on_open), _status(on_batch), _status(in_batch)) == (
+        'waiting-on-dependency', 'waiting-on-dependency', 'ready')
+    assert WorkItemLink.objects.filter(to_work_item_id=on_open['id']).count() == 2
+    assert WorkItemLink.objects.filter(to_work_item_id=on_batch['id']).count() == 2
+
+
+def test_rb_req06_an_undeclared_write_set_is_stored_as_null(clean_db):
+    entry = _entry()
+    _materialize(_parent(), entry)
+    item = store.get_work_item(entry['id'])
+    assert (item.writes_files, item.writes_services) == (None, None)
+
+
+def test_rb_req06_blocker_completed_while_the_materializer_holds_its_row(clean_db, monkeypatch):
+    """The materializer has read the blocker as unfinished. The completion
+    on the second connection waits for it, and then unblocks the dependent."""
+    parent_id, blocker = _parent(), _entry()
+    _materialize(parent_id, blocker)
+    store.transition_status(blocker['id'], 'in-progress', actor='tester')
+    dependent = _entry([blocker['id']])
+    paused, go = threading.Event(), threading.Event()
+    real = store.create_work_item
+
+    def pausing(*args, **kwargs):
+        paused.set()
+        assert go.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, 'create_work_item', pausing)
+    materializer = _Connection(lambda: _materialize(parent_id, dependent))
+    assert paused.wait(20)
+    completion = _Connection(lambda: store.transition_status(blocker['id'], 'done', actor='tester'))
+    _wait_until_blocked()
+    assert _status(blocker) == 'in-progress'
+    go.set()
+    materializer.join_ok()
+    completion.join_ok()
+    assert (_status(blocker), _status(dependent)) == ('done', 'ready')
+
+
+def test_rb_req06_blocker_completion_committed_while_the_materializer_waits_for_its_row(clean_db):
+    """The completion holds the blocker's row first and has already looked
+    for dependents. The materializer waits, then reads `done`."""
+    parent_id, blocker = _parent(), _entry()
+    _materialize(parent_id, blocker)
+    store.transition_status(blocker['id'], 'in-progress', actor='tester')
+    dependent = _entry([blocker['id']])
+    with transaction.atomic():
+        store.transition_status(blocker['id'], 'done', actor='tester')
+        materializer = _Connection(lambda: _materialize(parent_id, dependent))
+        _wait_until_blocked()
+    materializer.join_ok()
+    assert _status(dependent) == 'ready'
+
+
+def test_rb_req06_blockers_are_locked_in_id_order(clean_db):
+    """While the lowest blocker is held elsewhere, the materializer holds no
+    other one; once it has the lowest, it takes the rest."""
+    parent_id = _parent()
+    blockers = sorted((_entry() for _ in range(3)), key=lambda e: e['id'])
+    _materialize(parent_id, *reversed(blockers))
+    dependent = _entry([b['id'] for b in reversed(blockers)])
+    with transaction.atomic():
+        WorkItem.objects.select_for_update().get(id=blockers[0]['id'])
+        materializer = _Connection(lambda: _materialize(parent_id, dependent))
+        _wait_until_blocked()
+        for blocker in blockers[1:]:
+            try:
+                WorkItem.objects.select_for_update(nowait=True).get(id=blocker['id'])
+            except DatabaseError as err:
+                pytest.fail(f'a later blocker was locked before the first: {err}')
+    materializer.join_ok()
+    assert _status(dependent) == 'waiting-on-dependency'
+
+
+def test_rb_req08_a_partly_repeated_command_creates_only_what_is_missing(clean_db):
+    parent_id, done, started = _parent(), _entry(writesFiles=['a/']), _entry()
+    _materialize(parent_id, done, started)
+    _finish(done['id'])
+    store.transition_status(started['id'], 'in-progress', actor='tester')
+    kept = [done['id'], started['id']]
+    before = (list(WorkItem.objects.filter(id__in=kept).order_by('id').values()),
+              WorkItemHistory.objects.filter(work_item_id__in=kept).count())
+
+    # The repeated entries name a blocker, a write set and a missing item
+    # that their first delivery did not; none of it reaches them.
+    on_done, on_started = _entry([done['id']]), _entry([started['id']])
+    _materialize(parent_id, on_done, on_started,
+                 {**done, 'writesFiles': ['b/'], 'Blocked By': [uuid.uuid4()]},
+                 {**started, 'Blocked By': [on_done['id']]})
+
+    assert (list(WorkItem.objects.filter(id__in=kept).order_by('id').values()),
+            WorkItemHistory.objects.filter(work_item_id__in=kept).count()) == before
+    assert WorkItemLink.objects.filter(to_work_item_id__in=kept).count() == 0
+    assert (_status(on_done), _status(on_started)) == ('ready', 'waiting-on-dependency')
+
+
+def test_rb_req08_the_same_command_twice_adds_no_row(clean_db):
+    parent_id, root = _parent(), _entry()
+    batch = [root, _entry([root['id']])]
+    _materialize(parent_id, *batch)
+    models = (WorkItem, WorkItemLink, WorkItemHistory, OutboxEvent)
+    before = [m.objects.count() for m in models]
+    _materialize(parent_id, *batch)
+    assert [m.objects.count() for m in models] == before
+
+
+def test_rb_req08_a_parent_id_in_another_spelling_is_the_same_parent(clean_db):
+    parent_id, root = _parent(), _entry()
+    _materialize(str(parent_id).upper(), root)
+    dependent = _entry([root['id']])
+    _materialize(str(parent_id).upper(), root, dependent)
+    assert _status(dependent) == 'waiting-on-dependency'
+
+
+def test_rb_req07_a_refused_batch_creates_none_of_its_subtasks(clean_db):
+    parent_id, foreign = _parent(), _entry()
+    _materialize(_parent(), foreign)
+    good, bad = _entry(), _entry([foreign['id']])
+    with pytest.raises(MaterializationForeignBlockerError) as excinfo:
+        _materialize(parent_id, good, bad)
+    assert excinfo.value.unresolved == [
+        {'id': bad['id'], 'displayName': 'S', 'blockedBy': [foreign['id']]}]
+    assert store.get_work_item(good['id']) is None
+    assert store.get_work_item(bad['id']) is None
+
+
+def test_rb_req06_a_siblings_completion_does_not_deadlock_with_the_materializer(clean_db, monkeypatch):
+    """The blocker waits on a sibling. The sibling's completion locks the
+    parent and then the blocker, the reverse of what creating a child of the
+    parent with that blocker needs."""
+    parent_id, b = _parent(), _entry()
+    a = _entry([b['id']])
+    _materialize(parent_id, b, a)
+    store.transition_status(b['id'], 'in-progress', actor='tester')
+    c = _entry([a['id']])
+    paused, go = threading.Event(), threading.Event()
+    real = store.create_work_item
+
+    def pausing(*args, **kwargs):
+        paused.set()
+        assert go.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, 'create_work_item', pausing)
+    materializer = _Connection(lambda: _materialize(parent_id, c))
+    assert paused.wait(20)
+    completion = _Connection(lambda: store.transition_status(b['id'], 'done', actor='tester'))
+    _wait_until_blocked()
+    go.set()
+    materializer.join_ok()
+    completion.join_ok()
+    assert (_status(b), _status(a), _status(c)) == ('done', 'ready', 'waiting-on-dependency')
+
+
+def test_rb_req06_the_materializer_holds_no_blocker_while_it_waits_for_the_parent(clean_db, monkeypatch):
+    """The same two rows, with the other connection first on the parent."""
+    parent_id, blocker = _parent(), _entry()
+    _materialize(parent_id, blocker)
+    dependent = _entry([blocker['id']])
+    retried = threading.Event()
+
+    def sleep(seconds):
+        retried.set()
+        time.sleep(seconds)
+
+    monkeypatch.setattr(materialize, 'time', SimpleNamespace(sleep=sleep))
+    with transaction.atomic():
+        WorkItem.objects.select_for_update().get(id=parent_id)
+        materializer = _Connection(lambda: _materialize(parent_id, dependent))
+        assert retried.wait(20)
+        WorkItem.objects.select_for_update().get(id=blocker['id'])
+        assert store.get_work_item(dependent['id']) is None
+    materializer.join_ok()
+    assert _status(dependent) == 'waiting-on-dependency'

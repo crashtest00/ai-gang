@@ -18,7 +18,9 @@ import os
 from typing import Any
 
 from . import assignment, beta_deployment, store, write_gate
-from .materialize import REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT, materialize_decomposition
+from .materialize import (
+    REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT, MaterializationUnknownBlockerError, materialize_decomposition,
+)
 from .stream_topology import COMMAND_GROUP, command_stream_name
 from .streams import create_consumer
 
@@ -30,6 +32,10 @@ PERMANENT_REJECTION_CODES = {
     # work-items.md REQ-04 — an artifact id that does not resolve is a
     # well-formed rejection (bad input), not a transient failure.
     'UNRESOLVED_ARTIFACT',
+    # refinement-blockers-and-write-sets.md REQ-07, REQ-08. A blocker that
+    # does not exist yet (MATERIALIZATION_UNKNOWN_BLOCKER) is deliberately
+    # not here: it is retried, and `_on_exhausted` reports the last failure.
+    'MATERIALIZATION_FOREIGN_BLOCKER', 'MATERIALIZATION_EXISTING_ITEM',
 }
 
 
@@ -321,6 +327,16 @@ def _handler(envelope: dict[str, Any]) -> None:
         raise
 
 
+def _on_exhausted(envelope: dict[str, Any], err: Exception) -> None:
+    """refinement-blockers-and-write-sets.md REQ-07 — a blocker that never
+    appeared is reported on the parent when the command's last attempt
+    fails, under the same key as every other rejection comment, so a
+    redelivered last attempt adds no second one. Every other exhausted
+    failure is dead-lettered without a comment, as before."""
+    if isinstance(err, MaterializationUnknownBlockerError):
+        append_rejection_comment(envelope, err)
+
+
 def create_command_consumer(redis_factory, project: str, *, consumer_name: str | None = None):
     return create_consumer(
         redis_factory,
@@ -328,4 +344,5 @@ def create_command_consumer(redis_factory, project: str, *, consumer_name: str |
         group=COMMAND_GROUP,
         consumer_name=consumer_name or os.uname().nodename,
         handler=_handler,
+        on_exhausted=_on_exhausted,
     )
