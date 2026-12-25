@@ -267,12 +267,13 @@ test('V5.2 REQ-01: the failure handler names pull requests and no tracker key', 
   // Positive shape, not an absence check: the payload `jq` builds is these
   // five fields (type, pull_requests, failure_text, build_url, build_number)
   // plus, from BF-027, the failing stage and the log tail when there are
-  // any, and nothing else — proving the PR-based shape without naming any
+  // any, plus, from Delivery Monitoring REQ-06 and REQ-08, the branches, the
+  // infrastructure mark and the head commit, and nothing else — proving the PR-based shape without naming any
   // retired tracker literal, which a grep for one would otherwise find
   // inside this very assertion.
   assert.match(script,
-    /'\{type:"pipeline_retry",pull_requests:\$prs,failure_text:\$t,build_url:\$u,build_number:\$n\}\s*\+ \(if \$stage != "" then \{failed_stage:\$stage\} else \{\} end\)\s*\+ \(if \$log != "" then \{failure_log:\$log\} else \{\} end\)'/,
-    'the payload is built from these five fields and the two optional BF-027 fields, with no further field appended');
+    /'\{type:"pipeline_retry",pull_requests:\$prs,failure_text:\$t,build_url:\$u,build_number:\$n\}\s*\+ \(if \$stage != "" then \{failed_stage:\$stage\} else \{\} end\)\s*\+ \(if \$log != "" then \{failure_log:\$log\} else \{\} end\)\s*\+ \(if \$branches != \{\} then \{branches:\$branches\} else \{\} end\)\s*\+ \(if \$infrastructure != "" then \{infrastructure:true\} else \{\} end\)\s*\+ \(if \$head != "" then \{head_commit:\$head\} else \{\} end\)'/,
+    'the payload is built from these five fields, the two optional BF-027 fields and the three optional Delivery Monitoring fields, with no further field appended');
   assert.doesNotMatch(script, /\bcurl\b/,
     'Jenkins writes to no tracker here — core appends the failure comment through its own comment path');
   assert.match(TEMPLATE, /FAILED_PRS=\$\{promotedPrs\.join\(' '\)\}/,

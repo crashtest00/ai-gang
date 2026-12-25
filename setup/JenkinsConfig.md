@@ -97,7 +97,7 @@ generic permissions error, not an obvious one:
 
 | Permission | Classic PAT scope | Fine-grained PAT permission | Needed for |
 |---|---|---|---|
-| Read/write commit statuses | `repo:status` | Commit statuses: Read and write | PR checks showing up at all (§2 above: the GitHub plugin) |
+| Read/write commit statuses | `repo:status` | Commit statuses: Read and write | PR checks showing up at all (§2 above: the GitHub plugin). ScrumMaster also reads the status `continuous-integration/jenkins/pr-merge` with the project's own token, so that token needs at least Read |
 | Merge PRs | `repo` | Pull requests: Read and write | Auto-merge to `dev`; merging the frozen `release/<sha> → prod` PR |
 | Trigger workflows | `workflow` | Actions: Read and write | `gh workflow run build-desktop.yml` |
 | Push tags | `repo` | Contents: Read and write | Pushing the `vX.Y.Z` release tag on production approval |
@@ -233,6 +233,23 @@ Note: "deploy it to the Beta VM" above assumes a provisioned Beta VM. Per `docs/
 
 - [ ] `setup/Jenkinsfile.template` copied into the project and its TODO
       blocks (install/test/build commands) filled in
+
+### What a failed build tells the platform
+
+A failed build publishes one `pipeline_retry` message. Core resolves each pull request in it to a work item. The message carries three facts about the failure and the pull requests.
+
+| Field | What it holds | When it is there |
+|---|---|---|
+| `infrastructure` | `true` | A pull-request build failed outside the project's own stages |
+| `head_commit` | The pull request's head commit, 40 hexadecimal characters | Beside the mark, when the commit can be read |
+| `branches` | An object from each pull request's URL to its branch. `beta_deployed` carries it too | When the build knows a branch |
+
+- **What is marked.** The build failed in `Resolve` or `Queue merge to dev`, or its checkout failed before the first stage, or it started before Jenkins last started. ScrumMaster runs such a build again and starts no agent. A failure in `Install`, `Test`, `Build` or a stage that the project added is marked only after a restart. A `dev` build is never marked.
+- **An added stage must name itself.** Its first step is `script { env.CURRENT_STAGE = '<name>' }`. Without that line, the message names the stage before it.
+- **The start-time file.** `jenkins/init.groovy.d/00-record-start-time.groovy` writes the time the Jenkins process started, in milliseconds, to `vertair-started-at` in the Jenkins home (`/var/jenkins_home`). It does so at every start. The build file compares that time with the build's own start. When the file is missing, no build is marked for a restart.
+- **A build that never reached its failure steps.** `jenkins/init.groovy.d/pipeline-load-failure.groovy` publishes the message for it. It covers a Jenkinsfile that does not compile, which is not marked, and a pull-request build that a restart ended, which is marked. It publishes nothing for a build that a person aborted, or for a build whose console shows that the failure steps began. For each failed pull-request build, the Jenkins log has a line with the build's name that says `published pipeline_retry` or `published nothing` and why.
+- **How a changed script reaches Jenkins.** The image holds the scripts of `jenkins/init.groovy.d/` under names that end in `.override`. The image's start script copies such a file over the one in the Jenkins home, without the ending, at every start. So rebuild the image and recreate the container: `docker compose -f jenkins/docker-compose.yml build`, then `docker compose -f jenkins/docker-compose.yml up -d`. An edit made inside the Jenkins home is lost at the next start.
+- **How an existing project gets the new build file.** Its Jenkinsfile is its own copy, so bring the changes from `setup/Jenkinsfile.template` into it. Until then its failed builds send the older message, which stays valid and is not marked.
 
 ### beta → release candidate (`release-candidate` job)
 

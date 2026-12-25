@@ -10,6 +10,10 @@
 // through the real commons validator, and the publish tool is a stand-in for
 // the Redis write only. What needs a Jenkins instance (the listener firing on a
 // real compile failure) is checked only on a running Jenkins.
+//
+// Delivery Monitoring REQ-06: the same script publishes the marked message for a
+// build that a Jenkins restart ended before its failure steps began. The console
+// texts below come from that case on the real CI server image.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -39,6 +43,7 @@ function fixture({ origin = 'https://github.com/The-Suitest-Thing/hello-world.gi
 }
 
 const INPUT = {
+  compileError: true,
   repository: 'The-Suitest-Thing/hello-world',
   changeId: '227',
   buildUrl: 'http://localhost:8080/job/hello-world-pipeline/job/PR-227/2/',
@@ -123,7 +128,9 @@ test('the listener registers on start, targets PR builds and starts the script t
   const dockerfile = fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8');
   const compose = fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8');
   assert.match(groovy, /ExtensionList\.lookup\(RunListener\)\.add\(new PipelineLoadFailureListener\(\)\)/);
-  assert.match(groovy, /run\.result != Result\.FAILURE/);
+  assert.match(groovy, /!\(run\.result in \[Result\.FAILURE, Result\.ABORTED\]\)/,
+    'a restart ends a build as FAILURE or as ABORTED');
+  assert.match(groovy, /compileError = run\.result == Result\.FAILURE &&/, 'a compile error always fails the build');
   assert.match(groovy, /instanceof ChangeRequestSCMHead/, 'only pull-request builds');
   assert.match(groovy, /\^WorkflowScript: \\d\+: /, 'only a compile error, which no runtime frame resembles');
   const script = /SCRIPT = '([^']+)'/.exec(groovy)[1];
@@ -132,4 +139,146 @@ test('the listener registers on start, targets PR builds and starts the script t
   assert.match(compose, /\.\/scripts:\/opt\/vertair\/jenkins\/scripts/, 'the script is mounted where the listener runs it');
   assert.match(compose, /\.\.\/projects:\/vertair\/projects/, 'and the project checkouts it matches against');
   assert.match(dockerfile, /COPY init\.groovy\.d\/ \/usr\/share\/jenkins\/ref\/init\.groovy\.d\//);
+  assert.match(dockerfile, /ref\/init\.groovy\.d\/\*\.groovy; do mv "\$script" "\$script\.override"; done/,
+    'copied over the volume\'s old copy at every start');
+});
+
+// ---------------------------------------------------------------------------
+// Delivery Monitoring REQ-06: a restart that ends a build before its failure steps
+// ---------------------------------------------------------------------------
+
+const HEAD = '6a7de6ade67a84e9a5a52ca77cf6734f88baa7ba';
+const BASE = '9092adaa81bca0290a67d71b77495311d19258fa';
+const OBTAINED = `Obtained Jenkinsfile from ${HEAD}+${BASE} (ff4e73d547f7c9a4fad49146875a8fb4d3530a96)`;
+
+// Consoles of builds on the real image (jenkins 2.580.3), shortened only where
+// a comment says so.
+const CONSOLES = {
+  // The server stopped before the build's record was complete: ABORTED.
+  neverStarted: [
+    'Build never fully started; cancelling', '',
+    'GitHub has been notified of this commit\u2019s build result', '',
+    'Finished: ABORTED',
+  ],
+  // The server stopped before the build's program was saved: FAILURE. The rest
+  // of the stack trace is left out.
+  programMissing: [
+    'Started', OBTAINED,
+    'java.io.FileNotFoundException: /var/jenkins_home/jobs/d0/branches/PR-1/builds/59/program.dat (No such file or directory)',
+    '\tat java.base/java.io.FileInputStream.open0(Native Method)',
+    'Creating placeholder flownodes because failed loading originals.',
+    'ERROR: Failed to load program',
+    'Finished: FAILURE',
+  ],
+  // The build resumed after the restart and reached its own failure steps. The
+  // stages before them are left out.
+  failureStepsRan: [
+    'Started', OBTAINED, 'Resuming build at Fri Dec 25 12:00:00 UTC 2026 after Jenkins restart',
+    '[Pipeline] { (Declarative: Post Actions)', '[Pipeline] sh', '+ rm -f .pipeline-retry-failures',
+    'Finished: FAILURE',
+  ],
+  // A person's abort.
+  aborted: ['Started', OBTAINED, '[Pipeline] sh', 'Aborted by admin', 'Sending interrupt signal to process', 'Finished: ABORTED'],
+};
+
+function restartInput(fx, consoleLines, over = {}) {
+  const logFile = path.join(fx.root, 'log');
+  fs.writeFileSync(logFile, `${consoleLines.join('\n')}\n`);
+  return {
+    ...INPUT, compileError: false, startedAt: 1000, serverStartedAt: 2000, abortedByPerson: false,
+    headCommit: HEAD, logFile, log: consoleLines.slice(-200), ...over,
+  };
+}
+
+function published(fx, input) {
+  const r = run(fx, input);
+  return { r, payload: fs.existsSync(fx.published) ? JSON.parse(fs.readFileSync(fx.published, 'utf8')).payload : null };
+}
+
+function withFixture(fn) {
+  const fx = fixture();
+  try { fn(fx); } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+}
+
+for (const name of ['neverStarted', 'programMissing']) {
+  test(`REQ-06: a restart that ends a build before its failure steps publishes one marked message (${name})`, () => withFixture(fx => {
+    const { r, payload } = published(fx, restartInput(fx, CONSOLES[name]));
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(payload.type, 'pipeline_retry');
+    assert.equal(payload.infrastructure, true);
+    assert.equal(payload.head_commit, HEAD);
+    assert.equal(payload.failed_stage, 'Jenkins restart');
+    assert.deepEqual(payload.pull_requests, ['https://github.com/The-Suitest-Thing/hello-world/pull/227']);
+    assert.match(payload.failure_text, /Jenkins restarted during the PR build \(PR #227\)/);
+    assert.deepEqual(validateGatewayPayload(payload), payload, 'the real validator accepts it');
+  }));
+}
+
+test('REQ-06: an unknown head commit is left out, and the message is still marked', () => withFixture(fx => {
+  for (const headCommit of [null, 'abc123']) {
+    const { payload } = published(fx, restartInput(fx, CONSOLES.neverStarted, { headCommit }));
+    assert.equal(payload.infrastructure, true);
+    assert.equal('head_commit' in payload, false);
+  }
+}));
+
+test('REQ-06: a build that reached its own failure steps publishes nothing from here, however long its log', () => withFixture(fx => {
+  const { r, payload } = published(fx, restartInput(fx, CONSOLES.failureStepsRan));
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /published nothing: the build ran its own failure steps/);
+  assert.equal(payload, null, 'one failed build sends one message');
+
+  const long = [...CONSOLES.failureStepsRan.slice(0, -1), ...Array.from({ length: 5000 }, (_, i) => `line ${i}`), 'Finished: FAILURE'];
+  assert.equal(published(fx, restartInput(fx, long)).payload, null, 'the whole log is searched, not its last lines');
+}));
+
+test('REQ-06: a log that cannot be read publishes nothing, because the build may have reported itself', () => withFixture(fx => {
+  const { r, payload } = published(fx, restartInput(fx, CONSOLES.neverStarted, { logFile: path.join(fx.root, 'absent') }));
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /ENOENT/);
+  assert.equal(payload, null);
+}));
+
+test('REQ-06: a person\'s abort publishes nothing, with or without a restart', () => withFixture(fx => {
+  for (const startedAt of [1000, 3000]) {
+    const { r, payload } = published(fx, restartInput(fx, CONSOLES.aborted, { startedAt, abortedByPerson: true }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(payload, null);
+  }
+}));
+
+test('REQ-06: a build that started after Jenkins did publishes nothing from here', () => withFixture(fx => {
+  const { r, payload } = published(fx, restartInput(fx, CONSOLES.programMissing, { startedAt: 3000 }));
+  assert.match(r.stdout, /published nothing: Jenkins did not restart during the build/);
+  assert.equal(payload, null);
+}));
+
+test('REQ-06: a compile error stays unmarked, also in a build that started before a restart', () => withFixture(fx => {
+  const { payload } = published(fx, restartInput(fx, INPUT.log, { compileError: true }));
+  assert.equal(payload.failed_stage, 'Jenkinsfile load');
+  assert.equal('infrastructure' in payload, false);
+  assert.equal('head_commit' in payload, false);
+}));
+
+test('REQ-06: the line the listener searches for is the first command of the build file\'s failure steps', () => {
+  const template = fs.readFileSync(path.join(__dirname, '..', '..', 'setup', 'Jenkinsfile.template'), 'utf8');
+  const steps = template.slice(template.lastIndexOf("sh '''") + 6).trimStart();
+  assert.ok(steps.startsWith('rm -f "$RETRY_FAILURE_MARKER"\n'));
+  const marker = /"RETRY_FAILURE_MARKER=([^"]+)"/.exec(template)[1];
+  const line = /FAILURE_STEPS_BEGAN = '([^']+)'/.exec(fs.readFileSync(SCRIPT, 'utf8'))[1];
+  assert.equal(line, `+ rm -f ${marker}`);
+});
+
+test('REQ-06: the listener passes what the script decides on, and the start-time script writes the file the build file reads', () => {
+  const dir = path.join(__dirname, '..', 'init.groovy.d');
+  const groovy = fs.readFileSync(path.join(dir, 'pipeline-load-failure.groovy'), 'utf8');
+  assert.match(groovy, /startedAt\s*: run\.startTimeInMillis/);
+  assert.match(groovy, /serverStartedAt\s*: ManagementFactory\.runtimeMXBean\.startTime/);
+  assert.match(groovy, /instanceof CauseOfInterruption\.UserInterruption/);
+  assert.match(groovy, /headCommit\s*: revision\?\.pullHash/, "the build's own revision, not the workspace");
+  const recorder = fs.readFileSync(path.join(dir, '00-record-start-time.groovy'), 'utf8');
+  assert.match(recorder, /ManagementFactory\.runtimeMXBean\.startTime/);
+  assert.match(recorder, /resolve\('vertair-started-at'\)/);
+  const template = fs.readFileSync(path.join(__dirname, '..', '..', 'setup', 'Jenkinsfile.template'), 'utf8');
+  assert.match(template, /cat "\$\{JENKINS_HOME:-\/var\/jenkins_home\}\/vertair-started-at"/);
 });

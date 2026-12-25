@@ -705,6 +705,44 @@ test('Hygiene REQ-04: a well-formed late_branch_push publishes, and a broken one
   assert.equal(await client.xLen(STREAM), 1, 'no refused message reached the stream');
 });
 
+test('Delivery Monitoring REQ-06/REQ-08: the mark, the head commit and the branches are optional, and a wrong one is refused by name', async () => {
+  const url = 'https://github.com/org/repo/pull/7';
+  const retry = {
+    type: 'pipeline_retry', pull_requests: [url], build_url: 'https://ci.test/job/7', build_number: '7',
+    infrastructure: true, head_commit: '0123456789abcdef0123456789abcdef01234567', branches: { [url]: 'feature/a=b' },
+  };
+  const beta = {
+    type: 'beta_deployed', pull_requests: [url], deployed_sha: 'deadbeefcafe', build_identifier: 'b-7',
+    build_url: 'https://ci.test/job/dev/9/', beta_url: 'https://b.test', branches: { [url]: 'feature/a' },
+  };
+  for (const payload of [retry, beta]) {
+    const ok = await publish(payload);
+    assert.equal(ok.code, 0, ok.stderr);
+  }
+  const entries = await client.xRange(STREAM, '-', '+');
+  assert.deepEqual(entries.map(e => fromStreamFields(e.message).payload), [retry, beta], 'the fields arrive unchanged');
+
+  const refused = [];
+  for (const value of [false, 'true', 1, null]) refused.push([{ ...retry, infrastructure: value }, /infrastructure must be true when present/]);
+  for (const value of ['', '0123456', 'G'.repeat(40), 'A'.repeat(40), 7, null, [retry.head_commit]]) {
+    refused.push([{ ...retry, head_commit: value }, /head_commit must be a full commit hash of 40 hexadecimal characters when present/]);
+  }
+  for (const payload of [retry, beta]) {
+    for (const value of ['feature/a', null, ['feature/a']]) {
+      refused.push([{ ...payload, branches: value }, /branches must be an object from pull-request URL to branch name/]);
+    }
+    for (const value of [{ [url]: '' }, { [url]: 7 }, { '': 'feature/a' }]) {
+      refused.push([{ ...payload, branches: value }, /branches\[.*\] must name a pull request and hold a non-empty branch name/]);
+    }
+  }
+  for (const [payload, message] of refused) {
+    const result = await publish(payload);
+    assert.notEqual(result.code, 0, JSON.stringify(payload));
+    assert.match(result.stderr, message);
+  }
+  assert.equal(await client.xLen(STREAM), 2, 'no refused message reached the stream');
+});
+
 test('V5.2 REQ-07: beta_deployed is a routing-table entry alone — no second checker and no change to the validator', () => {
   const source = fs.readFileSync(path.join(__dirname, 'a2a-validate.js'), 'utf8');
   const definitionIds = [...source.matchAll(/^\s*id: '([^']+)',$/gm)].map(m => m[1]);
