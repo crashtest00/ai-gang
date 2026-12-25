@@ -124,6 +124,10 @@ async function answerSilentSession(project, envelope) {
   if (latest.dispatchId !== dispatchId) {
     if (!(await isReportFor(latest.dispatchId, envelope))) return;
     if (latest.path === admission.PATHS.RE_PROMPT) {
+      // As the gate does before a re-prompt: a hold that its item has left
+      // sends nothing, so it is no reason not to ask.
+      const item = await canonicalWorkItems.getWorkItem(id, { full: true });
+      if (item) await admission.settleOldHold(item, latest);
       await askPerson(project, envelope, latest.dispatchId);
       return;
     }

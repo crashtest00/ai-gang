@@ -511,7 +511,7 @@ async function passGate(full, refusalKey, attempt) {
   if (await admission.settleOldHold(full, attempt)) return null;
   // Asked again where the attempt is admitted or held. Asked here first, so
   // that an item that no longer needs its re-prompt gets no refusal comment.
-  if (await admission.isUnwantedRePrompt(full, attempt)) return null;
+  if (!(await admission.itemStillWanting(full, attempt))) return null;
 
   const agent = registry.getAgent(full.assignee_agent_id);
   if (!agent) {

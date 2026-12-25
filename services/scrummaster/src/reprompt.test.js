@@ -596,6 +596,86 @@ test('REQ-04: a held re-prompt whose item a newer dispatch has reached does not 
   assert.equal(w.hold('A'), undefined);
 });
 
+// The ended dispatch D went out, and its own event is delivered again, because
+// ScrumMaster stopped before it acknowledged the event.
+const ENDED_AGAIN = {
+  arrival: async w => {
+    const envelope = { messageId: nextId(), payload: { eventType: 'work_item.created', workItemId: 'A', data: { id: 'A' } } };
+    const again = () => handleWorkItemEventEnvelope(envelope, PROJECT);
+    w.stopAfterSend = true;
+    await assert.rejects(again());
+    w.restart();
+    return again;
+  },
+  'pipeline retry': async () => { await arrive('A'); await retry('A', 'ended-1'); return () => retry('A', 'ended-1'); },
+  conflict: async () => { await arrive('A'); await conflict('A', 'ended-1'); return () => conflict('A', 'ended-1'); },
+};
+for (const [name, dispatch] of Object.entries(ENDED_AGAIN)) {
+  for (const blocked of [true, false]) {
+    test(`REQ-04: a repeat of the ended ${name} leaves the hold of its re-prompt as it is, when the item is ${blocked ? 'still blocked' : 'no longer blocked'}`, async t => {
+      const w = world(t);
+      w.add('A', { writes_files: ['src/a/'] });
+      const again = await dispatch(w);
+      const before = w.sentTo('A').length;
+      blockA(w);
+      const report = await endsSilent(w, 'A');
+      if (!blocked) w.move('B', 'done');
+      await again();
+      assert.equal(w.hold('A').dispatchId, `re-prompt:${report.messageId}`);
+      assert.equal(w.sentTo('A').length, before);
+      await unblockA(w);
+      await offerHeldWork(PROJECT);
+      assert.deepEqual(w.sentTo('A').slice(before).map(message => message.dispatchId), [`re-prompt:${report.messageId}`]);
+      assert.equal(w.hold('A'), undefined);
+      assert.equal(w.items.A.status, 'in-progress');
+    });
+  }
+}
+
+test('REQ-04: a re-prompt that starts a new flight and fails to send keeps the verdict, and goes out when the report is delivered again', async t => {
+  const w = await running(t);
+  const report = reportOf(w, 'A');
+  w.move('A', 'done');
+  w.move('A', 'in-progress');
+  w.failSend = true;
+  await assert.rejects(deliver(report), /Redis went away/);
+  assert.deepEqual(w.flight('A').reports, [{ id: report.messageId, silent: true }]);
+  w.failSend = false;
+  await deliver(report);
+  await deliver(report);
+  assert.equal(w.rePrompts('A').length, 1);
+});
+
+test('REQ-04: a re-prompt is held in the status its item has by then, and goes out when the hold ends', async t => {
+  const w = await running(t);
+  blockA(w);
+  w.onRead = { id: 'B', run: () => w.move('A', 'in-review') };
+  await endsSilent(w, 'A');
+  assert.equal(w.onRead, null);
+  assert.equal(w.hold('A').status, 'in-review');
+  await unblockA(w);
+  assert.equal(w.rePrompts('A').length, 1);
+  assert.equal(w.items.A.status, 'in-review');
+});
+
+test('REQ-04: a re-prompt makes the move that a stop kept the ended dispatch from making', async t => {
+  const w = world(t);
+  w.add('A', { writes_files: ['src/a/'] });
+  blockA(w);
+  await arrive('A');
+  w.stopAfterSend = true;
+  w.move('B', 'done');
+  await offerHeldWork(PROJECT).catch(() => {});
+  assert.equal(w.stopped, true);
+  w.restart();
+  assert.deepEqual([w.sentTo('A').length, w.items.A.status], [1, 'ready']);
+  await endsSilent(w, 'A');
+  await offerHeldWork(PROJECT);
+  assert.equal(w.rePrompts('A').length, 1);
+  assert.equal(w.items.A.status, 'in-progress');
+  assert.equal(w.hold('A'), undefined);
+});
+
 // ---------------------------------------------------------------------------
 // REQ-05 — a second silent session
 // ---------------------------------------------------------------------------
@@ -667,3 +747,27 @@ for (const [name, change] of Object.entries({
     assert.deepEqual([w.questions('A').length, w.asked('A'), w.sentTo('A').length], [0, 0, 2]);
   });
 }
+
+test('REQ-05: a hold that its item has left does not keep the second silent session from asking a person', async t => {
+  const w = await running(t);
+  await endsSilent(w, 'A');
+  blockA(w);
+  await retry('A', 'other-1');
+  assert.equal(w.hold('A').dispatchId, 'other-1');
+  w.move('A', 'in-review');
+  await endsSilent(w, 'A');
+  assert.equal(w.items.A.status, 'needs-clarification');
+  assert.deepEqual([w.questions('A').length, w.asked('A'), w.sentTo('A').length], [1, 1, 2]);
+  assert.equal(w.hold('A'), undefined);
+});
+
+test('REQ-05: a hold that still waits for its item is dispatched later, and the second silent session asks nobody', async t => {
+  const w = await running(t);
+  await endsSilent(w, 'A');
+  blockA(w);
+  await retry('A', 'other-1');
+  await endsSilent(w, 'A');
+  assert.deepEqual([w.questions('A').length, w.asked('A')], [0, 0]);
+  await unblockA(w);
+  assert.equal(w.sentTo('A').at(-1).dispatchId, 'other-1');
+});
