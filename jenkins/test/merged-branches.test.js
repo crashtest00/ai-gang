@@ -3,6 +3,7 @@
 /**
  * Repository Hygiene REQ-01 to REQ-03: the integration build deletes the
  * branches of merged pull requests, and never a commit pushed after the merge.
+ * The report of such a commit (REQ-04) is tested in late-push.test.js.
  *
  * The real scripts/merged-branches.sh runs with real `git` against a local bare
  * repository that stands in for origin. The build's half is taken verbatim from
@@ -12,7 +13,7 @@
  * the pull requests of a table, in the shape the source's API gives them. `git`
  * is a wrapper that logs each call and passes it on.
  *
- * S1 to S13 are the safety checks of the build brief's §4.
+ * S1 to S14 are the safety checks of the build brief's §4.
  *
  * What cannot be proved without Jenkins and GitHub: that Jenkins evaluates the
  * `when` expression and the `sh` steps as written, and that GitHub honours the
@@ -109,14 +110,19 @@ class Fixture {
     this.git(this.dir, 'clone', '-q', '--single-branch', '--branch', 'dev', this.origin, this.work);
     this.wrapGit('');
     fs.writeFileSync(path.join(this.bin, 'gh'), `#!/usr/bin/env bash
-sha=\${2#*/commits/}; sha=\${sha%/pulls}
 [[ -e "${this.dir}/gh-fails" ]] && exit 1
+# The late-push report asks for all pull requests of a branch (late-push.test.js).
+[[ $2 == */pulls\?* && $3 == --paginate ]] && exec jq -s 'add // []' "${this.dir}"/prs/*.json
+sha=\${2#*/commits/}; sha=\${sha%/pulls}
 file="${this.dir}/prs/$sha.json"
 [[ -e "$file" ]] || { echo '[]' > "${this.dir}/none.json"; file="${this.dir}/none.json"; }
 [[ "$3" == --jq ]] || exit 1
 jq -r "$4" < "$file"
 `, { mode: 0o755 });
     fs.mkdirSync(path.join(this.dir, 'prs'));
+    fs.writeFileSync(path.join(this.dir, 'prs', 'none.json'), '[]');
+    // Stands in for the publish of a report, which reaches no stream here.
+    fs.writeFileSync(path.join(this.bin, 'node'), '#!/bin/sh\nexec cat > /dev/null\n', { mode: 0o755 });
   }
 
   git(cwd, ...args) {
@@ -242,7 +248,7 @@ test('REQ-01: an integration build with two merged pull requests in its range de
 
 test('REQ-01: the stage stands directly after Resolve and before Install, so a failing Test comes after the delete', () => {
   const stages = [...TEMPLATE.matchAll(/^ {4}stage\('([^']+)'\)/gm)].map(m => m[1]);
-  assert.deepEqual(stages.slice(0, 5), ['Resolve', STAGE, 'Install', 'Test', 'Build']);
+  assert.deepEqual(stages.slice(0, 5), ['Resolve', STAGE, 'Report a late push', 'Install', 'Test']);
   assert.doesNotMatch(DELETE_STAGE, /PROMOTE_SHA|DEPLOYED_BASE|BETA_DEPLOYED/, 'it does not depend on a promotion');
 });
 
@@ -475,7 +481,11 @@ test('S9: after a refused push there is no second attempt without the condition'
   // Nor does the script hold another one that these cases did not reach.
   const code = fs.readFileSync(SCRIPT, 'utf8').replace(/^\s*#.*$/gm, '');
   assert.equal(code.match(/git push/g).length, 1);
-  assert.doesNotMatch(code, /--delete|--force(?!-with-lease=)|push -|git update-ref|\bgh\b/);
+  assert.doesNotMatch(code, /--delete|--force(?!-with-lease=)|push -|git update-ref/);
+  // Its one request to the source reads: `gh api` sends GET unless it is given
+  // a method, a field or a body.
+  assert.deepEqual(code.match(/\bgh\b.*/g),
+    ['gh api "repos/{owner}/{repo}/pulls?state=all&per_page=100&head={owner}:$query" --paginate) ||']);
 });
 
 test('S10: a failed or empty lookup makes no push', () => {
@@ -519,6 +529,19 @@ test('several commits of one pull request give one delete', () => {
   const [a] = fx.branch('feature/a');
   fx.script(record('feature/a', a), record('feature/a', a));
   assert.equal(fx.pushes().length, 1);
+});
+
+test('S14: a build of the branch itself pushes nothing, also when the branch is at the merged head', () => {
+  const fx = new Fixture();
+  const [a] = fx.branch('feature/a');
+  fx.merge('feature/a', a);
+  const step = scriptContaining('merged-branches.sh report');
+  const run = fx.sh(step, { BRANCH_NAME: 'feature/a' });
+  assert.equal(run.status, 0, run.output);
+  assert.deepEqual(run.warnings, [], run.output);
+  assert.match(run.stdout, /that commit is merged/, 'the script ran and looked the branch up');
+  assert.deepEqual(fx.pushes(), []);
+  assert.equal(fx.head('feature/a'), a);
 });
 
 test('S13: nothing else in the pipeline deletes branches (REQ-02/branch-deleters)', () => {
