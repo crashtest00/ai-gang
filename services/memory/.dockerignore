@@ -1,5 +1,8 @@
 .git
 .env
+# The agents' memory credentials are mounted at run time, never built into
+# the image.
+credentials
 docker-compose*.yml
 tests
 conftest.py

@@ -2,10 +2,10 @@
 # The PM Agents container's entrypoint (PM Agents REQ-02, REQ-23). Runs as
 # the container's user, the agent user `vertair` the compose file names.
 #
-# 1. Installs each agent's library credential where only that agent's user
-#    can read it, and the harness's credential where the agents' sessions
-#    read it (install-credentials, run as root through sudo: the one command
-#    this user may run as root, /etc/sudoers.d/pm-agents).
+# 1. Installs each agent's library and memory credentials where only that
+#    agent's user can read them, and the harness's credential where the
+#    agents' sessions read it (install-credentials, run as root through sudo:
+#    the one command this user may run as root, /etc/sudoers.d/pm-agents).
 # 2. Starts one runtime (setup/runtime/main.ts, under `tini -s`, under pm2 as
 #    a project container does it), for each
 #    project whose `agents` list in ScrumMaster's project configuration names
