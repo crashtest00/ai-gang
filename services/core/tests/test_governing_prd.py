@@ -24,6 +24,7 @@ from django.db.models import ProtectedError
 from django.test.utils import CaptureQueriesContext
 
 from artifacts import models
+from artifacts.audited import AuditedDocument, set_audited
 from artifacts.models import Artifact, ArtifactGoverningPrdChange, LibraryCredential, MetadataRefused, apply_metadata
 from library import merge as library_merge
 from tests.artifacts_support import MARKDOWN_BYTES, admin_client, change_url, read_events, upload
@@ -33,6 +34,7 @@ from tests.test_library_access_support import (
 from tests.test_library_app_support import (  # noqa: F401 - lib and committed_lib are fixtures
     committed_lib, csrf, git, head, import_folder, lib, merge, person, record_for,
 )
+from tests.test_library_work_item_comment import finish, in_thread, wait_for_a_blocked_backend
 
 PRD = 'Major-version PRD'
 FEATURE = 'Feature Specification'
@@ -612,6 +614,34 @@ def test_req06_a_link_and_a_retype_of_its_prd_that_meet_never_leave_a_link_to_a_
     assert results == {first: 'done', second: 409 if second == 'retype' else 400}
     assert not Artifact.objects.filter(governing_prd__isnull=False).exclude(governing_prd__document_type=PRD).exists()
     assert (link(world.note) == str(world.prd.id)) == (first == 'link')
+
+
+@pytest.mark.parametrize('retyped', ['note', 'brief'])
+@pytest.mark.parametrize('waiting', ['supersedes', 'governingPrd', 'audited'])
+def test_req06_a_call_that_waited_for_a_retype_reads_the_new_type_and_keeps_it(
+        committed_lib, waiting, retyped):  # noqa: F811
+    """Two real transactions: a retype is held open, and a call that names no
+    type waits on the record's row until the retype commits."""
+    world = _world(committed_lib)
+    document = getattr(world, retyped)
+    commit = Artifact.objects.get(pk=document.pk).latest_commit
+    calls = {
+        'supersedes': lambda: apply_metadata(document.id, actor='two', supersedes=[world.other_prd.id]),
+        'governingPrd': lambda: apply_metadata(document.id, actor='two', governing_prd=world.other_prd.id),
+        'audited': lambda: set_audited([AuditedDocument(document.pk, commit)])[0].audited,
+    }
+
+    with transaction.atomic():
+        apply_metadata(document.id, actor='one', document_type=FEATURE, status='Draft', governing_prd=world.prd.id)
+        thread, outcome = in_thread(calls[waiting])
+        wait_for_a_blocked_backend()
+        assert outcome == {}
+
+    assert finish(thread, outcome) is True
+    stored = record(document.id)
+    assert (stored['documentType'], stored['status'], stored['governingPrd']) == (
+        FEATURE, 'Audited' if waiting == 'audited' else 'Draft',
+        str(world.other_prd.id if waiting == 'governingPrd' else world.prd.id))
 
 
 # ------------------------------------------------------------------- REQ-07
