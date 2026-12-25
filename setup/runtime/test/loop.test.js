@@ -17,6 +17,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { startFakeCore } from './fake-core.js';
+import { createCoreClient } from '../core-client.ts';
 import {
   addEntry, alive, cleanupRedis, dispatchPrompt, GLOBAL_MODULES, harnessHome, redisClient, removeScratch, SETUP_DIR, sleep, startRuntime,
   statuses, streamName, taskEnvelope, tempDir, TEST_MODULES, waitFor,
@@ -584,6 +585,25 @@ test('Concurrent Sessions REQ-09: while Core gives a step\'s end no answer, it i
     }
     assert.equal(await pendingCount(ctx), 2);
   } finally { behind.close(); }
+});
+
+test('Concurrent Sessions REQ-09: the entry of a lost session, delivered after a later session ran on its thread, has its step ended and gives no interrupted report, however often it is delivered', async () => {
+  const ctx = newRun();
+  const lost = envelopeFor(ctx, 'the lost session', { taskId: ctx.taskId });
+  const later = envelopeFor(ctx, 'the later session', { taskId: ctx.taskId });
+  const client = createCoreClient({ baseUrl: core.url, token: ctx.token });
+  await client.startStep(ctx.taskId, { messageId: lost.messageId, session: lost.messageId, detail: { turn: 1 } });
+  const { id } = await client.startStep(ctx.taskId, { messageId: later.messageId, session: later.messageId, detail: { turn: 1 } });
+  await client.endStep(ctx.taskId, id, { outcome: 'completed', detail: { turn: 1 } });
+  const runtime = await runtimeFor(ctx);
+  for (const delivery of ['first', 'second']) {
+    await addEntry(redis, ctx.project, lost);
+    await waitFor(async () => (await redis.xInfoGroups(streamName(ctx.project)))[0]['entries-read'] === (delivery === 'first' ? 1 : 2), 30000, `the ${delivery} delivery`, runtime.log);
+    await settled(ctx, 0, runtime);
+    assert.deepEqual(stepsOf(lost).map(s => [s.outcome, s.detail.reason]), [['failed', 'interrupted'], ['completed', undefined]]);
+    assert.deepEqual(await statuses(redis, ctx.project, ctx.taskId), [], `the ${delivery} delivery reports nothing`);
+  }
+  assert.equal(ctx.home.starts().length, 0);
 });
 
 test('Concurrent Sessions REQ-10: a dispatch that Core refuses a step at each of its three attempts starts no harness and gives one failed report, retries_exhausted, with the last error; once Core answers, a new dispatch runs', async () => {
