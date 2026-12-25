@@ -108,7 +108,8 @@ ScrumMaster does not make decisions about work. It routes, fetches context, cons
 │  │ Redis (Streams + consumer groups — durable, ack'd)    │  │
 │  │                                                       │  │
 │  │  Inbound (core -> ScrumMaster):                       │  │
-│  │   vertair:workitems:{project}:events  group: dispatch  │  │
+│  │   vertair:workitems:{project}:events                  │  │
+│  │     groups: dispatch, jira-writer                     │  │
 │  │                                                       │  │
 │  │  Inbound (ScrumMaster -> agents):                     │  │
 │  │   vertair:agent:{project}:{suffix}                     │  │
