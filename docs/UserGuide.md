@@ -259,8 +259,21 @@ renamed one. To build something else, start from a fresh checkout.
 
 ### Upgrading
 
-Pulling a later version and running `docker compose up --exit-code-from
-vertair` again is all an upgrade takes.
+To upgrade, pull a later version and run `docker compose up --exit-code-from
+vertair` again.
+
+One upgrade takes one more step. The version that stores each Feature
+Specification's PRD needs this command run once, after the upgrade
+finishes:
+
+```bash
+docker exec core-api python manage.py fill_governing_prds
+```
+
+It fills in the PRD of each specification where the PRD can be
+determined. It lists the specifications that still need a PRD, with the
+reason for each, so that a person can set it. It never replaces a PRD
+that is already set, so running it again is safe.
 
 ---
 
