@@ -211,6 +211,12 @@ class Consumer:
     carrying ``permanent`` is an ordinary failure, left pending. Every other
     consumer runs with ``archive=False`` and behaves exactly as before.
 
+    ``on_exhausted(envelope, err)``, when given, is called on the last
+    attempt's failure, before the entry is dead-lettered as exhausted. If it
+    raises, the entry stays pending and its redelivery tries both again, so
+    a dead letter never outruns the report it stands for. Archive mode has
+    no last attempt and never calls it.
+
     Runs its blocking XREADGROUP loop on a dedicated connection (mirrors
     streams.js's `readClient = client.duplicate()`) so multiple consumers
     sharing a connection pool don't block each other's blocking reads, and
@@ -226,7 +232,8 @@ class Consumer:
                  block_ms: int = DEFAULT_BLOCK_MS,
                  reclaim_interval_ms: int = DEFAULT_RECLAIM_INTERVAL_MS,
                  batch_size: int = DEFAULT_BATCH_SIZE,
-                 archive: bool = False):
+                 archive: bool = False,
+                 on_exhausted: Callable[[dict, Exception], None] | None = None):
         self._redis_factory = redis_factory
         self.stream = stream
         self.group = group
@@ -238,6 +245,7 @@ class Consumer:
         self.reclaim_interval_ms = reclaim_interval_ms
         self.batch_size = batch_size
         self.archive = archive
+        self.on_exhausted = on_exhausted
 
         self._client = redis_factory()
         self._read_client = None
@@ -276,6 +284,13 @@ class Consumer:
                 dead_letter(self._client, self.stream, self.group, entry_id, envelope, str(err), attempt_number)
                 return
             if attempt_number >= self.max_attempts:
+                if self.on_exhausted is not None:
+                    try:
+                        self.on_exhausted(envelope, err)
+                    except Exception as report_err:  # noqa: BLE001 - left pending, see the class comment
+                        print(f'[streams] exhausted entry {entry_id} on {self.stream}/{self.group} could not be '
+                              f'reported, left pending for retry: {report_err!r}')
+                        return
                 dead_letter(self._client, self.stream, self.group, entry_id, envelope,
                             f'retry exhausted: {err}', attempt_number)
                 return

@@ -12,13 +12,19 @@ issues. Used for a project in LOCAL mode.
 from __future__ import annotations
 
 import logging
+import time
+import uuid
 from typing import Any, Optional
 
 from django.db import transaction
 
 from . import assignment, jira_writer, store, write_gate
+from .models import WorkItem
 
 logger = logging.getLogger(__name__)
+
+# How long `_lock_blockers` waits before it tries the parent's row again.
+_PARENT_LOCK_RETRY_S = 0.05
 
 
 class MaterializationValidationError(Exception):
@@ -36,6 +42,42 @@ class MaterializationNoProgressError(Exception):
     def __init__(self, unresolved):
         super().__init__('Decomposition materialization made no progress — unresolved blocker reference, self-dependency, or a cycle')
         self.unresolved = unresolved
+
+
+class MaterializationUnknownBlockerError(MaterializationNoProgressError):
+    """refinement-blockers-and-write-sets.md REQ-07 — a blocker that is in
+    neither this service's store nor the batch. Its own `code` is not a
+    permanent rejection: the command that creates the blocker may still be
+    on its way, so the stream retries this one within its existing limit.
+    `unresolved` names each refused subtask with only its unknown blockers."""
+    code = 'MATERIALIZATION_UNKNOWN_BLOCKER'
+
+    def __init__(self, unresolved):
+        Exception.__init__(self, 'Decomposition not materialized — a subtask names a blocker that does not exist')
+        self.unresolved = unresolved
+
+
+class MaterializationForeignBlockerError(Exception):
+    """REQ-07 — a blocker that exists but is not a child of the command's
+    parent work item. Permanent: no retry changes a blocker's parent."""
+    code = 'MATERIALIZATION_FOREIGN_BLOCKER'
+
+    def __init__(self, unresolved):
+        super().__init__('Decomposition rejected — a subtask names a blocker that is not a child of the same parent')
+        self.unresolved = unresolved
+
+
+class MaterializationExistingItemError(Exception):
+    """refinement-blockers-and-write-sets.md REQ-08 — a subtask id that
+    already belongs to a work item under another parent, or under none.
+    Permanent, and that work item is left as it is."""
+    code = 'MATERIALIZATION_EXISTING_ITEM'
+
+    def __init__(self, subtask_id):
+        super().__init__(
+            f'Decomposition rejected — subtask id {subtask_id} already belongs to a work item that is not a '
+            'child of this parent')
+        self.subtask_id = subtask_id
 
 
 class MaterializationUnresolvedArtifactError(Exception):
@@ -333,35 +375,105 @@ def _push_decomposition(project: str, parent_work_item_id, subtasks: list[dict],
     )
 
 
+def _id_key(work_item_id) -> Optional[str]:
+    """`work_item_id` in the one spelling a stored id has, or None when it
+    is not a UUID and so names no work item."""
+    try:
+        return str(uuid.UUID(str(work_item_id)))
+    except ValueError:
+        return None
+
+
+def _lock_blockers(blocker_ids, parent_work_item_id) -> dict:
+    """The existing work items among `blocker_ids`, keyed by `_id_key` and
+    locked in id order until the caller's transaction ends (REQ-06). A
+    blocker that another connection is completing is therefore read either
+    after that commit, as `done`, or before it, in which case the completion
+    waits for this transaction and then finds the new link.
+
+    The parent's row is locked with them, because creating a child needs it,
+    but this never waits for it while holding a blocker. A completion locks
+    its item, the parent and then its dependents, so the completion of a
+    sibling that one of these blockers waits on would deadlock with a
+    materializer that held the blocker and waited for the parent. When the
+    parent is taken, the blockers are released and both are tried again."""
+    ids = {_id_key(blocker_id) for blocker_id in blocker_ids} - {None}
+    parent = WorkItem.objects.filter(id=_id_key(parent_work_item_id))
+    while True:
+        savepoint = transaction.savepoint()
+        locked = {str(item.id): item for item in
+                  WorkItem.objects.select_for_update().filter(id__in=ids).order_by('id')}
+        if not locked or not parent.exists() or parent.select_for_update(skip_locked=True).first() is not None:
+            transaction.savepoint_commit(savepoint)
+            return locked
+        transaction.savepoint_rollback(savepoint)
+        time.sleep(_PARENT_LOCK_RETRY_S)
+
+
+def _blockers_matching(proposals: list[dict], blocker_ids: set) -> list[dict]:
+    """The proposals that name any of `blocker_ids`, each with only those
+    blockers, in `MaterializationNoProgressError.unresolved`'s shape."""
+    found = []
+    for proposal in proposals:
+        named = [b for b in proposal.get('Blocked By') or [] if b in blocker_ids]
+        if named:
+            found.append({'id': proposal['id'], 'displayName': proposal.get('displayName'), 'blockedBy': named})
+    return found
+
+
 def _record_decomposition(project: str, parent_work_item_id, subtasks: list[dict], *,
                            actor: str, origin: str = write_gate.Origins.DIRECT) -> dict:
-    """REQ-09's `record` — local mode's write loop, unchanged in behaviour
-    from every version before v5.2 except that the pass order now comes
-    from `plan_decomposition` above rather than being recomputed inline."""
-    # Idiomatic improvement over the Node original: materialize.js does not
-    # wrap its multi-pass loop in a single transaction (each store.js call
-    # commits on its own), so a batch that hits MaterializationNoProgressError
-    # partway through can leave some subtasks durably created. Wrapping the
-    # whole pass in one transaction.atomic() here makes a no-progress batch
-    # all-or-nothing, which is strictly safer and does not change any tested
-    # behavior (the "atomic rejection" test's invalid-agent case is already
-    # rejected before any writes, by validate_decomposition above; the
-    # "redelivery is idempotent" test's two calls are sequential, each fully
-    # committing before the next begins).
+    """REQ-09's `record` — local mode's write loop, in one transaction, so
+    a rejected batch creates nothing. The pass order comes from
+    `plan_decomposition` above.
+
+    From refinement-blockers-and-write-sets.md:
+
+    - REQ-06: a blocker may be an existing child of the same parent as well
+      as an item of the batch. A subtask whose blockers are all `done`
+      already moves to `ready` here, because no later completion will move
+      it. Each subtask's declared write set is stored with it.
+    - REQ-07: a blocker that cannot be linked refuses the batch. No subtask
+      is created with fewer blockers than its command names.
+    - REQ-08: a subtask id that already exists under the same parent is left
+      as it is: no create, no link, no transition."""
     id_to_work_item_id: dict[str, str] = {}
     with transaction.atomic():
         # Already-materialized proposals (redelivery/retry recovery) — this
         # service's store IS the durable record, so "recovery" here is
         # simply "the id already exists".
         for proposal in subtasks:
-            if store.get_work_item(proposal['id']):
-                id_to_work_item_id[proposal['id']] = proposal['id']  # canonical id === proposal id.
+            existing = store.get_work_item(proposal['id'])
+            if existing is None:
+                continue
+            if _id_key(existing.parent_id) != _id_key(parent_work_item_id):
+                raise MaterializationExistingItemError(proposal['id'])
+            id_to_work_item_id[proposal['id']] = proposal['id']  # canonical id === proposal id.
 
-        plan = plan_decomposition(subtasks, resolved_ids=set(id_to_work_item_id))
+        new = [s for s in subtasks if s['id'] not in id_to_work_item_id]
+        new_ids = {s['id'] for s in new}
+        outside = {b for s in new for b in s.get('Blocked By') or [] if b not in new_ids}
+        locked = _lock_blockers(outside, parent_work_item_id)
 
+        existing_blockers = {b: locked[_id_key(b)] for b in outside if _id_key(b) in locked}
+        foreign = {b for b, item in existing_blockers.items()
+                   if _id_key(item.parent_id) != _id_key(parent_work_item_id)}
+        if foreign:
+            raise MaterializationForeignBlockerError(_blockers_matching(new, foreign))
+
+        # Every outside blocker counts as resolved here, the unknown ones
+        # too, so what this raises on is a self-dependency or a cycle. That
+        # is permanent, and it is reported ahead of an unknown blocker,
+        # which a retry may still resolve.
+        plan = plan_decomposition(new, resolved_ids=outside)
+
+        unknown = outside - set(existing_blockers)
+        if unknown:
+            raise MaterializationUnknownBlockerError(_blockers_matching(new, unknown))
+
+        blocked_ids = {dependent_id for _blocker_id, dependent_id in plan['pairs']}
         for proposal in plan['order']:
             if proposal['id'] not in id_to_work_item_id:
-                is_root = proposal['id'] in plan['rootIds']
                 try:
                     store.create_work_item({
                         'id': proposal['id'],
@@ -375,8 +487,9 @@ def _record_decomposition(project: str, parent_work_item_id, subtasks: list[dict
                         # 'waiting-on-dependency' from 'proposed'; a
                         # dependent subtask starts life already known to be
                         # gated. Root subtasks stay 'proposed' here and are
-                        # transitioned to 'ready' explicitly below.
-                        'status': 'proposed' if is_root else 'waiting-on-dependency',
+                        # transitioned to 'ready' explicitly below, as is a
+                        # dependent whose blockers are all done already.
+                        'status': 'waiting-on-dependency' if proposal['id'] in blocked_ids else 'proposed',
                         # v4.1 agent-artifact-automation.md REQ-01 —
                         # the same two optional references `create`
                         # already accepts (work-items.md REQ-01,
@@ -389,6 +502,10 @@ def _record_decomposition(project: str, parent_work_item_id, subtasks: list[dict
                         # decomposition that doesn't use them.
                         'specificationLink': proposal.get('specificationLink'),
                         'artifactLinks': proposal.get('artifactLinks'),
+                        # REQ-06 — None, for a subtask that declares no
+                        # write set, is stored as undeclared.
+                        'writesFiles': proposal.get('writesFiles'),
+                        'writesServices': proposal.get('writesServices'),
                     }, actor=actor, origin=origin)
                 except store.UnresolvedArtifactError as err:
                     # carry-forward 6 — store.py's own exception
@@ -402,10 +519,14 @@ def _record_decomposition(project: str, parent_work_item_id, subtasks: list[dict
         for blocker_id, dependent_id in plan['pairs']:
             store.create_link(blocker_id, dependent_id, 'blocks', actor=actor, origin=origin)
 
-        # Only root (independent) subtasks enter 'ready' — dependents stay
-        # 'waiting-on-dependency', gated by the blockers check in
-        # store.py.
-        for proposal_id in plan['rootIds']:
-            store.transition_status(proposal_id, 'ready', actor=actor, origin=origin)
+        # A subtask with an unfinished blocker stays 'waiting-on-dependency',
+        # gated by the blockers check in store.py. A blocker created in this
+        # batch is never done, and the others are read from the rows locked
+        # above.
+        done = {b for b, item in existing_blockers.items() if item.status == 'done'}
+        waiting_ids = {dependent_id for blocker_id, dependent_id in plan['pairs'] if blocker_id not in done}
+        for proposal_id in dict.fromkeys(p['id'] for p in plan['order']):
+            if proposal_id not in waiting_ids:
+                store.transition_status(proposal_id, 'ready', actor=actor, origin=origin)
 
     return {'idToWorkItemId': id_to_work_item_id}
