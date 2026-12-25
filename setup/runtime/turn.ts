@@ -10,8 +10,9 @@
 // What a turn reads and writes is its own (Concurrent Sessions REQ-04 to
 // REQ-06): its dispatch directory holds its skills and the record of its
 // processes, its step has its own output file, and an error in one turn is
-// that turn's `failed` result. Turns of one runtime process still run one at
-// a time, through oneTurnAtATime below, which nothing in a turn relies on.
+// that turn's `failed` result. Turns of one runtime process run at the same
+// time, with no limit on their number (its REQ-01); what keeps the steps of
+// one thread in order is the queue (setup/runtime/queue.ts) and the lease.
 //
 // The cancel (setup/runtime/cancel.ts): each turn runs under the init program
 // in its subreaper mode, `tini -s`, as the root of a process session of its
@@ -40,22 +41,6 @@ import type { Launch } from './launch.ts';
 
 const require = createRequire(import.meta.url);
 const snapshots = require('../dispatch-snapshot.js');
-
-// ---------------------------------------------------------------------------
-// One turn at a time in this process
-// ---------------------------------------------------------------------------
-
-let turnChain: Promise<unknown> = Promise.resolve();
-
-// Resolves, once no other turn of this process runs, to the function that
-// lets the next one run.
-function oneTurnAtATime(): Promise<() => void> {
-  let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
-  const previous = turnChain;
-  turnChain = previous.then(() => held);
-  return previous.then(() => release);
-}
 
 // ---------------------------------------------------------------------------
 // The turn's root and its cancel (REQ-13)
@@ -265,7 +250,6 @@ export function runTurn(spec: TurnSpec): Turn {
         }
         if (!lock) return cancelledResult();
       }
-      const next = await oneTurnAtATime();
       let snapshot: any;
       try {
         if (cancelled) return cancelledResult();
@@ -467,7 +451,6 @@ export function runTurn(spec: TurnSpec): Turn {
             console.error(`[runtime] Could not remove snapshot ${snapshot.dispatchDir}: ${err.message}`);
           }
         }
-        next();
       }
     } finally {
       if (tree && confirmed) tree.remove();

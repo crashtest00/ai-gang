@@ -35,7 +35,8 @@ export function createQueue({ project, runDispatch }: { project: string; runDisp
     } catch (err) {
       // REQ-03: Core refuses a thread that is not this project's (403) or a
       // token it does not accept (401). Retrying cannot change the answer, so
-      // the entry goes to the dead-letter stream, and nothing was run.
+      // the entry is given up at once: reported failed (Concurrent Sessions
+      // REQ-10), then sent to the dead-letter stream. Nothing was run.
       if (err instanceof CoreError && (err.status === 401 || err.status === 403)) {
         console.error(`[runtime] ${envelope.messageId} on ${threadId} was refused by Core (${err.message}); dead-lettering it, nothing ran`);
         (err as any).permanent = true;

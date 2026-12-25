@@ -11,10 +11,9 @@
 // for every file that imports it (INIT_BIN there). The images' real `tini` is
 // exercised by the tests here that run in a container (containers.js).
 //
-// One runtime runs its turns one at a time, so two sessions that overlap are
-// two runtimes' here, with one HOME and one TMPDIR between them. What they
-// show holds as well for two sessions of one runtime: nothing they assert
-// depends on which runtime a session is in.
+// Two sessions that overlap here are two sessions of one runtime. A second
+// runtime, with the same HOME and TMPDIR, stands for the one that starts
+// beside the first or after it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -401,43 +400,46 @@ const reported = async (ctx, taskId, runtime) => {
 };
 const startOf = (home, threadId) => home.of('start').find(s => s.threadId === threadId);
 
-// Two runtimes on the host with one HOME and one TMPDIR, one agent stream
-// each, or two in one container on the same agent's stream.
-async function twoRuntimes(ctx, kind) {
+// A runtime on the host that serves two agent streams, or one in a container
+// on one agent's stream, and how to dispatch two sessions to it. `another`
+// starts a second runtime in the same place, with the same HOME and TMPDIR.
+async function runtimeIn(ctx, kind) {
   if (kind === 'host') {
-    const one = await runtimeFor(ctx, { hostname: 'one' });
-    return { one, two: () => runtimeFor(ctx, { hostname: 'two', suffix: 'frontend' }), first: {}, second: { agent: 'frontend-agent', suffix: 'frontend' } };
+    const one = await runtimeFor(ctx, { hostname: 'one', env: { AGENT_CHANNEL_SUFFIX: '', AGENT_CHANNEL_SUFFIXES: 'backend,frontend' } });
+    return { one, another: () => runtimeFor(ctx, { hostname: 'two', suffix: 'frontend' }), first: {}, second: { agent: 'frontend-agent', suffix: 'frontend' } };
   }
   ctx.container = await startContainer(kind, { home: ctx.home });
   const { agent, suffix } = CONTAINERS[kind];
   const start = hostname => ctx.container.runtime({ ...ctx, core, hostname });
-  return { one: await start('one'), two: () => start('two'), first: { agent, suffix }, second: { agent, suffix } };
+  return { one: await start('one'), another: () => start('two'), first: { agent, suffix }, second: { agent, suffix } };
 }
 
 const PLACES = [['host', 'host processes'], ...Object.entries(CONTAINERS).map(([kind, { what }]) => [kind, what])];
 
 for (const [kind, what] of PLACES) {
-  test(`Concurrent Sessions REQ-04, REQ-05 (${what}): two overlapping sessions each find exactly their own skills, while both run and after the other ends, and a second runtime's start leaves the first's session alone`, async () => {
+  test(`Concurrent Sessions REQ-04, REQ-05 (${what}): two overlapping sessions of one runtime each find exactly their own skills, while both run and after the other ends, and a second runtime's start leaves the first's session alone`, async () => {
     const ctx = setup('p1skills');
     // A skill an earlier version left in the shared home.
     const leftover = path.join(ctx.home.dir, 'home', '.claude', 'skills', 'left-over');
     fs.mkdirSync(leftover, { recursive: true });
     fs.writeFileSync(path.join(leftover, 'SKILL.md'), '---\nname: left-over\n---\n');
     fs.writeFileSync(path.join(ctx.home.dir, 'home', '.claude', 'settings.json'), '{}');
-    const { one, two, first, second } = await twoRuntimes(ctx, kind);
+    const { one, another, first, second } = await runtimeIn(ctx, kind);
 
     const a = await dispatch(ctx, 'DO skills\nDO wait a-again\nDO skills\nDO wait a-end', { ...first, skills: ['a2a-submit'] });
     await once(ctx.home, 'skills', 1, one);
-    const other = await two(); // its sweep runs while a's session does
+    // Another runtime's sweep runs while a's session does. It is gone before b
+    // is dispatched, so both sessions are the first's.
+    await (await another()).kill();
     const b = await dispatch(ctx, 'DO skills\nDO wait b-end\nDO skills', { ...second, skills: ['comment-threads', 'requirements-first'] });
-    await once(ctx.home, 'skills', 2, other);
+    await once(ctx.home, 'skills', 2, one);
     release(ctx.home, 'a-again');
     await once(ctx.home, 'skills', 3, one);
     release(ctx.home, 'a-end');
     const stepA = await ended(ctx, a, one);
     release(ctx.home, 'b-end');
-    const stepB = await ended(ctx, b, other);
-    assert.deepEqual([stepA.outcome, stepB.outcome], ['completed', 'completed'], one.log() + other.log());
+    const stepB = await ended(ctx, b, one);
+    assert.deepEqual([stepA.outcome, stepB.outcome], ['completed', 'completed'], one.log());
 
     const seen = ctx.home.of('skills');
     const own = id => seen.filter(s => s.threadId === id).map(s => s.skills);
@@ -456,14 +458,13 @@ for (const [kind, what] of PLACES) {
     if (ctx.container) removeContainers();
   });
 
-  test(`Concurrent Sessions, cancellation of one of two (${what}): cancelling one session ends all its processes and none of the other's`, async () => {
+  test(`Concurrent Sessions, cancellation of one of two (${what}): cancelling one session of a runtime ends all its processes and none of the other's`, async () => {
     const ctx = setup('p1two');
-    const { one, two, first, second } = await twoRuntimes(ctx, kind);
+    const { one, first, second } = await runtimeIn(ctx, kind);
     const a = await dispatch(ctx, 'DO setsid-orphan\nDO setsid-shell\nDO late\nDO hang', first);
     await once(ctx.home, 'shell', 1, one);
-    const other = await two();
     const b = await dispatch(ctx, 'DO setsid-orphan\nDO setsid-shell\nDO wait b-end\nDO exit 0', second);
-    await once(ctx.home, 'shell', 2, other);
+    await once(ctx.home, 'shell', 2, one);
     const pidsOf = id => {
       const start = startOf(ctx.home, id);
       const of = name => ctx.home.of(name).find(r => r.pid === start.pid);
@@ -480,14 +481,14 @@ for (const [kind, what] of PLACES) {
     assert.deepEqual(await running(mine), [], 'every process of the cancelled session is gone');
     assert.deepEqual(await running(others), others, 'every process of the other still runs');
     release(ctx.home, 'b-end');
-    assert.equal((await ended(ctx, b, other)).outcome, 'completed');
+    assert.equal((await ended(ctx, b, one)).outcome, 'completed');
     if (ctx.container) removeContainers();
   });
 
   test(`Concurrent Sessions REQ-05 (${what}): after a SIGKILL of the runtime, the next start-up ends the turn that outlived it, found by its record or, once its root is dead, by its environment, and removes its directory`, async () => {
     for (const rootDies of [false, true]) {
       const ctx = setup('p1lost');
-      const { one, two, first } = await twoRuntimes(ctx, kind);
+      const { one, another, first } = await runtimeIn(ctx, kind);
       const a = await dispatch(ctx, 'DO setsid-shell\nDO late\nDO hang', first);
       const [shell] = await once(ctx.home, 'shell', 1, one);
       const start = startOf(ctx.home, a);
@@ -504,7 +505,7 @@ for (const [kind, what] of PLACES) {
       assert.deepEqual(await running(left), left, 'the turn ignores the loss of its runtime');
       assert.equal(dispatchDirs(ctx.home).length, 1);
 
-      const other = await two();
+      const other = await another();
       await waitFor(async () => !(await running(pids)).length, 15000, 'the turn left behind to end', other.log);
       assert.match(other.log(), new RegExp(`Thread ${a} had a turn left running by an earlier runtime`));
       assert.match(other.log(), /Removed 1 commons snapshot/);
@@ -522,7 +523,7 @@ for (const [kind, what] of PLACES) {
       runtime = await runtimeFor(ctx);
       own = () => Number(fs.readFileSync(`/proc/${runtime.child.pid}/oom_score_adj`, 'utf8'));
     } else {
-      ({ one: runtime, first: how } = await twoRuntimes(ctx, kind));
+      ({ one: runtime, first: how } = await runtimeIn(ctx, kind));
       own = () => ctx.container.oomScoreAdj(runtime.pid);
     }
     const before = await own();
@@ -537,19 +538,18 @@ for (const [kind, what] of PLACES) {
   });
 }
 
-test('Concurrent Sessions REQ-08: in a container with a memory limit, the session that allocates beyond it fails with one report and the diagnostic, the other completes, and the container and its runtimes go on', async () => {
+test('Concurrent Sessions REQ-08: in a container with a memory limit, the session that allocates beyond it fails with one report and the diagnostic, the other completes, and the container and its runtime go on', async () => {
   const ctx = setup('p1limit');
   ctx.container = await startContainer('project', { home: ctx.home, args: ['--memory', '700m', '--memory-swap', '700m'] });
   const one = await ctx.container.runtime({ ...ctx, core, hostname: 'one' });
   const sleeper = await dispatch(ctx, 'DO wait b-end');
   await once(ctx.home, 'start', 1, one);
-  const two = await ctx.container.runtime({ ...ctx, core, hostname: 'two' });
   const state = await ctx.container.state();
   const greedy = await dispatch(ctx, 'DO setsid-shell\nDO allocate');
-  const step = await ended(ctx, greedy, two);
+  const step = await ended(ctx, greedy, one);
   assert.equal(step.outcome, 'failed');
   assert.equal(step.detail.reason, 'exit_code_137');
-  const reports = await reported(ctx, greedy, two);
+  const reports = await reported(ctx, greedy, one);
   assert.equal(reports.length, 1);
   assert.equal(reports[0].status, 'failed');
   assert.match(reports[0].diagnostic, /the session was killed .*exhausted memory is the usual cause/);
@@ -562,7 +562,7 @@ test('Concurrent Sessions REQ-08: in a container with a memory limit, the sessio
   release(ctx.home, 'b-end');
   assert.equal((await ended(ctx, sleeper, one)).outcome, 'completed');
   assert.equal(await ctx.container.state(), state, 'the container is the same');
-  assert.deepEqual(await ctx.container.running([one.pid, two.pid]), [one.pid, two.pid], 'and so are the runtimes');
+  assert.deepEqual(await ctx.container.running([one.pid]), [one.pid], 'and so is the runtime');
   assert.equal(ctx.home.of('start').length, 2, 'no turn was started again');
   removeContainers();
 });
@@ -633,12 +633,11 @@ for (const [what, place, error] of [
   ['refuses writes', file => fs.symlinkSync('/dev/full', file), /ENOSPC/],
   ['cannot be opened', file => fs.mkdirSync(file), /EISDIR/],
 ]) {
-  test(`Concurrent Sessions REQ-06: a session whose output file ${what} fails with the error, its processes gone and one report sent; the other session completes, and the runtime goes on`, async () => {
+  test(`Concurrent Sessions REQ-06: a session whose output file ${what} fails with the error, its processes gone and one report sent; the other session of the runtime completes, and the runtime goes on`, async () => {
     const ctx = setup('p1output');
-    const { one, two, second } = await twoRuntimes(ctx, 'host');
-    const other = await two();
+    const { one, second } = await runtimeIn(ctx, 'host');
     const b = await dispatch(ctx, 'DO wait b-end', second);
-    await once(ctx.home, 'start', 1, other);
+    await once(ctx.home, 'start', 1, one);
     const a = crypto.randomUUID();
     core.addThread(a, ctx.project);
     const restore = outputFileOf(ctx, a, place);
@@ -657,7 +656,7 @@ for (const [what, place, error] of [
     assert.deepEqual(reports.map(r => [r.status, r.reason]), [['failed', 'output_write_failed']]);
     assert.match(reports[0].diagnostic, error);
     release(ctx.home, 'b-end');
-    assert.equal((await ended(ctx, b, other)).outcome, 'completed');
+    assert.equal((await ended(ctx, b, one)).outcome, 'completed');
     // The runtime that ran the failed turn is the same process, and runs the
     // next dispatch.
     assert.equal(one.child.exitCode, null);
@@ -727,12 +726,11 @@ test('Concurrent Sessions REQ-06: a prompt-backed session whose output file cann
   assert.equal((await ended(ctx, next, runtime)).outcome, 'completed');
 });
 
-test('Concurrent Sessions REQ-07: a session that ends at a usage limit, said on standard output only, is one failed step and one failed report that carries the message, and starts no second turn; the other sessions go on', async () => {
+test('Concurrent Sessions REQ-07: a session that ends at a usage limit, said on standard output only, is one failed step and one failed report that carries the message, and starts no second turn; the other sessions of the runtime go on', async () => {
   const ctx = setup('p1limits');
-  const { one, two, second } = await twoRuntimes(ctx, 'host');
-  const other = await two();
+  const { one, second } = await runtimeIn(ctx, 'host');
   const third = await dispatch(ctx, 'DO wait c-end', second);
-  await once(ctx.home, 'start', 1, other);
+  await once(ctx.home, 'start', 1, one);
   const said = 'You have reached your usage limit. It resets at 3pm.';
   const limited = [
     await dispatch(ctx, `DO say ${said}\nDO exit 1`),
@@ -745,7 +743,7 @@ test('Concurrent Sessions REQ-07: a session that ends at a usage limit, said on 
     assert.deepEqual(core.thread(id).steps.map(s => s.outcome), ['failed']);
   }
   release(ctx.home, 'c-end');
-  assert.equal((await ended(ctx, third, other)).outcome, 'completed');
+  assert.equal((await ended(ctx, third, one)).outcome, 'completed');
   const later = await dispatch(ctx, 'DO sleep 1');
   assert.equal((await ended(ctx, later, one)).outcome, 'completed');
   assert.equal(ctx.home.of('start').length, 4, 'one turn for each dispatch');
