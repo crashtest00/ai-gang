@@ -3,6 +3,9 @@ import type { WorkItem } from '../../platform/workItems';
 import { mockApi, renderApp } from '../../testing/mockApi';
 import { answered, decision, mockDecisions } from './mockDecisions';
 
+// The overview's activity read (Delivery Monitoring REQ-08) answers no rows here.
+vi.mock('../../platform/activity', async (actual) => ({ ...(await actual<typeof import('../../platform/activity')>()), readActivity: () => Promise.resolve([]) }));
+
 /** Decision Card REQ-03: the Decisions view and the number in the shell, through the whole page against the mocked API. */
 
 const story = (project: string): WorkItem => ({ id: `s-${project}`, project, type: 'story', display_name: 'S', status: 'ready', assignee_user: null, assignee_agent_id: null, priority: 0 });

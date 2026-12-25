@@ -1,6 +1,9 @@
 import { screen, within } from '@testing-library/react';
 import { mockApi, renderApp } from './testing/mockApi';
 
+// The overview's activity read (Delivery Monitoring REQ-08) answers no rows here.
+vi.mock('./platform/activity', async (actual) => ({ ...(await actual<typeof import('./platform/activity')>()), readActivity: () => Promise.resolve([]) }));
+
 const WORK = [
   { id: 'w1', project: 'alpha', type: 'story', display_name: 'Story one', status: 'ready', assignee_user: 'alice', assignee_agent_id: null, priority: 2 },
 ];
