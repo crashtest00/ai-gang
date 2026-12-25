@@ -24,9 +24,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from django.db.models import Exists, OuterRef, Q
+
 from workitems import store
-from workitems.models import WorkItem, WorkItemLink
-from workitems.status_vocabulary import TERMINAL_STATUSES
+from workitems.models import ProjectStatusConfig, WorkItem, WorkItemLink
+from workitems.status_vocabulary import MINIMUM_STATUSES, TERMINAL_STATUSES
 
 OPEN = 'open'
 CLOSED = 'closed'
@@ -72,6 +74,22 @@ def decision_state(item: WorkItem, tasks: list[WorkItem]) -> str | None:
     if not tasks or item.assignee_user_id is None:
         return None
     return CLOSED if store.work_item_baseline(item) in TERMINAL_STATUSES else OPEN
+
+
+def decisions():
+    """Every decision, open or closed, as a query."""
+    return WorkItem.objects.filter(
+        Exists(WorkItemLink.objects.filter(to_work_item_id=OuterRef('id'), link_type=store.RECORDS_LINK_TYPE)),
+        assignee_user__isnull=False,
+    )
+
+
+def open_decisions():
+    """The decisions ``decision_state`` calls ``OPEN``, as a query."""
+    declared_terminal = ProjectStatusConfig.objects.filter(
+        project=OuterRef('project'), status=OuterRef('status'), baseline_status__in=TERMINAL_STATUSES)
+    return decisions().exclude(
+        Q(status__in=TERMINAL_STATUSES) | (~Q(status__in=MINIMUM_STATUSES) & Exists(declared_terminal)))
 
 
 def comment_refusal(item: WorkItem, tasks: list[WorkItem]) -> CommentRefusal | None:
