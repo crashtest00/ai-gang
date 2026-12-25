@@ -12,6 +12,7 @@ issues. Used for a project in LOCAL mode.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from typing import Any, Optional
@@ -96,6 +97,23 @@ class MaterializationUnresolvedArtifactError(Exception):
         super().__init__(f'materializeDecomposition: subtask {subtask_id} could not be created — {artifact_error}')
         self.subtask_id = subtask_id
         self.artifact_error = artifact_error
+
+
+class MaterializationAcceptanceCriteriaError(Exception):
+    """Assure 1 REQ-01 — a new subtask under a story whose description has
+    no valid `## Acceptance Criteria` list. Permanent: the same request
+    always fails the same way. `faults` names each subtask at fault, by
+    display name and id, with its reason, and so does the error's text,
+    which is what the rejection comment on the parent carries."""
+    code = 'MATERIALIZATION_ACCEPTANCE_CRITERIA'
+
+    def __init__(self, faults):
+        lines = [f'- "{f["displayName"]}" ({f["id"]}): {f["reason"]}' for f in faults]
+        super().__init__(
+            f'Decomposition rejected — every new subtask needs a {ACCEPTANCE_CRITERIA_HEADING} list, '
+            'one criterion per non-empty line, each line a "-", "*" or "<n>." list entry, no two the same:\n'
+            + '\n'.join(lines))
+        self.faults = faults
 
 
 
@@ -229,6 +247,77 @@ def _reject_pm_agents_from_refinement(project: str, subtasks: list, validation: 
             'permittedAgents': permitted}
 
 
+ACCEPTANCE_CRITERIA_HEADING = '## Acceptance Criteria'
+_CRITERION_MARKER = re.compile(r'^(?:[-*]|[0-9]+\.)(?:\s+|$)')
+_SECTION_END = re.compile(r'^#{1,2}(?:\s|$)')
+
+
+def _normalize_criterion(line: str) -> str:
+    """One criterion as qe-report's `normalize` reads it
+    (setup/modules/quality-engineer/tools/qe-report, `LIST_MARKER`): trimmed,
+    one list marker removed, and trimmed again."""
+    return _CRITERION_MARKER.sub('', line.strip(), count=1).strip()
+
+
+def _acceptance_criteria_fault(description) -> Optional[str]:
+    """Why `description` does not hold REQ-01's list, or None when it does.
+    The section runs from the heading to the next heading of level 1 or 2,
+    or to the end; every non-empty line of it must be one list entry with
+    text, and no two entries may be the same once normalized."""
+    lines = re.split(r'\r?\n', '' if description is None else str(description))
+    starts = [i for i, line in enumerate(lines) if line.strip() == ACCEPTANCE_CRITERIA_HEADING]
+    if not starts:
+        return f'the description has no {ACCEPTANCE_CRITERIA_HEADING} heading'
+    if len(starts) > 1:
+        return f'the description has the {ACCEPTANCE_CRITERIA_HEADING} heading {len(starts)} times'
+    entries: list[str] = []
+    for line in lines[starts[0] + 1:]:
+        text = line.strip()
+        if _SECTION_END.match(text):
+            break
+        if not text:
+            continue
+        if not _CRITERION_MARKER.match(text):
+            return f'the line "{text}" in {ACCEPTANCE_CRITERIA_HEADING} is not a list entry'
+        criterion = _normalize_criterion(text)
+        if not criterion:
+            return f'the line "{text}" in {ACCEPTANCE_CRITERIA_HEADING} is a list marker with no text'
+        if criterion in entries:
+            return f'the criterion "{criterion}" appears twice in {ACCEPTANCE_CRITERIA_HEADING}'
+        entries.append(criterion)
+    if not entries:
+        return f'the {ACCEPTANCE_CRITERIA_HEADING} section has no list entry'
+    return None
+
+
+def _reject_new_subtasks_without_criteria(parent_work_item_id, subtasks: list, verdict: str) -> None:
+    """Assure 1 REQ-01: every new subtask of a story carries the list.
+    Read before anything is written, on both routes. A request with no
+    parent, or whose parent Core does not know or is not a story, is exempt,
+    and so is every proposal that already exists: in Core's store, or, on
+    `push`, in the decomposition record with a Jira key, which is what
+    `_record_decomposition` and `_push_decomposition` skip on a redelivery.
+    Any fault refuses the whole request, naming every subtask at fault."""
+    parent_key = _id_key(parent_work_item_id) if parent_work_item_id else None
+    parent = store.get_work_item(parent_key) if parent_key else None
+    if parent is None or parent.type != 'story':
+        return
+
+    keys = {_id_key(s.get('id')) for s in subtasks} - {None}
+    existing = {str(item_id) for item_id in WorkItem.objects.filter(id__in=keys).values_list('id', flat=True)}
+    keyed = jira_writer.keyed_proposal_ids(subtasks) if verdict == write_gate.PUSH else set()
+
+    faults = []
+    for proposal in subtasks:
+        if proposal.get('id') in keyed or _id_key(proposal.get('id')) in existing:
+            continue
+        reason = _acceptance_criteria_fault(proposal.get('description'))
+        if reason:
+            faults.append({'id': proposal.get('id'), 'displayName': proposal.get('displayName'), 'reason': reason})
+    if faults:
+        raise MaterializationAcceptanceCriteriaError(faults)
+
+
 def materialize_decomposition(message: dict, project: str, *, actor: str = 'refinement-agent',
                                origin: str = write_gate.Origins.DIRECT,
                                completion_key: Optional[str] = None) -> dict:
@@ -288,6 +377,8 @@ def materialize_decomposition(message: dict, project: str, *, actor: str = 'refi
     validation = _reject_pm_agents_from_refinement(project, subtasks, validation, actor)
     if not validation['ok']:
         raise MaterializationValidationError(validation['rejected'], validation['permittedAgents'])
+
+    _reject_new_subtasks_without_criteria(parent_work_item_id, subtasks, verdict)
 
     try:
         if verdict == write_gate.PUSH:

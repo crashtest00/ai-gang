@@ -207,7 +207,8 @@ def _parent():
 
 
 def _entry(blocked_by=None, **fields):
-    entry = {'id': str(uuid.uuid4()), 'displayName': 'Subtask', 'description': 'x', 'agent': 'backend-agent', **fields}
+    entry = {'id': str(uuid.uuid4()), 'displayName': 'Subtask', 'description': 'x\n\n## Acceptance Criteria\n- x',
+             'agent': 'backend-agent', **fields}
     if blocked_by is not None:
         entry['Blocked By'] = blocked_by
     return entry

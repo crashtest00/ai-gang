@@ -197,6 +197,7 @@ Do not open a PR on a change you have not verified.
 - **Local tests** — if a test framework is configured, run it. All tests must be green.
 - **Fresh clone** — verify a CI change from a fresh clone of your PR branch, never from the shared `/workspace`, which is not reset between dispatches and may hold stale state. The clone needs the branch on origin, so commit (Step 5) and push it first (`git push origin <branch>`), then `git clone --branch <branch> <origin url> <temp dir>`. Step 6 then opens the PR.
 - **Behaviour** — exercise the change as far as your container allows and confirm the result. A file existing is not sufficient.
+- **Acceptance criteria** — compare the change with each entry of the subtask's `## Acceptance Criteria` list. An entry that only a pipeline run can show is not verified from your container. In the summary you report in Step 7, put each criterion you did not verify on a line of its own that starts `Not verified:`, and name the criterion and what would show it.
 
 If something cannot be verified from your container (it needs Jenkins itself),
 say so in your completion comment and name what the pipeline run must show.

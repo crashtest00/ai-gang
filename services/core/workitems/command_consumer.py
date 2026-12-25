@@ -36,6 +36,8 @@ PERMANENT_REJECTION_CODES = {
     # does not exist yet (MATERIALIZATION_UNKNOWN_BLOCKER) is deliberately
     # not here: it is retried, and `_on_exhausted` reports the last failure.
     'MATERIALIZATION_FOREIGN_BLOCKER', 'MATERIALIZATION_EXISTING_ITEM',
+    # Assure 1 REQ-01 — a new subtask with no valid acceptance criteria list.
+    'MATERIALIZATION_ACCEPTANCE_CRITERIA',
     # projection-integrity.md REQ-08 — the item moved on before this command
     # was applied; trying it again cannot bring the expected status back.
     'EXPECTED_STATUS_MISMATCH',

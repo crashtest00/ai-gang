@@ -232,7 +232,7 @@ def test_req01_materialize_decomposition_unresolved_artifact_report_reaches_a_st
             'message': {
                 'parentWorkItemId': str(parent_id),
                 'subtasks': [{
-                    'id': str(subtask_id), 'displayName': 'Backend: implement endpoint', 'description': 'do it',
+                    'id': str(subtask_id), 'displayName': 'Backend: implement endpoint', 'description': 'do it\n\n## Acceptance Criteria\n- it is done',
                     'agent': 'backend-agent', 'Blocked By': [],
                     'artifactLinks': [str(bogus_artifact_id)],
                 }],
@@ -295,7 +295,7 @@ def test_req01_materialize_decomposition_unresolved_artifact_report_survives_a_r
                 'message': {
                     'parentWorkItemId': str(parent_id),
                     'subtasks': [{
-                        'id': str(subtask_id), 'displayName': 'Backend: implement endpoint', 'description': 'do it',
+                        'id': str(subtask_id), 'displayName': 'Backend: implement endpoint', 'description': 'do it\n\n## Acceptance Criteria\n- it is done',
                         'agent': 'backend-agent', 'Blocked By': [],
                         'artifactLinks': [str(bogus_artifact_id)],
                     }],

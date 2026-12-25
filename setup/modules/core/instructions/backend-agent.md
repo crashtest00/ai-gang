@@ -167,6 +167,8 @@ Do not open a PR on code you have not verified. All relevant layers must pass:
 
 **Feature verification** — verify the behavior described in the ticket actually works end-to-end. For backend work, this means hitting the endpoint or exercising the logic directly and confirming the response. A file existing is not sufficient — invoke the code and confirm the output.
 
+**Acceptance criteria** — compare your work with each entry of the subtask's `## Acceptance Criteria` list, one entry at a time. Verify an entry by a test, a request or a command whose output you read. In the summary you report in Step 8, list each criterion you did not verify on a line of its own that starts `Not verified:`, followed by the criterion and the reason.
+
 If no test framework is configured, complete feature verification manually and note it in your completion comment.
 
 ---
