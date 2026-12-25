@@ -684,6 +684,7 @@ async function handleA2ASubmission(envelope, projectName) {
   const workItemId = record.id;
 
   let outcome;
+  let waiting = null;
   try {
     const ctx = { projectName, messageId: envelope.messageId };
 
@@ -702,11 +703,20 @@ async function handleA2ASubmission(envelope, projectName) {
       outcome = { ticket_key: workItemId };
     } else if (msg.state === 'completed') {
       const closedByPr = await handleCompleted(workItemId, agentName, body, msg.artifacts, ctx);
-      if (!closedByPr) {
-        const closed = pmActor
-          ? await closeCompletedPmTask(workItemId, current.type, pmActor, ctx)
-          : await closeCompletedSubtask(workItemId, agentName, ctx);
-        if (!closed) await reportUnchangedRepair(workItemId, ctx);
+      // A report handled again after its item was dispatched again closes
+      // nothing: the newer dispatch has its own report.
+      const applied = record.messages.findIndex(m => m.messageId === message.messageId);
+      const redispatched = record.messages.slice(applied + 1).some(m => m.role === 'client');
+      if (!closedByPr && !redispatched) {
+        try {
+          const closed = pmActor
+            ? await closeCompletedPmTask(workItemId, current, pmActor, ctx)
+            : await closeCompletedSubtask(workItemId, agentName, ctx);
+          if (!closed) await reportUnchangedRepair(workItemId, ctx);
+        } catch (err) {
+          if (!(err instanceof RequestedSubtasksPendingError)) throw err;
+          waiting = err;
+        }
       }
       outcome = { ticket_key: workItemId };
     } else if (msg.state === 'failed' || msg.state === 'canceled' || msg.state === 'rejected') {
@@ -769,6 +779,9 @@ async function handleA2ASubmission(envelope, projectName) {
     sourceMessageId: envelope.messageId,
     outcome: outcome === null ? 'failed' : 'succeeded',
   });
+  // Raised only now, with the message recorded as succeeded: a message that
+  // refers to it does not wait, and its redelivery leaves the Task's state alone.
+  if (waiting) throw waiting;
   return outcome;
 }
 
@@ -1325,6 +1338,7 @@ async function readCurrentAssignment(record) {
       agentId: (item && item.assignee_agent_id) || null,
       project: (item && item.project) || null,
       type: (item && item.type) || null,
+      status: (item && (item.baseline || item.status)) || null,
     };
   } catch (err) {
     console.error(`[gateway] Could not read work item ${record.id} to learn its current agent assignee: ${err.message}`);
@@ -1346,8 +1360,21 @@ function isNameableSessionId(sessionId) {
 // work item. An id is needed only until Core has created the subtask, which
 // takes seconds: from then on Core's own list of children has it. Core creates
 // nothing for a request it refuses, and the id of such a request would keep its
-// parent open, so the ids are kept for one hour after the newest request.
-const PUBLISHED_SUBTASKS_SECONDS = 60 * 60;
+// parent open. The ids are kept for 25 minutes after the newest request, which
+// is longer than Core's three tries of a command take, ten minutes apart.
+const PUBLISHED_SUBTASKS_SECONDS = 25 * 60;
+
+// Only requested subtasks that Core has not created keep an item open. Nothing
+// but its report would close it if Core has refused them, so the entry stays
+// pending, without using up an attempt, until Core has them or their ids have
+// expired. The stream's other entries are handled meanwhile.
+class RequestedSubtasksPendingError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'RequestedSubtasksPendingError';
+    this.retryWithoutAttempt = true;
+  }
+}
 
 function publishedSubtasksKey(workItemId) {
   return `vertair:gateway:task-subtasks:${workItemId}`;
@@ -1361,16 +1388,18 @@ async function recordPublishedSubtask(client, workItemId, subtaskId) {
 
 // Why the children of an item keep it from closing, as one text, or null when
 // nothing does: a child in Core's list by parentId is not `done`, or a subtask
-// the item's own create_subtask requests published is not in that list yet. A
-// failed list read raises.
+// the item's own create_subtask requests published is not in that list yet.
+// Raises when only such requested subtasks keep it open
+// (RequestedSubtasksPendingError), and on a failed list read.
 async function openChildren(workItemId) {
   const children = await canonicalWorkItems.listChildren(workItemId);
   const listed = new Set(children.map(child => String(child.id)));
   const open = children.filter(child => child.status !== 'done').map(child => `${child.id} (${child.status})`);
   const published = await redis.getClient().sMembers(publishedSubtasksKey(workItemId));
   const unseen = published.filter(id => !listed.has(id));
-  return [open.length ? `children not done: ${open.join(', ')}` : null,
-    unseen.length ? `requested subtasks not yet created: ${unseen.join(', ')}` : null].filter(Boolean).join('; ') || null;
+  const waitsFor = unseen.length ? `requested subtasks not yet created: ${unseen.join(', ')}` : null;
+  if (waitsFor && open.length === 0) throw new RequestedSubtasksPendingError(`${workItemId} reported completed: ${waitsFor}`);
+  return [open.length ? `children not done: ${open.join(', ')}` : null, waitsFor].filter(Boolean).join('; ') || null;
 }
 
 // PM Agents REQ-24: a PM Agent task whose session reports `completed` (with no
@@ -1380,10 +1409,14 @@ async function openChildren(workItemId) {
 // ahead of work it has delegated. A failed list read raises, so the entry is
 // redelivered; the comment already posted is not posted twice (its
 // sourceMessageId). A story is never moved: only a person accepts one
-// (Subtask Completion REQ-04).
-async function closeCompletedPmTask(workItemId, type, pmActor, ctx) {
+// (Subtask Completion REQ-04). Neither is a task that has ended meanwhile.
+async function closeCompletedPmTask(workItemId, { type, status }, pmActor, ctx) {
   if (type === 'story') {
     console.log(`[gateway] ${workItemId} reported completed but is not moved to done: it is a story, and a person accepts it`);
+    return false;
+  }
+  if (['done', 'cancelled'].includes(status)) {
+    console.log(`[gateway] ${workItemId} reported completed but is not moved to done: its status is "${status}"`);
     return false;
   }
   const open = await openChildren(workItemId);
@@ -1435,18 +1468,21 @@ async function closeCompletedSubtask(workItemId, agentName, ctx) {
 // Conflict Recovery REQ-09: a repair of a failed integration build that is
 // reported `completed` with no pull request starts no new build, so nothing
 // would end its mark, and the mark holds the project's new work. Only a person
-// can go on from there, so one comment says what to do. The mark stays. Raises
-// on a failed read, so the entry is redelivered; the comment is posted once
-// (its sourceMessageId).
+// can go on from there, so one comment says what to do. The mark stays. There
+// is no comment while a child keeps the item open, because the end of the last
+// child closes it. An open pull request from an earlier dispatch may still
+// build, so the comment says what to do only if there is none. Raises on a
+// failed read, so the entry is redelivered; the comment is posted once (its
+// sourceMessageId).
 async function reportUnchangedRepair(workItemId, ctx) {
   const { admission } = dispatchModules();
   const item = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
   const repair = item && await admission.repairOf(item);
-  if (!repair) return;
+  if (!repair || await openChildren(workItemId)) return;
   await postComment(workItemId, { ...ctx, messageId: `${ctx.messageId}:unchanged-repair` }, 'system',
-    `[system] This item repairs the failed integration build ${repair.buildUrl}, and its agent finished without a new pull request, ` +
-    'so no new build starts by itself. New work in this project waits for this item. ' +
-    `A person must run the integration build again, or move this item by hand to \`done\` or \`cancelled\`.\nTicket: ${workItemId}`, null);
+    `[system] This item repairs the failed integration build ${repair.buildUrl}, and its agent finished without a new pull request. ` +
+    'New work in this project waits for this item. If this item has no open pull request, no new build starts by itself, and ' +
+    `a person must run the integration build again, or move this item by hand to \`done\` or \`cancelled\`.\nTicket: ${workItemId}`, null);
 }
 
 function nonEmpty(value) {

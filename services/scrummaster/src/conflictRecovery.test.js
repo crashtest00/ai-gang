@@ -779,6 +779,7 @@ test('REQ-09: a repair completed with no pull request gets one comment that name
   const w = world(t);
   await delivered(w);
   await retry('A', DEV_BUILD);
+  t.mock.method(canonicalWorkItems, 'listChildren', async () => []);
   const report = completed(w, 'A');
   await handleA2ASubmission(report, PROJECT);
   await handleA2ASubmission(report, PROJECT);
@@ -787,6 +788,7 @@ test('REQ-09: a repair completed with no pull request gets one comment that name
   assert.ok(comments[0].includes(DEV_BUILD));
   assert.match(comments[0], /run .* again/);
   assert.match(comments[0], /by hand/);
+  assert.match(comments[0], /If this item has no open pull request, no new build starts by itself, and/);
   assert.equal(marks(w).A.buildUrl, DEV_BUILD);
   assert.notEqual(w.items.A.status, 'done');
 });
@@ -813,6 +815,16 @@ test('REQ-09: no such comment for a repair with a pull request, one that has fin
     assert.equal(w.items.A.comments.some(c => c.body.includes('Nothing to change') || c.body.includes('PR opened')), true, name);
     assert.deepEqual(w.comments('A', AGAIN), [], name);
   }
+});
+
+test('REQ-09: no such comment for a repair that an open child keeps open', async t => {
+  const w = world(t);
+  await delivered(w);
+  await retry('A', DEV_BUILD);
+  t.mock.method(canonicalWorkItems, 'listChildren', async () => [{ id: 'c-1', status: 'in-progress' }]);
+  await handleA2ASubmission(completed(w, 'A'), PROJECT);
+  assert.deepEqual(w.comments('A', AGAIN), []);
+  assert.equal(marks(w).A.buildUrl, DEV_BUILD);
 });
 
 test('REQ-09: a redispatch that throws takes its mark back, and its redelivery marks and dispatches once', async t => {

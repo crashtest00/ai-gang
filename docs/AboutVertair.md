@@ -35,7 +35,7 @@ Refinement Agent decomposes the story into subtasks
         ↓
 Each subtask's event → ScrumMaster dispatches the right dev agent
         ↓
-Dev agent works in /workspace
+Dev agent works in its own directory under /trees
   → reads agent definition from this dispatch's own snapshot of /agent-docs
   → writes code, runs tests, opens a pull request
   → reports back via the gateway Redis Stream, vertair:gateway:{project}

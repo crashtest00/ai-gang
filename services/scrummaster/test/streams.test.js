@@ -224,6 +224,35 @@ test('retry exhaustion dead-letters after maxAttempts transient failures', async
   assert.equal(attempts, 3);
 });
 
+test('a deferred entry does not hold up the entries after it', async () => {
+  const stream = 'test:defer-others';
+  const first = envelope();
+  const second = envelope();
+  await streams.publish(client, stream, first);
+  await streams.publish(client, stream, second);
+
+  const handled = [];
+  const consumer = streams.createConsumer(client, {
+    stream,
+    group: 'g',
+    consumerName: 'c1',
+    handler: async ({ messageId }) => {
+      handled.push(messageId);
+      if (messageId === first.messageId) throw Object.assign(new Error('not yet'), { retryWithoutAttempt: true });
+    },
+    blockMs: 100,
+    retryDelayMs: 60 * 1000,
+  });
+  await consumer.start();
+  try {
+    await waitFor(async () => handled.length === 2, { timeoutMs: 5000 });
+  } finally {
+    await consumer.stop();
+  }
+  assert.deepEqual(handled, [first.messageId, second.messageId]);
+  assert.equal((await client.xPending(stream, 'g')).pending, 1, 'only the deferred entry waits');
+});
+
 test('a causally deferred entry does not consume its retry budget', async () => {
   const stream = 'test:causal-defer';
   await streams.publish(client, stream, envelope());

@@ -268,7 +268,7 @@ test('SC REQ-13, REQ-04: every other item gets the comment and no move', async (
     'already done': { item: { status: 'done', baseline: 'done' } },
     'a custom status that stands for in-review': { item: { status: 'proving', baseline: 'in-review' } },
     'an open child': { children: [{ id: 'c-1', status: 'done' }, { id: 'c-2', status: 'in-progress' }] },
-    'a requested child Core has not created yet': { requested: ['c-9'] },
+    'an open child, and a requested one Core has not created yet': { children: [{ id: 'c-2', status: 'in-progress' }], requested: ['c-9'] },
     'a story under a story (REQ-04)': { item: { type: 'story' } },
   };
   for (const [name, options] of Object.entries(cases)) {
@@ -278,6 +278,48 @@ test('SC REQ-13, REQ-04: every other item gets the comment and no move', async (
     assert.deepEqual(world.names(), ['appendComment'], name);
     t.mock.restoreAll();
   }
+});
+
+test('SC REQ-13: a report waits for a requested subtask Core has not created, without using an attempt, and closes the item when the id expires', async (t) => {
+  const requested = ['c-9'];
+  const world = subtaskWorld(t, { requested });
+  const report = world.report();
+  for (let delivery = 1; delivery <= 4; delivery++) {
+    await assert.rejects(world.deliver(report), { retryWithoutAttempt: true });
+    assert.deepEqual(world.names(), ['appendComment'], `delivery ${delivery}`);
+  }
+  assert.equal(taskStore.hasSettled(WORK_ITEM_ID, report.payload.message.messageId), true, 'a message that refers to it does not wait');
+  assert.deepEqual(taskStore.failedMessageIds(WORK_ITEM_ID), []);
+  requested.length = 0;
+  await world.deliver(report);
+  assert.deepEqual(world.names(), ['appendComment', 'transitionStatus']);
+  assert.equal((await world.deliver(report)).duplicate, true);
+});
+
+test('SC REQ-13: a report that waits for a requested subtask ends its wait when Core has the subtask', async (t) => {
+  const children = [];
+  const world = subtaskWorld(t, { children, requested: ['c-9'] });
+  const report = world.report();
+  await assert.rejects(world.deliver(report), { retryWithoutAttempt: true });
+  children.push({ id: 'c-9', status: 'in-progress' });
+  await world.deliver(report);
+  assert.deepEqual(world.names(), ['appendComment'], 'the open child keeps the item open, and its end closes it');
+});
+
+test('SC REQ-13: a report that waited does not close an item dispatched again since, nor end its Task', async (t) => {
+  const requested = ['c-9'];
+  const world = subtaskWorld(t, { requested });
+  const report = world.report();
+  await assert.rejects(world.deliver(report), { retryWithoutAttempt: true });
+  const { contextId } = taskStore.getTaskById(WORK_ITEM_ID);
+  taskStore.applyTransition(WORK_ITEM_ID, {
+    state: 'working', reopen: true,
+    message: buildMessage({ messageId: newMessageId(), taskId: WORK_ITEM_ID, contextId, role: 'client', parts: [buildTextPart('rework')] }),
+  });
+  requested.length = 0;
+  await world.deliver(report);
+  assert.deepEqual(world.names(), ['appendComment']);
+  assert.equal(taskStore.getTaskById(WORK_ITEM_ID).state, 'working');
 });
 
 test('SC REQ-13: a failed read of the item, its parent or its children moves nothing, and the redelivered report finishes', async (t) => {
