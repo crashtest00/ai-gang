@@ -370,6 +370,34 @@ test("a project's tools list is its tool policy; a project without one has none"
   assert.equal(registry.getProject('open').tools, null);
 });
 
+test("Delivery Monitoring REQ-01: a project's stallMinutes are its bounds, and one it leaves out has its default", () => {
+  const projectsFile = writeProjects(tempRoot(), [
+    { name: 'none', agents: [] },
+    { name: 'empty', agents: [], stallMinutes: {} },
+    { name: 'one', agents: [], stallMinutes: { verification: 30 } },
+    { name: 'both', agents: [], stallMinutes: { pullRequestBuild: 1, verification: 200 } },
+  ]);
+  const { registry } = loadRegistry(CORE_MODULES, projectsFile);
+  assert.deepEqual(['none', 'empty', 'one', 'both'].map(name => registry.getProject(name).stallMinutes), [
+    { pullRequestBuild: 60, verification: 90 }, { pullRequestBuild: 60, verification: 90 },
+    { pullRequestBuild: 60, verification: 30 }, { pullRequestBuild: 1, verification: 200 },
+  ]);
+});
+
+test('Delivery Monitoring REQ-01: a stallMinutes bound that is not a whole number above zero fails the load and names the field', () => {
+  for (const field of ['pullRequestBuild', 'verification']) {
+    for (const value of [0, '60', -5, 1.5, null, true]) {
+      const file = writeProjects(tempRoot(), [{ name: 'p', agents: [], stallMinutes: { [field]: value } }]);
+      assert.match(loadError(CORE_MODULES, file).message,
+        new RegExp(`projects\\[0\\]\\.stallMinutes\\.${field} must be a whole number above zero when present \\(project: p\\)`), `${field}: ${JSON.stringify(value)}`);
+    }
+  }
+  for (const value of [60, [60], null, 'x']) {
+    const file = writeProjects(tempRoot(), [{ name: 'p', agents: [], stallMinutes: value }]);
+    assert.match(loadError(CORE_MODULES, file).message, /projects\[0\]\.stallMinutes must be an object when present/);
+  }
+});
+
 test('a malformed project configuration still fails startup', () => {
   const duplicate = writeProjects(tempRoot(), [{ name: 'p', agents: [] }, { name: 'p', agents: [] }]);
   assert.match(loadError(CORE_MODULES, duplicate).message, /duplicate project name "p"/);

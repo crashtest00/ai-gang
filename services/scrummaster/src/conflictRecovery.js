@@ -3,7 +3,8 @@
 // Conflict Recovery: what a check of a project's open pull requests does
 // (REQ-03, REQ-05 to REQ-08), and the repair marks of the pipeline retry
 // (REQ-09). changeRequests.js reads the pull requests and runs the timer.
-// gateway.js's redispatchImplementationOwner makes the dispatch.
+// gateway.js's redispatchImplementationOwner makes the dispatch. The same check
+// hands what it read to stallChecks.js (Delivery Monitoring REQ-01).
 //
 // THE RECORD. One Redis string per project, kept and written as admission.js's
 // records are: one JSON object, every write inside
@@ -31,6 +32,7 @@ const registry = require('./registry');
 const admission = require('./admission');
 const canonicalWorkItems = require('./canonicalWorkItems');
 const { readChangeRequests, startChangeRequestChecks } = require('./changeRequests');
+const stallChecks = require('./stallChecks');
 
 // REQ-08: the conflict dispatches one pull request gets before a person is
 // asked, while it never reads mergeable.
@@ -173,10 +175,11 @@ async function checkProject(project, { read = readChangeRequests, now = Date.now
   // through gateway.js.
   const { projectRepository } = require('./dispatchConsumer');
   const answer = await read(project, { repository: projectRepository(project) });
+  const open = answer.ok && new Map(answer.changeRequests.map(request => [normalizeReference(request.url), request]));
+  await checkStalls(project, open, now());
   // The reading has logged why. A failed check changes nothing (REQ-02).
-  if (!answer.ok) return;
+  if (!open) return;
 
-  const open = new Map(answer.changeRequests.map(request => [normalizeReference(request.url), request]));
   const conflicting = [...open].filter(([, request]) => request.mergeState === 'conflicting');
   if (conflicting.length === 0 && Object.keys(await readConflicts(project)).length === 0) return;
 
@@ -195,6 +198,33 @@ async function checkProject(project, { read = readChangeRequests, now = Date.now
       console.error(`[conflict] ${project}: ${request.url} on ${item.full.id} was not finished (${err.message}) — the next check tries again`);
     }
   }
+}
+
+// Delivery Monitoring REQ-01: both stall checks, at every check of the project.
+// `open` is false when the source could not be read, and the verifications,
+// which only Core knows, are still checked. An error stops neither the other
+// check nor Conflict Recovery.
+async function checkStalls(project, open, at) {
+  const attempt = async (name, run) => {
+    try {
+      await run();
+    } catch (err) {
+      console.error(`[stalls] ${project}: ${name} could not be checked (${err.message}) — the next check tries again`);
+    }
+  };
+  await attempt('stalls', async () => {
+    await admission.rebuildNow(project);
+    // The holds first: stallChecks.js's checkVerifications says why.
+    const holds = await admission.readHolds(project);
+    const items = await readItemsInFlight(project);
+    await attempt('verifications', () => stallChecks.checkVerifications(project, { items, holds, now: at }));
+    if (!open) return;
+    const matched = [...open]
+      .map(([url, request]) => ({ url, request, item: firstRecorder(items, url) }))
+      .filter(({ item }) => item)
+      .map(({ url, request, item }) => ({ url, request, full: item.full }));
+    await attempt('pull request builds', () => stallChecks.checkPullRequestBuilds(project, { matched, holds, now: at }));
+  });
 }
 
 // REQ-06: a record ends when its pull request reads mergeable or is no longer
@@ -315,9 +345,10 @@ function comment(full, sourceMessageId, text) {
   });
 }
 
-// REQ-01: the timer over every registered project. Returns `{ stop }`.
-function startConflictChecks() {
-  return startChangeRequestChecks({ projects: () => registry.getProjectNames(), check: name => checkProject(name) });
+// REQ-01: the timer over every registered project. `options` are checkProject's,
+// for tests. Returns `{ stop }`.
+function startConflictChecks(options) {
+  return startChangeRequestChecks({ projects: () => registry.getProjectNames(), check: name => checkProject(name, options) });
 }
 
 // ---------------------------------------------------------------------------
