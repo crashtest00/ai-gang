@@ -203,6 +203,19 @@ class WorkItemAdminForm(forms.ModelForm):
     def clean_external_key(self):
         return self.cleaned_data.get('external_key') or None
 
+    def clean_assignee_agent_id(self):
+        """BF-065: the store's assignment handler sets an agent assignee but
+        has no operation that clears one, so `save_model` cannot apply a
+        cleared Agent Assignee. Refused here, as an error on the field,
+        rather than dropped from the save without a word. `self.instance`
+        is still the stored row at this point: `_post_clean` copies the
+        form's values onto it only after the `clean_<field>` methods run."""
+        value = self.cleaned_data.get('assignee_agent_id')
+        if not value and not self.instance._state.adding and self.instance.assignee_agent_id:
+            raise forms.ValidationError(
+                'An agent assignee can be changed here but not cleared.', code='assignee_clear_refused')
+        return value
+
 
 NON_GATED_FIELDS = ('display_name', 'description', 'priority', 'writes_files', 'writes_services', 'external_key')
 
