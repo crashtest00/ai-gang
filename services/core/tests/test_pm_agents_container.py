@@ -134,6 +134,7 @@ def test_the_credentials_are_mounted_beneath_the_root_only_directory_and_copied_
     block = _pm_agents_block()
     assert re.search(r'^      - \.\./pm-agents/credentials:/run/pm-agents-source/library:ro$', block, re.M)
     assert re.search(r'^      - \.\./pm-agents/harness:/run/pm-agents-source/harness:ro$', block, re.M)
+    assert re.search(r'^      - \.\./memory/credentials:/run/pm-agents-source/memory:ro$', block, re.M)
     assert re.search(r'^      - \.\./scrummaster/config:/app/config:ro$', block, re.M)
     assert re.search(r'^    tmpfs:\n      - /run/secrets:mode=0755$', block, re.M)
     # Nothing else reaches /run/secrets from the host.
@@ -459,7 +460,7 @@ def test_the_entrypoint_refuses_a_project_name_that_is_not_a_plain_name(tmp_path
 
 # ------------------------------------------------------ the credential copy
 
-def _run_copy(tmp_path, library_files, harness_files, core_tokens=None):
+def _run_copy(tmp_path, library_files, harness_files, core_tokens=None, memory_files=None):
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir()
     owners = tmp_path / 'owners.log'
@@ -483,6 +484,13 @@ def _run_copy(tmp_path, library_files, harness_files, core_tokens=None):
                 (library_src / 'core-tokens' / name).symlink_to(value)
             else:
                 (library_src / 'core-tokens' / name).write_text(value)
+    if memory_files is not None:
+        (tmp_path / 'memory').mkdir()
+        for name, value in memory_files.items():
+            if isinstance(value, Path):
+                (tmp_path / 'memory' / name).symlink_to(value)
+            else:
+                (tmp_path / 'memory' / name).write_text(value)
     library_dst, harness_dst = tmp_path / 'secrets' / 'library', tmp_path / 'secrets' / 'harness'
     result = subprocess.run(
         [str(PM_AGENTS / 'copy-credentials'), str(PM_AGENTS / 'agents'), str(library_src), str(library_dst),
@@ -543,6 +551,52 @@ def test_a_start_with_no_core_tokens_directory_leaves_an_empty_core_secrets_dire
     assert result.returncode == 0, result.stderr
     core_dst = library_dst.parent / 'core'
     assert core_dst.is_dir() and list(core_dst.iterdir()) == []
+
+
+def test_each_memory_credential_is_copied_for_its_agents_user_alone(tmp_path):
+    """Agent Memory Query REQ-04: memory/<agent id>, beside the library
+    source, becomes /run/secrets/memory/<agent id> under the library
+    credential's rules, by the same six arguments."""
+    result, calls, library_dst, _ = _run_copy(
+        tmp_path, {'pm-drafting-agent': 'library-token\n'}, {'HARNESS_CREDENTIAL': 'harness-value\n'},
+        memory_files={'pm-drafting-agent': 'drafting-memory\n', 'pm-adjudicating-agent': 'adjudicating-memory\n',
+                      'refinement-agent': 'not a pm agent\n'})
+    assert result.returncode == 0, result.stderr
+    memory_dst = library_dst.parent / 'memory'
+    assert sorted(p.name for p in memory_dst.iterdir()) == ['pm-adjudicating-agent', 'pm-drafting-agent']
+    assert stat.S_IMODE(memory_dst.stat().st_mode) == 0o755
+    for agent, value in (('pm-drafting-agent', 'drafting-memory\n'), ('pm-adjudicating-agent', 'adjudicating-memory\n')):
+        assert (memory_dst / agent).read_text() == value
+        assert stat.S_IMODE((memory_dst / agent).stat().st_mode) == 0o400
+        assert f'chown {agent} {memory_dst}/{agent}.new' in calls
+    # The two credentials do not mix.
+    assert (library_dst / 'pm-drafting-agent').read_text() == 'library-token\n'
+    assert 'drafting-memory' not in result.stdout + result.stderr
+
+
+def test_a_missing_or_linked_memory_credential_is_reported_and_the_other_agents_is_copied(tmp_path):
+    target = tmp_path / 'elsewhere'
+    target.write_text('a file the link points at\n')
+    result, _, library_dst, _ = _run_copy(
+        tmp_path, {'pm-drafting-agent': 'library-token\n'}, {'HARNESS_CREDENTIAL': 'harness-value\n'},
+        memory_files={'pm-drafting-agent': target, 'pm-adjudicating-agent': 'adjudicating-memory\n'})
+    assert result.returncode == 0, result.stderr
+    assert [p.name for p in (library_dst.parent / 'memory').iterdir()] == ['pm-adjudicating-agent']
+    assert 'no memory credential for pm-drafting-agent' in result.stderr
+    assert 'no memory credential for pm-adjudicating-agent' not in result.stderr
+
+
+def test_a_start_with_no_memory_source_directory_still_copies_every_other_credential(tmp_path):
+    result, _, library_dst, harness_dst = _run_copy(
+        tmp_path, {'pm-drafting-agent': 'library-token\n'}, {'HARNESS_CREDENTIAL': 'harness-value\n'},
+        core_tokens={'alpha': 'alpha-token\n'})
+    assert result.returncode == 0, result.stderr
+    assert list((library_dst.parent / 'memory').iterdir()) == []
+    for agent in ('pm-drafting-agent', 'pm-adjudicating-agent'):
+        assert f'no memory credential for {agent}' in result.stderr
+    assert [p.name for p in library_dst.iterdir()] == ['pm-drafting-agent']
+    assert [p.name for p in (library_dst.parent / 'core').iterdir()] == ['alpha']
+    assert [p.name for p in harness_dst.iterdir()] == ['HARNESS_CREDENTIAL']
 
 
 def test_the_install_passes_the_same_six_arguments_and_the_image_carries_tini():

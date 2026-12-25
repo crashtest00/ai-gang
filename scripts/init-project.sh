@@ -986,6 +986,8 @@ services:
       # Each writer's own repository, /trees/<thread id>, beside src.
       - ./trees:/trees
       - ../../setup:/agent-docs:ro
+      # The agents' memory credentials, one file per agent id.
+      - ../../services/memory/credentials:/run/secrets/memory:ro
       # The agent harness's session folder, and nothing else of its
       # configuration: this project's subdirectory of the shared harness
       # volume, which Memory copies every session from.
