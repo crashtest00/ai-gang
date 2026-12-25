@@ -129,6 +129,13 @@ class ReleaseGateError(Exception):
         self.outstanding = outstanding
 
 
+class ExpectedStatusMismatchError(Exception):
+    """projection-integrity.md REQ-08 — a transition named the status it
+    expects, and the work item is at another one. Its own code tells a
+    caller that lost a race from one that sent bad input."""
+    code = 'EXPECTED_STATUS_MISMATCH'
+
+
 def write_outbox_event(*, project: Optional[str] = None, event_type: Optional[str] = None,
                        work_item_id: Optional[str] = None, payload: Optional[dict] = None,
                        stream: Optional[str] = None, envelope: Optional[dict] = None) -> str:
@@ -798,9 +805,24 @@ def check_release_request(item: WorkItem, *, source_message_id: Optional[str]) -
     )
 
 
+def _assert_expected_status(item: WorkItem, new_status: str, expected_status: Optional[str]) -> None:
+    """projection-integrity.md REQ-08: refuse a transition whose caller
+    expects a status the item is not at. An item already at the requested
+    status is never refused here, whatever was expected, so a command that is
+    delivered again after it succeeded ends as "no change" (REQ-09). Statuses
+    are compared as stored, custom ones included."""
+    if expected_status is None or item.status in (new_status, expected_status):
+        return
+    raise ExpectedStatusMismatchError(
+        f'{item.id} cannot transition to "{new_status}" — its status is "{item.status}", '
+        f'not the expected "{expected_status}"',
+    )
+
+
 def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = None,
                        origin: str = write_gate.Origins.DIRECT,
-                       completion_key: Optional[str] = None):
+                       completion_key: Optional[str] = None,
+                       expected_status: Optional[str] = None):
     """`origin` per write_gate.Origins — webhook_consumer.py passes
     JIRA_WEBHOOK after its own pre-validation; direct callers
     (Streams commands, admin UI in local mode) pass DIRECT/ADMIN_UI.
@@ -828,7 +850,19 @@ def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = N
     publishers, and a Jira status echo must not publish a second event.
     This keys on the origin, not the mode: `JIRA_WEBHOOK` reaches here only
     for a project in Jira mode (`webhook_consumer.py` only passes it after
-    its own mode check)."""
+    its own mode check).
+
+    `expected_status`, when given, is the status the caller believes the item
+    is at (projection-integrity.md REQ-08). It is compared here, before the
+    release gate, because that gate posts a comment, and again in
+    `_transition_status_core` under the row lock, which decides a race. On
+    `push` only this first comparison applies: nothing is locked, and an item
+    already at the requested status is still pushed.
+
+    A recorded transition returns the work item, whose `status_changed`
+    attribute says whether this call changed the status (REQ-09). It is a
+    plain attribute of the returned object, not a column. A pushed one
+    returns the posted result, which carries no such flag."""
     item = get_work_item(work_item_id)
     if not item:
         raise ValidationError(f'transitionStatus: no work item {work_item_id}')
@@ -836,6 +870,8 @@ def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = N
     verdict = write_gate.route(item.project, origin)
     if verdict == write_gate.REFUSE:
         write_gate.refuse(origin, 'changing a work item\'s status')
+
+    _assert_expected_status(item, new_status, expected_status)
 
     if (item.type == 'release' and item.status == 'proposed' and new_status == 'in-progress'
             and origin != write_gate.Origins.JIRA_WEBHOOK):
@@ -851,7 +887,8 @@ def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = N
         _validate_transition(item, new_status)
         return jira_writer.push_status(item, new_status, completion_key=completion_key)
 
-    return _transition_status_core(work_item_id, new_status, actor=actor, origin=origin)
+    return _transition_status_core(work_item_id, new_status, actor=actor, origin=origin,
+                                    expected_status=expected_status)
 
 
 def _validate_transition(item: WorkItem, new_status: str) -> dict:
@@ -906,11 +943,13 @@ def _validate_transition(item: WorkItem, new_status: str) -> dict:
 
 @transaction.atomic
 def _transition_status_core(work_item_id, new_status: str, *, actor: Optional[str] = None,
-                             origin: str = write_gate.Origins.DIRECT) -> WorkItem:
+                             origin: str = write_gate.Origins.DIRECT,
+                             expected_status: Optional[str] = None) -> WorkItem:
     item = WorkItem.objects.select_for_update().filter(id=work_item_id).first()
     if not item:
         raise ValidationError(f'transitionStatus: no work item {work_item_id}')
 
+    _assert_expected_status(item, new_status, expected_status)
     validity = _validate_transition(item, new_status)
 
     changed = _apply_status_change(item, new_status, actor or 'system', origin)
@@ -929,7 +968,9 @@ def _transition_status_core(work_item_id, new_status: str, *, actor: Optional[st
         if kind:
             publish_release_event(item, kind, stream_project=item.project)
 
-    return get_work_item(work_item_id)
+    result = get_work_item(work_item_id)
+    result.status_changed = changed is not None
+    return result
 
 
 # ---------------------------------------------------------------------------

@@ -36,6 +36,9 @@ PERMANENT_REJECTION_CODES = {
     # does not exist yet (MATERIALIZATION_UNKNOWN_BLOCKER) is deliberately
     # not here: it is retried, and `_on_exhausted` reports the last failure.
     'MATERIALIZATION_FOREIGN_BLOCKER', 'MATERIALIZATION_EXISTING_ITEM',
+    # projection-integrity.md REQ-08 — the item moved on before this command
+    # was applied; trying it again cannot bring the expected status back.
+    'EXPECTED_STATUS_MISMATCH',
 }
 
 
@@ -89,8 +92,16 @@ def handle_command(envelope: dict[str, Any]) -> Any:
         return store.assign_work_item(payload['workItemId'], payload.get('agentId'), user=user, actor=actor,
                                        origin=write_gate.Origins.DIRECT, completion_key=message_id)
     if command == 'transitionStatus':
-        return store.transition_status(payload['workItemId'], payload['status'], actor=actor,
-                                        origin=write_gate.Origins.DIRECT, completion_key=message_id)
+        result = store.transition_status(payload['workItemId'], payload['status'], actor=actor,
+                                          origin=write_gate.Origins.DIRECT, completion_key=message_id,
+                                          expected_status=payload.get('expectedStatus'))
+        # projection-integrity.md REQ-09: a command has no answer, so a
+        # repeated status is reported here. A pushed one returns a dict,
+        # which carries no flag and is not reported.
+        if getattr(result, 'status_changed', None) is False:
+            logger.info('[command] transitionStatus %s: %s is already at "%s" — no change',
+                        message_id, result.id, result.status)
+        return result
     if command == 'attachArtifact':
         return store.attach_artifact(payload['workItemId'], payload['artifactType'], payload['reference'], actor=actor)
     if command == 'appendComment':
