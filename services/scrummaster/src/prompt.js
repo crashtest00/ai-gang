@@ -176,7 +176,7 @@ function buildRetryPrompt(issue, agent, evidence, task, message, retrieved) {
     lines.push(evidence.failure_log || evidence.failed_stage
       ? `Fix the failure shown above. First check whether your pull request is still open.`
       : `Diagnose the failure and fix it. First check whether your pull request is still open.`);
-    lines.push(`- If it is still open: push the fix to the same branch/PR.`);
+    lines.push(`- If it is still open: push the fix to the same branch/PR, and report \`completed\` with that PR through a2a-submit when you are done.`);
     lines.push(`- If it has already merged (the failure is on the post-merge dev build): there is no open PR to push to. ${NEW_PR_STEPS}`);
   } else if (evidence?.kind === 'merge_conflict') {
     // Conflict Recovery REQ-05. The pull request is open, so none of the other
@@ -212,6 +212,22 @@ function buildRetryPrompt(issue, agent, evidence, task, message, retrieved) {
   return withDispatchHeader(issue, lines.join('\n'));
 }
 
+// The last section of a re-prompt (Delivery Monitoring REQ-04), after the
+// prompt the ended session had.
+function withLastSessionSection(prompt) {
+  return [
+    prompt.trimEnd(),
+    '',
+    '## YOUR LAST SESSION DID NOT REPORT',
+    'Your last session on this ticket had the instructions above, and it ended without submitting anything through a2a-submit. Nobody can see what it did.',
+    '- First check what is already done: your branch, its commits and any pull request you opened.',
+    '- If the work is finished, do not do it again. Report it now through a2a-submit.',
+    '- If it is not finished, finish it, and then report it through a2a-submit.',
+    '- If you cannot finish it, report `input-required` and say what you need.',
+    '',
+  ].join('\n');
+}
+
 // The leading `## DISPATCH` block, on every dispatch (Agent Definitions §4,
 // REQ-09): the resolved terms the subscriber's launch applies. It is the
 // prompt's very first line, before anything taken from a work item, and it
@@ -237,7 +253,7 @@ function buildRetryPrompt(issue, agent, evidence, task, message, retrieved) {
 //              (Quality Engineer REQ-02)
 //
 // `issue.dispatch` is dispatchResolver.resolveDispatch's `dispatch`, which
-// dispatchConsumer.prepareDispatch sets on every one of the four dispatch
+// dispatchConsumer.prepareDispatch sets on every one of the dispatch
 // paths before the prompt is built. A prompt built outside a dispatch (the
 // retrieval evaluation's, evaluation/run.js) has none and carries no block;
 // no such prompt reaches an agent's stream.
@@ -484,4 +500,4 @@ function buildRetrievedSection(retrieved) {
   return lines;
 }
 
-module.exports = { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt, buildRetrievedSection };
+module.exports = { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt, withLastSessionSection, buildRetrievedSection };

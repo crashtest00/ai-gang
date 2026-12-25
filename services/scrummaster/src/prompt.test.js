@@ -18,7 +18,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt } = require('./prompt');
+const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt, withLastSessionSection } = require('./prompt');
 
 const AGENT = { displayName: 'Backend Agent', instructionPaths: ['/agent-docs/modules/core/instructions/backend-agent.md'] };
 const TASK = { id: 'task-1', contextId: 'ctx-1' };
@@ -313,6 +313,23 @@ test('pipeline_failure retry prompt keeps same branch/PR only for a still-open P
 
 // BF-027: a failed build's stage and log tail are in the prompt, and the
 // instruction no longer asks the agent to find what it was already given.
+test('Delivery Monitoring REQ-04: the pipeline_failure retry prompt asks for a report on a pull request that is still open', () => {
+  const prompt = buildRetryPrompt(
+    baseIssue(), AGENT, { kind: 'pipeline_failure', build_url: 'http://j/1', build_number: '7' }, TASK, MESSAGE);
+  assert.match(prompt, /- If it is still open: push the fix to the same branch\/PR, and report `completed` with that PR through a2a-submit when you are done\.\n/);
+});
+
+test('Delivery Monitoring REQ-04: the section a re-prompt adds follows the whole prompt, which it leaves as it was', () => {
+  const prompt = buildTaskPrompt(baseIssue(), AGENT, { task: TASK, message: MESSAGE });
+  const again = withLastSessionSection(prompt);
+  assert.ok(again.startsWith(`${prompt.trimEnd()}\n\n## YOUR LAST SESSION DID NOT REPORT\n`));
+  const section = again.slice(prompt.trimEnd().length);
+  for (const words of [/ended without submitting anything through a2a-submit/, /check what is already done: your branch, its commits and any pull request/,
+    /If the work is finished, do not do it again\. Report it now/, /If it is not finished, finish it, and then report it/, /report `input-required`/]) {
+    assert.match(section, words);
+  }
+});
+
 test('pipeline_failure retry prompt carries the failing stage and the log tail', () => {
   const prompt = buildRetryPrompt(
     baseIssue(), AGENT,
