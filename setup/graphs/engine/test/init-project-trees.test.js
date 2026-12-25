@@ -50,6 +50,12 @@ function makeEnv() {
     HQ_ENV: path.join(root, 'nonexistent.env'),
     VERTAIR_CONFIG_FILE: platform,
     VERTAIR_CORE_TOKENS_DIR: path.join(root, 'core-tokens'),
+    // Setup commits the new project's files, and this host may have no git
+    // identity of its own.
+    GIT_AUTHOR_NAME: 'Vertair Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Vertair Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
   };
   const projectDir = path.join(projectsDir, 'trees-project');
   return { root, env, config, projectDir, compose: path.join(projectDir, 'docker-compose.yml') };
