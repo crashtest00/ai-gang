@@ -153,12 +153,12 @@ function prepareRun({ realTool, stubExitsFor = [] }) {
 
 function runLoop(run, {
   pullRequests, buildUrl = 'https://ci.test/job/dev/42/', failedStage, jenkinsHome, jobName,
-  failureText = 'Pipeline failed on the post-merge dev build.', checkoutFailed,
+  failureText = 'Pipeline failed on the post-merge dev build.', checkoutFailed, cwd = run.dir,
 }) {
   fs.writeFileSync(run.publishLog, '');
   fs.rmSync(`${run.publishLog}.payloads`, { force: true });
   const result = spawnSync('sh', ['-xe', run.script], {
-    cwd: run.dir,
+    cwd,
     encoding: 'utf8',
     env: {
       PATH: `${run.bin}:${process.env.PATH}`,
@@ -525,4 +525,87 @@ test('BF-057: a build that got past checkout does not have ERROR lines appended 
   });
   assert.equal(result.status, 0, result.output);
   assert.equal(result.payloads[0].failure_text, text);
+});
+
+// The review of PR #279: when the declarative checkout fails, Jenkins runs
+// `post` outside the agent (pipeline-model-definition's ModelInterpreter runs
+// it from its `finally`, after inDeclarativeAgent has released the node), so a
+// workspace step there has no node, and the `environment` directive -- applied
+// inside the agent -- has not set PROJECT_NAME either.
+
+// The body of the `if (checkoutFailed) {` branch and of its `else`.
+function checkoutBranches(code) {
+  const at = code.search(/if \(checkoutFailed\) \{\s*node \{/);
+  assert.notEqual(at, -1, 'the handler branches on checkoutFailed to choose where the publish runs');
+  const failed = blockBodyAt(code, at);
+  const afterFailed = code.indexOf(failed, at) + failed.length + 1;
+  const rest = code.slice(afterFailed);
+  assert.match(rest, /^\s*else \{/, 'the branch has an else');
+  return { failed, ordinary: blockBodyAt(code, afterFailed) };
+}
+
+test('BF-057: a checkout failure runs the publish inside node, and every other build runs it directly', () => {
+  const at = POST_BLOCK_CODE.indexOf('def publishRetry = {');
+  assert.notEqual(at, -1, 'the publish is held in one closure');
+  const publish = blockBodyAt(POST_BLOCK_CODE, at);
+  assert.ok(publish.includes("sh '''"), 'the closure holds the shell');
+  assert.ok(publish.includes('fileExists(env.RETRY_FAILURE_MARKER)'), 'and the marker check');
+  assert.ok(publish.includes("currentBuild.result = 'UNSTABLE'"), 'and the UNSTABLE result');
+
+  // Written once: one shell and one marker check in the whole handler.
+  assert.equal(POST_BLOCK_CODE.split("sh '''").length - 1, 1, 'the publish shell is not duplicated');
+  assert.equal(POST_BLOCK_CODE.split('fileExists(env.RETRY_FAILURE_MARKER)').length - 1, 1);
+
+  const { failed, ordinary } = checkoutBranches(POST_BLOCK_CODE);
+  const nodeAt = failed.search(/\bnode \{/);
+  assert.notEqual(nodeAt, -1, 'the checkout-failure path allocates a node');
+  assert.equal(blockBodyAt(failed, nodeAt).trim(), 'publishRetry()', 'and runs the publish inside it');
+  assert.equal(ordinary.trim(), 'publishRetry()', 'a build that reached a stage runs it directly');
+  assert.doesNotMatch(ordinary, /\bnode\b/, 'with no second node');
+  assert.equal(POST_BLOCK_CODE.match(/\bnode \{/g).length, 1, 'node is allocated on the checkout-failure path only');
+
+  // The closure is defined and called inside the timeout, so waiting for an
+  // executor is bounded too.
+  const bounded = blockBodyAt(POST_BLOCK_CODE, POST_BLOCK_CODE.search(/timeout\(time: \d+, unit: 'MINUTES'\)/));
+  assert.ok(bounded.includes('def publishRetry = {') && bounded.includes('node {'),
+    'the closure and the node allocation are both inside the timeout');
+});
+
+test('BF-057: the project name reaches a publish that runs outside the agent', () => {
+  const pipelineAt = TEMPLATE.indexOf('\npipeline {');
+  assert.notEqual(pipelineAt, -1);
+  const head = TEMPLATE.slice(0, pipelineAt).split('\n').filter(line => !line.trim().startsWith('//')).join('\n');
+  assert.match(head, /^def projectName = 'TODO_PROJECT_NAME'$/m,
+    'the name is set once, above the pipeline, where `post` can read it without the agent');
+  const environment = TEMPLATE.slice(TEMPLATE.indexOf('environment {'), TEMPLATE.indexOf('stages {'));
+  assert.match(environment, /PROJECT_NAME = "\$\{projectName\}"/, 'the stages read the same value');
+  assert.doesNotMatch(TEMPLATE, /PROJECT_NAME = 'TODO_PROJECT_NAME'/, 'no second copy of the name');
+  const publish = blockBodyAt(POST_BLOCK_CODE, POST_BLOCK_CODE.indexOf('def publishRetry = {'));
+  assert.match(publish, /withEnv\(\[\s*"PROJECT_NAME=\$\{projectName\}"/,
+    'the publish passes the name itself, since env.PROJECT_NAME is unset after a failed checkout');
+});
+
+test('BF-057: the publish needs no file from the repository, so an empty workspace is enough', () => {
+  // Every file the shell names is absolute or comes from the environment:
+  // the publish tool under /agent-docs, the log under JENKINS_HOME, and the
+  // marker it creates itself.
+  const script = postFailureShellScript();
+  for (const [, file] of script.matchAll(/node (\S+)/g)) {
+    assert.ok(file.startsWith('/agent-docs/'), `the shell runs ${file}, which is not from the repository`);
+  }
+  // Executed in a directory that holds nothing, as a failed checkout leaves it.
+  const run = prepareRun({ realTool: false });
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-retry-empty-'));
+  runDirs.push(empty);
+  const jenkinsHome = path.join(run.dir, 'jenkins_home');
+  writeBuildLog(jenkinsHome, 'p/PR-7', 42, checkoutFailureLog());
+  const result = runLoop(run, {
+    pullRequests: [PR_7], jenkinsHome, jobName: 'p/PR-7', checkoutFailed: true,
+    failedStage: 'Declarative: Checkout SCM', cwd: empty,
+    failureText: 'Pipeline failed at checkout, before its first stage, on the PR build (PR #7, feature/x).',
+  });
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.marker, null, result.output);
+  assert.deepEqual(result.payloads.map(p => p.pull_requests), [[PR_7]]);
+  assert.deepEqual(fs.readdirSync(empty), [], 'and leaves nothing behind there on success');
 });
