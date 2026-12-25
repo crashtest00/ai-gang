@@ -5,7 +5,8 @@ const axios = require('axios');
 // dev → beta promotion is no longer triggered here — it happens automatically,
 // per-project, inside each project's own Jenkinsfile pipeline on merge to `dev`.
 // ScrumMaster's role in the release
-// flow is now limited to the three jobs below, all fired from a Release work item.
+// flow is now limited to the three release jobs below, all fired from a Release work item.
+// The fourth job builds a pull request again (Delivery Monitoring REQ-07).
 
 // How long a trigger request may wait for Jenkins to answer. axios sets no
 // timeout of its own, so a CI server that accepts the connection and never
@@ -67,4 +68,22 @@ async function triggerPreviewTeardown(ref, projectName) {
   console.log(`[jenkins] Triggered release-preview-teardown for ${_refLabel(ref)} (${projectName})`);
 }
 
-module.exports = { TRIGGER_TIMEOUT_MS, triggerReleaseCandidate, triggerProductionPromote, triggerPreviewTeardown };
+// Fired when the infrastructure failed a pull request's build (Delivery
+// Monitoring REQ-07, rebuilds.js). Jenkins starts that pull request's build
+// again. `buildUrl` is the failed build's address, from which the job finds the
+// build to start. An unknown value is sent as an empty string.
+async function triggerPullRequestRebuild({ projectName, changeId, changeUrl, headCommit, buildUrl, failedStage }) {
+  await invoke('pull-request-rebuild', {
+    projectName, changeId, changeUrl,
+    headCommit: headCommit || '', buildUrl: buildUrl || '', failedStage: failedStage || '',
+  });
+  console.log(`[jenkins] Triggered pull-request-rebuild for ${changeUrl} (${projectName})`);
+}
+
+module.exports = {
+  TRIGGER_TIMEOUT_MS,
+  triggerReleaseCandidate,
+  triggerProductionPromote,
+  triggerPreviewTeardown,
+  triggerPullRequestRebuild,
+};

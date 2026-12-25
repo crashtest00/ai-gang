@@ -21,16 +21,18 @@ const canonicalWorkItems = require('./canonicalWorkItems');
 // compares versions (Agent Definitions REQ-07); a test that needs one mocks it.
 canonicalWorkItems.getA2ATask = async () => null;
 const handlers = require('./handlers');
+const jenkins = require('./jenkins');
 const taskStore = require('./a2a/taskStore');
 const { newMessageId, newArtifactId } = require('./a2a/ids');
 const { buildTextPart, buildDataPart, buildMessage, buildTask, buildArtifact } = require('./a2a/parts');
 const { buildTaskPrompt } = require('./prompt');
-const { fromStreamFields } = require('./envelope');
+const { buildEnvelope, KIND, fromStreamFields, toStreamFields } = require('./envelope');
 const {
   _handleA2ASubmission: handleA2ASubmission,
   _handlePipelineRetry: handlePipelineRetry,
   _handleTaskStatus: handleTaskStatus,
   _dispatchGatewayOperation: dispatchGatewayOperation,
+  _gatewayConsumerOptions: gatewayConsumerOptions,
 } = require('./gateway');
 
 // The A2A Task id is the work item's canonical id, in every mode (REQ-06).
@@ -1179,6 +1181,100 @@ function useRetryRedis(t) {
   t.mock.method(canonicalWorkItems, 'publishCommand', async () => ({ deduped: false }));
   return keys;
 }
+
+// Delivery Monitoring REQ-07: the build's own mark for a failure of the
+// infrastructure. rebuilds.test.js has the rows of the re-run record.
+const MARKED_FAILURE = {
+  type: 'pipeline_retry', pull_requests: ['https://github.com/org/repo/pull/7'], infrastructure: true,
+  head_commit: 'a'.repeat(40), build_url: 'https://jenkins.example.com/job/hello-world/job/PR-7/3/', failed_stage: 'Resolve',
+};
+
+test('Delivery Monitoring REQ-07: a marked pipeline_retry dispatches nobody and leaves no hold, conflict record, repair mark or dedupe key', async (t) => {
+  const keys = useRetryRedis(t);
+  const triggers = [];
+  t.mock.method(jenkins, 'triggerPullRequestRebuild', async trigger => { triggers.push(trigger); });
+  const commands = [];
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload) => { commands.push(payload); });
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => assert.fail('no work item is read'));
+  t.mock.method(handlers, 'dispatchTask', async () => assert.fail('nobody is dispatched'));
+
+  // The build's own message twice, and one that also names a work item.
+  for (const over of [{}, {}, { workItemId: WORK_ITEM_ID, head_commit: 'b'.repeat(40) }]) {
+    const env = retryEnvelope({ ...MARKED_FAILURE, ...over });
+    await dispatchGatewayOperation(env, PROJECT_NAME);
+  }
+
+  assert.equal(triggers.length, 2, 'one re-run for each head commit');
+  assert.deepEqual(commands.map(command => command.command), ['recordPipelineFailure']);
+  assert.deepEqual([...keys.keys()], ['vertair:dispatch:reruns:hello-world'], 'the re-run record is all that is written');
+});
+
+test('Delivery Monitoring REQ-07: an unmarked failure of the re-run build dispatches the owner once', async (t) => {
+  useRetryRedis(t);
+  t.mock.method(jenkins, 'triggerPullRequestRebuild', async () => {});
+  t.mock.method(canonicalWorkItems, 'getWorkItem', async () => ({
+    id: WORK_ITEM_ID, project: PROJECT_NAME, status: 'in-review', assignee_agent_id: 'backend-agent',
+    display_name: 'A task', comments: [], history: [], artifacts: [],
+  }));
+  t.mock.method(canonicalWorkItems, 'getMode', async () => ({ project: PROJECT_NAME, mode: 'local', jiraProjectKey: null }));
+  const relays = [];
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload) => {
+    if (payload.command === 'recordPipelineFailure') relays.push(payload);
+  });
+  const dispatched = [];
+  t.mock.method(handlers, 'dispatchTask', async (issueLike, agent) => { dispatched.push(agent.id); });
+
+  await dispatchGatewayOperation(retryEnvelope(MARKED_FAILURE), PROJECT_NAME);
+  assert.deepEqual([relays.length, dispatched.length], [0, 0]);
+
+  const { infrastructure, ...unmarked } = { ...MARKED_FAILURE, failed_stage: 'Test', build_url: 'https://jenkins.example.com/job/hello-world/job/PR-7/4/' };
+  await dispatchGatewayOperation(retryEnvelope(unmarked), PROJECT_NAME);
+  assert.equal(relays.length, 1, "Jenkins' own message goes to core, as before");
+  assert.equal('infrastructure' in relays[0], false);
+
+  // What core publishes for it, delivered twice.
+  const { command, actor, sourceMessageId, pull_requests, ...failure } = relays[0];
+  const fromCore = { ...failure, workItemId: WORK_ITEM_ID };
+  await dispatchGatewayOperation(retryEnvelope(fromCore), PROJECT_NAME);
+  await dispatchGatewayOperation(retryEnvelope(fromCore), PROJECT_NAME);
+  assert.deepEqual(dispatched, ['backend-agent']);
+});
+
+test('Delivery Monitoring REQ-07: a trigger refused until the stream gives up is reported to core once', async (t) => {
+  // The real consumer with the gateway's own options, on a Redis database of
+  // its own. Only the retry timing is changed.
+  const client = createRedisClient({ url: `redis://${TEST_REDIS.host}:${TEST_REDIS.port}`, database: 7 });
+  await client.connect();
+  await client.flushDb();
+  t.after(async () => { await client.flushDb(); await client.quit(); });
+  t.mock.method(redis, 'getClient', () => client);
+  let attempts = 0;
+  t.mock.method(jenkins, 'triggerPullRequestRebuild', async () => { attempts += 1; throw new Error('Jenkins is down'); });
+  const relays = [];
+  t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload) => { relays.push({ ...payload, attempts }); });
+
+  const stream = registry.gatewayStreamName(PROJECT_NAME);
+  const env = buildEnvelope({ kind: KIND.GATEWAY_OPERATION, project: PROJECT_NAME, taskId: null, contextId: null, payload: MARKED_FAILURE });
+  await client.xAdd(stream, '*', toStreamFields(env));
+  const consumer = streams.createConsumer(client, {
+    stream, group: registry.GATEWAY_GROUP, consumerName: 'c1', ...gatewayConsumerOptions(PROJECT_NAME),
+    blockMs: 50, retryDelayMs: 30, reclaimIntervalMs: 20,
+  });
+  await consumer.start();
+  try {
+    const settled = async () => relays.length > 0 && (await client.xPending(stream, registry.GATEWAY_GROUP)).pending === 0;
+    for (const end = Date.now() + 15000; Date.now() < end && !(await settled());) await new Promise(r => setTimeout(r, 20));
+  } finally {
+    await consumer.stop();
+  }
+
+  assert.equal(relays.length, 1);
+  assert.equal(relays[0].command, 'recordPipelineFailure');
+  assert.equal(relays[0].infrastructure, true);
+  assert.equal(relays[0].sourceMessageId, env.messageId);
+  assert.equal(relays[0].attempts, streams.DEFAULTS.maxAttempts, 'reported on the last attempt, not before it');
+  assert.equal(await client.xLen(streams.deadLetterStreamName(stream)), 0, 'the message was handled, not dead-lettered');
+});
 
 test("core's pipeline_retry redispatches the canonical work item's owner, once per (work item, build)", async (t) => {
   const keys = useRetryRedis(t);

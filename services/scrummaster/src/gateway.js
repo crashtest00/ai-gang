@@ -24,6 +24,7 @@ function dispatchModules() {
     dispatchConsumer: require('./dispatchConsumer'),
     buildRetryPrompt: require('./prompt').buildRetryPrompt,
     conflictRecovery: require('./conflictRecovery'),
+    rebuilds: require('./rebuilds'),
     admission: require('./admission'),
   };
 }
@@ -88,9 +89,17 @@ async function markDeadLetteredSubmissionFailed(envelope, projectName) {
 // streams.createConsumer with its own (fast) retry timing instead of
 // production's, while still exercising the real wiring rather than a
 // reimplementation of it.
+//
+// The handler is told when a delivery is the entry's last one: a re-run that
+// cannot be started is then reported instead of dead-lettered (Delivery
+// Monitoring REQ-07). The dead-letter hook is best effort, so it is not the
+// place for that report.
 function gatewayConsumerOptions(projectName) {
+  const { maxAttempts } = streams.DEFAULTS;
   return {
-    handler: envelope => handleGatewayEnvelope(envelope, projectName),
+    maxAttempts,
+    handler: (envelope, { attemptNumber } = {}) =>
+      handleGatewayEnvelope(envelope, projectName, { lastAttempt: attemptNumber >= maxAttempts }),
     onDeadLetter: envelope => markDeadLetteredSubmissionFailed(envelope, projectName),
   };
 }
@@ -163,7 +172,7 @@ async function stopGatewaySubscriber() {
 // without ever reaching a handler), then runs the operation exactly
 // once per messageId so a redelivered entry that already completed
 // doesn't repeat its side effects.
-async function handleGatewayEnvelope(envelope, projectName) {
+async function handleGatewayEnvelope(envelope, projectName, delivery) {
   const expectedProject = registry.normalizeProjectName(projectName);
   if (envelope.project !== expectedProject) {
     const err = new Error(
@@ -175,7 +184,7 @@ async function handleGatewayEnvelope(envelope, projectName) {
 
   const client = redis.getClient();
   const { duplicate, outcome } = await idempotency.once(client, 'gateway', envelope.messageId, () =>
-    dispatchGatewayOperation(envelope, projectName)
+    dispatchGatewayOperation(envelope, projectName, delivery)
   );
 
   if (duplicate) {
@@ -195,6 +204,8 @@ async function handleGatewayEnvelope(envelope, projectName) {
 //  - type=pipeline_retry: Jenkins-originated too, in two shapes on one
 //    stream — Jenkins' own, which is relayed to core, and core's own, which
 //    carries the canonical workItemId and is the one this service acts on.
+//    Jenkins' own with the mark `infrastructure` starts the build again first
+//    (Delivery Monitoring REQ-07).
 //  - type=late_branch_push: Jenkins-originated, relayed to core (Repository
 //    Hygiene REQ-04). ScrumMaster decides nothing about it and dispatches
 //    nobody.
@@ -207,7 +218,7 @@ async function handleGatewayEnvelope(envelope, projectName) {
 // their item as submitted for before anything decides whether to accept them
 // (Delivery Monitoring REQ-04). Jenkins' messages are no agent's, and mark
 // nothing.
-async function dispatchGatewayOperation(envelope, projectName) {
+async function dispatchGatewayOperation(envelope, projectName, delivery) {
   if (envelope.kind === KIND.TASK_STATUS) {
     return handleTaskStatus(envelope, projectName);
   }
@@ -224,7 +235,7 @@ async function dispatchGatewayOperation(envelope, projectName) {
   }
 
   if (msg.type === 'pipeline_retry') {
-    return handlePipelineRetry(msg, envelope, projectName);
+    return handlePipelineRetry(msg, envelope, projectName, delivery);
   }
 
   if (msg.type === 'late_branch_push') {
@@ -381,7 +392,7 @@ async function handleTaskStatus(envelope, projectName) {
 //  - **Jenkins'**, which carries the promoted pull requests and no canonical
 //    id, because the Jira-key regex that used to name a ticket is gone. It is
 //    relayed to core as `recordPipelineFailure`; ScrumMaster takes no action
-//    on it itself and looks nothing up.
+//    on it itself and looks nothing up, unless it is marked (see below).
 //  - **core's**, which carries the canonical `workItemId` core resolved from
 //    those pull requests. Only this one names a work item, and this is the
 //    one this service acts on: it redispatches the owner the canonical record
@@ -390,8 +401,21 @@ async function handleTaskStatus(envelope, projectName) {
 // v5.1 reduced this handler to logging the message, because it could not use
 // a tracker key to find anything and nothing supplied it with a canonical id.
 // It now has one.
-async function handlePipelineRetry(msg, envelope, projectName) {
+//
+// Jenkins' message with the mark `infrastructure` is not a failure of the
+// project's code, so it goes to rebuilds.js before anything else here: it
+// takes no dedupe key and dispatches nobody (Delivery Monitoring REQ-07).
+// `delivery.lastAttempt` is true when the stream will not deliver it again.
+async function handlePipelineRetry(msg, envelope, projectName, { lastAttempt = false } = {}) {
   const { workItemId, build_url, build_number, failed_stage, failure_log } = msg;
+
+  if (msg.infrastructure === true) {
+    return dispatchModules().rebuilds.handleInfrastructureFailure(projectName, msg, {
+      messageId: envelope.messageId,
+      lastAttempt,
+      relay: () => relayToCore('recordPipelineFailure', msg, envelope, projectName),
+    });
+  }
 
   if (!workItemId) {
     return relayToCore('recordPipelineFailure', msg, envelope, projectName);
