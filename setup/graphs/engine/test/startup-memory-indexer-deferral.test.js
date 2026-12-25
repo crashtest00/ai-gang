@@ -152,6 +152,42 @@ test("step 6 fails, by name, when memory-proposer's image does not build", () =>
   assert.match(result.stderr, /memory-proposer's image did not build/);
 });
 
+// On an upgrade the old version's memory-indexer is still running when step 6
+// begins. The `up` runs Memory's migrations, and after `index` 0005 the old
+// indexer's inserts fail and its failure handler deletes index units, so it
+// is stopped before that `up` (BF-084).
+test('step 6 stops the running memory-indexer before the `up` that runs the migrations', () => {
+  const env = makeEnv();
+  const result = runStep('start-memory.sh', env);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const memory = calls(env).filter((c) => c.cwd === 'services/memory');
+  const stop = memory.findIndex((c) => c.command === 'compose stop memory-indexer');
+  const up = memory.findIndex((c) => c.command.startsWith('compose up'));
+  assert.ok(stop >= 0, `step 6 must stop memory-indexer: ${JSON.stringify(memory)}`);
+  assert.ok(up >= 0, JSON.stringify(memory));
+  assert.ok(stop < up, 'memory-indexer is stopped before the `up` that runs the migrations, not after it');
+  assert.ok(memory.findIndex((c, i) => i > stop && c.command.includes('memory-indexer')) < 0,
+    'step 6 does not start memory-indexer again; step 9 does');
+});
+
+test('step 6 succeeds on a first install, where there is no memory-indexer to stop', () => {
+  // The stand-in answers `compose stop` with 0 whether or not a container
+  // exists, as Compose does for a service with no container.
+  const env = makeEnv({ stopped: HELD });
+  const result = runStep('start-memory.sh', env);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.ok(calls(env).some((c) => c.cwd === 'services/memory' && c.command === 'compose stop memory-indexer'));
+});
+
+test('step 6 fails, by name, before any migration runs, when memory-indexer cannot be stopped', () => {
+  const env = makeEnv({ failing: 'compose stop memory-indexer' });
+  const result = runStep('start-memory.sh', env);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /could not stop the running memory-indexer/);
+  assert.equal(memoryUps(env).length, 0, 'no `up`, so no migration, after a failed stop');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(env.VERTAIR_STATE_DIR, 'status.json'), 'utf8')).state, 'failed');
+});
+
 // The published image: pulled only when it is the image of the checkout's own
 // services/memory/proposer, else built.
 const PUBLISHED = 'ghcr.io/crashtest00/ai-gang/memory-proposer';
