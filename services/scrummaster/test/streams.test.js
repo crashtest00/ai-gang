@@ -289,6 +289,158 @@ test('a causally deferred entry does not consume its retry budget', async () => 
   assert.equal(health.retryCount, 0);
 });
 
+// BF-068: the lease. A running entry is held by heartbeats for leaseMs, an
+// entry whose consumer died is reclaimed only after leaseMs, and an entry
+// whose handler returned without settling it is due after retryDelayMs.
+
+test('an entry whose handler runs past retryDelayMs is not taken over by a second consumer', async () => {
+  const stream = 'test:lease-held';
+  await streams.publish(client, stream, envelope());
+
+  const timing = { leaseMs: 300, retryDelayMs: 50, reclaimIntervalMs: 30, blockMs: 100 };
+  const calls = [];
+  let release;
+  const running = new Promise(r => { release = r; });
+  const first = streams.createConsumer(client, {
+    stream,
+    group: 'g',
+    consumerName: 'c1',
+    // Runs well past retryDelayMs and past leaseMs too: only the heartbeat
+    // keeps the entry with c1.
+    handler: async () => { calls.push('c1'); await running; },
+    ...timing,
+  });
+  const second = streams.createConsumer(client, {
+    stream,
+    group: 'g',
+    consumerName: 'c2',
+    handler: async () => { calls.push('c2'); },
+    ...timing,
+  });
+  await first.start();
+  try {
+    await waitFor(() => calls.length === 1);
+    await second.start();
+    await sleep(timing.leaseMs * 3);
+    assert.deepEqual(calls, ['c1'], 'c2 must not take over an entry c1 is still running');
+    const [pending] = await client.xPendingRange(stream, 'g', '-', '+', 10);
+    assert.equal(pending.consumer, 'c1');
+    release();
+    await waitFor(async () => (await client.xPending(stream, 'g')).pending === 0);
+  } finally {
+    release();
+    await second.stop();
+    await first.stop();
+  }
+  assert.deepEqual(calls, ['c1']);
+});
+
+test('an entry whose consumer died is taken over after leaseMs and not before', async () => {
+  const stream = 'test:lease-dead';
+  await streams.ensureGroup(client, stream, 'g');
+  await streams.publish(client, stream, envelope());
+
+  // A consumer that takes the entry and dies: no handler, no heartbeat.
+  const deliveredAt = Date.now();
+  const read = await client.xReadGroup('g', 'dead', [{ key: stream, id: '>' }], { COUNT: 10 });
+  assert.equal(read[0].messages.length, 1);
+
+  const leaseMs = 600;
+  const handledAt = [];
+  const consumer = streams.createConsumer(client, {
+    stream,
+    group: 'g',
+    consumerName: 'c2',
+    handler: async () => { handledAt.push(Date.now()); },
+    leaseMs,
+    retryDelayMs: 50,
+    reclaimIntervalMs: 30,
+    blockMs: 100,
+  });
+  await consumer.start();
+  try {
+    await sleep(leaseMs / 2);
+    assert.equal(handledAt.length, 0, 'the entry must not be taken over before leaseMs');
+    await waitFor(() => handledAt.length === 1, { timeoutMs: leaseMs * 5 });
+    await waitFor(async () => (await client.xPending(stream, 'g')).pending === 0);
+  } finally {
+    await consumer.stop();
+  }
+  assert.ok(handledAt[0] - deliveredAt >= leaseMs, `taken over after ${handledAt[0] - deliveredAt} ms, before leaseMs`);
+});
+
+test('a failed entry is retried after retryDelayMs, not leaseMs', async () => {
+  const stream = 'test:lease-retry';
+  await streams.publish(client, stream, envelope());
+
+  const retryDelayMs = 200;
+  const calls = [];
+  const consumer = streams.createConsumer(client, {
+    stream,
+    group: 'g',
+    consumerName: 'c1',
+    handler: async (_e, { attemptNumber }) => {
+      calls.push({ at: Date.now(), attemptNumber });
+      if (calls.length === 1) throw new Error('transient');
+    },
+    leaseMs: 60 * 1000,
+    retryDelayMs,
+    reclaimIntervalMs: 30,
+    blockMs: 100,
+    maxAttempts: 3,
+  });
+  await consumer.start();
+  try {
+    await sleep(retryDelayMs / 2);
+    assert.equal(calls.length, 1, 'the failed entry must wait for retryDelayMs');
+    await waitFor(() => calls.length === 2, { timeoutMs: 5000 });
+    await waitFor(async () => (await client.xPending(stream, 'g')).pending === 0);
+  } finally {
+    await consumer.stop();
+  }
+  // The lease was refreshed just before the first call, so allow a few ms.
+  const gap = calls[1].at - calls[0].at;
+  assert.ok(gap >= retryDelayMs - 25, `retried after ${gap} ms, before retryDelayMs`);
+  assert.deepEqual(calls.map(c => c.attemptNumber), [1, 2]);
+  assert.equal(await client.hLen(`vertair:retryable:${stream}:g`), 0);
+});
+
+test('an entry deferred with retryWithoutAttempt is due after retryDelayMs, its attempt count unchanged', async () => {
+  const stream = 'test:lease-defer';
+  await streams.publish(client, stream, envelope());
+
+  const retryDelayMs = 200;
+  const calls = [];
+  const consumer = streams.createConsumer(client, {
+    stream,
+    group: 'g',
+    consumerName: 'c1',
+    handler: async (_e, { attemptNumber }) => {
+      calls.push({ at: Date.now(), attemptNumber });
+      if (calls.length === 1) throw Object.assign(new Error('not yet'), { retryWithoutAttempt: true });
+    },
+    leaseMs: 60 * 1000,
+    retryDelayMs,
+    reclaimIntervalMs: 30,
+    blockMs: 100,
+    maxAttempts: 1,
+  });
+  await consumer.start();
+  try {
+    await waitFor(() => calls.length === 1);
+    await waitFor(async () => (await client.hLen(`vertair:retryable:${stream}:g`)) === 1);
+    assert.equal(await client.hLen(`vertair:attempts:${stream}:g`), 0, 'the deferral uses up no attempt');
+    await waitFor(() => calls.length === 2, { timeoutMs: 5000 });
+    await waitFor(async () => (await client.xPending(stream, 'g')).pending === 0);
+  } finally {
+    await consumer.stop();
+  }
+  const gap = calls[1].at - calls[0].at;
+  assert.ok(gap >= retryDelayMs - 25, `retried after ${gap} ms, before retryDelayMs`);
+  assert.deepEqual(calls.map(c => c.attemptNumber), [1, 1], 'the attempt count is unchanged by the deferral');
+  assert.equal(await client.xLen(streams.deadLetterStreamName(stream)), 0);
+});
+
 test('replay resubmits a dead-lettered entry onto its original stream', async () => {
   const stream = 'test:replay';
   const original = envelope();
