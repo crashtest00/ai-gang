@@ -159,6 +159,18 @@ and paste into `.env`. Startup refuses a `.env` missing the credential
 your method requires, naming it. If `.env` carries both, Claude Code uses
 `ANTHROPIC_API_KEY` first, so comment out the one you are not using.
 
+To change the credential later, put the new value in `.env`. Then run the
+install again: `docker compose up --exit-code-from vertair`. The install
+updates the credential in the configured project only, the one
+`vertair.config.json` names, and recreates that project's container so it
+picks the new value up. It changes no other line of that project's `.env`,
+so a project's own `GH_TOKEN` stays as it is. Any other project keeps the
+old credential until you do two steps by hand:
+
+1. Edit `projects/<name>/.env` and set the credential's line to the new
+   value.
+2. Run `docker compose up -d` in `projects/<name>`.
+
 `.env` is where you put every secret. Startup copies the ones a service needs
 into that service's own `.env` (and the project's), each written
 owner-readable only; nothing else holds a copy.

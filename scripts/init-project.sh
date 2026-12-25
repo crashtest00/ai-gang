@@ -951,6 +951,60 @@ ENVFILE
     echo "     Repository access: this repo only"
     echo "     Required permissions: Contents (read/write), Pull requests (read/write), Commit statuses (read/write), Actions (read/write), Administration (read/write), Metadata (read)"
   fi
+else
+  # The project's .env already exists, so a credential changed since it was
+  # created would otherwise never reach the project: its agents would fail
+  # with a 401 while the install reported success. Only the Claude
+  # credential's line is touched. Every other line keeps its bytes and its
+  # order — GH_TOKEN included, since a project may carry its own GitHub
+  # token — and an empty value never replaces a stored one. The value is
+  # data: it is compared and written with printf '%s', never handed to
+  # sed, awk or a shell as a pattern or as code, and it is never printed.
+  # The file is rebuilt beside the original and moved over it in one step,
+  # created 0600 so it is never readable by anyone but its owner.
+  new_credential="${!CREDENTIAL_VAR:-}"
+  if [[ -n "$new_credential" && "$new_credential" == *$'\n'* ]]; then
+    echo "  ** $CREDENTIAL_VAR in $HQ_ENV spans more than one line — $PROJECT_DIR/.env was left unchanged."
+  elif [[ -n "$new_credential" ]]; then
+    stored_credential=""
+    stored_found=false
+    if stored_credential="$(read_env_value "$PROJECT_DIR/.env" "$CREDENTIAL_VAR")"; then
+      stored_found=true
+    fi
+    if [[ "$stored_found" != "true" || "$stored_credential" != "$new_credential" ]]; then
+      # The line read_env_value reads is the last match, so that is the
+      # line replaced; with no match the line is appended.
+      target_line=0
+      line_no=0
+      while IFS= read -r env_line || [[ -n "$env_line" ]]; do
+        line_no=$((line_no + 1))
+        [[ "$env_line" =~ ^[[:space:]]*"$CREDENTIAL_VAR"= ]] && target_line=$line_no
+      done < "$PROJECT_DIR/.env"
+      env_tmp="$(umask 077; mktemp "$PROJECT_DIR/.env.XXXXXX")"
+      {
+        line_no=0
+        ends_with_newline=true
+        while IFS= read -r env_line || { [[ -n "$env_line" ]] && ends_with_newline=false; }; do
+          line_no=$((line_no + 1))
+          if [[ $line_no -eq $target_line ]]; then
+            printf '%s=%s' "$CREDENTIAL_VAR" "$new_credential"
+          else
+            printf '%s' "$env_line"
+          fi
+          [[ "$ends_with_newline" == "true" ]] && printf '\n'
+        done < "$PROJECT_DIR/.env"
+        if [[ $target_line -eq 0 ]]; then
+          [[ "$ends_with_newline" == "true" ]] || printf '\n'
+          printf '%s=%s\n' "$CREDENTIAL_VAR" "$new_credential"
+        fi
+      } > "$env_tmp"
+      chmod 600 "$env_tmp"
+      mv -f "$env_tmp" "$PROJECT_DIR/.env"
+      echo "Updated $CREDENTIAL_VAR in $PROJECT_DIR/.env"
+    fi
+    unset stored_credential stored_found target_line line_no env_line env_tmp ends_with_newline
+  fi
+  unset new_credential
 fi
 
 # --- The project's token for Core's API (Agent Runtime REQ-03, C13) ---
