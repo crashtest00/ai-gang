@@ -109,6 +109,15 @@ export default function App() {
     shell.current?.toggleAttribute('inert', modalOpen);
   }, [modalOpen]);
   const { item: openItem } = route;
+  // When the view changes, the current link is brought into sight by scrolling the list of links only, never the page (BF-091).
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const list = nav.current;
+    const link = list?.querySelector<HTMLElement>('[aria-current="page"]');
+    // jsdom has no layout and no scrollTo on elements.
+    if (!list || !link || typeof list.scrollTo !== 'function') return;
+    list.scrollTo({ left: link.offsetLeft - (list.clientWidth - link.offsetWidth) / 2, behavior: 'smooth' });
+  }, [route.view, username]);
   const closeItem = useCallback(() => go({ ...parseHash(window.location.hash), item: undefined }), [go]);
 
   if (gate !== null) return <GatePage gate={gate} />;
@@ -123,9 +132,10 @@ export default function App() {
   return (
     <>
       <div ref={shell} className="flex h-full w-full flex-col overflow-hidden bg-background font-sans text-foreground">
-        <header className="flex shrink-0 items-center gap-6 bg-inverse px-6 py-2 text-on-inverse">
-          <span className="score-subheading">Vertair</span>
-          <nav aria-label="Views" className="flex gap-1">
+        {/* Narrower than 768 pixels the header has two rows: the name and the account links, then the view links, which scroll sideways (BF-091). */}
+        <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 bg-inverse px-4 py-2 text-on-inverse md:flex-nowrap md:gap-x-6 md:px-6">
+          <span className="score-subheading shrink-0">Vertair</span>
+          <nav ref={nav} aria-label="Views" className="relative order-last flex min-w-0 basis-full gap-1 overflow-x-auto md:order-none md:basis-auto">
             {VIEWS.map(({ view, label }) => {
               const current = route.view === view;
               return (
@@ -133,7 +143,7 @@ export default function App() {
                   key={view}
                   href={formatRoute(view === 'tasks' ? { view, mine: false } : view === 'decisions' ? { view, mine: true, closed: false } : { view })}
                   aria-current={current ? 'page' : undefined}
-                  className={`score-ui rounded-control px-3 py-1 no-underline ${current ? 'bg-on-inverse text-inverse' : 'text-on-inverse-soft hover:text-on-inverse'}`}
+                  className={`score-ui shrink-0 whitespace-nowrap rounded-control px-3 py-1 no-underline ${current ? 'bg-on-inverse text-inverse' : 'text-on-inverse-soft hover:text-on-inverse'}`}
                 >
                   {label}
                   {view === 'decisions' && waiting !== null && (
@@ -150,13 +160,13 @@ export default function App() {
             })}
           </nav>
           <span className="flex-1" />
-          <span className="score-ui" aria-label="Signed in as">
+          <span className="score-ui min-w-0 truncate" aria-label="Signed in as">
             {username}
           </span>
-          <a href={ADMIN_HREF} className="score-ui text-cobalt-light">
+          <a href={ADMIN_HREF} className="score-ui shrink-0 whitespace-nowrap text-cobalt-light">
             Admin
           </a>
-          <a href={LOGOUT_HREF} className="score-ui text-cobalt-light">
+          <a href={LOGOUT_HREF} className="score-ui shrink-0 whitespace-nowrap text-cobalt-light">
             Log out
           </a>
         </header>

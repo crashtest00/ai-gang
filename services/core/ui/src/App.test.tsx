@@ -111,3 +111,47 @@ test('the overview, tasks and documents views call only the library API', async 
   expect(api.requests.length).toBeGreaterThan(4);
   for (const r of api.requests) expect(r.path.startsWith('/api/')).toBe(true);
 });
+
+describe('the view links on a narrow window (BF-091)', () => {
+  afterEach(() => {
+    // jsdom has no scrollTo on elements; the test lends one.
+    delete (Element.prototype as Partial<Element>).scrollTo;
+  });
+
+  test('the current link is marked and brought into sight by scrolling the list of links, not the page', async () => {
+    const scrollTo = vi.fn();
+    Object.defineProperty(Element.prototype, 'scrollTo', { value: scrollTo, configurable: true, writable: true });
+    const pageScroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    mockApi({ workItems: WORK });
+    const user = renderApp('#/overview');
+    const nav = await screen.findByRole('navigation', { name: 'Views' });
+    await vi.waitFor(() => expect(scrollTo.mock.contexts).toContain(nav));
+    scrollTo.mockClear();
+    await user.click(within(nav).getByRole('link', { name: 'Prototypes' }));
+    expect(await screen.findByRole('heading', { name: 'Prototypes' })).toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'Prototypes' })).toHaveAttribute('aria-current', 'page');
+    await vi.waitFor(() => expect(scrollTo).toHaveBeenCalled());
+    expect(scrollTo.mock.contexts.every((c) => c === nav)).toBe(true);
+    expect(scrollTo.mock.calls[0][0]).toEqual(expect.objectContaining({ left: expect.any(Number) }));
+    expect(pageScroll).not.toHaveBeenCalled();
+    pageScroll.mockRestore();
+  });
+
+  test('without scroll functions, as in jsdom, changing the view still works', async () => {
+    mockApi({ workItems: WORK });
+    const user = renderApp('#/overview');
+    await screen.findByRole('heading', { name: 'Overview' });
+    await user.click(screen.getByRole('link', { name: 'Tasks' }));
+    expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeInTheDocument();
+  });
+
+  test('the links keep their order and names, and never wrap or shrink', async () => {
+    mockApi({ workItems: WORK });
+    renderApp('#/overview');
+    const nav = await screen.findByRole('navigation', { name: 'Views' });
+    const links = within(nav).getAllByRole('link');
+    expect(links.map((l) => l.textContent?.split(' ')[0])).toEqual(['Overview', 'Tasks', 'Decisions', 'Documents', 'Ontology', 'Workflow', 'Prototypes']);
+    for (const l of links) expect(l).toHaveClass('shrink-0', 'whitespace-nowrap');
+    expect(nav).toHaveClass('overflow-x-auto', 'min-w-0');
+  });
+});

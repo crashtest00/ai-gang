@@ -304,3 +304,95 @@ test("the tree expands the open document's folders", async () => {
   expect(within(tree).getByRole('button', { name: 'docs/' })).toHaveAttribute('aria-expanded', 'true');
   expect(within(tree).getByRole('button', { name: /a\.md/ })).toHaveAttribute('aria-current', 'page');
 });
+
+describe('the library tray and the comments panel on a narrow window (BF-092)', () => {
+  const files = { 'git/library/strategy/plan.md': 'Plan\n' };
+  const tray = () => screen.getByRole('complementary', { name: 'Library' });
+  const isOpen = () => tray().getAttribute('data-state') === 'open';
+  const expectClosed = () => {
+    expect(tray()).toHaveAttribute('data-state', 'closed');
+    // Closed, the tray is visibility: hidden below md, so neither the keyboard nor a screen reader reaches it.
+    expect(tray()).toHaveClass('invisible', 'md:visible');
+  };
+
+  test('with no document open the tray starts open, and choosing a file closes it', async () => {
+    mockApi({ files });
+    const user = renderApp('#/documents');
+    const tree = await screen.findByRole('navigation', { name: 'Documents' });
+    expect(isOpen()).toBe(true);
+    expect(screen.getByRole('button', { name: 'Library' })).toHaveAttribute('aria-expanded', 'true');
+    await user.click(within(tree).getByRole('button', { name: /plan\.md/ }));
+    await screen.findByTestId('editor');
+    expectClosed();
+    expect(screen.getByRole('button', { name: 'Library' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('with a document open from a link the tray starts closed, and the Library button opens it', async () => {
+    const { user } = await openDocument('Body\n');
+    expectClosed();
+    const button = screen.getByRole('button', { name: 'Library' });
+    await user.click(button);
+    expect(isOpen()).toBe(true);
+    expect(screen.getByRole('button', { name: 'Close library' })).toHaveFocus();
+    expect(within(tray()).getByRole('navigation', { name: 'Documents' })).toBeInTheDocument();
+  });
+
+  test('the Library button shows whether or not a document is open', async () => {
+    mockApi({ files });
+    const user = renderApp('#/documents');
+    const tree = await screen.findByRole('navigation', { name: 'Documents' });
+    expect(screen.getByRole('button', { name: 'Library' })).toBeInTheDocument();
+    await user.click(within(tree).getByRole('button', { name: /plan\.md/ }));
+    await screen.findByTestId('editor');
+    expect(screen.getByRole('button', { name: 'Library' })).toBeInTheDocument();
+  });
+
+  test.each([
+    ['its Close library button', async (user: ReturnType<typeof renderApp>) => user.click(screen.getByRole('button', { name: 'Close library' }))],
+    ['the Escape key', async (user: ReturnType<typeof renderApp>) => user.keyboard('{Escape}')],
+    ['a tap on the backdrop', async (user: ReturnType<typeof renderApp>) => user.click(screen.getByTestId('library-backdrop'))],
+  ])('%s closes the tray and gives focus back to the Library button', async (_how, close) => {
+    const { user } = await openDocument('Body\n');
+    const button = screen.getByRole('button', { name: 'Library' });
+    await user.click(button);
+    expect(isOpen()).toBe(true);
+    await close(user);
+    expectClosed();
+    expect(screen.queryByTestId('library-backdrop')).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
+  test('closing and opening the tray keeps the folders as they were and leaves unsaved changes alone', async () => {
+    const { user } = await openDocument('Body\n', { files: { 'git/library/strategy/plan.md': 'Plan\n' } });
+    await user.click(screen.getByRole('button', { name: 'Library' }));
+    const tree = within(tray()).getByRole('navigation', { name: 'Documents' });
+    const strategy = within(tree).getByRole('button', { name: 'strategy/' });
+    const before = strategy.getAttribute('aria-expanded');
+    await user.click(strategy);
+    const toggled = strategy.getAttribute('aria-expanded');
+    expect(toggled).not.toBe(before);
+    await user.click(screen.getByRole('button', { name: 'Close library' }));
+    caretAt('Body', 0);
+    typeText('New ');
+    await user.click(screen.getByRole('button', { name: 'Library' }));
+    // The same folder button, not a second rendering of the tree.
+    expect(within(tray()).getByRole('button', { name: 'strategy/' })).toBe(strategy);
+    expect(strategy).toHaveAttribute('aria-expanded', toggled!);
+    expect(docText()).toBe('New Body\n');
+    expect(screen.getByLabelText('unsaved changes')).toBeInTheDocument();
+  });
+
+  test('the comments panel has a button that closes it, and the Comments button still toggles it', async () => {
+    const { user } = await openDocument('Body\n');
+    const comments = screen.getByRole('button', { name: 'Comments' });
+    await user.click(comments);
+    const panel = screen.getByRole('complementary', { name: 'Comments' });
+    await user.click(within(panel).getByRole('button', { name: 'Close comments' }));
+    expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
+    expect(comments).toHaveAttribute('aria-pressed', 'false');
+    await user.click(comments);
+    expect(screen.getByRole('complementary', { name: 'Comments' })).toBeInTheDocument();
+    await user.click(comments);
+    expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
+  });
+});
