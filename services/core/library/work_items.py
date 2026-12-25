@@ -13,8 +13,9 @@ person's session holding ``artifacts.change_artifact``, else 401 with
 any other method answers 405.
 
 The list's answer is the array ``GET /work-items`` returns for the same selection,
-the same fields in the same order: the read store's ``list_work_items`` and
-the serializer are the same two functions ``workitems.views`` calls. Each read
+the same fields in the same order, then ``feature`` and ``prd`` (Work Item
+Modal REQ-06): the read store's ``list_work_items`` and the serializer are the
+same two functions ``workitems.views`` calls. Each read
 is logged as every work-item read is, with the person's username as actor.
 """
 
@@ -26,8 +27,10 @@ from django.db import transaction
 from django.http import JsonResponse
 from django.urls.converters import UUIDConverter
 
+from artifacts.models import FEATURE_TYPE, PRD_TYPE, SOURCE_GIT, Artifact
+from artifacts.storage import GIT_DIR
 from workitems import readstore, store
-from workitems.models import WorkItemComment
+from workitems.models import WorkItem, WorkItemComment, WorkItemSpecificationLink
 from workitems.serializers import serialize_comment, serialize_work_item
 from workitems.write_gate import Origins, WriteGateRejectedError
 
@@ -40,11 +43,56 @@ ASSIGNEE_ME = 'me'
 COMMENT_KEYS = {'body'}
 
 
+def _document(artifact: Artifact) -> dict:
+    """A document as the UI lists it (``ui/src/views/ontology/sources.tsx``):
+    its id, and for a name the recorded path of a library file without its
+    leading ``git/``, else the original filename, else the id."""
+    if artifact.source == SOURCE_GIT:
+        name = artifact.path.removeprefix(f'{GIT_DIR}/')
+    else:
+        name = artifact.original_filename or str(artifact.id)
+    return {'id': str(artifact.id), 'name': name}
+
+
+def _governing_documents(items) -> dict:
+    """Each item's ``feature`` and ``prd`` (Work Item Modal REQ-06), read for
+    all the items together: one read for the parents that are not among the
+    items, one for every specification link, one for the linked documents
+    with their governing PRDs. The count does not depend on the number of
+    items. An item's governing link is its own specification link, else its
+    parent's when the parent is a story, and no further up."""
+    types = {item.id: item.type for item in items}
+    missing = {item.parent_id for item in items if item.parent_id and item.parent_id not in types}
+    if missing:
+        types.update(WorkItem.objects.filter(id__in=missing).values_list('id', 'type'))
+    wanted = set(types) | missing
+    links = dict(WorkItemSpecificationLink.objects.filter(work_item_id__in=wanted)
+                 .values_list('work_item_id', 'artifact_id'))
+    documents = Artifact.objects.filter(id__in=set(links.values())).select_related('governing_prd')
+    documents = {document.id: document for document in documents}
+    out = {}
+    for item in items:
+        linked = links.get(item.id)
+        if linked is None and types.get(item.parent_id) == 'story':
+            linked = links.get(item.parent_id)
+        document = documents.get(linked)
+        feature = prd = None
+        if document is not None and document.document_type_id == FEATURE_TYPE:
+            feature = _document(document)
+            prd = _document(document.governing_prd) if document.governing_prd_id else None
+        elif document is not None and document.document_type_id == PRD_TYPE:
+            prd = _document(document)
+        out[item.id] = {'feature': feature, 'prd': prd}
+    return out
+
+
 def library_work_items(items) -> list[dict]:
     """The one form every library API answer gives a work item. It takes the
     answer's items together, so that a field read from other rows costs the
     same queries for any number of items."""
-    return [serialize_work_item(item) for item in items]
+    items = list(items)
+    governing = _governing_documents(items) if items else {}
+    return [{**serialize_work_item(item), **governing[item.id]} for item in items]
 
 
 @library_view(['GET'])
