@@ -22,6 +22,7 @@
 //      Progress.
 //
 //   2. dev build (BRANCH_NAME = dev), triggered by the push that merge makes
+//      Delete the merged pull requests' branches, then
 //      Install -> Test -> Build again on the merged tip (the only build that
 //      ever sees the real post-merge `dev`), then fast-forward `beta` to
 //      exactly this commit, deploy it to the Beta VM, record the deployed
@@ -100,7 +101,8 @@ pipeline {
   }
 
   stages {
-    // Each stage's first step records its own name in CURRENT_STAGE. The
+    // Each stage's first step records its own name in CURRENT_STAGE
+    // (`Delete merged branches` is the one exception, and says why). The
     // failure handler below reads it. A failed build's `pipeline_retry` carries failed_stage and failure_log:
     // the last stage entered, and the end of the build log. A project's own
     // added stages do the same with one line: script { env.CURRENT_STAGE = '<name>' }
@@ -174,15 +176,29 @@ pipeline {
             // `beta_deployed` event carries them as `merged_commits`, so core
             // can record which commit each pull request's merge put on the
             // branch. PROMOTE_PRS is derived from the pairs, unchanged in form.
+            //
+            // The same answer also names each pull request's branch. It goes
+            // to the file .merged-branches, one tab-separated line for each
+            // commit, which the `Delete merged branches` stage below reads:
+            // url, merged, base branch, branch in the same repository, merged
+            // head commit, branch name. A fork that was deleted has no
+            // repository, and counts as another one.
             env.PROMOTE_MERGED = sh(returnStdout: true, script: '''
+              : > .merged-branches
               for sha in $(git rev-list --first-parent --reverse "$DEPLOYED_BASE..$PROMOTE_SHA"); do
-                url=$(
+                pr=$(
                   gh api "repos/{owner}/{repo}/commits/$sha/pulls" \
-                    --jq '.[] | select(.merged_at != null and .base.ref == "dev") | .html_url' \
+                    --jq '.[] | select(.merged_at != null and .base.ref == "dev") | [.html_url, .merged_at != null, .base.ref, (.head.repo != null and .head.repo.full_name == .base.repo.full_name), .head.sha, .head.ref] | @tsv' \
                     2>/dev/null | head -1 \
                   || { echo "WARN: PR lookup failed for $sha, carrying its SHA instead" >&2; true; }
                 )
-                if [ -n "$url" ]; then echo "$sha=$url"; else echo "$sha"; fi
+                url=$(printf '%s\\n' "$pr" | cut -f1)
+                if [ -n "$url" ]; then
+                  echo "$sha=$url"
+                  printf '%s\\n' "$pr" >> .merged-branches
+                else
+                  echo "$sha"
+                fi
               done | tr '\\n' ' '
             ''').trim()
             env.PROMOTE_PRS = sh(returnStdout: true, script: '''
@@ -202,6 +218,36 @@ pipeline {
             // beta / prod / anything else: build-verify only.
             env.PIPELINE_KIND = 'other'
           }
+        }
+      }
+    }
+
+    // The branches of the pull requests this build's range merged. The merge
+    // is what started this build, so this is the first moment they can go. It
+    // stands before the project's own stages, so a failing test does not delay
+    // it, and it does not wait for a promotion. A merge stays in the range
+    // until a build deploys it to Beta, so a missed delete is tried again
+    // until then.
+    //
+    // The script decides which branches may go, and deletes each one only while
+    // it is still at the commit that was merged. A branch that stays is a
+    // warning in the log and never changes this build's result: the script
+    // exits 0, and the `||` covers a script that is missing (a platform older
+    // than this file) or out of time. The time limit is the shell's, because
+    // the next dev build waits for this one, and because a Groovy timeout
+    // throws.
+    //
+    // This stage does not set CURRENT_STAGE, unlike every other one: it cannot
+    // fail the build, so it must never be named as the cause of a failure.
+    stage('Delete merged branches') {
+      when { expression { env.PIPELINE_KIND == 'dev' } }
+      steps {
+        withCredentials([gitUsernamePassword(credentialsId: 'github-token', gitToolName: 'Default')]) {
+          sh '''
+            timeout -k 10 300 /opt/vertair/jenkins/scripts/merged-branches.sh delete .merged-branches \\
+              || echo "WARN: merged branches were not all deleted (merged-branches.sh exited $?)" >&2
+            rm -f .merged-branches
+          '''
         }
       }
     }
