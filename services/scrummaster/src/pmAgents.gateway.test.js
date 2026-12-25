@@ -112,7 +112,7 @@ function fakeRedisClient() {
 // `assignee` is the work item's current agent assignee as Core reports it.
 // `children` is what Core's list read by parentId returns. `others` are other
 // work items the gateway may read (a record task's open decision).
-function harness(t, { assignee = 'pm-drafting-agent', children = [], links = [], others = {}, readFails = false, fakeRedis = fakeRedisClient() } = {}) {
+function harness(t, { assignee = 'pm-drafting-agent', type = 'task', children = [], links = [], others = {}, readFails = false, fakeRedis = fakeRedisClient() } = {}) {
   const out = { commands: [], verdicts: [], redis: fakeRedis, children };
   t.mock.method(redis, 'getClient', () => fakeRedis);
   t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload, opts) => {
@@ -123,7 +123,7 @@ function harness(t, { assignee = 'pm-drafting-agent', children = [], links = [],
   t.mock.method(canonicalWorkItems, 'getWorkItem', async (id) => {
     if (readFails) throw new Error('core is unreachable');
     if (id === WORK_ITEM_ID) {
-      return { id, project: PROJECT, type: 'task', status: 'in-progress', assignee_agent_id: assignee, links, comments: [], history: [] };
+      return { id, project: PROJECT, type, status: 'in-progress', assignee_agent_id: assignee, links, comments: [], history: [] };
     }
     return others[id] || null;
   });
@@ -292,6 +292,14 @@ test('REQ-24: a PM Agent task with a child that is not done stays as it is', asy
     assert.equal(commandsOf(out, 'transitionStatus').length, 0, `a child at ${status} holds the task open`);
     t.mock.restoreAll();
   }
+});
+
+test("SC REQ-04: a PM Agent's own completed item of type story gets the comment and no move", async (t) => {
+  registerTask('pm-drafting-agent');
+  const out = harness(t, { type: 'story', children: [{ id: 'c-1', status: 'done' }] });
+  await handleA2ASubmission(completed(), PROJECT);
+  assert.match(commandsOf(out, 'appendComment')[0].payload.body, /PRD drafted/);
+  assert.equal(commandsOf(out, 'transitionStatus').length, 0, 'only a person moves a story to done');
 });
 
 test('REQ-24: a requested subtask Core has not created yet holds the task open; all children done closes it', async (t) => {

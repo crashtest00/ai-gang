@@ -279,6 +279,27 @@ test('human_rework retry prompt directs a new PR from origin/dev reported comple
   assert.doesNotMatch(prompt, /same branch\/PR/);
 });
 
+// Conflict Recovery REQ-05: each of the five instructions, in their order, and
+// none of the other kinds' text about a merged pull request.
+test('merge_conflict retry prompt gives the five steps for the open pull request, and never says that it has merged', () => {
+  const url = 'https://github.com/acme/app/pull/7';
+  const prompt = buildRetryPrompt(
+    baseIssue(), AGENT,
+    { kind: 'merge_conflict', pull_request_url: url, head_commit: 'aaa111', integration_head: 'bbb222' }, TASK, MESSAGE);
+  for (const part of [url, 'aaa111', 'bbb222']) assert.ok(prompt.includes(part), part);
+  const steps = [
+    /1\. First check whether the pull request is still open and still conflicts\. If it does not, change nothing and report `completed` with the same pull request/,
+    /2\. Fetch, then merge `origin\/dev` into the pull request's own branch\. Merge and do not rebase, so that no forced push/,
+    /3\. Resolve each conflict so that the intent of both sides is kept, and run the project's tests/,
+    /4\. Push to the same branch, and report `completed` with the same pull request\. Open no new pull request/,
+    /5\. If the two sides cannot both be kept, report `input-required`/,
+  ];
+  const at = steps.map(step => prompt.search(step));
+  assert.ok(at.every(index => index >= 0), `a step is missing: ${at}`);
+  assert.deepEqual([...at].sort((a, b) => a - b), at);
+  assert.doesNotMatch(prompt, /has already merged|already merged|pipeline|human reviewer/i);
+});
+
 // The evidence has only build_url/build_number, so a PR-build failure and a
 // post-merge dev-build failure cannot be told apart: the prompt covers both.
 test('pipeline_failure retry prompt keeps same branch/PR only for a still-open PR and covers the merged case', () => {

@@ -69,10 +69,11 @@ def refuse_reading(view):
 # The verdicts and outcomes ScrumMaster publishes
 # ---------------------------------------------------------------------------
 
-def test_req04_a_late_submission_is_refused_task_finished_and_the_state_stays_completed(a2a_db, redis_client, core):
+def test_req04_a_late_submission_is_refused_task_finished_and_the_state_stays_completed(
+        a2a_db, redis_client, core, live_server):
     work_item_id = new_work_item()
     core.start_archive().start_command()
-    with scrummaster() as sm:
+    with scrummaster(core_url=live_server.url) as sm:
         sm.start_gateway()
         dispatched = sm.dispatch(work_item_id)
         completed = message_id_of(submitted(redis_client, submit_tool(dispatched, ['completed', '--text', 'done']))[1])

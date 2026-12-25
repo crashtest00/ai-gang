@@ -22,6 +22,7 @@ function dispatchModules() {
     handlers: require('./handlers'),
     dispatchConsumer: require('./dispatchConsumer'),
     buildRetryPrompt: require('./prompt').buildRetryPrompt,
+    conflictRecovery: require('./conflictRecovery'),
   };
 }
 
@@ -100,10 +101,9 @@ function gatewayConsumerOptions(projectName) {
 // `reason`, and `finishedState`, for a refusal) or `outcome`.
 //
 // Published without a `dedupeKey`, as `postComment` publishes
-// `appendComment`: a `dedupeKey` is claimed before the XADD, so a publish
-// whose XADD failed after its claim would be discarded on the retry and never
-// reach core. A repeated command is harmless instead — core stores a
-// redelivery once, and a re-publication changes no verdict or outcome.
+// `appendComment`, because none is needed: a repeated command is harmless.
+// Core stores a redelivery once, and a re-publication changes no verdict or
+// outcome.
 async function publishVerdict(projectName, fields) {
   await canonicalWorkItems.publishCommand(projectName, {
     command: 'recordA2AVerdict',
@@ -387,10 +387,13 @@ async function handlePipelineRetry(msg, envelope, projectName) {
     return { workItemId, skipped: true };
   }
 
+  // The item is marked as a repair when the integration branch's build failed
+  // (Conflict Recovery REQ-09).
+  const retry = { project: projectName, workItemId, buildUrl: build_url, dispatchId: envelope.messageId };
   // If the redispatch throws, give the key back. Otherwise the redelivery is
   // skipped as a duplicate and nobody is dispatched for the next hour.
   try {
-    await redispatchImplementationOwner(workItemId, {
+    await dispatchModules().conflictRecovery.withRepairMark(retry, () => redispatchImplementationOwner(workItemId, {
       kind: 'pipeline_failure',
       build_url: build_url || null,
       build_number: build_number || null,
@@ -398,7 +401,7 @@ async function handlePipelineRetry(msg, envelope, projectName) {
       // when the build message carried them.
       failed_stage: failed_stage || null,
       failure_log: failure_log || null,
-    }, { dispatchId: envelope.messageId });
+    }, { dispatchId: envelope.messageId }));
   } catch (err) {
     await redis.releaseOnce(dedupeKey);
     throw err;
@@ -425,12 +428,15 @@ async function handlePipelineRetry(msg, envelope, projectName) {
 // `dispatchId` names this dispatch: the retry's message id, or Conflict
 // Recovery's own with `path` 'conflict'. The item may be held instead of
 // dispatched, and the hold then carries the evidence (Dispatch Admission
-// REQ-05, REQ-07).
+// REQ-05, REQ-07). A conflict's dispatch marks its record here, so that the
+// offer of a hold marks it too (Conflict Recovery REQ-06).
 async function redispatchImplementationOwner(workItemId, evidence, { dispatchId, path = 'pipeline-retry' }) {
+  const conflict = evidence?.kind === 'merge_conflict';
+  const cause = conflict ? 'merge conflict' : 'pipeline_retry';
   const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
   if (!full) {
     console.error(
-      `[gateway] Unresolved pipeline_retry for ${workItemId} — no canonical work item by that id, ` +
+      `[gateway] Unresolved ${cause} for ${workItemId} — no canonical work item by that id, ` +
       `so no agent was redispatched (evidence: ${JSON.stringify(evidence)})`
     );
     return null;
@@ -439,26 +445,29 @@ async function redispatchImplementationOwner(workItemId, evidence, { dispatchId,
     // A person's task (human-work-items.md REQ-05): nobody is dispatched, and
     // this is its one log line for the retry, in place of the unresolved one.
     console.log(
-      `[gateway] pipeline_retry for ${workItemId} — a person's task (User Assignee "${full.assignee_user}"), ` +
+      `[gateway] ${cause} for ${workItemId} — a person's task (User Assignee "${full.assignee_user}"), ` +
       `so no agent was redispatched (evidence: ${JSON.stringify(evidence)})`
     );
     return null;
   }
   if (!full.assignee_agent_id) {
     console.error(
-      `[gateway] Unresolved pipeline_retry for ${workItemId} — the work item has no assignee, ` +
+      `[gateway] Unresolved ${cause} for ${workItemId} — the work item has no assignee, ` +
       `so no agent was redispatched (evidence: ${JSON.stringify(evidence)})`
     );
     return null;
   }
 
-  const { handlers, dispatchConsumer, buildRetryPrompt } = dispatchModules();
+  const { handlers, dispatchConsumer, buildRetryPrompt, conflictRecovery } = dispatchModules();
   // Prepared as on every dispatch path: an assignee no installed module
   // offers is refused (Agent Discovery REQ-07), a PM Agent task gets its
   // identity, model and lifecycle entry (PM Agents REQ-20 to REQ-22), and the
   // definition is resolved or refused (Agent Definitions REQ-06 to REQ-12),
-  // each refusal keyed by this retry.
-  const prepared = await dispatchConsumer.prepareDispatch(full, `pipeline-retry:${workItemId}:${evidence?.build_number ?? ''}`, { path, dispatchId, evidence });
+  // each refusal keyed by this retry or this conflict.
+  const refusalKey = conflict
+    ? `merge-conflict:${workItemId}:${evidence.episode_id}`
+    : `pipeline-retry:${workItemId}:${evidence?.build_number ?? ''}`;
+  const prepared = await dispatchConsumer.prepareDispatch(full, refusalKey, { path, dispatchId, evidence });
   if (!prepared || prepared.held) return null;
   const { agent, effectiveConfiguration } = prepared;
   await admission.dispatchAdmitted(full, prepared.admission, async () => {
@@ -471,6 +480,7 @@ async function redispatchImplementationOwner(workItemId, evidence, { dispatchId,
       effectiveConfiguration,
     });
   });
+  if (conflict) await conflictRecovery.markDispatched(full.project, evidence);
   return { workItemId, agentId: agent.id };
 }
 
@@ -628,7 +638,8 @@ async function handleA2ASubmission(envelope, projectName) {
       outcome = { ticket_key: workItemId };
     } else if (msg.state === 'completed') {
       const closedByPr = await handleCompleted(workItemId, agentName, body, msg.artifacts, ctx);
-      if (pmActor && !closedByPr) await closeCompletedPmTask(workItemId, pmActor, ctx);
+      if (pmActor && !closedByPr) await closeCompletedPmTask(workItemId, current.type, pmActor, ctx);
+      else if (!closedByPr) await closeCompletedSubtask(workItemId, agentName, ctx);
       outcome = { ticket_key: workItemId };
     } else if (msg.state === 'failed' || msg.state === 'canceled' || msg.state === 'rejected') {
       await handleTerminalFailure(workItemId, agentName, msg.state, body, ctx);
@@ -1211,11 +1222,12 @@ async function handleCreateSubtask(record, data, ctx, { current = null, pmActor 
     if (actor) command.actor = actor;
     else console.warn(`[gateway] create_subtask under ${parentTicketKey}: no current agent assignee was read, so no actor is sent`);
     await canonicalWorkItems.publishCommand(ctx.projectName, command);
-    // REQ-24: a PM Agent task's `completed` makes no transition while a child
-    // a create_subtask of its own published is not yet in Core's list, so the
-    // ids are kept per work item — the idempotency record above is keyed by
-    // message and cannot be listed by task.
-    if (pmActor) await recordPublishedSubtask(client, parentTicketKey, subtaskId);
+    // PM Agents REQ-24, Subtask Completion REQ-13: a `completed` report makes
+    // no transition while a child a create_subtask of the item's own published
+    // is not yet in Core's list, so the ids are kept per work item — the
+    // idempotency record above is keyed by message and cannot be listed by
+    // task.
+    await recordPublishedSubtask(client, parentTicketKey, subtaskId);
     await idempotency.recordOutcome(client, 'subtask-create', messageId, subtaskId);
     console.log(`[gateway] Materialized subtask ${subtaskId} under ${parentTicketKey} — dispatch follows from its own ready event`);
   } else {
@@ -1239,7 +1251,11 @@ async function handleCreateSubtask(record, data, ctx, { current = null, pmActor 
 async function readCurrentAssignment(record) {
   try {
     const item = await canonicalWorkItems.getWorkItem(record.id);
-    return { agentId: (item && item.assignee_agent_id) || null, project: (item && item.project) || null };
+    return {
+      agentId: (item && item.assignee_agent_id) || null,
+      project: (item && item.project) || null,
+      type: (item && item.type) || null,
+    };
   } catch (err) {
     console.error(`[gateway] Could not read work item ${record.id} to learn its current agent assignee: ${err.message}`);
     if (registry.isPmAgent(record.metadata.agentId)) throw err;
@@ -1256,8 +1272,8 @@ function isNameableSessionId(sessionId) {
   return typeof sessionId === 'string' && /^[^\s:|\]]+$/.test(sessionId);
 }
 
-// The ids of the subtasks a PM Agent task's own create_subtask requests
-// published, per work item, kept as long as the idempotency records are.
+// The ids of the subtasks a task's own create_subtask requests published, per
+// work item, kept as long as the idempotency records are.
 function publishedSubtasksKey(workItemId) {
   return `vertair:gateway:task-subtasks:${workItemId}`;
 }
@@ -1268,32 +1284,76 @@ async function recordPublishedSubtask(client, workItemId, subtaskId) {
   await client.expire(key, idempotency.DEFAULT_TTL_SECONDS);
 }
 
-// PM Agents REQ-24: a PM Agent task whose session reports `completed` (with no
-// pull request) is moved to `done`, with `<agentId>:<sessionId>` as actor —
-// unless a child of it, in Core's list by parentId, is not `done`, or a
-// subtask one of its own create_subtask requests published is not in that
-// list yet. Then nothing moves: Core's parent rollup closes it when its last
-// child is done, so it never closes ahead of work it has delegated. A failed
-// list read raises, so the entry is redelivered; the comment already posted
-// is not posted twice (its sourceMessageId).
-async function closeCompletedPmTask(workItemId, pmActor, ctx) {
+// Why the children of an item keep it from closing, as one text, or null when
+// nothing does: a child in Core's list by parentId is not `done`, or a subtask
+// the item's own create_subtask requests published is not in that list yet. A
+// failed list read raises.
+async function openChildren(workItemId) {
   const children = await canonicalWorkItems.listChildren(workItemId);
   const listed = new Set(children.map(child => String(child.id)));
   const open = children.filter(child => child.status !== 'done').map(child => `${child.id} (${child.status})`);
   const published = await redis.getClient().sMembers(publishedSubtasksKey(workItemId));
   const unseen = published.filter(id => !listed.has(id));
-  if (open.length > 0 || unseen.length > 0) {
-    console.log(
-      `[gateway] ${workItemId} reported completed but is not moved to done: ` +
-      [open.length ? `children not done: ${open.join(', ')}` : null,
-        unseen.length ? `requested subtasks not yet created: ${unseen.join(', ')}` : null].filter(Boolean).join('; ')
-    );
+  return [open.length ? `children not done: ${open.join(', ')}` : null,
+    unseen.length ? `requested subtasks not yet created: ${unseen.join(', ')}` : null].filter(Boolean).join('; ') || null;
+}
+
+// PM Agents REQ-24: a PM Agent task whose session reports `completed` (with no
+// pull request) is moved to `done`, with `<agentId>:<sessionId>` as actor —
+// unless a child keeps it open (openChildren). Then nothing moves: Core's
+// parent rollup closes it when its last child is done, so it never closes
+// ahead of work it has delegated. A failed list read raises, so the entry is
+// redelivered; the comment already posted is not posted twice (its
+// sourceMessageId). A story is never moved: only a person accepts one
+// (Subtask Completion REQ-04).
+async function closeCompletedPmTask(workItemId, type, pmActor, ctx) {
+  if (type === 'story') {
+    console.log(`[gateway] ${workItemId} reported completed but is not moved to done: it is a story, and a person accepts it`);
+    return false;
+  }
+  const open = await openChildren(workItemId);
+  if (open) {
+    console.log(`[gateway] ${workItemId} reported completed but is not moved to done: ${open}`);
     return false;
   }
   await canonicalWorkItems.publishCommand(ctx.projectName, {
     command: 'transitionStatus', actor: pmActor, workItemId, status: 'done',
   }, { dedupeKey: `${ctx.messageId}:pm-completed-done` });
   console.log(`[gateway] ${workItemId} reported completed by ${pmActor} — moved to done`);
+  return true;
+}
+
+// Subtask Completion REQ-13: a subtask of a story that its agent reports
+// `completed` with no pull request is moved to `done`, with that agent as the
+// actor. No deployment report will ever name it, so nothing else would move
+// it. It stays where it is when Core holds a pull request for it (its
+// deployment moves it), when its status does not stand for `ready` or
+// `in-progress`, or when a child keeps it open.
+//
+// Runs after the report's comment. Every read raises on failure, so the entry
+// is redelivered and the comment is not posted twice (its sourceMessageId).
+async function closeCompletedSubtask(workItemId, agentName, ctx) {
+  const stays = (why) => {
+    console.log(`[gateway] ${workItemId} reported completed but is not moved to done: ${why}`);
+    return false;
+  };
+
+  const item = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
+  if (!item || !item.parent_id) return stays('it is not a subtask of a story');
+  if (item.type === 'story') return stays('it is a story, and a person accepts it');
+  if (!['ready', 'in-progress'].includes(item.baseline || item.status)) return stays(`its status is "${item.status}"`);
+  if ((item.artifacts || []).some(artifact => artifact.artifact_type === 'pull_request')) {
+    return stays('it has a pull request, whose deployment moves it');
+  }
+  const parent = await canonicalWorkItems.getWorkItem(item.parent_id);
+  if (parent?.type !== 'story') return stays('it is not a subtask of a story');
+  const open = await openChildren(workItemId);
+  if (open) return stays(open);
+
+  await canonicalWorkItems.publishCommand(ctx.projectName, {
+    command: 'transitionStatus', actor: agentName, workItemId, status: 'done',
+  }, { dedupeKey: `${ctx.messageId}:subtask-completed-done` });
+  console.log(`[gateway] ${workItemId} reported completed by ${agentName} — moved to done`);
   return true;
 }
 

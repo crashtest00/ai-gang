@@ -651,7 +651,7 @@ what to do:
 | `working` | any other value | Refused: a comment naming the unsupported operation and the ones that are supported, and the ticket is left Blocked |
 | `input-required` / `auth-required` | *(none — state carries the meaning)* | Set Blocked field + comment |
 | `completed` with a `pull-request` artifact | — | Post PR-opened comment only — no transition is made here, and the log reports the status the ticket actually holds; `core` owns the transition on the deployment report: a subtask of a story moves to Done and any other item to In Review |
-| `completed` without an artifact | — | Post the closing comment, if any; a PM Agent task with every child `done` moves to `done` |
+| `completed` without an artifact | — | Post the closing comment, if any; then a PM Agent task with every child `done` moves to `done`. A subtask of a story, whatever its own type and assignee, also moves to `done`, with the reporting agent as the actor, when `core` has no `pull_request` association for it, its status stands for `ready` or `in-progress`, and every child is `done`. A story never moves to `done` here, because a person accepts it. If the item, its parent or its children cannot be read from `core`, nothing moves and the report is delivered again |
 | `failed` / `canceled` / `rejected` | — | Set Blocked field + comment identifying the terminal failure |
 
 An optional `data.reference: { "file": "...", "function": "..." }` sibling
