@@ -27,7 +27,7 @@ from workitems.models import ThreadLease, ThreadStep
 PROJECT = 'test-project'
 OTHER_PROJECT = 'other-project'
 
-THREAD_TABLES = ('checkout_lock', 'thread_lease', 'thread_value', 'thread_step', 'runtime_thread', 'project_token')
+THREAD_TABLES = ('thread_lease', 'thread_value', 'thread_step', 'runtime_thread', 'project_token')
 
 
 @pytest.fixture

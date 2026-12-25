@@ -42,9 +42,11 @@ it by that id alone.
 **Check your prompt first.** Your dispatch prompt's `## WORK ITEM REFERENCES`
 section already names your work item's specification link and artifact
 ids (`Specification link:` / `Artifact links:`, or `none` when it has
-neither), by canonical id, never a delivered path. When it names one, you
-may request it directly — no lookup needed. The record read below is the
-fallback, for when your prompt lists none.
+neither), by canonical id, never a delivered path. Before you start the
+work, request each linked artifact your work needs. When the description
+names a path for it, request it at that path. No lookup is needed for an id
+your prompt names. The record read below is the fallback, for when your
+prompt lists none.
 
 **Finding the id.** `$A2A_TASK_ID` is your work item's canonical id — your
 session is given it. Read the record from the core service, reachable from
@@ -113,12 +115,14 @@ before treating it as a failure worth blocking on.
 
 The ticket prompt is your spec. Do not re-read it from Jira.
 
-Check for a project map first:
+Check for the project notes first:
 
 ```bash
 cat /workspace/CLAUDE.md   # if it exists — read it before anything else
 git log --oneline -5       # understand recent history
 ```
+
+Follow the conventions in that file. A list of folders, start files or agents in it may be out of date. Check the tree, and do not update such a list.
 
 Then locate the files you need using targeted search — not broad exploration:
 
@@ -167,23 +171,9 @@ If no test framework is configured, complete feature verification manually and n
 
 ---
 
-### Step 5 — Update CLAUDE.md (if project structure changed)
+### Step 5 — Record a new convention (only if you introduced one)
 
-If you introduced a new directory or a new pattern, update `/workspace/CLAUDE.md` to reflect it. Update at the directory/pattern level — not individual files (those are findable by grep).
-
-**Update:**
-```
-# added to Key Directories:
-- src/routes/ — one file per resource, named after the resource
-```
-
-**Do not update for:**
-```
-# too granular — grep handles this:
-- Added src/routes/users.js
-```
-
-Keeping CLAUDE.md accurate is part of leaving the codebase in a clean state for the next agent.
+Add a line to the Conventions section of `/workspace/CLAUDE.md` only when your work introduces a convention that later work must follow and the code does not show. Write the pattern, not the files. Add nothing else to the file.
 
 ---
 

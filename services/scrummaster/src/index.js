@@ -9,6 +9,7 @@ const canonicalWorkItems = require('./canonicalWorkItems');
 const { startGatewaySubscriber, stopGatewaySubscriber } = require('./gateway');
 const { createServer } = require('./server');
 const { startDispatchConsumers, stopDispatchConsumers } = require('./dispatchConsumer');
+const { startConflictChecks } = require('./conflictRecovery');
 
 const PORT = process.env.PORT || 9000;
 
@@ -87,6 +88,10 @@ function scheduleRetention() {
   return setInterval(run, 6 * 60 * 60 * 1000);
 }
 
+// The timer that checks each project's open pull requests for conflicts
+// (Conflict Recovery REQ-01).
+let conflictChecks = null;
+
 async function main() {
   console.log('[scrummaster] Starting...');
 
@@ -98,6 +103,7 @@ async function main() {
   await bootstrapStreams();
   await startGatewaySubscriber();
   await startDispatchConsumers();
+  conflictChecks = startConflictChecks();
   scheduleRetention();
 
   const app = createServer();
@@ -121,6 +127,7 @@ async function shutdown(signal) {
   shuttingDown = true;
   console.log(`[scrummaster] ${signal} received, stopping gateway and dispatch consumers...`);
   try {
+    if (conflictChecks) conflictChecks.stop();
     await stopGatewaySubscriber();
     await stopDispatchConsumers();
     console.log('[scrummaster] Shutdown complete.');

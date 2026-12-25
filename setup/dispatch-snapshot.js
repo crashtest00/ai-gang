@@ -34,18 +34,23 @@
  * taken, so the version describes the skills the session reads and both
  * installers of the snapshot's skills install exactly that set.
  *
- * Layout of one dispatch, rooted at a directory this module mints:
+ * Layout of one dispatch, rooted at a directory this module mints
+ * (`dispatch-XXXXXX` below; its full name also carries the process id and start
+ * time of the runtime that owns it):
  *
  *   <root>/dispatch-XXXXXX/commons/               VERTAIR_COMMONS_DIR
  *   <root>/dispatch-XXXXXX/commons/tools/         first on the session's PATH
  *   <root>/dispatch-XXXXXX/modules/<module>/tools/ then each module's, on PATH
- *   <root>/dispatch-XXXXXX/commons/skills/        the effective skills, installed
- *                                                 into the session's skills home
+ *   <root>/dispatch-XXXXXX/commons/skills/        the effective skills
+ *   <root>/dispatch-XXXXXX/session-skills/        those skills again, laid out for
+ *                                                 the harness (runtime/launch.ts)
  *   <root>/dispatch-XXXXXX/modules/<module>/      the modules and their
  *                                                 instruction files
  *   <root>/dispatch-XXXXXX/DEVOPS_HANDBOOK_v1.md  the role handbooks
  *   <root>/dispatch-XXXXXX/DESKTOP_HANDBOOK_v1.md
  *   <root>/dispatch-XXXXXX/state/                 per-session state, beside it
+ *   <root>/dispatch-XXXXXX/turn.json, turn.root   whose turn it is, for the
+ *                                                 start-up sweep
  *
  * The dispatch directory is deliberately a *partial mirror of the mount*: each
  * snapshotted entry keeps the name it has under `/agent-docs`. That is what
@@ -104,6 +109,17 @@ const MOUNT_SOURCE = '/agent-docs';
 // those two places already contain.
 const MOUNT_PATH = '/agent-docs';
 
+// The project's checkout as a text names it: `/workspace` where it is a whole
+// path of its own or the start of one, so `/workspace/src` and `/workspace.`
+// at the end of a sentence, and not `/workspaces`, `/workspace.bak`,
+// `/var/jenkins_home/workspace`, `$HOME/workspace` or `<project>/workspace`.
+const CHECKOUT_IN_TEXT = /(?<![\p{L}\p{N}_.~\-/})\]%@+]|<[^<>\s]*>)\/workspace(?![\p{L}\p{N}_\-~@+%]|\.[\p{L}\p{N}_])/gu;
+
+// Whether a text names a path in the project's checkout.
+function namesCheckout(text) {
+  return text.search(CHECKOUT_IN_TEXT) !== -1;
+}
+
 // Everything an agent reads during its session, as top-level entries of the
 // mount. Every one of them must be present: a dispatch that cannot carry one
 // cannot make REQ-02's promise about it, and failing the dispatch loudly is
@@ -113,9 +129,27 @@ const SNAPSHOT_ENTRIES = ['commons', 'modules', 'DEVOPS_HANDBOOK_v1.md', 'DESKTO
 // Outside the project's working tree by construction.
 const SNAPSHOT_ROOT = path.join(os.tmpdir(), 'vertair-dispatch');
 
-// Where Claude Code discovers personal skills. One directory per container,
-// not per session, which the serial dispatch loop is what makes safe.
-const SKILLS_HOME = path.join(os.homedir(), '.claude', 'skills');
+// A dispatch directory's name records the runtime process that owns it, by
+// its process id and its start time together (Concurrent Sessions REQ-05).
+// The owner is in the name because `mkdtemp` then creates the directory and
+// its record in one step: a sweep in another process never sees a directory
+// whose owner is not yet written. A name with no owner is one an earlier
+// version made, and no live process owns it. `removing-` marks a directory a
+// sweep has begun to remove.
+const REMOVING = 'removing-';
+const DISPATCH_NAME = /^(?:removing-)?dispatch-(?:(\d+)-(\d+)-)?[^-]+$/;
+
+// A process's start time, field 22 of /proc/<pid>/stat, or null when no such
+// process runs. With the process id it names one process for good, as
+// setup/runtime/cancel.ts reads it.
+function processStart(pid) {
+  try {
+    const text = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return text.slice(text.lastIndexOf(')') + 2).split(' ')[19];
+  } catch {
+    return null;
+  }
+}
 
 // Every regular file under `dir`, as slash-separated paths relative to `dir`,
 // sorted, so the walk order is the same on every host.
@@ -182,10 +216,9 @@ function snapshotDirectories(dir, entries) {
 // hashes to the same value.
 //
 // The directory names are in it because a directory can be observable while
-// holding no file: an empty `skills/` and an absent `skills/` take different
-// branches in `installSkills` (its `existsSync`), so a stamp that could not
-// tell them apart would describe two sessions that ran differently as having
-// run the same commons (V5.0 audit row 32). The two section labels keep a
+// holding no file: an empty `skills/` and an absent `skills/` are two
+// different commons, and a stamp that could not tell them apart would say that
+// two sessions read the same one (V5.0 audit row 32). The two section labels keep a
 // directory's name from ever colliding with a file's.
 //
 // Exported for one skill's version (Agent Definitions REQ-07): for a skill at
@@ -275,9 +308,14 @@ function moduleToolsDirs(dispatchDir) {
  * Substitution is by split/join rather than String.replace, which would eat a
  * `$$` in the replacement — a temporary directory name can hold any character
  * `mkdtemp` produces.
+ *
+ * A writer's snapshot also names its working tree, `snapshot.tree`, which then
+ * takes the place of the project's checkout in the same two places (Writer
+ * Working Trees REQ-08). A verifier's names none, and its text keeps the
+ * checkout's path.
  */
 function rewriteAgentPaths(text, snapshot) {
-  let out = text;
+  let out = snapshot.tree ? text.replace(CHECKOUT_IN_TEXT, () => snapshot.tree) : text;
   for (const entry of snapshot.entries) {
     out = out.split(`${MOUNT_PATH}/${entry}`).join(path.join(snapshot.dispatchDir, entry));
   }
@@ -350,15 +388,19 @@ function keepEffectiveSkills(dispatchDir, skills) {
 /**
  * Take one dispatch's snapshot. Returns the paths the caller needs plus the
  * version stamp. Every dispatch gets its own directory — `mkdtemp` is what
- * guarantees two successive dispatches in one container cannot share one.
+ * guarantees two dispatches in one container cannot share one — and the
+ * directory's name records this process as its owner.
  *
  * `skills`, when given, is the dispatch's effective skills: the snapshot's
  * `commons/skills/` then holds those and no others (keepEffectiveSkills).
  * Without it the commons' skills are copied as they are.
+ *
+ * `tree`, when given, is the writer's working tree, which the snapshot's
+ * documents then name in place of the checkout (rewriteAgentPaths).
  */
-function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries = SNAPSHOT_ENTRIES, skills } = {}) {
+function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries = SNAPSHOT_ENTRIES, skills, tree } = {}) {
   fs.mkdirSync(root, { recursive: true });
-  const dispatchDir = fs.mkdtempSync(path.join(root, 'dispatch-'));
+  const dispatchDir = fs.mkdtempSync(path.join(root, `dispatch-${process.pid}-${processStart(process.pid)}-`));
   // `mkdtemp` has already minted the directory, so everything after it runs
   // under this guard: a copy that throws — an absent mount, ENOSPC, a dangling
   // symlink — used to leave the whole directory behind, once per attempt and so
@@ -399,6 +441,7 @@ function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries =
       entries: [...entries],
       executables,
       version: hashSnapshot(dispatchDir, entries),
+      tree,
     };
     snapshot.rewritten = rewriteSnapshottedDocs(snapshot);
     return snapshot;
@@ -406,23 +449,6 @@ function createSnapshot({ source = MOUNT_SOURCE, root = SNAPSHOT_ROOT, entries =
     fs.rmSync(dispatchDir, { recursive: true, force: true });
     throw err;
   }
-}
-
-/**
- * Replace the contents of the session user's skills directory with this
- * snapshot's `skills/`, wholesale. That directory is where the harness
- * discovers skills and nothing else installs any there, so a replacement — not
- * a merge — is what makes the session's skills exactly the snapshot's: the
- * dispatch's effective skills (createSnapshot's `skills`).
- */
-function installSkills(snapshot, skillsHome = SKILLS_HOME) {
-  const from = path.join(snapshot.commonsDir, 'skills');
-  fs.rmSync(skillsHome, { recursive: true, force: true });
-  fs.mkdirSync(skillsHome, { recursive: true });
-  if (fs.existsSync(from)) {
-    fs.cpSync(from, skillsHome, { recursive: true, dereference: true });
-  }
-  return skillsHome;
 }
 
 /**
@@ -450,40 +476,104 @@ function removeSnapshot(snapshot) {
 }
 
 /**
- * Remove every dispatch directory sitting in `<root>`, and report their names.
+ * Record, before the turn starts, whose it is: the agent, the thread and the
+ * step's output file. Returns the file the turn's root process writes its own
+ * process id, start time and process session to as it starts
+ * (setup/runtime/turn.ts), so no root runs without its record. Both files sit
+ * beside the snapshotted entries, outside the content hash.
+ */
+function recordTurn(snapshot, { agentId, threadId, outputFile }) {
+  fs.writeFileSync(path.join(snapshot.dispatchDir, 'turn.json'), `${JSON.stringify({ agentId, threadId, outputFile })}\n`);
+  return path.join(snapshot.dispatchDir, 'turn.root');
+}
+
+// The turn a dispatch directory records: `root` is null until the turn's root
+// process has started.
+function readTurn(dispatchDir) {
+  const read = name => {
+    try { return fs.readFileSync(path.join(dispatchDir, name), 'utf8'); } catch { return ''; }
+  };
+  let turn = {};
+  try { turn = JSON.parse(read('turn.json')); } catch { /* no turn was prepared, or its write was cut short */ }
+  const root = /^(\d+) (\d+) (\d+)\n/.exec(read('turn.root'));
+  return { ...turn, root: root && { pid: Number(root[1]), start: root[2], sessionId: Number(root[3]) } };
+}
+
+/**
+ * Remove every dispatch directory in `<root>` that no live process uses.
  *
  * A runtime that is killed rather than shut down never reaches
  * `removeSnapshot`, and pm2 restarts it — so its snapshot, a full copy of the
  * commons, would sit in the container's temporary directory for the container's
- * life, one per kill (V5.0 audit row 27). This is called once by the runtime
- * before its first consumer starts, and only there: dispatches are serial and
- * this process is the only writer of `<root>`, so at that moment nothing in it
- * can belong to a live session. Calling it later would delete the snapshot of
- * the session that is running.
+ * life, one per kill (V5.0 audit row 27). The runtime calls this once, before
+ * its first consumer starts. For each directory (Concurrent Sessions REQ-05):
+ *
+ *   - its owner, the runtime its name records, is alive: it is left alone,
+ *     whether its session is running or it is still being filled;
+ *   - its owner is gone: `endTurn({ dispatchDir, agentId, threadId, root })`
+ *     ends what is left of its turn, which can outlive its runtime, and
+ *     answers `{ confirmed, survivors }`. The directory is removed once that
+ *     end is confirmed, and is otherwise left and reported in `kept`.
+ *
+ * Between a runtime's death and its turn's root writing `turn.root`, the turn
+ * is starting but looks as if it never did. So the directory is renamed
+ * before it is removed, and its record read again: a root that writes its
+ * record after the rename finds the directory gone and does not start the
+ * harness, and one that wrote it before is seen by the second reading.
  */
-function pruneSnapshotRoot(root = SNAPSHOT_ROOT) {
+async function pruneSnapshotRoot(endTurn, root = SNAPSHOT_ROOT) {
   let entries;
   try {
     entries = fs.readdirSync(root, { withFileTypes: true });
   } catch (err) {
-    if (err.code === 'ENOENT') return [];
+    if (err.code === 'ENOENT') return { removed: [], kept: [] };
     throw err;
   }
   const removed = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !entry.name.startsWith('dispatch-')) continue;
-    fs.rmSync(path.join(root, entry.name), { recursive: true, force: true });
-    removed.push(entry.name);
-  }
-  return removed.sort();
+  const kept = [];
+  const sweep = async name => {
+    const [, pid, start] = DISPATCH_NAME.exec(name);
+    if (pid && processStart(pid) === start) return;
+    let dispatchDir = path.join(root, name);
+    // The path the turn was started with, which its processes still carry when
+    // an earlier sweep renamed the directory and got no further.
+    const startedIn = path.join(root, name.startsWith(REMOVING) ? name.slice(REMOVING.length) : name);
+    let turn = readTurn(dispatchDir);
+    let end = await endTurn({ dispatchDir: startedIn, ...turn });
+    if (end.confirmed && !name.startsWith(REMOVING)) {
+      const removing = path.join(root, `${REMOVING}${name}`);
+      fs.renameSync(dispatchDir, removing);
+      const recorded = turn.root;
+      turn = readTurn(removing);
+      if (turn.root && !recorded) end = await endTurn({ dispatchDir: startedIn, ...turn });
+      dispatchDir = removing;
+    }
+    if (!end.confirmed) {
+      kept.push({ name, threadId: turn.threadId, survivors: end.survivors });
+      return;
+    }
+    fs.rmSync(dispatchDir, { recursive: true, force: true });
+    removed.push(name);
+  };
+  await Promise.all(entries.filter(entry => entry.isDirectory() && DISPATCH_NAME.test(entry.name)).map(async ({ name }) => {
+    try {
+      await sweep(name);
+    } catch (err) {
+      // One directory's error leaves the others' sweep alone.
+      kept.push({ name, error: err.message });
+    }
+  }));
+  return { removed: removed.sort(), kept: kept.sort((a, b) => a.name.localeCompare(b.name)) };
 }
 
 module.exports = {
   createSnapshot,
-  installSkills,
   sessionEnv,
   rewriteAgentPaths,
   removeSnapshot,
+  recordTurn,
+  processStart,
   pruneSnapshotRoot,
   hashSnapshot,
+  namesCheckout,
 };

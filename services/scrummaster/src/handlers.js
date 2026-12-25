@@ -1,6 +1,8 @@
 'use strict';
 
 const { execFile } = require('child_process');
+const fs = require('fs');
+const path = require('path');
 const redis = require('./redis');
 const registry = require('./registry');
 const streams = require('./streams');
@@ -187,30 +189,43 @@ async function handleReleaseAbandoned(ref) {
   await jenkins.triggerPreviewTeardown({ workItemId }, project);
 }
 
-// Search project workspaces for a BLOCKED {workItemId} marker.
-// Returns { file, line, text } or null. Keyed on the canonical work item id:
+// Search a work item's own working tree for its BLOCKED {workItemId} marker
+// (Writer Working Trees REQ-11): `<project>/trees/<name>` under the projects
+// mount, and no other tree, because a marker that was committed and merged is
+// in other items' trees too. The runtime names the tree after the item's id
+// (setup/runtime/thread-dir.ts), and the encoding below is the same one.
+// Returns { file, line, text } or null, with `file` relative to the tree,
+// which is the agent's working directory. Keyed on the canonical work item id:
 // the marker convention the agent role documents give is
 // `BLOCKED <work item id>`, in each file's own comment syntax.
-function findBlockedMarker(workItemId) {
-  return new Promise(resolve => {
-    const basePath = process.env.PROJECTS_BASE_PATH || '/projects';
-    const pattern = `BLOCKED ${workItemId}`;
+async function findBlockedMarker(workItemId) {
+  const workItem = await canonicalWorkItems.getWorkItem(workItemId);
+  if (!workItem || !workItem.project) return null;
 
-    execFile('grep', ['-rn', '--include=*', pattern, basePath], (_err, stdout) => {
-      if (!stdout || !stdout.trim()) {
-        resolve(null);
+  const basePath = process.env.PROJECTS_BASE_PATH || '/projects';
+  const name = encodeURIComponent(workItemId).replace(/\./g, '%2E');
+  let tree;
+  try {
+    tree = path.join(fs.realpathSync(basePath), workItem.project, 'trees', name);
+    // A link in the tree's place would lead the search out of it.
+    if (fs.realpathSync(tree) !== tree) return null;
+  } catch {
+    return null; // no tree
+  }
+
+  return new Promise(resolve => {
+    // Only options that BusyBox's grep has too: it is the one in this
+    // service's image. `-r` follows no symbolic link.
+    execFile('grep', ['-rnF', '-e', `BLOCKED ${workItemId}`, '.'], { cwd: tree }, (_err, stdout) => {
+      // grep output: ./path/to/file:42:  // BLOCKED <work item id> waiting for auth endpoint
+      for (const found of (stdout || '').split('\n')) {
+        const match = /^(?:\.\/)?(.+?):(\d+):(.*)$/.exec(found);
+        // git's own files hold commit messages, which can quote the marker.
+        if (!match || match[1].startsWith('.git/')) continue;
+        resolve({ file: match[1], line: parseInt(match[2], 10), text: match[3].trim() });
         return;
       }
-      // grep output: /path/to/file:42:  // BLOCKED <work item id> waiting for auth endpoint
-      const firstMatch = stdout.trim().split('\n')[0];
-      const parts = firstMatch.split(':');
-      if (parts.length < 3) { resolve(null); return; }
-
-      const file = parts[0];
-      const line = parseInt(parts[1], 10) || null;
-      const text = parts.slice(2).join(':').trim();
-
-      resolve({ file, line, text });
+      resolve(null);
     });
   });
 }

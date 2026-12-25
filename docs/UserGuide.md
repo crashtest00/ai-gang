@@ -24,7 +24,9 @@ Each project gets:
 - Its own directory under `~/vertair/projects/`
 - Its own Docker container (isolated from all others)
 - Access to shared agent definitions via `/agent-docs`
-- Its own git workspace at `/workspace`
+- Its own git checkout at `/workspace`, which agents read
+- Its own `trees` directory at `/trees`: each agent that writes code works in
+  its own directory there, not in `/workspace`
 
 ---
 
@@ -118,7 +120,7 @@ machine or on a server you have Docker on. One command does all of it.
 ### The six steps
 
 ```bash
-git clone https://github.com/crashtest00/ai-gang.git ~/vertair
+git clone https://github.com/vertair-ai/vertair.git ~/vertair
 cd ~/vertair
 
 cp vertair.config.template.json vertair.config.json   # then edit it
@@ -158,6 +160,18 @@ username or token in it — the PAT goes in `.env`, as `GH_TOKEN`.
 and paste into `.env`. Startup refuses a `.env` missing the credential
 your method requires, naming it. If `.env` carries both, Claude Code uses
 `ANTHROPIC_API_KEY` first, so comment out the one you are not using.
+
+To change the credential later, put the new value in `.env`. Then run the
+install again: `docker compose up --exit-code-from vertair`. The install
+updates the credential in the configured project only, the one
+`vertair.config.json` names, and recreates that project's container so it
+picks the new value up. It changes no other line of that project's `.env`,
+so a project's own `GH_TOKEN` stays as it is. Any other project keeps the
+old credential until you do two steps by hand:
+
+1. Edit `projects/<name>/.env` and set the credential's line to the new
+   value.
+2. Run `docker compose up -d` in `projects/<name>`.
 
 `.env` is where you put every secret. Startup copies the ones a service needs
 into that service's own `.env` (and the project's), each written
@@ -249,6 +263,8 @@ list tells you at a glance which pieces are being worked on right now. A
 work item still sitting at `ready` has not been picked up; open it and
 read its comments, which is where anything that refused to run says why.
 
+A comment that starts with "Held, not dispatched yet" means that the work item waits for other work: a work item that blocks it, a repair of the project's failed integration build, or work in progress on the same files. You need not do anything, because Vertair starts a held work item by itself once nothing holds it. The page `/django-admin/workitems/workitem/admission/` lists the work in flight and the work held for the project you choose, with the reasons.
+
 ### Changing your mind later
 
 The configuration is recorded the first time it succeeds, in
@@ -302,6 +318,24 @@ document from it. Core's database needs no such step: the earlier version
 runs with the added column. It cannot delete a PRD that a Feature
 Specification still names, or change the type of a specification that names
 one.
+
+### Upgrading an install that already has projects
+
+Agents that write code now work in their own directory under `/trees`,
+which each project's container mounts from `projects/<name>/trees`. A
+project created before this change has no such mount, and a coding task
+there fails with `working_tree_failed`. For each existing project:
+
+1. Run `./scripts/init-project.sh` again with the project's own name. It
+   creates `projects/<name>/trees` and adds the one line
+   `- ./trees:/trees` to the project's `docker-compose.yml`, after the
+   `./src:/workspace` mount, and changes nothing else in that file.
+2. Recreate the project's container so it gets the new mount:
+   `cd projects/<name> && docker compose up -d --force-recreate`.
+3. Look for uncommitted work in `projects/<name>/src`, with `git -C
+   projects/<name>/src status`. Agents no longer work there, so anything
+   left uncommitted from before the upgrade is not picked up by them. Commit
+   it or move it on yourself.
 
 ---
 
@@ -470,9 +504,10 @@ The script will prompt for:
 
 It creates:
 
-- `projects/hello-world/docker-compose.yml` — pre-configured with the `vertair` network, env file, agent-docs mount (the runtime reads the module manifests under `/agent-docs/modules` to resolve its roles), and the harness mount (the project's subdirectory of Memory's shared `vertair-harness` volume at `/home/vertair/.claude/projects`, so agent sessions survive a recreate); container startup runs `gh auth setup-git` using `GH_TOKEN`
+- `projects/hello-world/docker-compose.yml` — pre-configured with the `vertair` network, env file, the `./src:/workspace` and `./trees:/trees` mounts, agent-docs mount (the runtime reads the module manifests under `/agent-docs/modules` to resolve its roles), and the harness mount (the project's subdirectory of Memory's shared `vertair-harness` volume at `/home/vertair/.claude/projects`, so agent sessions survive a recreate); container startup runs `gh auth setup-git` using `GH_TOKEN`
 - `projects/hello-world/.env` — with `PROJECT_NAME`, `REDIS_HOST`, the Claude credential for the platform's `authMethod` (`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`), `GITHUB_URL`, and `GH_TOKEN`
-- `projects/hello-world/src/CLAUDE.md` — project map stub; fill in before the first agent run
+- `projects/hello-world/trees/` — where each agent that writes code gets its own directory, owned by the owner of `src`
+- `projects/hello-world/src/CLAUDE.md` — project notes stub; fill in before the first agent run
 - The Jira project (company-managed Kanban) with all custom fields applied to every screen
 
 ---

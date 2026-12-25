@@ -20,15 +20,16 @@
 # one shared named volume, `vertair-harness`, at the agent harness's
 # `projects/` directory, so the sessions it writes survive a recreate;
 # Memory's copier reads every project's sessions from it (Durable Agent
-# Session Record REQ-01). The volume has to exist before any project is
-# generated or started: scripts/init-project.sh refuses without it, and a
-# project's compose file names it `external`. So this step runs after
-# create-network, whose `vertair` network Memory's stack joins, and before
-# initialize-project.
+# Session Record REQ-01). This step creates the volume when it is absent and
+# uses it when it is already there; scripts/init-project.sh does the same
+# before it makes a project's subdirectory of it, so neither has to come
+# first. This step runs after create-network, whose `vertair` network
+# Memory's stack joins.
 #
-# `docker volume create` leaves an existing volume as it is, so re-running
-# is safe. Memory's compose file names the volume `external` too, so no
-# `docker compose down -v` deletes it.
+# `docker volume create` leaves an existing volume, and what it holds, as it
+# is, so a volume init-project.sh made first is used, not recreated, and
+# re-running is safe. Memory's compose file and every project's name the
+# volume `external`, so no `docker compose down -v` deletes it.
 
 set -euo pipefail
 STARTUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

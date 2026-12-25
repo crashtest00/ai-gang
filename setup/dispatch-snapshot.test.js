@@ -5,8 +5,8 @@
  * Amendment 1).
  *
  * These cover the snapshot's own mechanics against real directories: the copy,
- * the executable bits, the content hash, the skills replacement, the session
- * environment and the cleanup — and, for Amendment 1, that the copy reaches the
+ * the executable bits, the content hash, the session environment, the owner
+ * and turn records and the cleanup — and, for Amendment 1, that the copy reaches the
  * per-role definitions and the two role handbooks, that a change to one of them
  * moves the stamp, that a running snapshot is unaffected by a change to the
  * mount, and that no path the session is given for one of them still names
@@ -26,10 +26,11 @@ const path = require('path');
 
 const {
   createSnapshot,
-  installSkills,
   sessionEnv,
   rewriteAgentPaths,
   removeSnapshot,
+  recordTurn,
+  processStart,
   pruneSnapshotRoot,
   hashSnapshot,
 } = require('./dispatch-snapshot');
@@ -188,9 +189,8 @@ test('the version covers file paths, not only contents', () => {
 });
 
 test('an empty directory and an absent one stamp differently', () => {
-  // installSkills' own existsSync branch behaves differently for the two, so a
-  // stamp that could not tell them apart would call two sessions that ran
-  // differently the same commons.
+  // The two are different commons, so a stamp that could not tell them apart
+  // would say that two sessions read the same one.
   const withEmpty = makeMount();
   fs.rmSync(path.join(withEmpty, 'commons/skills/a2a-submit'), { recursive: true });
   const without = makeMount();
@@ -274,46 +274,6 @@ test('the session environment puts the snapshot tools first on PATH and stamps t
   assert.strictEqual(env.VERTAIR_COMMONS_VERSION, snapshot.version);
 });
 
-test('installing skills replaces whatever was in the skills directory', () => {
-  const source = makeMount();
-  const snapshot = createSnapshot({ source, root: makeRoot() });
-  const skillsHome = path.join(makeRoot(), '.claude', 'skills');
-
-  // A skill left behind by an earlier dispatch, and a stale file beside it.
-  fs.mkdirSync(path.join(skillsHome, 'retired-skill'), { recursive: true });
-  fs.writeFileSync(path.join(skillsHome, 'retired-skill', 'SKILL.md'), 'old\n');
-
-  installSkills(snapshot, skillsHome);
-
-  assert.deepStrictEqual(fs.readdirSync(skillsHome).sort(), ['a2a-submit']);
-  assert.strictEqual(
-    fs.readFileSync(path.join(skillsHome, 'a2a-submit', 'SKILL.md'), 'utf8'),
-    fs.readFileSync(path.join(snapshot.commonsDir, 'skills/a2a-submit/SKILL.md'), 'utf8')
-  );
-});
-
-test('installing skills creates the skills directory when there is none yet', () => {
-  const source = makeMount();
-  const snapshot = createSnapshot({ source, root: makeRoot() });
-  const skillsHome = path.join(makeRoot(), 'fresh-home', '.claude', 'skills');
-
-  installSkills(snapshot, skillsHome);
-
-  assert.deepStrictEqual(fs.readdirSync(skillsHome), ['a2a-submit']);
-});
-
-test('a commons with no skills directory leaves an empty skills directory', () => {
-  const source = makeMount();
-  fs.rmSync(path.join(source, 'commons/skills'), { recursive: true });
-  const snapshot = createSnapshot({ source, root: makeRoot() });
-  const skillsHome = path.join(makeRoot(), '.claude', 'skills');
-  fs.mkdirSync(path.join(skillsHome, 'retired-skill'), { recursive: true });
-
-  installSkills(snapshot, skillsHome);
-
-  assert.deepStrictEqual(fs.readdirSync(skillsHome), []);
-});
-
 test('removing the snapshot removes the snapshot and the state beside it', () => {
   const source = makeMount();
   const snapshot = createSnapshot({ source, root: makeRoot() });
@@ -394,41 +354,155 @@ test('a dangling symlink is invisible to the stamp rather than an error', () => 
   assert.ok(!withLink.executables.includes('tools/dangling.js'));
 });
 
-test('pruneSnapshotRoot removes the dispatch directories an earlier process left and reports them', () => {
+// ---------------------------------------------------------------------------
+// Concurrent Sessions REQ-05 — a sweep leaves a live runtime's directories and
+// ends what a dead one left. Whose processes are ended, and how, is
+// setup/runtime/turn.ts's; the runtime's own tests run the two together
+// (setup/runtime/test/cancel.test.js).
+// ---------------------------------------------------------------------------
+
+const confirmed = async () => ({ confirmed: true, survivors: [] });
+
+// Renames a dispatch directory to the name a runtime that is gone gave it:
+// this process's id, with a start time that is not this process's.
+function orphan(snapshot, as = `dispatch-${process.pid}-1-abcdef`) {
+  const dir = path.join(path.dirname(snapshot.dispatchDir), as);
+  fs.renameSync(snapshot.dispatchDir, dir);
+  return dir;
+}
+
+test('REQ-05: pruneSnapshotRoot removes the directories of a runtime that is gone, and one an earlier version named, and reports them', async () => {
   const source = makeMount();
   const root = makeRoot();
-  const first = createSnapshot({ source, root });
-  const second = createSnapshot({ source, root });
-  fs.writeFileSync(path.join(second.stateDir, 'a2a-chain.json'), '{"HW-1":"m-1"}');
+  const gone = orphan(createSnapshot({ source, root }));
+  const unnamed = orphan(createSnapshot({ source, root }), 'dispatch-Ab12Cd');
+  const halfRemoved = orphan(createSnapshot({ source, root }), 'removing-dispatch-Ef34Gh');
   // Something in the root that is not a dispatch directory is not ours to
   // delete.
   fs.writeFileSync(path.join(root, 'unrelated.txt'), 'x');
 
-  const removed = pruneSnapshotRoot(root);
+  const { removed, kept } = await pruneSnapshotRoot(confirmed, root);
 
-  assert.deepStrictEqual(removed, [path.basename(first.dispatchDir), path.basename(second.dispatchDir)].sort());
-  assert.ok(!fs.existsSync(first.dispatchDir));
-  assert.ok(!fs.existsSync(second.dispatchDir));
+  assert.deepStrictEqual(removed, [gone, unnamed, halfRemoved].map(dir => path.basename(dir)).sort());
+  assert.deepStrictEqual(kept, []);
   assert.deepStrictEqual(fs.readdirSync(root), ['unrelated.txt']);
   // The mounted commons it copied from is untouched.
   assert.ok(fs.existsSync(path.join(source, 'commons/tools/gateway-publish.js')));
 });
 
-test('pruneSnapshotRoot on a root that does not exist yet is a no-op, not an error', () => {
-  const removed = pruneSnapshotRoot(path.join(makeRoot(), 'not-created-yet'));
-  assert.deepStrictEqual(removed, []);
+test('REQ-05: a directory names its live owner from the moment it exists, so a sweep leaves one that is still being filled', async () => {
+  const root = makeRoot();
+  const { cpSync } = fs;
+  let sweep;
+  fs.cpSync = (...args) => {
+    // The first copy into the new directory: nothing is in it yet.
+    if (!sweep) {
+      const [name] = fs.readdirSync(root);
+      assert.ok(name.startsWith(`dispatch-${process.pid}-${processStart(process.pid)}-`), name);
+      sweep = pruneSnapshotRoot(async () => { throw new Error('a live runtime\'s directory was taken'); }, root);
+    }
+    return cpSync(...args);
+  };
+  let snapshot;
+  try { snapshot = createSnapshot({ source: makeMount(), root }); } finally { fs.cpSync = cpSync; }
+  assert.deepStrictEqual(await sweep, { removed: [], kept: [] });
+  assert.ok(fs.existsSync(snapshot.commonsDir));
+});
+
+test('REQ-05: the turn\'s record is handed to the sweep, and is no part of the version stamp', async () => {
+  const root = makeRoot();
+  const source = makeMount();
+  const snapshot = createSnapshot({ source, root });
+  const rootFile = recordTurn(snapshot, { agentId: 'backend-agent', threadId: 'HW-1', outputFile: '/x/1.log' });
+  fs.writeFileSync(rootFile, '4242 777 4242\n');
+  const entries = ['commons', 'modules', 'DESKTOP_HANDBOOK_v1.md', 'DEVOPS_HANDBOOK_v1.md'];
+  const recorded = hashSnapshot(snapshot.dispatchDir, entries);
+  fs.rmSync(rootFile);
+  assert.strictEqual(hashSnapshot(snapshot.dispatchDir, entries), recorded);
+  assert.strictEqual(createSnapshot({ source, root: makeRoot() }).version, snapshot.version);
+  fs.writeFileSync(rootFile, '4242 777 4242\n');
+
+  const dispatchDir = orphan(snapshot);
+  const asked = [];
+  await pruneSnapshotRoot(async left => { asked.push(left); return confirmed(); }, root);
+  assert.deepStrictEqual(asked, [{
+    dispatchDir, agentId: 'backend-agent', threadId: 'HW-1', outputFile: '/x/1.log',
+    root: { pid: 4242, start: '777', sessionId: 4242 },
+  }]);
+});
+
+test('REQ-05: a turn whose end cannot be confirmed keeps its directory, reported with its pids, and the other directories are still swept', async () => {
+  const root = makeRoot();
+  const source = makeMount();
+  const stuck = createSnapshot({ source, root });
+  recordTurn(stuck, { agentId: 'backend-agent', threadId: 'HW-2', outputFile: '/x/2.log' });
+  const dir = orphan(stuck);
+  const other = orphan(createSnapshot({ source, root }), 'dispatch-Ab12Cd');
+  const failing = orphan(createSnapshot({ source, root }), 'dispatch-Zz99Zz');
+
+  const { removed, kept } = await pruneSnapshotRoot(async left => {
+    if (left.dispatchDir === failing) throw new Error('the search failed');
+    return left.threadId ? { confirmed: false, survivors: [11, 12] } : confirmed();
+  }, root);
+
+  assert.deepStrictEqual(removed, [path.basename(other)]);
+  assert.deepStrictEqual(kept, [
+    { name: path.basename(dir), threadId: 'HW-2', survivors: [11, 12] },
+    { name: path.basename(failing), error: 'the search failed' },
+  ]);
+  assert.ok(fs.existsSync(dir) && fs.existsSync(failing));
+});
+
+test('REQ-05: a turn whose root records itself while the sweep runs is ended before its directory is removed', async () => {
+  const root = makeRoot();
+  const snapshot = createSnapshot({ source: makeMount(), root });
+  const rootFile = path.basename(recordTurn(snapshot, { agentId: 'backend-agent', threadId: 'HW-3', outputFile: '/x/3.log' }));
+  const dir = orphan(snapshot);
+  const asked = [];
+  await pruneSnapshotRoot(async left => {
+    asked.push(left.root && left.root.pid);
+    if (asked.length === 1) fs.writeFileSync(path.join(dir, rootFile), '4243 778 4243\n');
+    return confirmed();
+  }, root);
+  assert.deepStrictEqual(asked, [null, 4243]);
+  assert.deepStrictEqual(fs.readdirSync(root), []);
+});
+
+test('REQ-05: a directory an earlier sweep renamed and could not remove is swept by the path its turn was started with', async () => {
+  const root = makeRoot();
+  const snapshot = createSnapshot({ source: makeMount(), root });
+  const rootFile = path.basename(recordTurn(snapshot, { agentId: 'backend-agent', threadId: 'HW-4', outputFile: '/x/4.log' }));
+  const dir = orphan(snapshot);
+  const asked = [];
+  const { kept } = await pruneSnapshotRoot(async left => {
+    asked.push(left.dispatchDir);
+    if (asked.length === 1) {
+      fs.writeFileSync(path.join(dir, rootFile), '4244 779 4244\n');
+      return confirmed();
+    }
+    return { confirmed: false, survivors: [4244] };
+  }, root);
+  assert.strictEqual(kept.length, 1);
+  assert.deepStrictEqual(fs.readdirSync(root), [`removing-${path.basename(dir)}`]);
+  await pruneSnapshotRoot(async left => { asked.push(left.dispatchDir); return confirmed(); }, root);
+  assert.deepStrictEqual(asked, [dir, dir, dir]);
+  assert.deepStrictEqual(fs.readdirSync(root), []);
+});
+
+test('pruneSnapshotRoot on a root that does not exist yet is a no-op, not an error', async () => {
+  assert.deepStrictEqual(await pruneSnapshotRoot(confirmed, path.join(makeRoot(), 'not-created-yet')), { removed: [], kept: [] });
 });
 
 test('the runtime sweeps the snapshot root once, before its first consumer starts', () => {
-  // The sweep is only safe there: dispatches are serial, so from the first
-  // consumer on a directory in the root may be the running session's.
+  // After that, this runtime's own sessions are running, and the sweep has
+  // nothing of an earlier process's left to find.
   const runtime = fs.readFileSync(path.join(__dirname, 'runtime', 'main.ts'), 'utf8');
   assert.match(runtime, /\{ pruneSnapshotRoot \} = require\('\.\.\/dispatch-snapshot\.js'\);/);
-  const call = runtime.indexOf('pruneSnapshotRoot()');
+  const call = runtime.indexOf('await pruneSnapshotRoot(');
   const firstConsumer = runtime.indexOf('await consumer.start()');
   assert.notStrictEqual(call, -1, 'the runtime must call it');
   assert.ok(call < firstConsumer, 'and call it before the first consumer starts');
-  assert.strictEqual(runtime.split('pruneSnapshotRoot()').length - 1, 1, 'exactly once');
+  assert.strictEqual(runtime.split('pruneSnapshotRoot(').length - 1, 1, 'exactly once');
 });
 
 // ---------------------------------------------------------------------------
@@ -634,6 +708,34 @@ test('two dispatches of one mount stamp the same version, though their rewritten
     fs.readFileSync(path.join(first.dispatchDir, DEVOPS), 'utf8'),
     fs.readFileSync(path.join(second.dispatchDir, DEVOPS), 'utf8')
   );
+});
+
+test('Writer Working Trees REQ-08: a writer\'s snapshot names its working tree wherever a document or the prompt names the checkout, and nothing else changes', () => {
+  const body = [
+    'Your checkout is `/workspace`. Run `cd /workspace/src && ls`.',
+    'It is at /workspace.',
+    'file:/workspace/README, "/workspace", (/workspace)',
+  ].join('\n');
+  const kept = 'Left alone: /workspaces/x, /workspace-old, /workspace.bak, /var/jenkins_home/workspace, $HOME/workspace, <project>/workspace.';
+  const source = makeMount({ [BACKEND]: `${body}\n${kept}\n`, 'commons/tools/envelope.js': "// /workspace/x\n" });
+  const tree = '/trees/T-$&-1';
+  const snapshot = createSnapshot({ source, root: makeRoot(), tree });
+  const written = fs.readFileSync(path.join(snapshot.dispatchDir, BACKEND), 'utf8');
+
+  assert.strictEqual(written, `${body.split('/workspace').join(tree)}\n${kept}\n`);
+  assert.strictEqual(rewriteAgentPaths(`${body}\n${kept}\n`, snapshot), written, 'the prompt is rewritten the same way');
+  assert.strictEqual(fs.readFileSync(path.join(snapshot.dispatchDir, 'commons/tools/envelope.js'), 'utf8'), '// /workspace/x\n', 'only Markdown is rewritten');
+  assert.strictEqual(fs.readFileSync(path.join(source, BACKEND), 'utf8'), `${body}\n${kept}\n`, 'the mount is unchanged');
+});
+
+test('Writer Working Trees REQ-08: two writers\' snapshots and a verifier\'s carry the same version, and the verifier\'s keeps the checkout\'s path', () => {
+  const source = makeMount({ [BACKEND]: 'Your checkout is `/workspace`.\n' });
+  const [one, two, verifier] = ['/trees/one', '/trees/two', undefined].map(tree => createSnapshot({ source, root: makeRoot(), tree }));
+  const read = snapshot => fs.readFileSync(path.join(snapshot.dispatchDir, BACKEND), 'utf8');
+
+  assert.deepStrictEqual([one, two, verifier].map(read), ['/trees/one', '/trees/two', '/workspace'].map(p => `Your checkout is \`${p}\`.\n`));
+  assert.strictEqual(one.version, two.version);
+  assert.strictEqual(one.version, verifier.version);
 });
 
 test('a mount missing a handbook fails the dispatch and leaves nothing behind', () => {
@@ -971,9 +1073,9 @@ test('the runtime rewrites the prompt it received before writing it to the sessi
   // prompt that reaches the session is the rewritten one, and the rewrite
   // happens after the snapshot it rewrites onto exists.
   const turn = fs.readFileSync(path.join(__dirname, 'runtime', 'turn.ts'), 'utf8');
-  const created = turn.indexOf('snapshot = snapshots.createSnapshot({ skills: spec.launch.skills });');
+  const created = turn.indexOf('snapshot = snapshots.createSnapshot({ skills: spec.launch.skills, tree: workTree?.dir });');
   assert.notStrictEqual(created, -1, 'the runtime snapshots the dispatch\'s effective skills');
-  const rewritten = turn.indexOf('const sessionPrompt = snapshots.rewriteAgentPaths(spec.prompt, snapshot);');
+  const rewritten = turn.indexOf('let sessionPrompt: string = snapshots.rewriteAgentPaths(spec.prompt, snapshot);');
   const written = turn.indexOf('child.stdin!.write(sessionPrompt);');
   assert.notStrictEqual(rewritten, -1, 'the runtime rewrites the prompt');
   assert.notStrictEqual(written, -1, 'and writes the rewritten prompt, not the one it received');

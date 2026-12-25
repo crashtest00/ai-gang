@@ -164,6 +164,7 @@ export const FAST_TIMINGS = {
   leaseWaitMs: 100,
   turnWallMs: 60000,
   cancelGraceMs: 500,
+  stepEndRetryMs: 1000,
   streamLeaseMs: 1500,
   streamReclaimMs: 300,
 };

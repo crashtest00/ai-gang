@@ -63,19 +63,42 @@ async function ensureGroup(client, stream, group) {
   }
 }
 
+// The dedupe key and the add are one Redis script, the same one core uses
+// (workitems/streams.py's _PUBLISH_DEDUPED_SCRIPT), so they cannot separate.
+// Order is what makes a failure leave no key: the script checks the key, runs
+// XADD, and only then sets the key. An XADD that fails raises before the SET
+// is reached, so nothing has been written.
+// KEYS[1] = stream, KEYS[2] = idempotency key; ARGV[1] = messageId (the key's
+// value), ARGV[2] = TTL seconds, ARGV[3..] = the entry's field/value pairs.
+const PUBLISH_DEDUPED_SCRIPT = `
+if redis.call('EXISTS', KEYS[2]) == 1 then
+  return false
+end
+local fields = {}
+for i = 3, #ARGV do
+  fields[#fields + 1] = ARGV[i]
+end
+local entry_id = redis.call('XADD', KEYS[1], '*', unpack(fields))
+redis.call('SET', KEYS[2], ARGV[1], 'EX', tonumber(ARGV[2]))
+return entry_id
+`;
+
 // Durably enqueue an envelope. If `dedupeKey` is supplied, the add is
 // idempotent: a caller that has already durably enqueued this logical
 // message (e.g. the same Jira webhook delivered twice) gets
-// `{ deduped: true }` back instead of a second stream entry.
+// `{ deduped: true }` back instead of a second stream entry. The key exists
+// exactly when the entry was added, so a publish that failed can be retried.
 async function publish(client, stream, envelope, { dedupeKey, dedupeTtlSeconds = 7 * 24 * 60 * 60 } = {}) {
   validateEnvelope(envelope);
 
   if (dedupeKey) {
     const idemKey = `vertair:idem:publish:${dedupeKey}`;
-    const claimed = await client.set(idemKey, envelope.messageId, { NX: true, EX: dedupeTtlSeconds });
-    if (claimed !== 'OK') {
-      return { deduped: true, messageId: envelope.messageId };
-    }
+    const entryId = await client.eval(PUBLISH_DEDUPED_SCRIPT, {
+      keys: [stream, idemKey],
+      arguments: [envelope.messageId, String(dedupeTtlSeconds), ...Object.entries(toStreamFields(envelope)).flat()],
+    });
+    if (entryId === null) return { deduped: true, messageId: envelope.messageId };
+    return { deduped: false, entryId, messageId: envelope.messageId };
   }
 
   const entryId = await client.xAdd(stream, '*', toStreamFields(envelope));

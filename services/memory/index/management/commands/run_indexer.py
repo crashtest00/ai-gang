@@ -19,10 +19,31 @@ it loops:
   MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS.
 
 ``--once`` runs each of those once, after draining every event, and exits.
+
+The library pass is bounded (BF-080). In the running loop it indexes files
+until about LIBRARY_TURN_SECONDS have gone or SIGTERM has arrived, checked
+between files; a file in hand always finishes. When files are left, the next
+turn of the loop writes the heartbeat, reads events without blocking, runs
+the other due steps and continues the pass, without waiting for
+MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS; that interval applies again once
+nothing is left. A file that failed in a pass is not tried again in it. A
+pass that ended early does not record the library as caught up. ``--once``
+runs the pass to its end, stopping between files only on SIGTERM.
+
+SIGTERM (``docker compose stop``) lets the step in hand finish, so an
+in-flight unit write completes, skips the rest of that pass and returns, so
+the process exits 0. Inside the library pass it stops after the file in
+hand. A single step that outlasts the stop grace period, such as one Core
+catch-up over many records, is still killed; the next start reads again what
+it had not recorded. The handler is installed
+only on the main thread: the tests run the command in a thread, where
+``signal.signal`` is refused.
 """
 
 import logging
+import signal
 import socket
+import threading
 import time
 
 import redis
@@ -37,6 +58,10 @@ from index.models import IndexCursor, IndexState
 from index.status import index_status
 
 log = logging.getLogger('memory.index')
+
+# How long one turn of the running loop gives the library pass before it
+# reads events and writes the heartbeat again (BF-080).
+LIBRARY_TURN_SECONDS = 10.0
 
 
 def _heartbeat():
@@ -72,6 +97,35 @@ def _reembed():
     return None
 
 
+def _library_limit(stop, once):
+    """The ``limit`` one library pass is given: SIGTERM, and in the running
+    loop also LIBRARY_TURN_SECONDS from now. ``--once`` has no time limit."""
+    until = None if once else time.monotonic() + LIBRARY_TURN_SECONDS
+
+    def limit():
+        return stop.requested or (until is not None and time.monotonic() >= until)
+    return limit
+
+
+class _Stop:
+    """Set by SIGTERM. The handler only records it: logging from a signal
+    handler can deadlock on a lock the interrupted code holds."""
+
+    def __init__(self):
+        self.requested = False
+
+    def __call__(self, signum, frame):
+        self.requested = True
+
+
+def _on_sigterm(stop):
+    """Install ``stop`` for SIGTERM; return the handler it replaced, or None
+    when this is not the main thread (left as it was)."""
+    if threading.current_thread() is not threading.main_thread():
+        return None
+    return signal.signal(signal.SIGTERM, stop)
+
+
 class Command(BaseCommand):
     help = 'Keep the corpus index current (corpus-indexing.md).'
 
@@ -80,6 +134,17 @@ class Command(BaseCommand):
         parser.add_argument('--max-seconds', type=float, default=None, help='Stop after this long.')
 
     def handle(self, *args, once=False, max_seconds=None, **options):
+        stop = _Stop()
+        previous = _on_sigterm(stop)
+        try:
+            self._run(stop, once, max_seconds)
+        finally:
+            if previous is not None:
+                signal.signal(signal.SIGTERM, previous)
+        if stop.requested:
+            log.info('memory-indexer stopped on SIGTERM')
+
+    def _run(self, stop, once, max_seconds):
         consumer = EventConsumer(settings.MEMORY_REDIS_URL, settings.MEMORY_INDEX_CONSUMER or socket.gethostname())
         for name in reads.CORE_ENUMERATIONS:
             store.request_catch_up(name)
@@ -87,9 +152,9 @@ class Command(BaseCommand):
             follow.follow_platform()
         due = {'discover': 0.0, 'archive': 0.0, 'library': 0.0, 'retry': time.monotonic(), 'reembed': 0.0,
                'status': 0.0}
-        started, idle = time.monotonic(), False
+        started, idle, library_left, library_since = time.monotonic(), False, False, None
         log.info('memory-indexer started (consumer %s)', consumer.consumer)
-        while max_seconds is None or time.monotonic() - started < max_seconds:
+        while not stop.requested and (max_seconds is None or time.monotonic() - started < max_seconds):
             close_old_connections()
             _heartbeat()
             now = time.monotonic()
@@ -106,17 +171,32 @@ class Command(BaseCommand):
             except redis.RedisError as err:
                 log.warning('event streams unavailable (%s); the followed reads continue', err)
                 time.sleep(1)
+            if stop.requested:
+                return
             with store.index_lock():
                 work = _core_catch_ups()
+                if stop.requested:
+                    return
                 if once or now >= due['archive']:
                     work += _attempt('sessions', follow.follow_sessions) + _attempt('notes', follow.follow_notes)
                     due['archive'] = now + settings.MEMORY_INDEX_ARCHIVE_FOLLOW_SECONDS
-                if once or now >= due['library']:
-                    work += follow.follow_library()
-                    due['library'] = now + settings.MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS
+                if stop.requested:
+                    return
+                if once or library_left or now >= due['library']:
+                    if not library_left:
+                        library_since = timezone.now()   # a new pass begins
+                    library = follow.follow_library(limit=_library_limit(stop, once), since=library_since)
+                    work += library.tried
+                    library_left = not library.finished
+                    if library.finished:
+                        due['library'] = now + settings.MEMORY_INDEX_LIBRARY_FOLLOW_SECONDS
+                if stop.requested:
+                    return
                 if once or now >= due['retry']:
                     _attempt('retry', follow.retry_failures)
                     due['retry'] = now + settings.MEMORY_INDEX_RETRY_SECONDS
+                if stop.requested:
+                    return
                 if once or now >= due['reembed']:
                     taken = _reembed()
                     work += taken or 0
@@ -129,4 +209,4 @@ class Command(BaseCommand):
                 due['status'] = now + 60
             if once:
                 return
-            idle = handled == 0 and not work
+            idle = handled == 0 and not work and not library_left

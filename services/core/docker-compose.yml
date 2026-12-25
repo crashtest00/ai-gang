@@ -46,18 +46,30 @@ services:
   core-postgres:
     image: postgres:16-alpine
     container_name: core-postgres
+    # The credentials come from .env alone, never from ${...} interpolation:
+    # Compose resolves ${PGUSER} from the calling shell's environment before
+    # .env, so a caller exporting other PG* values would initialise this
+    # database with a credential core-api does not hold (BF-072; Memory's
+    # stack had the same failure). env_file values are read from the file
+    # as written, whatever the caller exports. .env holds PGUSER/PGPASSWORD/
+    # PGDATABASE (scripts/startup/derive-env.sh), and the postgres image
+    # reads POSTGRES_*, so the entrypoint copies one set to the other inside
+    # the container (`$$` keeps Compose from interpolating) and refuses to
+    # start if one is missing, rather than initialise a default superuser.
     env_file: .env
-    environment:
-      - POSTGRES_USER=${PGUSER}
-      - POSTGRES_PASSWORD=${PGPASSWORD}
-      - POSTGRES_DB=${PGDATABASE}
+    entrypoint: ["sh", "-c", "export POSTGRES_USER=\"$${PGUSER:?missing from services/core/.env}\" POSTGRES_PASSWORD=\"$${PGPASSWORD:?missing from services/core/.env}\" POSTGRES_DB=\"$${PGDATABASE:?missing from services/core/.env}\" && exec docker-entrypoint.sh \"$$@\"", "sh"]
+    # An entrypoint set here clears the image's CMD, so it is restated.
+    command: ["postgres"]
     volumes:
       - postgres-data:/var/lib/postgresql/data
     networks:
       - vertair
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${PGUSER} -d ${PGDATABASE}"]
+      # Expanded by the container's shell from env_file's PG* values. Not
+      # POSTGRES_*: the entrypoint exports those to the server process only,
+      # and a healthcheck runs outside it.
+      test: ["CMD-SHELL", "pg_isready -U $${PGUSER} -d $${PGDATABASE}"]
       interval: 5s
       timeout: 3s
       retries: 10

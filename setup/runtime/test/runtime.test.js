@@ -87,7 +87,10 @@ test('REQ-03, REQ-06: a thread of three steps runs three harness turns, each ste
   // REQ-06: each step is one harness turn launched by sessionLaunch, shown by
   // the launch's arguments and the prompt on standard input.
   const launch = sessionLaunch(prompts[0]);
-  assert.deepEqual(starts[0].argv, launch.args);
+  // The one argument the launch does not hold names the turn's own skills
+  // (Concurrent Sessions REQ-04).
+  assert.match(starts[0].argv.at(-2), /^--add-dir=/);
+  assert.deepEqual(starts[0].argv.toSpliced(-2, 1), launch.args);
   assert.equal(starts[0].prompt, launch.prompt);
   assert.equal(starts[0].env.agentId, 'backend-agent');
   assert.equal(starts[0].env.taskId, ctx.taskId);

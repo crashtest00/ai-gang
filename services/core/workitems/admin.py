@@ -50,18 +50,23 @@ only the requirement's own wording was.*
 
 from __future__ import annotations
 
+import json
 import uuid
+from urllib.parse import urlencode
 
+import redis
 from django import forms
 from django.contrib import admin, messages
-from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.exceptions import PermissionDenied, ValidationError as DjangoValidationError
 from django.db import transaction
 from django.http import HttpResponseRedirect
+from django.template.response import TemplateResponse
+from django.urls import path, reverse
 from django.utils import timezone
 
-from . import store, write_gate
+from . import redis_client, registry, store, write_gate
 from .models import (
-    AccessLog, CheckoutLock, DecisionOption, DecisionPremise, DecisionRecord, DecisionWorkItem, OutboxEvent, ProjectConfig, ProjectStatusConfig, WebhookFailure, WorkItem, WorkItemArtifact,
+    AccessLog, DecisionOption, DecisionPremise, DecisionRecord, DecisionWorkItem, OutboxEvent, ProjectConfig, ProjectStatusConfig, WebhookFailure, WorkItem, WorkItemArtifact,
     WorkItemArtifactLink, WorkItemComment, WorkItemHistory, WorkItemLink, WorkItemReleaseDetail,
     WorkItemSpecificationLink, WorkItemStoryDetail,
 )
@@ -202,6 +207,19 @@ class WorkItemAdminForm(forms.ModelForm):
 
     def clean_external_key(self):
         return self.cleaned_data.get('external_key') or None
+
+    def clean_assignee_agent_id(self):
+        """BF-065: the store's assignment handler sets an agent assignee but
+        has no operation that clears one, so `save_model` cannot apply a
+        cleared Agent Assignee. Refused here, as an error on the field,
+        rather than dropped from the save without a word. `self.instance`
+        is still the stored row at this point: `_post_clean` copies the
+        form's values onto it only after the `clean_<field>` methods run."""
+        value = self.cleaned_data.get('assignee_agent_id')
+        if not value and not self.instance._state.adding and self.instance.assignee_agent_id:
+            raise forms.ValidationError(
+                'An agent assignee can be changed here but not cleared.', code='assignee_clear_refused')
+        return value
 
 
 NON_GATED_FIELDS = ('display_name', 'description', 'priority', 'writes_files', 'writes_services', 'external_key')
@@ -350,11 +368,212 @@ class AssignedToMeFilter(admin.SimpleListFilter):
         return queryset
 
 
+# ---------------------------------------------------------------------------
+# Dispatch Admission REQ-12: in-flight and held work can be listed
+# ---------------------------------------------------------------------------
+#
+# A read-only page per project over ScrumMaster's flight and hold records
+# (`vertair:dispatch:flights:{project}` / `vertair:dispatch:holds:{project}`,
+# each one JSON object keyed by work item id; ScrumMaster is their only
+# writer) joined with the items Core holds. The page writes nothing, to Redis
+# or to Core. It is gated by the admin site's own login and by the work item
+# admin's view permission; the admin site has no rule per project, and this
+# adds none.
+
+ADMISSION_URL_NAME = 'workitems_workitem_admission'
+
+# A flight ends when a later status row moves its item to one of these
+# (the record format's `statusRowId`); until an admission or the next offer
+# pass removes the record, a reader can see a flight whose item has finished.
+FINISHED_STATUSES = ('done', 'cancelled')
+
+
+def admission_flights_key(project: str) -> str:
+    return f'vertair:dispatch:flights:{registry.normalize_project_name(project)}'
+
+
+def admission_holds_key(project: str) -> str:
+    return f'vertair:dispatch:holds:{registry.normalize_project_name(project)}'
+
+
+class AdmissionRecordsUnreadable(Exception):
+    """Redis did not answer, or answered with something that is not the
+    record format. The page then says the records cannot be read, never
+    shows empty lists: an empty list would read as "nothing is in flight"."""
+
+
+def _parse_record_set(raw, key: str) -> dict:
+    if raw is None:
+        return {}  # A missing key is an empty object.
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError) as err:
+        raise AdmissionRecordsUnreadable(f'{key} is not JSON') from err
+    if not isinstance(value, dict):
+        raise AdmissionRecordsUnreadable(f'{key} is not a JSON object')
+    return value
+
+
+def read_admission_records(project: str, client=None) -> tuple[dict, dict]:
+    """(flights, holds) for `project`, read in one MGET. Read only."""
+    keys = [admission_flights_key(project), admission_holds_key(project)]
+    try:
+        client = client or redis_client.get_client()
+        raw_flights, raw_holds = client.mget(keys)
+    except (redis.RedisError, OSError) as err:
+        raise AdmissionRecordsUnreadable(str(err)) from err
+    return _parse_record_set(raw_flights, keys[0]), _parse_record_set(raw_holds, keys[1])
+
+
+def _canonical_id(value) -> str | None:
+    try:
+        return str(uuid.UUID(str(value)))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _as_dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _record_id(key, record: dict) -> str:
+    return str(record.get('workItemId') or key)
+
+
+def _named_ids(flights: dict, holds: dict) -> set[str]:
+    """Every work item id the records name: the flights, the held items,
+    and each reason's item waited for."""
+    ids = set()
+    for key, record in flights.items():
+        ids.add(_record_id(key, _as_dict(record)))
+    for key, record in holds.items():
+        record = _as_dict(record)
+        ids.add(_record_id(key, record))
+        for reason in _as_list(record.get('reasons')):
+            reason = _as_dict(reason)
+            if reason.get('workItemId'):
+                ids.add(str(reason['workItemId']))
+            for other in _as_list(reason.get('undeclared')):
+                ids.add(str(other))
+    return ids
+
+
+def _load_items(ids) -> dict[str, WorkItem]:
+    """The named items, in ONE query, keyed by canonical id. An id that is
+    not a UUID cannot name a Core item and is left out of the query."""
+    canonical = {c for c in (_canonical_id(i) for i in ids) if c}
+    if not canonical:
+        return {}
+    return {str(item.id): item for item in WorkItem.objects.filter(id__in=canonical)}
+
+
+def _item_ref(raw_id, items: dict) -> dict:
+    """An item as the page names it: its id always, and what Core knows
+    of it — or that Core has no such item, or that it has finished."""
+    item = items.get(_canonical_id(raw_id))
+    return {
+        'id': str(raw_id),
+        'item': item,
+        'missing': item is None,
+        'finished': item is not None and item.status in FINISHED_STATUSES,
+    }
+
+
+def _flight_rows(flights: dict, items: dict) -> list[dict]:
+    rows = []
+    for key, record in flights.items():
+        record = _as_dict(record)
+        ref = _item_ref(_record_id(key, record), items)
+        item = ref['item']
+        rows.append({
+            **ref,
+            'admitted_at': record.get('admittedAt'),
+            'published_at': record.get('publishedAt'),
+            'dispatch_id': record.get('dispatchId'),
+            'writes_files': list(item.writes_files or []) if item else [],
+            'writes_services': list(item.writes_services or []) if item else [],
+        })
+    return sorted(rows, key=lambda r: (str(r['admitted_at'] or ''), r['id']))
+
+
+def _reason_row(reason, items: dict) -> dict:
+    reason = _as_dict(reason)
+    files = []
+    for entry in _as_list(reason.get('files')):
+        entry = _as_dict(entry)
+        files.append({'held': entry.get('held'), 'in_flight': entry.get('inFlight')})
+    return {
+        'kind': reason.get('kind'),
+        'waits_for': _item_ref(reason.get('workItemId'), items) if reason.get('workItemId') else None,
+        'text': reason.get('text'),
+        'blocker_status': reason.get('status'),
+        'files': files,
+        'services': [str(s) for s in _as_list(reason.get('services'))],
+        'undeclared': [str(i) for i in _as_list(reason.get('undeclared'))],
+        'build_url': reason.get('buildUrl'),
+        # Escaping keeps a record's text out of the markup, not a
+        # `javascript:` URL out of an href, so only http(s) is linked.
+        'build_url_linkable': str(reason.get('buildUrl') or '').lower().startswith(('http://', 'https://')),
+    }
+
+
+def _hold_rows(holds: dict, items: dict) -> list[dict]:
+    rows = []
+    for key, record in holds.items():
+        record = _as_dict(record)
+        ref = _item_ref(_record_id(key, record), items)
+        rows.append({
+            **ref,
+            'priority': ref['item'].priority if ref['item'] else None,
+            'held_status': record.get('status'),
+            'path': record.get('path'),
+            'first_held_at': record.get('firstHeldAt'),
+            'reasons': [_reason_row(r, items) for r in _as_list(record.get('reasons'))],
+        })
+    return sorted(rows, key=lambda r: (str(r['first_held_at'] or ''), r['id']))
+
+
+def admission_projects() -> list[str]:
+    """The projects the page offers, in their normalized form."""
+    names = set(WorkItem.objects.values_list('project', flat=True).distinct())
+    names.update(ProjectConfig.objects.values_list('project', flat=True))
+    return sorted({registry.normalize_project_name(n) for n in names if n})
+
+
+def admission_url(project: str | None = None) -> str:
+    url = reverse(f'admin:{ADMISSION_URL_NAME}')
+    if project:
+        url += '?' + urlencode({'project': registry.normalize_project_name(project)})
+    return url
+
+
+class AdmissionPageLinkFilter(admin.SimpleListFilter):
+    """The work item list's link to the admission page, one choice per
+    project. It filters nothing: each choice is a link to the page, not a
+    query string on the list."""
+    title = 'in-flight and held work'
+    parameter_name = 'admission_page'
+
+    def lookups(self, request, model_admin):
+        return [(p, p) for p in admission_projects()]
+
+    def queryset(self, request, queryset):
+        return queryset
+
+    def choices(self, changelist):
+        for value, label in self.lookup_choices:
+            yield {'selected': False, 'query_string': admission_url(value), 'display': label}
+
+
 @admin.register(WorkItem)
 class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
     list_display = ('display_name', 'type', 'project', 'status', 'assignee_agent_id', 'assignee_user', 'priority',
                     'external_key', 'updated_at')
-    list_filter = (AssignedToMeFilter, 'project', 'type', 'status')
+    list_filter = (AssignedToMeFilter, 'project', 'type', 'status', AdmissionPageLinkFilter)
     list_select_related = ('assignee_user',)
     search_fields = ('=id', 'external_key', 'display_name', 'description')
     readonly_fields = ('created_at', 'updated_at')
@@ -364,6 +583,40 @@ class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
                WorkItemSpecificationLinkInline, WorkItemArtifactLinkInline]
     fields = ('id', 'project', 'type', 'display_name', 'description', 'status', 'assignee_agent_id',
                'assignee_user', 'priority', 'writes_files', 'writes_services', 'parent', 'external_key', 'created_at', 'updated_at')
+
+    def get_urls(self):
+        # Ahead of the inherited `<path:object_id>/` change view, which
+        # would otherwise take `admission/` as an object id.
+        page = path('admission/', self.admin_site.admin_view(self.admission_view), name=ADMISSION_URL_NAME)
+        return [page] + super().get_urls()
+
+    def admission_view(self, request):
+        """Dispatch Admission REQ-12. `admin_view` supplies the admin
+        site's login; the work item view permission is checked here."""
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        raw_project = (request.GET.get('project') or '').strip()
+        project = registry.normalize_project_name(raw_project) if raw_project else None
+        context = {
+            **self.admin_site.each_context(request),
+            'opts': self.model._meta,
+            'title': f'In-flight and held work: {project}' if project else 'In-flight and held work',
+            'projects': admission_projects(),
+            'project': project,
+            'unreadable': False,
+            'flights': [],
+            'holds': [],
+        }
+        if project:
+            try:
+                flights, holds = read_admission_records(project)
+            except AdmissionRecordsUnreadable:
+                context['unreadable'] = True
+            else:
+                items = _load_items(_named_ids(flights, holds))
+                context['flights'] = _flight_rows(flights, items)
+                context['holds'] = _hold_rows(holds, items)
+        return TemplateResponse(request, 'admin/workitems/admission.html', context)
 
     def get_inlines(self, request, obj):
         """WorkItemStoryDetail/WorkItemReleaseDetail are 1:1 child tables
@@ -882,21 +1135,3 @@ class ProjectConfigAdmin(admin.ModelAdmin):
 class ProjectStatusConfigAdmin(admin.ModelAdmin):
     list_display = ('project', 'status', 'baseline_status', 'jira_status_name')
     list_filter = ('project',)
-
-
-@admin.register(CheckoutLock)
-class CheckoutLockAdmin(admin.ModelAdmin):
-    """Agent Runtime REQ-12, REQ-13: a project's checkout lock. It never
-    expires, so a lock whose writer's processes could not be confirmed ended
-    (a crashed or unconfirmed cancel) stays held until an operator deletes it
-    here. Nothing else is done to a lock through the admin: no add, no
-    change."""
-
-    list_display = ('project', 'thread', 'holder', 'acquired_at')
-    readonly_fields = ('project', 'lock_id', 'thread', 'holder', 'acquired_at')
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False

@@ -13,7 +13,13 @@
 // report: nothing is replayed (REQ-13). A redelivered entry whose session
 // already has a step is never run again: a session whose steps all ended
 // repeats its report, which the gateway applies once per messageId, and a
-// step a crash left unended is ended as failed, with the same one report.
+// step a crash left unended is ended as failed, with the same one report,
+// unless a later session has a step on the thread. The
+// thread's other steps without an end, such as a decision's, are ended with
+// it (Concurrent Sessions REQ-09). A dispatch that could not be given a step
+// at any of its attempts gets a `failed` report too (its REQ-10), and one
+// that has no step when the runtime is told to stop is left on its stream
+// (its REQ-11).
 //
 // A message queued to the session is never dropped (REQ-09, CP-22): the
 // session leaves the registry in the same tick as its last inbox read, so a
@@ -34,6 +40,8 @@ import type { RuntimeEnv } from './subagents.ts';
 export interface LoopTimings extends LeaseTimings {
   turnWallMs: number;
   cancelGraceMs: number;
+  // How long after its first try a step's end is still sent again.
+  stepEndRetryMs: number;
 }
 
 export interface LoopOptions {
@@ -46,6 +54,9 @@ export interface LoopOptions {
   // Publishes a terminal task status for a dispatch to the gateway stream,
   // under the given messageId.
   report(envelope: any, status: Record<string, unknown>, messageId: string): Promise<void>;
+  // What the start-up sweep could not confirm about the end of an earlier
+  // runtime's turn on this thread, for the diagnostic of its lost session.
+  unconfirmed?(threadId: string): string | null;
 }
 
 // One turn's input: the prompt and the message it answers.
@@ -67,6 +78,11 @@ interface Session {
 const STOP_TURN_CAP = 'turn-cap';
 const STOP_WALL_CAP = 'wall-clock-cap';
 
+// The time between two tries to record a step's end.
+const STEP_END_PAUSE_MS = 1000;
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
 // The report's messageId for a session: fixed, so a repeated report is one
 // the gateway has already applied.
 const reportId = (session: string) => `${session}:status`;
@@ -74,6 +90,14 @@ const reportId = (session: string) => `${session}:status`;
 export function createLoop(options: LoopOptions) {
   const { core, project, timings } = options;
   const sessions = new Map<string, Session>();
+  let stopping = false;
+
+  // Thrown for a dispatch that has no step yet when the runtime is told to
+  // stop. `notStarted` leaves its stream entry pending, with no attempt used
+  // (setup/commons/tools/streams.js).
+  function refuseIfStopping(session: string) {
+    if (stopping) throw Object.assign(new Error(`the runtime is stopping; ${session} is not started`), { notStarted: true });
+  }
 
   // ---------------------------------------------------------------------
   // Side selection (REQ-06). The one place a dispatch's side is chosen: the
@@ -137,36 +161,64 @@ export function createLoop(options: LoopOptions) {
     return { outcome: result.outcome, reason: result.reason, diagnostic: result.diagnostic };
   }
 
+  // Records a step's end. When Core cannot be reached or answers a 5xx, the
+  // end is sent again for a bounded time, so a short outage does not turn a
+  // finished turn into an interrupted one (Concurrent Sessions REQ-09). The
+  // caller still holds the thread's lease, whose renewals go on meanwhile.
   async function endStep(threadId: string, stepId: string, record: Record<string, unknown>) {
-    try {
-      return await core.endStep(threadId, stepId, record);
-    } catch (err) {
-      // The step's end is already recorded: an earlier end stands.
-      if (err instanceof CoreError && err.status === 409 && err.code === 'step-ended') return err.body?.step;
-      throw err;
+    const deadline = Date.now() + timings.stepEndRetryMs;
+    for (;;) {
+      try {
+        return await core.endStep(threadId, stepId, record);
+      } catch (err: any) {
+        // The step's end is already recorded: an earlier end stands, which may
+        // be this one, whose answer was lost.
+        if (err instanceof CoreError && err.status === 409 && err.code === 'step-ended') return err.body?.step;
+        if (err instanceof CoreError && err.status >= 400 && err.status < 500) throw err;
+        if (Date.now() + STEP_END_PAUSE_MS > deadline) throw err;
+        console.error(`[runtime] Could not record the end of step ${stepId} on ${threadId}, trying again: ${err.message}`);
+        await sleep(STEP_END_PAUSE_MS);
+      }
     }
+  }
+
+  // Ends every step of a thread that has no end, whatever its session
+  // (Concurrent Sessions REQ-09). Called under the thread's lease and before
+  // this dispatch runs anything, so the runtime that started them is gone.
+  async function endOpenSteps(threadId: string, steps: any[], diagnostic: string) {
+    for (const step of steps.filter(s => !s.endedAt)) {
+      await endStep(threadId, step.id, { outcome: 'failed', detail: { ...(step.detail || {}), reason: 'interrupted', diagnostic } });
+    }
+  }
+
+  function interruptedDiagnostic(threadId: string): string {
+    const unconfirmed = options.unconfirmed?.(threadId);
+    return `the runtime stopped while this step ran; it is not replayed${unconfirmed ? `; ${unconfirmed}` : ''}`;
   }
 
   // A redelivered entry: its session already has a first step.
   async function redelivered(envelope: any, session: string) {
-    const thread = await core.readThread(envelope.taskId);
-    const steps = (thread.steps || []).filter((s: any) => s.session === session).sort((a: any, b: any) => a.seq - b.seq);
-    const unended = steps.filter((s: any) => !s.endedAt);
-    if (unended.length) {
+    const all = [...((await core.readThread(envelope.taskId)).steps || [])].sort((a: any, b: any) => a.seq - b.seq);
+    const steps = all.filter((s: any) => s.session === session);
+    const diagnostic = interruptedDiagnostic(envelope.taskId);
+    // Once a later session has a step on the thread, the item's status is that
+    // session's to report: this one's interruption is recorded, not reported.
+    const superseded = all.some((s: any) => s.session && s.session !== session && s.seq > steps[0]?.seq);
+    if (steps.some((s: any) => !s.endedAt)) {
       // REQ-13: a step whose start is recorded and whose end is not was cut
       // off by a crash. It is reported failed once and is not run again.
-      console.error(`[runtime] Session ${session} on ${envelope.taskId} was interrupted; reporting it failed, not running it again`);
-      await publish(envelope, session, 'failed', 'interrupted', 'the runtime stopped while this step ran; it is not replayed');
-      for (const step of unended) {
-        await endStep(envelope.taskId, step.id, { outcome: 'failed', detail: { ...(step.detail || {}), reason: 'interrupted' } });
-      }
+      console.error(`[runtime] Session ${session} on ${envelope.taskId} was interrupted; ${superseded ? 'a later session ran, so it is not reported' : 'reporting it failed'}, not running it again`);
+      if (!superseded) await publish(envelope, session, 'failed', 'interrupted', diagnostic);
+      await endOpenSteps(envelope.taskId, all, diagnostic);
       return;
     }
+    await endOpenSteps(envelope.taskId, all, diagnostic);
     // REQ-04: a duplicate delivery runs no second step.
     const last = steps[steps.length - 1];
     console.log(`[runtime] ${envelope.messageId} on ${envelope.taskId} already ran; not running it again`);
     if (last) {
       const detail = last.detail || {};
+      if (superseded && detail.reason === 'interrupted') return;
       const outcome = last.outcome === 'cancelled' && detail.reason !== 'cancelled' ? 'failed' : last.outcome;
       await publish(envelope, session, outcome, detail.reason, detail.diagnostic);
     }
@@ -218,6 +270,10 @@ export function createLoop(options: LoopOptions) {
     try {
       let step = first;
       let turn = 1;
+      // The queued message the running turn answers: its step's end records
+      // it again before the answer, because Core replaces a step's messages
+      // with the end's, and a queued message stays on the thread (CP-22).
+      let answering: any[] = [];
       let input: TurnInput = { prompt: launch.prompt, lastMessageId: envelope.payload?.messageId };
       for (;;) {
         const result = await side.run(input, step, t => lease.watch(t));
@@ -237,7 +293,7 @@ export function createLoop(options: LoopOptions) {
         }
         const end: Record<string, unknown> = {
           outcome: result.outcome,
-          messages: [{ role: 'agent', text: result.output }],
+          messages: [...answering, { role: 'agent', text: result.output }],
           detail: {
             turn,
             side: side.kind,
@@ -271,6 +327,7 @@ export function createLoop(options: LoopOptions) {
         });
         if (started.duplicate) throw new Error(`queued message ${queuedId} already has a step on ${threadId}`);
         step = started;
+        answering = next;
         input = {
           prompt: next.map(m => extractPrompt(m) ?? (typeof m.text === 'string' ? m.text : JSON.stringify(m))).join('\n\n'),
           lastMessageId: queuedId ?? input.lastMessageId,
@@ -293,17 +350,29 @@ export function createLoop(options: LoopOptions) {
     // first step and runs the session. Returns once the dispatch is settled,
     // whatever its outcome; throws only when Core could not be reached before
     // the session's first step was recorded, or when a step's end could not
-    // be recorded, so the stream entry stays pending and is never replayed.
+    // be recorded, so the stream entry stays pending and is never replayed,
+    // or when the runtime is stopping and the session has no step yet.
     async runDispatch(envelope: any): Promise<void> {
       const threadId = envelope.taskId;
       const session = envelope.messageId;
-      const lease = await takeThreadLease(core, threadId, options.holder, timings);
+      // Asked before each try, so a stop also ends the wait for a lease that
+      // another flow holds.
+      const lease = await takeThreadLease({
+        ...core,
+        takeLease(...args) {
+          refuseIfStopping(session);
+          return core.takeLease(...args);
+        },
+      }, threadId, options.holder, timings);
       try {
         if (lease.cancelled) {
-          // REQ-13: a cancelled thread takes no new work.
+          // REQ-13: a cancelled thread takes no new work. Its item needs no
+          // report, but what a crash left open on it is ended.
           console.log(`[runtime] Thread ${threadId} is cancelled; ${session} starts no step`);
+          await endOpenSteps(threadId, (await core.readThread(threadId)).steps || [], interruptedDiagnostic(threadId));
           return;
         }
+        refuseIfStopping(session);
         const first = await core.startStep(threadId, {
           messageId: session,
           session,
@@ -318,6 +387,21 @@ export function createLoop(options: LoopOptions) {
       } finally {
         await lease.release();
       }
+    },
+
+    // Starts no further session. Those that run go on to their end.
+    stop() {
+      stopping = true;
+    },
+
+    // Reports a dispatch that the consumer gives up, after its last attempt or
+    // at once when Core refuses it for good (Concurrent Sessions REQ-10), under
+    // its session's fixed report id. An entry that names another project is not
+    // this runtime's dispatch, so it gets no report.
+    async giveUp(envelope: any, error: string): Promise<void> {
+      if (!envelope.taskId || envelope.project !== project) return;
+      console.error(`[runtime] Giving up ${envelope.messageId} on ${envelope.taskId}: ${error}`);
+      await publish(envelope, envelope.messageId, 'failed', 'retries_exhausted', error);
     },
 
     // Queues a message that is not a dispatch to the thread's running

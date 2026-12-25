@@ -59,6 +59,46 @@ test('publish is idempotent when a dedupeKey is reused', async () => {
   assert.equal(await client.xLen(stream), 1);
 });
 
+test('two simultaneous publishes with one dedupeKey add one message', async () => {
+  const stream = 'test:pub-race';
+  const envelopes = [envelope(), envelope()];
+  const results = await Promise.all(envelopes.map(e => streams.publish(client, stream, e, { dedupeKey: 'dk-race' })));
+  assert.deepEqual(results.map(r => r.deduped).sort(), [false, true]);
+
+  const winner = results.findIndex(r => !r.deduped);
+  assert.deepEqual(results[1 - winner], { deduped: true, messageId: envelopes[1 - winner].messageId });
+  const entries = await client.xRange(stream, '-', '+');
+  assert.equal(entries.length, 1);
+  assert.deepEqual(results[winner], { deduped: false, entryId: entries[0].id, messageId: envelopes[winner].messageId });
+  assert.deepEqual(JSON.parse(entries[0].message.data), envelopes[winner]);
+});
+
+test('the dedupe key holds the messageId and expires after the TTL', async () => {
+  const first = envelope();
+  await streams.publish(client, 'test:pub-key', first, { dedupeKey: 'dk-default' });
+  assert.equal(await client.get('vertair:idem:publish:dk-default'), first.messageId);
+  const week = 7 * 24 * 60 * 60;
+  const ttl = await client.ttl('vertair:idem:publish:dk-default');
+  assert.ok(ttl > week - 600 && ttl <= week, `default TTL is seven days, read ${ttl}`);
+
+  await streams.publish(client, 'test:pub-key', envelope(), { dedupeKey: 'dk-hour', dedupeTtlSeconds: 3600 });
+  const hour = await client.ttl('vertair:idem:publish:dk-hour');
+  assert.ok(hour > 3000 && hour <= 3600, `given TTL is one hour, read ${hour}`);
+});
+
+test('a publish whose add fails leaves no dedupe key, and a retry then succeeds', async () => {
+  const stream = 'test:pub-fail';
+  await client.set(stream, 'not a stream');
+  const e = envelope();
+  await assert.rejects(streams.publish(client, stream, e, { dedupeKey: 'dk-fail' }), /WRONGTYPE/);
+  assert.equal(await client.exists('vertair:idem:publish:dk-fail'), 0);
+
+  await client.del(stream);
+  const retried = await streams.publish(client, stream, e, { dedupeKey: 'dk-fail' });
+  assert.equal(retried.deduped, false);
+  assert.equal(await client.xLen(stream), 1);
+});
+
 test('ensureGroup is safe to call twice (BUSYGROUP swallowed)', async () => {
   const stream = 'test:group';
   await streams.ensureGroup(client, stream, 'g');
@@ -182,6 +222,35 @@ test('retry exhaustion dead-letters after maxAttempts transient failures', async
   }
 
   assert.equal(attempts, 3);
+});
+
+test('a deferred entry does not hold up the entries after it', async () => {
+  const stream = 'test:defer-others';
+  const first = envelope();
+  const second = envelope();
+  await streams.publish(client, stream, first);
+  await streams.publish(client, stream, second);
+
+  const handled = [];
+  const consumer = streams.createConsumer(client, {
+    stream,
+    group: 'g',
+    consumerName: 'c1',
+    handler: async ({ messageId }) => {
+      handled.push(messageId);
+      if (messageId === first.messageId) throw Object.assign(new Error('not yet'), { retryWithoutAttempt: true });
+    },
+    blockMs: 100,
+    retryDelayMs: 60 * 1000,
+  });
+  await consumer.start();
+  try {
+    await waitFor(async () => handled.length === 2, { timeoutMs: 5000 });
+  } finally {
+    await consumer.stop();
+  }
+  assert.deepEqual(handled, [first.messageId, second.messageId]);
+  assert.equal((await client.xPending(stream, 'g')).pending, 1, 'only the deferred entry waits');
 });
 
 test('a causally deferred entry does not consume its retry budget', async () => {

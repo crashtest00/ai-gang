@@ -87,7 +87,7 @@ ScrumMaster does not make decisions about work. It routes, fetches context, cons
 │  │  Context Builder                                      │  │
 │  │   - Reads the full work item from core's read API      │  │
 │  │   - Resolves agent definition path from registry      │  │
-│  │   - Searches codebase for BLOCKED markers             │  │
+│  │   - Searches the item's own tree for BLOCKED markers  │  │
 │  │   - Constructs Claude Code prompt                     │  │
 │  │                                                       │  │
 │  │  Stream Dispatcher                                     │  │
@@ -133,7 +133,8 @@ ScrumMaster does not make decisions about work. It routes, fetches context, cons
 │  │   - Claude Code (invoked by ScrumMaster prompt)       │  │
 │  │   - Streams consumer (setup/runtime/main.ts), reading  │  │
 │  │     its project's explicit agent Stream(s)             │  │
-│  │   - /workspace (project codebase)                     │  │
+│  │   - /workspace (project checkout; agents read it)     │  │
+│  │   - /trees (each writing agent's own directory)       │  │
 │  │   - /agent-docs (agent definitions, read-only)        │  │
 │  └───────────────────────────────────────────────────────┘  │
 │                                                             │
@@ -198,8 +199,8 @@ status onto. ScrumMaster's own vocabulary is the canonical one — `backlog`,
 | `Shovel Ready` | Ready for an agent to take (canonical `ready`)                                    |
 | `In Progress`  | Agent actively working                                                            |
 | `Blocked`      | Agent waiting for human clarification — note: also reflected in the Blocked field |
-| `In Review`    | Delivered to beta (canonical `in-review`), awaiting human review                  |
-| `Done`         | Accepted after review on beta; a human's move                                     |
+| `In Review`    | A story whose subtasks are all delivered, or any other item delivered to beta (canonical `in-review`), awaiting human review |
+| `Done`         | A subtask delivered to beta (set by `core`), or any other item accepted after review on beta (a human's move) |
 
 ### Webhook Triggers
 
@@ -249,7 +250,8 @@ whose status is `ready` and which has an assigned agent (`dispatchConsumer.js`'s
    item's own canonical fields — behavior, acceptance criteria, comment
    thread, parent, external key if any — opened by the `## DISPATCH` block
 5. Durably dispatch prompt to `vertair:agent:{project}:{suffix}`, with the
-   effective configuration in the dispatch message's `metadata`
+   effective configuration in the dispatch message's `metadata`, unless the
+   admission gate holds the item (see Dispatch Preparation)
 6. Log event
 
 **A person's task.** A work item with a User Assignee (`assignee_user`, a
@@ -343,6 +345,14 @@ comment, keyed on the dispatch (the arrival at `ready`, the triggering
 event's `messageId`, or `pipeline-retry:<id>:<build>`) so a redelivery posts
 it once; its status is left as it is, and nothing reaches an agent stream.
 
+**Admission.** The admission gate (`admission.js`, Dispatch Admission) decides whether a dispatch is sent now or held. It checks the first two cases below before the agent's definition is resolved, and the third after it. It holds the work item in three cases, checked in this order:
+
+1. **A blocker is not `done`.** This rule applies on every dispatch path. An item at `ready` that is not in flight, and whose blocker is `cancelled` or `failed`, is not held: it moves to `needs-clarification`, with one comment that says so.
+2. **A repair of a failed integration build is in flight in the project.** This rule applies only to an item that arrives at `ready`. It does not apply to the repair itself or to the repair's own subtasks.
+3. **The item's agent writes files, and its declared write set overlaps that of a writer in flight.** An item that declares no files overlaps every writer. This rule does not apply to an item that is already in flight.
+
+A held item keeps its status, and nothing reaches an agent stream. One `[system] Held, not dispatched yet:` comment gives the reasons, and a later comment is posted only when the item waits for another item that no comment has named. A hold ends without a person's action: ScrumMaster offers the project's held work again when a work item finishes, when ScrumMaster starts, and every five minutes, and each offer goes through the same checks. A hold also ends, with no dispatch, when the item leaves the status it was held in. The admin page `/django-admin/workitems/workitem/admission/?project=<name>` lists the work in flight and the work held, with the reasons. When a dispatch is admitted and sent, the gate moves the item to `in-progress`, unless the item was already in flight and not `failed`.
+
 Every prompt opens with the resolved terms, before anything taken from a work
 item and ended by the first blank line. One `Name: value` line per field;
 lists are comma-separated with no spaces, and an empty list is the field's
@@ -374,11 +384,17 @@ record that a dev-agent ticket's block was lifted (`dispatchConsumer.js`'s
 
 1. Read the full canonical work item from `core`'s read API
 2. Prepare the dispatch, as Handler 1 does (see Dispatch Preparation)
-3. Search project codebase for a `BLOCKED {work item id}` marker, keyed on
-   the work item's own canonical id, to identify the resume point
+3. Search the work item's own working tree,
+   `{PROJECTS_BASE_PATH}/{project}/trees/{encoded work item id}`, for a
+   `BLOCKED {work item id}` marker, keyed on the work item's own canonical
+   id, to identify the resume point. The agent wrote there, not in the
+   project's checkout at `/workspace`; no other tree is searched, because a
+   marker that was committed and merged is in other items' trees too
 4. Construct Claude Code prompt (see Prompt Construction) including the
    comment thread and the marker's file/line, if found
-5. Durably dispatch prompt to `vertair:agent:{project}:{suffix}`
+5. Durably dispatch prompt to `vertair:agent:{project}:{suffix}`, unless the
+   admission gate holds the item (see Dispatch Preparation). An item that was
+   `failed` or not in flight then moves to `in-progress`
 6. Log event
 
 ---
@@ -650,8 +666,8 @@ what to do:
 | `working` | *(none)* | Plain progress comment (the text Part is posted as-is) |
 | `working` | any other value | Refused: a comment naming the unsupported operation and the ones that are supported, and the ticket is left Blocked |
 | `input-required` / `auth-required` | *(none — state carries the meaning)* | Set Blocked field + comment |
-| `completed` with a `pull-request` artifact | — | Post PR-opened comment only — no transition is made here, and the log reports the status the ticket actually holds; Jenkins owns the In Review transition |
-| `completed` without an artifact | — | Post the closing comment, if any; a PM Agent task with every child `done` moves to `done` |
+| `completed` with a `pull-request` artifact | — | Post PR-opened comment only — no transition is made here, and the log reports the status the ticket actually holds; `core` owns the transition on the deployment report: a subtask of a story moves to Done and any other item to In Review |
+| `completed` without an artifact | — | Post the closing comment, if any; then a PM Agent task with every child `done` moves to `done`. A subtask of a story, whatever its own type and assignee, also moves to `done`, with the reporting agent as the actor, when `core` has no `pull_request` association for it, its status stands for `ready` or `in-progress`, and every child is `done`. A story never moves to `done` here, because a person accepts it. If the item, its parent or its children cannot be read from `core`, nothing moves and the report is delivered again |
 | `failed` / `canceled` / `rejected` | — | Set Blocked field + comment identifying the terminal failure |
 
 An optional `data.reference: { "file": "...", "function": "..." }` sibling
@@ -929,7 +945,7 @@ ScrumMaster runs as a persistent container on the HQ droplet alongside Jenkins a
 - Network access to Django/`core` (Docker network) — ScrumMaster's source of
   canonical work-item events and destination for canonical commands
 - Network access to Redis container (Docker network)
-- Read access to project container workspaces (for BLOCKED marker search)
+- Read access to each project's `trees` directory (for BLOCKED marker search)
 - Read access to `setup/` at `/agent-docs`: the modules, the commons skills,
   the binding's tables and the snapshot module
 - No network access to Atlassian Cloud and no exposed port: Django/`core` is
@@ -943,7 +959,7 @@ REDIS_HOST           # Redis container hostname on Docker network
 REDIS_PORT           # Default 6379
 VERTAIR_MODULES_PATH  # Where the installed modules are; default /agent-docs/modules
 PROJECTS_CONFIG_PATH  # Path to projects.json (per-project allowed agents and tool policy)
-PROJECTS_BASE_PATH    # Path to ~/vertair/projects/ for BLOCKED marker search
+PROJECTS_BASE_PATH    # Path to ~/vertair/projects/; BLOCKED markers are searched in <project>/trees/<item>
 RUNNABLE_MODELS       # Comma-separated models the agent harness can run; empty by default.
                       # A PM Agent step naming a model not listed here is not dispatched.
 WORKITEM_SERVICE_URL  # core's HTTP API; default http://core:9100 (work items, A2A archive)

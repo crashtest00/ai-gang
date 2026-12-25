@@ -1,0 +1,107 @@
+{% extends "admin/base_site.html" %}
+{% comment %}
+Dispatch Admission REQ-12: one read-only page per project listing the work
+in flight and the work held, from ScrumMaster's flight and hold records and
+Core's items. Every text taken from a record is rendered through Django's
+default autoescaping; nothing here is marked safe.
+{% endcomment %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">Home</a>
+&rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+&rsaquo; <a href="{% url 'admin:workitems_workitem_changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+&rsaquo; In-flight and held work
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+
+<form method="get" action="">
+  <label for="admission-project">Project:</label>
+  <select id="admission-project" name="project">
+    {% for name in projects %}
+    <option value="{{ name }}"{% if name == project %} selected{% endif %}>{{ name }}</option>
+    {% endfor %}
+    {% if project and project not in projects %}
+    <option value="{{ project }}" selected>{{ project }}</option>
+    {% endif %}
+  </select>
+  <input type="submit" value="Show">
+</form>
+
+{% if not project %}
+<p>Choose a project to list its in-flight and held work.</p>
+{% elif unreadable %}
+<p class="errornote" id="admission-unreadable">The dispatch records for {{ project }} cannot be read: Redis did not answer, or answered with something that is not a record. This is not an empty list; what is in flight and what is held is unknown.</p>
+{% else %}
+
+<h2 id="in-flight">In flight ({{ flights|length }})</h2>
+{% if flights %}
+<table>
+  <thead><tr><th>Work item</th><th>Status</th><th>Agent</th><th>Dispatched</th><th>Write set</th></tr></thead>
+  <tbody>
+  {% for row in flights %}
+  <tr class="admission-flight" data-work-item="{{ row.id }}">
+    <td>{% if row.item %}<a href="{% url 'admin:workitems_workitem_change' row.item.pk %}">{{ row.item.display_name }}</a> <code>{{ row.id }}</code>{% else %}<code>{{ row.id }}</code>{% endif %}
+      {% if row.missing %}<br><em>Core has no such item.</em>{% elif row.finished %}<br><em>It has finished ({{ row.item.status }}); the record stays until the next offer of held work, within five minutes, removes it.</em>{% endif %}
+    </td>
+    <td>{% if row.item %}{{ row.item.status }}{% else %}&mdash;{% endif %}</td>
+    <td>{% if row.item and row.item.assignee_agent_id %}{{ row.item.assignee_agent_id }}{% elif row.item %}<em>none</em>{% else %}&mdash;{% endif %}</td>
+    <td>{% if row.admitted_at %}{{ row.admitted_at }}{% else %}&mdash;{% endif %}{% if not row.published_at %}<br><em>message not yet published</em>{% endif %}</td>
+    <td>
+      {% if row.missing %}<em>unknown: Core has no such item</em>{% else %}
+        {% if row.writes_files %}Files:<ul>{% for f in row.writes_files %}<li><code>{{ f }}</code></li>{% endfor %}</ul>{% else %}<em>It declares no files.</em>{% endif %}
+        {% if row.writes_services %}Services:<ul>{% for s in row.writes_services %}<li>{{ s }}</li>{% endfor %}</ul>{% endif %}
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Nothing is in flight.</p>
+{% endif %}
+
+<h2 id="held">Held ({{ holds|length }})</h2>
+{% if holds %}
+<table>
+  <thead><tr><th>Work item</th><th>Priority</th><th>First held</th><th>Reasons</th></tr></thead>
+  <tbody>
+  {% for row in holds %}
+  <tr class="admission-hold" data-work-item="{{ row.id }}">
+    <td>{% if row.item %}<a href="{% url 'admin:workitems_workitem_change' row.item.pk %}">{{ row.item.display_name }}</a> <code>{{ row.id }}</code>{% else %}<code>{{ row.id }}</code>{% endif %}
+      {% if row.missing %}<br><em>Core has no such item.</em>{% elif row.finished %}<br><em>It has finished ({{ row.item.status }}).</em>{% endif %}
+      {% if row.held_status %}<br>held at status {{ row.held_status }}{% endif %}{% if row.path %} ({{ row.path }}){% endif %}
+    </td>
+    <td>{% if row.priority is not None %}{{ row.priority }}{% else %}&mdash;{% endif %}</td>
+    <td>{% if row.first_held_at %}{{ row.first_held_at }}{% else %}&mdash;{% endif %}</td>
+    <td>
+      <ul>
+      {% for reason in row.reasons %}
+        <li class="admission-reason" data-kind="{{ reason.kind }}">
+          <strong>{{ reason.kind }}</strong>{% if reason.waits_for %}: waits for {% if reason.waits_for.item %}<a href="{% url 'admin:workitems_workitem_change' reason.waits_for.item.pk %}">{{ reason.waits_for.item.display_name }}</a> <code>{{ reason.waits_for.id }}</code>{% else %}<code>{{ reason.waits_for.id }}</code>{% endif %}{% if reason.waits_for.missing %} <em>(Core has no such item)</em>{% elif reason.waits_for.finished %} <em>(finished: {{ reason.waits_for.item.status }})</em>{% endif %}{% endif %}
+          {% if reason.text %}<br>{{ reason.text }}{% endif %}
+          {% if reason.kind == 'blocker' %}<br>Blocker status: {% if reason.blocker_status %}{{ reason.blocker_status }}{% else %}<em>Core had no such item</em>{% endif %}{% endif %}
+          {% if reason.files %}<br>Overlapping files:<ul>{% for f in reason.files %}<li><code>{{ f.held }}</code> (held) &harr; <code>{{ f.in_flight }}</code> (in flight)</li>{% endfor %}</ul>{% endif %}
+          {% if reason.services %}<br>Overlapping services: {{ reason.services|join:", " }}{% endif %}
+          {% if reason.undeclared %}<br>No declared files: {{ reason.undeclared|join:", " }}{% endif %}
+          {% if reason.build_url %}<br>Failed build: {% if reason.build_url_linkable %}<a href="{{ reason.build_url }}" rel="noopener noreferrer">{{ reason.build_url }}</a>{% else %}<code>{{ reason.build_url }}</code>{% endif %}{% endif %}
+        </li>
+      {% empty %}
+        <li><em>The record lists no reason.</em></li>
+      {% endfor %}
+      </ul>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Nothing is held.</p>
+{% endif %}
+
+{% endif %}
+</div>
+{% endblock %}

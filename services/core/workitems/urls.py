@@ -55,8 +55,6 @@ unchanged:
   POST   /a2a/tasks/<task id>/children  — create a child thread
   GET    /a2a/threads/<thread id>  — a thread with its steps, messages,
     parent link, children and values
-  POST, DELETE /projects/checkout-lock  — take or release the project's
-    checkout lock, which never expires (an operator removes it in the admin)
 
   GET  /decision-records[?project=&workItemId=]  — decision-records.md
     REQ-11: every matching decision record in `decided_at` order, not paged.
@@ -114,7 +112,6 @@ urlpatterns = [
     path('a2a/tasks/<str:task_id>/values/<str:key>', views.thread_value),
     path('a2a/tasks/<str:task_id>/children', views.thread_children),
     path('a2a/threads/<str:thread_id>', views.get_thread),
-    path('projects/checkout-lock', views.checkout_lock),
     path('decision-records', views.list_decision_records),
     path('decision-records/<str:decision_id>', views.get_decision_record),
     path('work-items/<uuid:work_item_id>/start-pass', views.start_pass),

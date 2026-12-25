@@ -6,6 +6,13 @@ with its age and source status (``sources``), say whether the index may be
 incomplete (``index.status.index_status``, REQ-07), and record the query and
 exactly what was returned (``QueryLog``, REQ-03).
 
+**Copies and refill** (Evidence De-duplication; ``retrieval.duplicates``).
+Every ranked candidate is considered in order: a withheld one is listed as
+withheld, a copy of a passage already placed joins it, and any other is placed
+until the answer holds ``limit``. A passage that stands for several candidates
+lists them all in ``sources``, itself first. ``sessionCap`` counts the session
+passages placed.
+
 Retrieval writes nothing to the corpus (REQ-02): the only write is the
 query-log row, a table the index never reads.
 
@@ -40,10 +47,10 @@ from django.db import transaction
 from django.utils import timezone
 
 from index.embedding import ModelUnavailable
-from index.models import SCOPES
+from index.models import CLASS_SESSION, SCOPES
 from index.status import index_status
 
-from . import ranking, seeds, selection, sources
+from . import duplicates, ranking, seeds, selection, sources
 from .models import QueryLog
 
 log = logging.getLogger(__name__)
@@ -102,25 +109,94 @@ def parse(body: dict) -> dict:
             'params': ranking.Params(session_weight=float(weight), session_cap=cap)}
 
 
-def _passage(rank_number: int, candidate: ranking.Candidate, status: Optional[dict], now) -> dict:
-    written = candidate.written_at
+def _place(candidates: list, limit: int, session_cap: Optional[int], core: sources.CoreReads) -> tuple:
+    """The passages of the answer, best first, and the withheld entries. Each
+    passage is the list of its members as ``(candidate, source status)``: the
+    returned one, then the copies of it that ranked lower (Evidence
+    De-duplication REQ-04 … REQ-06).
+
+    A withheld candidate is a member of nothing. A session passage beyond the
+    session cap can only join a placed one. So can any candidate once ``limit``
+    passages are placed: one that joins none is then ignored, and its source
+    is not read from Core."""
+    placed, compared, withheld, sessions = [], [], [], 0
+    for candidate in candidates:
+        words = duplicates.comparison_words(candidate.source_class, candidate.text, candidate.reference)
+        copied = next((n for n, other in enumerate(compared) if duplicates.near_duplicates(words, other)), None)
+        if copied is None and len(placed) == limit:
+            continue
+        status, entry = _check(candidate, core)
+        if entry is not None:
+            withheld.append(entry)
+        elif copied is not None:
+            placed[copied].append((candidate, status))
+        elif candidate.source_class != CLASS_SESSION or session_cap is None or sessions < session_cap:
+            sessions += candidate.source_class == CLASS_SESSION
+            placed.append([(candidate, status)])
+            compared.append(words)
+    return placed, withheld
+
+
+def _source(candidate: ranking.Candidate, status: Optional[dict]) -> dict:
+    """Which record a passage is from, as an entry of ``sources`` says it."""
     return {
         'unitId': candidate.unit_id,
-        'rank': rank_number,
-        'score': round(candidate.score, 4),
-        'text': candidate.text,
         'class': candidate.source_class,
         'scope': candidate.scope,
         'reference': candidate.reference,
         'source': sources.address(candidate.source_class, candidate.reference),
-        'writtenAt': written.isoformat() if written else None,
+        'writtenAt': candidate.written_at.isoformat() if candidate.written_at else None,
+        'sourceStatus': status,
+    }
+
+
+def _seed_candidates(fused: list, parsed: dict) -> list:
+    """The candidates a seed is chosen from: the first ``limit * 2`` of
+    V6's, counted after the session cap (Evidence De-duplication REQ-06)."""
+    cap, sessions, kept = parsed['params'].session_cap, 0, []
+    for candidate in fused:
+        if candidate.source_class == CLASS_SESSION:
+            if cap is not None and sessions >= cap:
+                continue
+            sessions += 1
+        kept.append(candidate)
+    return kept[:parsed['limit'] * 2]
+
+
+def _passage(rank_number: int, candidate: ranking.Candidate, status: Optional[dict], now) -> dict:
+    written = candidate.written_at
+    return {
+        **_source(candidate, status),
+        'rank': rank_number,
+        'score': round(candidate.score, 4),
+        'text': candidate.text,
         'ageSeconds': int((now - written).total_seconds()) if written else None,
         # REQ-05: said outright, so a missing time is never read as "just written".
         'writtenAtKnown': written is not None,
         'derived': True,
         'authoritative': False,
-        'sourceStatus': status,
     }
+
+
+def _check(candidate: ranking.Candidate, core: sources.CoreReads) -> tuple:
+    """``(source status, None)`` for a candidate that may be returned, or
+    ``(None, its withheld entry)``. A document that is both superseded and out
+    of date is withheld as superseded: its entry names the replacement."""
+    if not sources.resolvable(candidate.source_class, candidate.reference):
+        return None, {'unitId': candidate.unit_id, 'reason': 'its reference does not resolve to a source'}
+    entry = {'unitId': candidate.unit_id, 'class': candidate.source_class, 'reference': candidate.reference}
+    superseded = sources.superseded_by(candidate.source_class, candidate.reference, core)
+    if superseded is not None:
+        reason = 'its document is superseded: read the document that replaced it (supersededBy)'
+        if superseded.unread:
+            reason += f"; the status of {', '.join(superseded.unread)} could not be read"
+        return None, {**entry, 'reason': reason, 'supersededBy': superseded.by}
+    status = sources.source_status(candidate.source_class, candidate.reference, core)
+    if status is not None and status.get('current') is False:
+        return None, {**entry, 'reason': 'the passage is from an extraction that is not current against the '
+                                         "artifact's present record" if status['state'] == 'known'
+                                         else 'its source no longer exists'}
+    return status, None
 
 
 def _seeds(parsed: dict, mode: str, v6: list) -> list:
@@ -129,7 +205,8 @@ def _seeds(parsed: dict, mode: str, v6: list) -> list:
         count = (1 if parsed['workItemId'] else 0) + len(seeds.from_question(parsed['question'])) + selection.SEED_COUNT
         return seeds.at_random(count, f"{parsed['question']}\n{parsed['workItemId'] or ''}")
     found = [seeds.work_item(parsed['workItemId'])] if parsed['workItemId'] else []
-    return found + seeds.from_question(parsed['question']) + seeds.from_ranking(v6, selection.SEED_COUNT)
+    return (found + seeds.from_question(parsed['question'])
+            + seeds.from_ranking(_seed_candidates(v6, parsed), selection.SEED_COUNT))
 
 
 def answer(request: dict, *, core: Optional[sources.CoreReads] = None) -> dict:
@@ -139,8 +216,9 @@ def answer(request: dict, *, core: Optional[sources.CoreReads] = None) -> dict:
     lag = index_status()
     now = timezone.now()
     params = parsed['params']
-    # Ranked with room to spare: a withheld passage must not leave the
-    # result short of passages that exist.
+    # Twice the limit sets how deep each ranking goes, so that a withheld
+    # passage does not leave the result short of passages that exist. The
+    # rankings are fused whole: ``_place`` walks every candidate they hold.
     model_unavailable = False
     semantic = text = None
     try:
@@ -162,7 +240,7 @@ def answer(request: dict, *, core: Optional[sources.CoreReads] = None) -> dict:
             found = ranking.rankings(parsed['question'], scope=parsed['scope'], limit=parsed['limit'] * 2,
                                      params=params, lexical_only=True)
     if mode != 'off':
-        candidates = ranking.fuse(found, scope=parsed['scope'], limit=parsed['limit'] * 2, params=params)
+        candidates = ranking.fuse(found, scope=parsed['scope'], params=params)
         text = {c.unit_id for c in found.lexical} | {unit_id for unit_id, _, _ in found.similar}
         # REQ-10: a request declaring the platform scope reads no relation.
         # The degraded selection never seeds from the work item, so it cannot
@@ -171,25 +249,15 @@ def answer(request: dict, *, core: Optional[sources.CoreReads] = None) -> dict:
                     else selection.select(_seeds(parsed, mode, candidates),
                                           work_item_id=None if mode == 'degraded' else parsed['workItemId']))
         if semantic.related:
-            candidates = ranking.fuse(found, scope=parsed['scope'], limit=parsed['limit'] * 2, params=params,
-                                      related=semantic.related)
+            candidates = ranking.fuse(found, scope=parsed['scope'], params=params, related=semantic.related)
 
-    passages, withheld = [], []
-    for candidate in candidates:
-        if len(passages) == parsed['limit']:
-            break
-        if not sources.resolvable(candidate.source_class, candidate.reference):
-            withheld.append({'unitId': candidate.unit_id, 'reason': 'its reference does not resolve to a source'})
-            continue
-        status = sources.source_status(candidate.source_class, candidate.reference, core)
-        if status is not None and status.get('current') is False:
-            withheld.append({'unitId': candidate.unit_id, 'class': candidate.source_class,
-                             'reference': candidate.reference,
-                             'reason': 'the passage is from an extraction that is not current against the '
-                                       "artifact's present record" if status['state'] == 'known'
-                                       else 'its source no longer exists'})
-            continue
+    placed, withheld = _place(candidates, parsed['limit'], params.session_cap, core)
+    passages = []
+    for members in placed:
+        candidate, status = members[0]
         passage = _passage(len(passages) + 1, candidate, status, now)
+        if len(members) > 1:
+            passage['sources'] = [_source(*member) for member in members]
         if semantic is not None:
             passage['selectedBy'] = (['text'] if candidate.unit_id in text else []) + list(
                 semantic.paths.get(candidate.unit_id, []))
@@ -209,14 +277,16 @@ def answer(request: dict, *, core: Optional[sources.CoreReads] = None) -> dict:
         # REQ-07: an empty result means "nothing relevant" only when the
         # index was not behind and no passage was withheld as not current.
         'nothingRelevant': not passages and not incomplete and not withheld,
-        'statusUnavailable': any((p['sourceStatus'] or {}).get('state') == 'unavailable' for p in passages),
+        'statusUnavailable': any((status or {}).get('state') == 'unavailable'
+                                 for members in placed for _, status in members),
         'notice': NOTICE,
     }
     if semantic is not None:
         body['semantic'] = {'used': semantic.used, 'seeds': semantic.seeds, 'unresolvedSeeds': semantic.unresolved,
                             'queryRecords': semantic.records}
     parameters = {'limit': parsed['limit'], 'sessionWeight': params.session_weight,
-                  'sessionCap': params.session_cap, 'semanticSelection': mode}
+                  'sessionCap': params.session_cap, 'semanticSelection': mode,
+                  'nearDuplicateMaxChangedWords': duplicates.MAX_CHANGED_WORDS}
     if parsed['workItemId'] is not None:
         parameters['workItemId'] = parsed['workItemId']
     with transaction.atomic():

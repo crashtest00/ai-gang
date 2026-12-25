@@ -36,7 +36,7 @@ Work originates as a canonical work item in Django/`core`, the platform's record
 Artifacts built in a project container are promoted through environments (beta → production), never rebuilt. What passes tests is exactly what gets deployed.
 
 **4. Humans Gate Quality, Jenkins Gates Correctness**
-Tests are an automated gate — Jenkins enforces them without exception. Human review happens on the Beta VM, where a merge to `dev` is deployed, not in the PR. When the human marks a work item Done, they are saying "this is correct" — Jenkins then promotes it. Production promotion is always a deliberate human action.
+Tests are an automated gate — Jenkins enforces them without exception. Human review happens on the Beta VM, where a merge to `dev` is deployed, not in the PR. A delivered subtask of a story moves to Done by itself, and its story waits at In Review for a person; any other delivered item moves to In Review. When the human marks a work item Done, they are saying "this is correct" — Jenkins then promotes it. Production promotion is always a deliberate human action.
 
 ---
 
@@ -236,15 +236,21 @@ backlog → in-progress → in-review → done
             ↑               ↑           ↑
      ScrumMaster       core, on a     Human accepts on beta
      dispatches the    beta           (no promotion fires —
-     subtask           deployment     beta already has it)
+     item              deployment     beta already has it)
                        Jenkins
                        reports
+
+A delivered subtask of a story skips in-review:
+
+backlog → in-progress → done  (core, on the deployment report)
+                        its story waits at in-review for a person
 ```
 
 | Transition | Who / What |
 |---|---|
 | backlog → in-progress | ScrumMaster, on dispatching the subtask to a dev agent — published to `core` as a canonical command, through the writer for a Jira-mode project |
-| in-progress → in-review | `core`, on the canonical beta-deployment event Jenkins publishes (no tracker identifier) — through the writer for a Jira-mode project (REQ-04, REQ-05) |
+| in-progress → in-review | `core`, on the canonical beta-deployment event Jenkins publishes (no tracker identifier), for any delivered item that is not a subtask of a story — through the writer for a Jira-mode project (REQ-04, REQ-05) |
+| in-progress → done | `core`, on the same event, for a delivered subtask of a story. When every subtask of the story is done, the story moves to in-review, and only a person moves it to done |
 | in-review → done | Human (reviewing the change on the **Beta VM**, or moving the ticket in Jira) — means "accepted on beta," not a promotion trigger |
 
 No component moves a ticket back from `in-review` on a failed build: Jenkins'
@@ -321,17 +327,23 @@ see The Full Lifecycle and Production Promotion below for the full flow.
    - Re-runs install/test/build on dev's merged tip
    - Promotes that exact commit to beta (fast-forward)
    - Deploys beta's new build to the Beta VM automatically — no human step
+   - Records the deployed commit in `refs/vertair/beta-deployed`, a ref that
+     is neither a branch nor a tag. The next build promotes, deploys and
+     names the pull requests from that record, not from `beta`, so a build
+     whose deploy failed after it pushed `beta` deploys and publishes when it
+     is re-run (BF-056)
    - Publishes a canonical event naming the promoted pull requests, the
      deployed SHA, the build identifier and the Beta URL, with no tracker
      identifier; `core` resolves each to a work item, posts the Beta URL
-     and commit SHA as its evidence comment, and moves it to In Review —
-     through the outbound writer for a Jira-mode project, directly
-     otherwise (REQ-04, REQ-05)
+     and commit SHA as its evidence comment, and moves it to Done if it is
+     a subtask of a story, or to In Review otherwise — through the outbound
+     writer for a Jira-mode project, directly otherwise (REQ-04, REQ-05)
 
 6. HUMAN REVIEW
    - Human reviews the change on the Beta VM
-   - If satisfied: moves the work item to done — this means "accepted on beta,"
-     full stop. It does not trigger production promotion.
+   - If satisfied: moves the work item to done (for a story, whose delivered
+     subtasks are already done, this is the only move to done) — this means
+     "accepted on beta," full stop. It does not trigger production promotion.
 
 7. CUTTING A RELEASE (batched, deliberate)
    - When enough has accumulated on beta, a human creates a Release work
@@ -384,7 +396,7 @@ canonical Release work item's release event, not by any branch event:
 | Trigger | Pipeline | On Success | On Failure |
 |---|---|---|---|
 | PR opened/updated against `dev` | Install, Test, Build, then queue auto-merge to `dev` | GitHub merges once the build's status lands; work item stays as it is | No tracker write; `pipeline_retry` names the promoted pull requests and carries the failing stage and the end of the build log, `core` resolves them and comments, ScrumMaster redispatches with both in the agent's prompt |
-| Push to `dev` (the merge above) | Install, Test, Build, then promote to beta + deploy | Publishes a canonical event naming the promoted pull requests; `core` comments the Beta URL + SHA and moves each resolved work item to In Review | No tracker write; `pipeline_retry` names the promoted pull requests and carries the failing stage and the end of the build log, `core` resolves them and comments, ScrumMaster redispatches with both in the agent's prompt |
+| Push to `dev` (the merge above) | Install, Test, Build, then promote to beta + deploy | Publishes a canonical event naming the promoted pull requests; `core` comments the Beta URL + SHA and moves each resolved subtask of a story to Done, and any other resolved work item to In Review | No tracker write; `pipeline_retry` names the promoted pull requests and carries the failing stage and the end of the build log, `core` resolves them and comments, ScrumMaster redispatches with both in the agent's prompt |
 | Release requested (`release-candidate` job) | Pin SHA, cut `release/<sha>`, open frozen PR, deploy preview | Comment preview link + SHA on the Release work item in `core` | Comment failure on the Release work item |
 | Release abandoned (`release-preview-teardown` job) | Tear down preview, close the frozen PR into `prod`, delete `release/<sha>` | Nothing is left mergeable | Job fails; re-run it |
 | Release → done (`production-promote` job) | Merge frozen PR, redeploy same artifact, teardown preview | Comment confirmation on the Release work item | Comment failure naming the failed stage and the PR's actual state; a re-run completes the remaining stages |

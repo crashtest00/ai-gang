@@ -415,12 +415,14 @@ def rankings(question: str, *, scope: Optional[str] = None, limit: int = 10,
 
 def rank(question: str, *, scope: Optional[str] = None, limit: int = 10,
          params: Params = Params(), lexical_only: bool = False) -> list[Candidate]:
-    """The units most relevant to ``question``, best first, at most
-    ``limit``. ``scope`` is ``project``, ``platform`` or None for both; the
-    caller has validated it. ``lexical_only`` skips the embedding ranking,
-    for when the model is unavailable (``embedding.ModelUnavailable``)."""
+    """The units most relevant to ``question``, best first: every one the two
+    rankings hold. ``limit`` sets how deep each ranking goes (``rankings``)
+    and cuts nothing here. ``scope`` is ``project``, ``platform`` or None for
+    both; the caller has validated it. ``lexical_only`` skips the embedding
+    ranking, for when the model is unavailable
+    (``embedding.ModelUnavailable``)."""
     return fuse(rankings(question, scope=scope, limit=limit, params=params, lexical_only=lexical_only),
-                scope=scope, limit=limit, params=params)
+                scope=scope, params=params)
 
 
 # --- The relation ranking (Semantic Retrieval REQ-04) ----------------------------
@@ -447,12 +449,15 @@ def rank(question: str, *, scope: Optional[str] = None, limit: int = 10,
 RELATED_CAP = 20
 
 
-def fuse(found: Rankings, *, scope: Optional[str] = None, limit: int = 10, params: Params = Params(),
+def fuse(found: Rankings, *, scope: Optional[str] = None, params: Params = Params(),
          related: Optional[list] = None) -> list[Candidate]:
-    """V6's two rankings fused, best first, at most ``limit``; with
+    """V6's two rankings fused, best first, every unit they hold; with
     ``related``, the relation ranking fused with them, as ``(unit id, is a
     session unit)`` best first (``selection.select`` holds it to RELATED_CAP
-    of each weight class). Without ``related`` the result is V6's (``rank``)."""
+    of each weight class). Without ``related`` the result is V6's (``rank``).
+    The session cap is not applied here: it counts the passages an answer
+    places (Evidence De-duplication REQ-06), which ``retrieval.service``
+    does."""
     related = related or []
     if not found.answers and not related:
         return []
@@ -486,14 +491,4 @@ def fuse(found: Rankings, *, scope: Optional[str] = None, limit: int = 10, param
     # At an equal fused score an authored unit comes first (REQ-10).
     candidates.sort(key=lambda c: (-c.score, c.source_class == CLASS_SESSION,
                                    embedding_place.get(c.unit_id, len(similar)), c.unit_id))
-
-    out, sessions = [], 0
-    for candidate in candidates:
-        if candidate.source_class == CLASS_SESSION:
-            if params.session_cap is not None and sessions >= params.session_cap:
-                continue
-            sessions += 1
-        out.append(candidate)
-        if len(out) == limit:
-            break
-    return out
+    return candidates

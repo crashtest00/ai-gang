@@ -83,7 +83,8 @@ function buildTaskPrompt(issue, agent, context = {}) {
 }
 
 // Build the Claude Code prompt for an unblocked (continuation) A2A dispatch.
-// blockedMarker: { file, line, text } or null
+// blockedMarker: { file, line, text } or null; `file` is relative to the
+// working tree, which is the agent's working directory.
 // retrieved (optional): what dispatchContext.js assembled for this dispatch.
 function buildUnblockPrompt(issue, agent, task, message, blockedMarker, retrieved) {
   const lines = [];
@@ -130,9 +131,10 @@ function buildUnblockPrompt(issue, agent, task, message, blockedMarker, retrieve
 }
 
 // Build the Claude Code prompt for redispatching the recorded implementation
-// owner after a pipeline failure or human-requested rework.
-// evidence: { kind: 'pipeline_failure', build_url, build_number } or
-// { kind: 'human_rework' }.
+// owner after a pipeline failure, a merge conflict or human-requested rework.
+// evidence: { kind: 'pipeline_failure', build_url, build_number },
+// { kind: 'merge_conflict', pull_request_url, head_commit, integration_head }
+// or { kind: 'human_rework' }.
 const NEW_PR_STEPS =
   'Branch from origin/dev, open a new pull request with the fix, and report `completed` with that PR through a2a-submit so the new PR is claimed for this work item.';
 
@@ -176,6 +178,18 @@ function buildRetryPrompt(issue, agent, evidence, task, message, retrieved) {
       : `Diagnose the failure and fix it. First check whether your pull request is still open.`);
     lines.push(`- If it is still open: push the fix to the same branch/PR.`);
     lines.push(`- If it has already merged (the failure is on the post-merge dev build): there is no open PR to push to. ${NEW_PR_STEPS}`);
+  } else if (evidence?.kind === 'merge_conflict') {
+    // Conflict Recovery REQ-05. The pull request is open, so none of the other
+    // kinds' instructions about a merged one apply.
+    lines.push(`Your pull request can no longer be merged, because it conflicts with the integration branch.`);
+    lines.push(`Pull request: ${evidence.pull_request_url}`);
+    if (evidence.head_commit) lines.push(`Its head commit: ${evidence.head_commit}`);
+    if (evidence.integration_head) lines.push(`The integration branch's head commit: ${evidence.integration_head}`);
+    lines.push(`1. First check whether the pull request is still open and still conflicts. If it does not, change nothing and report \`completed\` with the same pull request through a2a-submit.`);
+    lines.push(`2. Fetch, then merge \`origin/dev\` into the pull request's own branch. Merge and do not rebase, so that no forced push is needed.`);
+    lines.push(`3. Resolve each conflict so that the intent of both sides is kept, and run the project's tests.`);
+    lines.push(`4. Push to the same branch, and report \`completed\` with the same pull request. Open no new pull request.`);
+    lines.push(`5. If the two sides cannot both be kept, report \`input-required\` and say what has to be decided.`);
   } else {
     lines.push(`A human reviewer requested rework after reviewing this ticket on beta. The pull request you delivered has already merged.`);
     lines.push(`Read the comment thread below for the specific rework requested and address it. ${NEW_PR_STEPS}`);
@@ -450,7 +464,7 @@ function buildRetrievedSection(retrieved) {
     lines.push('The index was complete when this was retrieved.');
   }
   if (retrieved.withheldCount > 0) {
-    lines.push(`Memory withheld ${retrieved.withheldCount} passage(s) because their source is gone or no longer current.`);
+    lines.push(`Memory withheld ${retrieved.withheldCount} passage(s) because their source is gone, no longer current or superseded.`);
   }
   if (retrieved.omittedCount > 0) {
     lines.push(

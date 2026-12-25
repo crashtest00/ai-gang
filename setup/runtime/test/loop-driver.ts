@@ -35,7 +35,7 @@ const loop = createLoop({
   redisHost: 'localhost',
   token: plan.token,
   holder: 'loop-driver',
-  timings: { leaseRenewMs: 200, leaseTtlMs: 2000, leaseWaitMs: 100, turnWallMs: 60000, cancelGraceMs: 500 },
+  timings: { leaseRenewMs: 200, leaseTtlMs: 2000, leaseWaitMs: 100, turnWallMs: 60000, cancelGraceMs: 500, stepEndRetryMs: 1000 },
   async report(envelope, status, messageId) { reports.push({ correlationId: envelope.messageId, messageId, ...status }); },
 });
 

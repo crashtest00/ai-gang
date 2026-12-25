@@ -2,6 +2,10 @@
 
 Goes through the production path: `store.transition_status` on the last
 subtask, which runs `_recompute_parent_rollup` inside the same transaction.
+
+A story is the exception: the rollup stops it at `in-review`, and its
+dependents move when a person accepts it (subtask-completion.md REQ-03,
+REQ-04).
 """
 
 from __future__ import annotations
@@ -26,7 +30,19 @@ def _make(type_, status, name, **extra):
     return item_id
 
 
-def test_bf054_story_rolled_up_to_done_unblocks_its_dependent(clean_db):
+def test_bf054_parent_rolled_up_to_done_unblocks_its_dependent(clean_db):
+    parent = _make('task', 'in-progress', 'Parent task')
+    child = _make('task', 'in-progress', 'Only child', parentId=parent)
+    dependent = _make('story', 'waiting-on-dependency', 'Dependent')
+    store.create_link(parent, dependent, 'blocks', actor='tester')
+
+    store.transition_status(child, 'done', actor='tester')
+
+    assert store.get_work_item(parent).status == 'done'
+    assert store.get_work_item(dependent).status == 'ready'
+
+
+def test_bf054_story_rolled_up_unblocks_its_dependent_once_accepted(clean_db):
     story = _make('story', 'in-progress', 'Story')
     subtask = _make('task', 'in-progress', 'Only subtask', parentId=story)
     dependent = _make('story', 'waiting-on-dependency', 'Dependent')
@@ -35,7 +51,10 @@ def test_bf054_story_rolled_up_to_done_unblocks_its_dependent(clean_db):
 
     store.transition_status(subtask, 'done', actor='tester')
 
-    assert store.get_work_item(story).status == 'done'
+    assert store.get_work_item(story).status == 'in-review'
+    assert store.get_work_item(dependent).status == 'waiting-on-dependency'
+
+    store.transition_status(story, 'done', actor='tester')
     assert store.get_work_item(dependent).status == 'ready'
 
 
@@ -49,13 +68,15 @@ def test_bf054_chain_of_stories_does_not_stall_after_the_first(clean_db):
     store.create_link(story_b, story_c, 'blocks', actor='tester')
 
     store.transition_status(sub_a, 'done', actor='tester')
+    store.transition_status(story_a, 'done', actor='tester')
     assert store.get_work_item(story_b).status == 'ready'
     assert store.get_work_item(story_c).status == 'waiting-on-dependency'
 
     store.transition_status(sub_b, 'ready', actor='tester')
     store.transition_status(sub_b, 'in-progress', actor='tester')
     store.transition_status(sub_b, 'done', actor='tester')
-    assert store.get_work_item(story_b).status == 'done'
+    assert store.get_work_item(story_b).status == 'in-review'
+    store.transition_status(story_b, 'done', actor='tester')
     assert store.get_work_item(story_c).status == 'ready'
 
 
@@ -68,6 +89,7 @@ def test_bf054_dependent_with_another_open_blocker_stays_waiting(clean_db):
     store.create_link(other, dependent, 'blocks', actor='tester')
 
     store.transition_status(subtask, 'done', actor='tester')
+    store.transition_status(story, 'done', actor='tester')
 
     assert store.get_work_item(story).status == 'done'
     assert store.get_work_item(dependent).status == 'waiting-on-dependency'

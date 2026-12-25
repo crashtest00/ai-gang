@@ -37,8 +37,14 @@
  * asking", which is the invoking agent, not a value the request should be
  * free to spoof.
  *
+ * `treeId` is $VERTAIR_TREE_ID, which the runtime sets in a writer's session
+ * only: the name of the session's own working tree, where the librarian then
+ * delivers (Writer Working Trees REQ-10). It is sent whenever the variable is
+ * set, even to an empty value, so that a wrong one is refused by the librarian
+ * and the file never lands in the shared checkout instead.
+ *
  * On `delivered`, prints the path the artifact occupies — relative to
- * /workspace, and possibly not the requested path, per the collision rule
+ * the session's working directory, and possibly not the requested path, per the collision rule
  * (librarian/README.md REQ-04) — and exits 0. On `failed`, prints
  * "<reason>: <detail>" to stderr and exits 1. On timeout, prints a message
  * to stderr and exits 1. A non-zero exit always means no path was printed
@@ -171,6 +177,7 @@ async function main() {
     requestedPath,
   };
   if (taskId) payload.taskId = taskId;
+  if (process.env.VERTAIR_TREE_ID !== undefined) payload.treeId = process.env.VERTAIR_TREE_ID;
 
   const envelope = buildEnvelope({
     kind: KIND.ARTIFACT_DELIVERY_REQUEST,

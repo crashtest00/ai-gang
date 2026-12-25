@@ -23,7 +23,7 @@ which of the other two they want before cloning:
   specifically need an unreleased feature or fix.
 
 ```bash
-git clone -b prod https://github.com/crashtest00/ai-gang.git ~/vertair   # or: -b dev
+git clone -b prod https://github.com/vertair-ai/vertair.git ~/vertair   # or: -b dev
 ```
 
 ---
@@ -184,7 +184,7 @@ leaves out, and `.vertair/agent.log` for the part of it the agent wrote.
 
 Included, performed by the steps above: **2.1** (Redis), **2.2**
 (ScrumMaster), **2.6** (Memory), **3.1** (project initialisation), **3.2** (container
-setup), **3.3** (the project map stub `init-project.sh` writes — filling
+setup), **3.3** (the project notes stub `init-project.sh` writes — filling
 it in is still the operator's), **3.4** (Claude Code and git access in the
 project container, exercised by the end-to-end test below) and **3.5**
 (the agent runtime, which the project container's own entrypoint
@@ -509,9 +509,10 @@ platform startup:
    cd ~/vertair/services/memory && docker compose up -d --build
    ```
 
-The volume must exist before any project is initialised: `init-project.sh`
-(3.1) refuses without it. Memory's compose file and every project's name it
-`external`, so no `docker compose down -v` deletes it.
+Neither Memory nor a project has to come first: `init-project.sh` (3.1)
+creates the volume when it is absent, and `docker volume create` here leaves
+one it already made as it is. Memory's compose file and every project's name
+it `external`, so no `docker compose down -v` deletes it.
 
 Memory runs 9 containers: `memory-postgres` (its own database),
 `migrate` (one-shot), `memory-copier` (copies sessions, as root, because the
@@ -647,6 +648,10 @@ comparison can fail, lists no `unresolvedSeeds`, and is never the default. Every
 (`parameters.semanticSelection`) and the `workItemId`. The setting is read from
 Memory's environment (`services/memory/.env.example`).
 
+**Superseded documents in `/retrieve`.** A passage of a library document that another document supersedes is withheld. It is not in `passages`. Its entry in `withheld` has `unitId`, `class`, `reference`, `reason` and one more key, `supersededBy`: the artifact ids of the documents that replaced it, to be read instead. No other withheld entry has that key. A link does not count while the superseding document's status is `Draft` or `WIP`, so the document in force stays in the answer until its replacement is finished. A link counts for every other status, for a document with no status, and when the superseding document's record cannot be read; the `reason` then says that its status could not be read. Memory reads the links and the status from Core on every query, so a change in Core takes effect on the next one, with no re-indexing.
+
+**Copies of one passage in `/retrieve`.** Passages that differ only in form are returned as one passage: the copy that ranked highest, with its own text, score and reference. Form means line breaks and spaces, heading and list markers, bold and backquote marks, curly quotation marks, the case of ordinary words, the last full stop, and the label that names a session's speaker or a comment's author. Any other difference, such as one changed word, number, sign or comma, keeps two passages apart. A passage that stands for several copies has `sources`, one entry for each copy with the returned one first: `unitId`, `class`, `scope`, `reference`, `source`, `writtenAt` and `sourceStatus`. A passage without `sources` stands only for itself. The places that copies would have taken go to the next ranked passages, so an answer has fewer than `limit` passages only when the ranking holds no more that can be returned. `sessionCap` counts the session passages placed in the answer; a withheld one, or a copy that joined another passage, does not count. The threshold is fixed at 0 changed words and is not a request field. Every query's `GET /retrieve/queries/<id>` record holds it as `parameters.nearDuplicateMaxChangedWords`.
+
 **The assertion routes.** `memory-semantics` also serves the assertion record
 on port 9300. `GET /assertions/<id>`, `GET /assertions?about=<IRI>`,
 `GET /assertion-calls/<id>` and `GET /assertion-calls?assertion=<id>` are open
@@ -747,9 +752,10 @@ the file has validated. A runnable example is
 values are published in `setup/graphs/engine/lib/config/catalog.js`.
 `GitHub HTTPS URL` and `GH_TOKEN` are still prompted for either way.
 
-**Before running this**: Memory's shared harness volume, `vertair-harness`,
-must exist — see 2.6 Memory. The script checks for it before asking
-anything, and refuses, naming Memory, without it.
+**Before running this**: `docker` must be on the path; the script checks
+for it before asking anything. Memory need not have run: the script creates
+the shared harness volume, `vertair-harness` (see 2.6 Memory), when it is
+absent, and stops if `docker volume create` fails.
 
 Without `--config`, the alternative is the fully interactive flow:
 
@@ -770,10 +776,11 @@ target reaches that graph's remediation node (or this script's own
 equivalent guidance) rather than an empty, unexplained repository.
 
 Creates:
-- `projects/<name>/docker-compose.yml` — network, env file, build args (`VERTAIR_UID`, `VERTAIR_GID`), agent-docs mount (which carries the module manifests at `/agent-docs/modules`), and the harness mount: the project's subdirectory of `vertair-harness` at `/home/vertair/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
+- `projects/<name>/docker-compose.yml` — network, env file, build args (`VERTAIR_UID`, `VERTAIR_GID`), the `./src:/workspace` mount (the project's checkout, which agents read), the `./trees:/trees` mount (where each agent that writes code works in its own directory), agent-docs mount (which carries the module manifests at `/agent-docs/modules`), and the harness mount: the project's subdirectory of `vertair-harness` at `/home/vertair/.claude/projects`, so the agent sessions the container runs survive a recreate and reach Memory
+- `projects/<name>/trees/` — the writers' working directories, owned by the owner of `src`; a re-run adds the `/trees` mount to a compose file that lacks it
 - `vertair-harness:/<name>/` — the project's subdirectory of the shared harness volume, owned by the harness user; created on every run, so a re-created volume gets it back
 - `projects/<name>/.env` — `PROJECT_NAME`, `REDIS_HOST`, the Claude credential (`ANTHROPIC_API_KEY` for `authMethod` `api-key`, `CLAUDE_CODE_OAUTH_TOKEN` for `oauth-token`), `GITHUB_URL`, `GH_TOKEN`
-- `projects/<name>/src/CLAUDE.md` — project map stub
+- `projects/<name>/src/CLAUDE.md` — project notes stub
 - GitHub branches `dev`, `beta`, `prod` with branch protection rules
 
 Pass `--connect-jira` to additionally prompt for a Jira project key and
@@ -783,6 +790,17 @@ screens) — this is always an explicit, separate opt-in, never offered by
 the default flow above.
 
 **Before running this**: `JENKINS_GITHUB_USER` must be set in `~/vertair/.env` (the platform `.env`, not the project's) — see `.env.template`. Without it, `dev` branch protection is still applied but `beta`/`prod` protection is skipped with a warning. Also, applying branch protection at all requires the `GH_TOKEN` you provide here to include **Administration: Read and write** on top of its Contents/Pull requests/Metadata scopes (see 3.2 below) — without it, the branch-creation step still succeeds but each protection call gets a `403` and prints a warning to configure it manually per `setup/JenkinsConfig.md` §7.
+
+**Manual step after init, every time it is run by hand**:
+- `[HUMAN]` Restart the PM Agents container once the script has finished:
+  ```bash
+  docker restart pm-agents
+  ```
+  It reads `projects.json` and each project's Core token only when it starts,
+  so until it restarts the new project has no PM Agent. The script does not
+  restart it for you, because a restart ends the work the container has in
+  hand and only you know whether that is acceptable. The full install
+  (`scripts/startup/`) does this restart in its own step, so skip it there.
 
 **Manual step after init, only if `--connect-jira` was used**:
 - `[HUMAN]` In Jira: **Project Settings → People → Add Member** — add the service account with role Member
@@ -817,19 +835,16 @@ docker ps  # verify running
 
 The container needs the `../../setup:/agent-docs:ro` mount, from which the runtime reads the module manifests under `/agent-docs/modules` to resolve its roles — the whole-directory mount, not a per-file selection: the runtime requires the rest of the commons at startup, so a container mounting only the definitions relevant to its own role cannot start the runtime at all.
 
-### 3.3 Project Map (CLAUDE.md)
+### 3.3 Project Notes (CLAUDE.md)
 
-`init-project.sh` generates a stub at `projects/<name>/src/CLAUDE.md` (visible inside the container as `/workspace/CLAUDE.md`). Fill it in before the first agent run.
+`init-project.sh` generates a stub at `projects/<name>/src/CLAUDE.md` (visible inside the container as `/workspace/CLAUDE.md`). Fill it in before the first agent run. The file holds only what the code cannot tell an agent. Agents find the project's layout by listing and searching the tree, so the file has no list of directories, entry points or agents.
 
 - `[HUMAN]` Complete each section:
   - **Framework / Runtime** — e.g. `Node 22 + Express`, `plain HTML/CSS`, `React + Vite`
-  - **Key Directories** — what lives where
-  - **Entry Points** — e.g. `src/index.html`, `src/index.js`, `app.py`
   - **Conventions** — anything non-obvious: CSS modules, naming patterns, auth approach
   - **Test Framework** — what's configured, or `none`
-  - **Available Agents** — list the agent roles and container suffixes active in this project (e.g. `frontend (suffix: frontend)`, `backend (suffix: backend)`). The Refinement Agent uses this list to know which subtask types to create — it will not create subtasks for agents that don't exist.
 
-**TODO**: Formalise the "Available Agents" field in the CLAUDE.md template in `init-project.sh`. Until then, add it manually.
+The Refinement Agent learns which agents it may use from the `## ALLOWED AGENTS` list in each dispatch, which comes from the project's enabled modules. Do not list agents in this file.
 
 ### 3.4 Verify Claude Code and Git Access
 
@@ -919,8 +934,8 @@ webhook — `canonical-delivery-state.md` REQ-09):
 **Dev agent leg** (repeat for each subtask):
 - Verify ScrumMaster dispatches to the correct agent channel
 - Verify subtask transitions to In Progress
-- Verify agent reads the correct definition from `/agent-docs` and works within `/workspace`
-- Verify subtask transitions to In Review with a completion comment
+- Verify agent reads the correct definition from `/agent-docs` and works in its own directory under `/trees`, not in `/workspace`
+- Verify subtask transitions to Done with a completion comment, and that its story waits at In Review once every subtask is Done
 
 **Jenkins leg**:
 - Verify Jenkins detects the PR
@@ -1107,3 +1122,26 @@ docker compose exec dev pm2 logs subscriber
 # Jenkins build history
 open https://jenkins.yourdomain.com
 ```
+
+### Changing a work item's status safely
+
+A status change reaches Core in one of two ways: the HTTP request `POST /admin/work-items/<id>/transition`, or a `transitionStatus` command on the project's command stream. Both accept an optional `expectedStatus` beside `status`. Send it when the change is right only if nobody else has moved the item first.
+
+```json
+{"status": "done", "expectedStatus": "in-review"}
+```
+
+Core decides in this order:
+
+| The item's present status | What happens |
+|---|---|
+| Already the requested `status` | Nothing changes, whatever was expected |
+| Neither the requested nor the expected status | The change is refused with the code `EXPECTED_STATUS_MISMATCH` |
+| The expected status | The change goes ahead, and every other check still applies |
+
+- **Without `expectedStatus`**, or with `null`, the present status is not compared.
+- **Status names are compared exactly as Core stores them**, a project's custom statuses included. An expected status that does not exist never matches.
+- **A refused HTTP request** is answered 409. The message names the present status and the expected one. The item gets no history entry and no comment. Read the item again before you decide whether to repeat the request.
+- **A refused command** is not retried. It goes to the dead-letter stream, and the item gets one comment with the same message, even when the command is delivered again.
+- **A repeated status is reported as no change.** The HTTP answer carries `statusChanged`: `true` when this request changed the status, and `false` when the item was already there. A command writes one line to Core's log, which names the item and ends with `no change`.
+- **In a project that Jira tracks**, Core compares the expected status with its own record once, before it sends the change to Jira. A person can still move the issue in Jira in between. The answer is 202 and carries no `statusChanged`, and a status the item already has is still sent.

@@ -1,8 +1,10 @@
 // Each thread's own directory, for its attachments and the runtime's files
 // (Agent Runtime REQ-12; CP-21, CP-22). It lies outside the project's
-// checkout: the checkout at /workspace stays shared by every thread in the
-// project. Attachments move between a parent's and a child's directories by
-// copy, and the path a thread is given is inside its own directory.
+// checkout, which every thread in the project shares. Sessions of different
+// threads can run at the same time: each writes in its own thread's directory
+// only, and one output file per step. Attachments move between a parent's
+// and a child's directories by copy, and the path a thread is given is inside
+// its own directory.
 //
 // The directories live under the runtime's temporary directory, which the
 // PM Agents container gives each project's runtime of its own
@@ -30,13 +32,20 @@ export interface ThreadDir {
 
 // The thread's directory, created on first use: `attachments/` for the
 // files a thread is given or produces, `steps/` for the runtime's output of
-// each of its steps.
+// each of its steps. A directory that cannot be created, on a full disk say,
+// is logged here and not thrown: the open or copy that needs it then fails,
+// inside the turn that makes it, and ends that turn alone (Concurrent
+// Sessions REQ-06).
 export function threadDir(threadId: string): ThreadDir {
   const dir = path.join(threadRoot(), segment(threadId));
   const attachments = path.join(dir, 'attachments');
   const steps = path.join(dir, 'steps');
-  fs.mkdirSync(attachments, { recursive: true, mode: 0o750 });
-  fs.mkdirSync(steps, { recursive: true, mode: 0o750 });
+  try {
+    fs.mkdirSync(attachments, { recursive: true, mode: 0o750 });
+    fs.mkdirSync(steps, { recursive: true, mode: 0o750 });
+  } catch (err: any) {
+    console.error(`[runtime] Could not create thread ${threadId}'s directory: ${err.message}`);
+  }
   return { dir, attachments, steps };
 }
 

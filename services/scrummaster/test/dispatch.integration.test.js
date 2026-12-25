@@ -37,6 +37,8 @@ const canonicalWorkItems = require('../src/canonicalWorkItems');
 // Core's A2A archive holds no earlier record for any Task here, so no dispatch
 // compares versions (Agent Definitions REQ-07); a test that needs one mocks it.
 canonicalWorkItems.getA2ATask = async () => null;
+// Nothing was in flight before a test starts its consumers (Dispatch Admission REQ-01).
+require('../src/admission').listProjectWorkItems = async () => [];
 const taskStore = require('../src/a2a/taskStore');
 const { KIND, fromStreamFields } = require('../src/envelope');
 const dispatchConsumer = require('../src/dispatchConsumer');
