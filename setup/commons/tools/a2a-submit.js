@@ -11,7 +11,11 @@
  * message id, the `kind`, the `role`, the Part wrapping and the transport
  * envelope, from this tool; and the chain — which message this one replies to
  * — from per-session state this tool keeps beside the commons snapshot. No id
- * is ever passed in, printed for an agent to remember, or typed by one.
+ * is ever passed in, printed for an agent to remember, or typed by one, with
+ * one exception: `create-subtask` mints the new subtask's id, sends it as
+ * `subtaskId` and prints it as `subtask <id>`, so that the agent can name that
+ * subtask in `--blocked-by` of the next one (Refinement Blockers and Write
+ * Sets REQ-01, REQ-02).
  *
  * The built message is validated by a2a-validate.js before any write to
  * Streams. A failure exits non-zero and names the failing field(s) on stderr,
@@ -22,7 +26,9 @@
  *
  * Reads: PROJECT_NAME, A2A_TASK_ID, A2A_CONTEXT_ID, A2A_LAST_MESSAGE_ID,
  * VERTAIR_COMMONS_DIR (whose sibling `state/` directory holds the chain),
- * REDIS_HOST/REDIS_PORT for the connection, and CLAUDE_CODE_SESSION_ID — the
+ * REDIS_HOST/REDIS_PORT for the connection, VERTAIR_CORE_URL (Core's API,
+ * http://core:9100 by default) for the one read `--blocked-by` makes, and
+ * CLAUDE_CODE_SESSION_ID — the
  * session id the agent harness assigned to this run, which every message
  * carries as `metadata.sessionId` (V6 Durable A2A Message Record REQ-12).
  */
@@ -30,6 +36,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const http = require('http');
+const https = require('https');
 const { parseArgs } = require('util');
 const { createClient } = require('redis');
 const { buildEnvelope, KIND, toStreamFields } = require('./envelope');
@@ -146,9 +154,15 @@ const OPERATIONS = {
       'specification-artifact': { type: 'string' },
       'specification-requirement': { type: 'string' },
       'artifact-link': { type: 'string', multiple: true },
+      'blocked-by': { type: 'string', multiple: true },
+      'writes-file': { type: 'string', multiple: true },
+      'writes-service': { type: 'string', multiple: true },
     },
     required: ['summary', 'description', 'agent'],
     check(args, problems) {
+      if (args['writes-service'] !== undefined && args['writes-file'] === undefined) {
+        problems.push('--writes-service is given without --writes-file: a set with unknown files is not a declared set. Give the files too, or give neither flag to leave the write set undeclared');
+      }
       const artifact = args['specification-artifact'];
       const requirement = args['specification-requirement'];
       if ((artifact === undefined) !== (requirement === undefined)) {
@@ -158,6 +172,7 @@ const OPERATIONS = {
     data(args) {
       const data = {
         operation: 'create_subtask',
+        subtaskId: crypto.randomUUID(),
         summary: args.summary,
         description: args.description,
         agentFieldValue: args.agent,
@@ -169,6 +184,9 @@ const OPERATIONS = {
         };
       }
       if (args['artifact-link'] !== undefined) data.artifactLinks = args['artifact-link'];
+      if (args['blocked-by'] !== undefined) data.blockedBy = unique(args['blocked-by']);
+      if (args['writes-file'] !== undefined) data.writesFiles = unique(args['writes-file']);
+      if (args['writes-service'] !== undefined) data.writesServices = unique(args['writes-service']);
       return data;
     },
   },
@@ -376,6 +394,10 @@ const OPERATIONS = {
   },
 };
 
+function unique(values) {
+  return [...new Set(values)];
+}
+
 function withReference(data, args) {
   const file = args['reference-file'];
   if (file === undefined) return Object.keys(data).length ? data : null;
@@ -428,6 +450,9 @@ function usage(operationName) {
   lines.push(`  ${TOOL} comment --text "Migration written, tests next" --reference-file db/migrate.sql`);
   lines.push(`  ${TOOL} create-subtask --summary "Frontend Agent: wire the form" \\`);
   lines.push('      --description "Bind the new endpoint to the signup form." --agent frontend-agent');
+  lines.push(`  ${TOOL} create-subtask --summary "Frontend Agent: wire the form" \\`);
+  lines.push('      --description "Bind the endpoint." --agent frontend-agent --blocked-by <id printed by the backend subtask> \\');
+  lines.push('      --writes-file src/app/signup/ --writes-file CLAUDE.md --writes-service database');
   lines.push(`  ${TOOL} completed --text "Done — PR open." --pull-request https://github.com/o/r/pull/7`);
   lines.push('');
   lines.push('A non-zero exit means nothing was published. The reason is on stderr.');
@@ -511,12 +536,13 @@ function readChain(file) {
 //
 // Read-modify-write with an atomic rename but no lock, and deliberately so
 // (V5.0 audit row 47). Two invocations racing here could lose the earlier
-// entry, but nothing can put them in that position: the state directory is per
-// dispatch, one dispatch works one task, and dispatches are serial (the
-// runtime's own per-thread queue). The worst a same-task race could do
-// anyway is chain two submissions to one predecessor, and taskStore accepts
-// that — they are siblings, not a rejection. A lock here would buy nothing and
-// add a failure mode of its own.
+// entry, but nothing can put them in that position: the state directory is
+// the one session's, one session works one task, and an agent's tool calls
+// run one after another. Other threads' sessions run at the same time, each
+// with a state directory of its own, so they never reach this file. The worst
+// a same-task race could do anyway is chain two submissions to one
+// predecessor, and taskStore accepts that — they are siblings, not a
+// rejection. A lock here would buy nothing and add a failure mode of its own.
 function recordChain(file, taskId, messageId) {
   const chain = readChain(file);
   chain[taskId] = messageId;
@@ -524,6 +550,86 @@ function recordChain(file, taskId, messageId) {
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, `${JSON.stringify(chain, null, 2)}\n`);
   fs.renameSync(temp, file);
+}
+
+// The subtasks this session has published, per task, beside the chain
+// (Refinement Blockers and Write Sets REQ-02). `--blocked-by` accepts an id
+// from here without asking Core, because Core has not yet created a subtask
+// whose command is still on its way. Written whole, like the chain, and for
+// the same reason it needs no lock.
+function subtasksFile(commonsDir) {
+  return path.join(path.dirname(commonsDir), 'state', 'a2a-subtasks.json');
+}
+
+function recordSubtask(file, taskId, subtaskId) {
+  const record = readChain(file);
+  record[taskId] = [...new Set([...(Array.isArray(record[taskId]) ? record[taskId] : []), subtaskId])];
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, `${JSON.stringify(record, null, 2)}\n`);
+  fs.renameSync(temp, file);
+}
+
+const CORE_TIMEOUT_MS = 5000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// The ids Core lists as children of the story, or an Error when Core cannot
+// be read: `GET /work-items?parentId=<story id>`, the query the Refinement
+// Agent's instructions use too.
+function listChildIds(taskId) {
+  const base = (process.env.VERTAIR_CORE_URL || 'http://core:9100').replace(/\/+$/, '');
+  const target = new URL(`${base}/work-items?parentId=${encodeURIComponent(taskId)}`);
+  const lib = target.protocol === 'https:' ? https : http;
+  return new Promise((resolve, reject) => {
+    const req = lib.get(target, { headers: { Accept: 'application/json' }, timeout: CORE_TIMEOUT_MS }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        try {
+          if (res.statusCode < 200 || res.statusCode >= 300) throw new Error(`Core answered ${res.statusCode}`);
+          const rows = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if (!Array.isArray(rows)) throw new Error('Core answered something that is not a list');
+          resolve(new Set(rows.map(row => String(row.id).toLowerCase())));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error(`Core did not answer within ${CORE_TIMEOUT_MS} ms`)));
+    req.on('error', reject);
+  });
+}
+
+// REQ-02: a blocker is a sibling, a subtask of this story. An id this session
+// published is one; any other is one only when Core lists it under the story.
+// Everything else is refused before anything is published.
+async function checkBlockers(context, blockedBy) {
+  const recorded = readChain(subtasksFile(context.commonsDir))[context.taskId];
+  const known = new Set((Array.isArray(recorded) ? recorded : []).map(id => String(id).toLowerCase()));
+  const unknown = blockedBy.filter(id => !known.has(id.toLowerCase()));
+  if (!unknown.length) return;
+
+  let listed = null;
+  let reason = '';
+  if (unknown.some(id => UUID.test(id))) {
+    try {
+      listed = await listChildIds(context.taskId);
+    } catch (err) {
+      reason = err.message;
+    }
+  }
+  const problems = [];
+  for (const id of unknown) {
+    if (listed && listed.has(id.toLowerCase())) continue;
+    if (!UUID.test(id) || listed) {
+      problems.push(`--blocked-by "${id}" is not a sibling subtask of this story: it is not the id of a subtask of task ${context.taskId}. Use the id that \`create-subtask\` printed as "subtask <id>", or one Core lists under the story.`);
+    } else {
+      problems.push(`--blocked-by "${id}" was not created by this session, and Core could not be read to see whether it is a sibling subtask of this story (${reason}). Try again.`);
+    }
+  }
+  if (problems.length) {
+    fail([`${TOOL}: a blocker is refused, so nothing was published:`, ...problems.map(p => `  - ${p}`)]);
+  }
 }
 
 function parseOperationArgs(operation, argv) {
@@ -563,6 +669,11 @@ function checkRequired(name, operation, args) {
       `Run \`${TOOL} help ${name}\` for this operation's arguments.`,
     ]);
   }
+}
+
+function dataOf(payload) {
+  const part = payload.message.parts.find(p => p.kind === 'data');
+  return part ? part.data : null;
 }
 
 function buildSubmission(name, operation, args, context) {
@@ -628,6 +739,9 @@ async function main() {
     ]);
   }
 
+  const created = dataOf(payload);
+  if (created && Array.isArray(created.blockedBy)) await checkBlockers(context, created.blockedBy);
+
   const stream = `vertair:gateway:${context.project}`;
   const envelope = buildEnvelope({
     kind: KIND.GATEWAY_OPERATION,
@@ -662,9 +776,21 @@ async function main() {
         `[${TOOL}] Published, but could not record the chain for task ${context.taskId}: ${chainErr.message}`
       );
     }
+    const subtaskId = created && created.operation === 'create_subtask' ? created.subtaskId : undefined;
+    if (subtaskId) {
+      try {
+        recordSubtask(subtasksFile(context.commonsDir), context.taskId, subtaskId);
+      } catch (recordErr) {
+        console.error(
+          `[${TOOL}] Published, but could not record subtask ${subtaskId} for task ${context.taskId}: ${recordErr.message}. ` +
+          'Core lists it under the story once it has created it.'
+        );
+      }
+    }
     console.log(
       `Accepted: ${first} on task ${context.taskId} — ${stream} entry ${entryId} ` +
-      `(message ${payload.message.messageId}, envelope ${envelope.messageId})`
+      `(message ${payload.message.messageId}, envelope ${envelope.messageId}` +
+      `${subtaskId ? `, subtask ${subtaskId}` : ''})`
     );
   } catch (err) {
     console.error(`[${TOOL}] Failed to durably enqueue the "${first}" submission:`, err.message);

@@ -182,7 +182,11 @@ function publishThroughConstructor(args) {
 function normalizeEntry(envelope) {
   const normalizeParts = parts => parts.map(part => (
     part.kind === 'data'
-      ? { kind: 'data', data: Object.fromEntries(Object.entries(part.data).sort()) }
+      // The constructor mints a subtask's id and sends it as `subtaskId`; the
+      // hand-authored message has none, and the gateway mints one for it
+      // (Refinement Blockers and Write Sets REQ-01). Both end as `<subtask-id>`
+      // in the canonical command below, which is where the two are compared.
+      ? { kind: 'data', data: Object.fromEntries(Object.entries(part.data).filter(([key]) => key !== 'subtaskId').sort()) }
       : part
   ));
   return {

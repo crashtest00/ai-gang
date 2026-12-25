@@ -127,6 +127,68 @@ function checkSubtaskReferences(data, errors, path) {
   }
 }
 
+// Refinement Blockers and Write Sets REQ-01 to REQ-04: a create_subtask
+// request's own id, its blockers and its declared write set. The gateway
+// checks the shape of the same fields (REQ-05); the format of a path and of a
+// service name is this file's, because the tool is where an agent can still
+// correct it.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SERVICE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+// The rule an entry breaks, or null. A trailing `/` marks a directory, so the
+// empty segment that split() leaves after it is not a fault.
+function brokenPathRule(entry) {
+  if (entry === '') return 'is empty';
+  if (entry.startsWith('/')) return 'starts with "/": a path is relative to the repository root';
+  if (entry.includes('\\')) return 'contains a backslash: use "/" as the separator';
+  if (entry.includes('*')) return 'contains "*": a path names one file, or a directory with a trailing "/", and has no wildcard';
+  const segments = (entry.endsWith('/') ? entry.slice(0, -1) : entry).split('/');
+  if (segments.some(segment => segment === '')) return 'has an empty path segment';
+  if (segments.some(segment => segment === '.' || segment === '..')) return 'has a "." or ".." segment';
+  return null;
+}
+
+function checkSubtaskDeclarations(data, errors, path) {
+  const { subtaskId, blockedBy, writesFiles, writesServices } = data;
+
+  if (subtaskId !== undefined && subtaskId !== null && !(typeof subtaskId === 'string' && UUID.test(subtaskId))) {
+    errors.push(`${path}.subtaskId is present but is not a UUID`);
+  }
+
+  if (blockedBy !== undefined && blockedBy !== null) {
+    if (!Array.isArray(blockedBy) || blockedBy.length === 0 || !blockedBy.every(isNonEmptyString)) {
+      errors.push(`${path}.blockedBy is present but is not a non-empty array of non-empty subtask id strings`);
+    }
+  }
+
+  const hasFiles = writesFiles !== undefined && writesFiles !== null;
+  if (hasFiles) {
+    if (!Array.isArray(writesFiles) || writesFiles.length === 0 || !writesFiles.every(e => typeof e === 'string')) {
+      errors.push(`${path}.writesFiles is present but is not a non-empty array of path strings: leave it out to leave the write set undeclared`);
+    } else {
+      for (const entry of writesFiles) {
+        const rule = brokenPathRule(entry);
+        if (rule) errors.push(`${path}.writesFiles entry "${entry}" ${rule}`);
+      }
+    }
+  }
+
+  if (writesServices !== undefined && writesServices !== null) {
+    if (!Array.isArray(writesServices) || writesServices.length === 0 || !writesServices.every(e => typeof e === 'string')) {
+      errors.push(`${path}.writesServices is present but is not a non-empty array of service names: leave it out when the subtask changes no service`);
+    } else {
+      for (const entry of writesServices) {
+        if (!SERVICE_NAME.test(entry)) {
+          errors.push(`${path}.writesServices entry "${entry}" is not a service name: lower-case letters, digits and single hyphens, such as "database"`);
+        }
+      }
+    }
+    if (!hasFiles) {
+      errors.push(`${path}.writesServices is given without writesFiles: a set with unknown files is not a declared set`);
+    }
+  }
+}
+
 // The operations `gateway.js`'s `handleA2ASubmission` switch routes. Anything
 // else falls to its `default`, which calls reportUnsupportedOperation — after
 // the entry is already durably on the stream. `undefined` is the plain-progress
@@ -215,6 +277,7 @@ function checkOperationFields(payload, errors) {
       if (!isNonEmptyString(data.description)) errors.push(`${path}.description must be a non-empty string for the "create_subtask" operation`);
       if (!isNonEmptyString(data.agentFieldValue)) errors.push(`${path}.agentFieldValue must be a non-empty string for the "create_subtask" operation`);
       checkSubtaskReferences(data, errors, path);
+      checkSubtaskDeclarations(data, errors, path);
     }
 
     if (operation === 'reassign') {

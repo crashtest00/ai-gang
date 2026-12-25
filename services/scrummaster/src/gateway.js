@@ -1025,6 +1025,30 @@ function validateReferenceShape(data) {
   return problems;
 }
 
+// Refinement Blockers and Write Sets REQ-01 and REQ-05 — a create_subtask
+// request's own id and its three declarations, checked for shape only: the
+// tool checks what a path or a sibling is, and Core stays the authority on
+// blockers (REQ-07). Phrases for reportMissingFields, like the function above.
+const SUBTASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function validateDeclarationShape(data) {
+  const problems = [];
+  const { subtaskId, blockedBy, writesFiles, writesServices } = data;
+
+  if (subtaskId !== undefined && subtaskId !== null && !(typeof subtaskId === 'string' && SUBTASK_ID.test(subtaskId))) {
+    problems.push('a subtaskId that is a UUID (present, but not a UUID)');
+  }
+  const lists = [['blockedBy', blockedBy], ['writesFiles', writesFiles], ['writesServices', writesServices]];
+  for (const [name, value] of lists) {
+    if (value === undefined || value === null) continue;
+    const isWellFormed = Array.isArray(value) && value.length > 0 && value.every(v => typeof v === 'string' && v.length > 0);
+    if (!isWellFormed) {
+      problems.push(`a well-formed ${name} list (present, but not a non-empty array of non-empty strings)`);
+    }
+  }
+  return problems;
+}
+
 // The agents a project permits that an installed module offers, for a
 // refusal's text: an absent agent is left out (Agent Discovery REQ-06), as
 // getEffectiveAgents leaves it out.
@@ -1082,8 +1106,9 @@ async function handleReassign(record, agentFieldValue, agentName, ctx) {
 // directly — dispatchConsumer.js's existing consumer on
 // work_item.status_changed picks up the 'ready' transition and dispatches it
 // the same way it dispatches every other work item. The subtask id is minted
-// here (a bare UUID — WorkItem.id is a UUIDField, a Vertair-issued id) and
-// guarded by the getOutcome/recordOutcome idempotency pattern, so a
+// here when the request carries none (a bare UUID — WorkItem.id is a
+// UUIDField, a Vertair-issued id; the tool sends the one it printed as
+// `subtaskId`) and guarded by the getOutcome/recordOutcome idempotency pattern, so a
 // from-scratch retry reuses the same id instead of materializing a second
 // work item.
 async function handleCreateSubtask(record, data, ctx, { current = null, pmActor = null } = {}) {
@@ -1115,6 +1140,7 @@ async function handleCreateSubtask(record, data, ctx, { current = null, pmActor 
   // way a missing required field does: nothing is created, and nothing is
   // ever forwarded half-validated.
   missing.push(...validateReferenceShape(data));
+  missing.push(...validateDeclarationShape(data));
   if (missing.length > 0) {
     console.warn(`[gateway] create_subtask missing required fields (${missing.join(', ')}) — reporting on ${parentTicketKey}. Received:`, JSON.stringify(data));
     await reportSubtaskRejection(parentTicketKey, summary, missing, ctx);
@@ -1129,7 +1155,10 @@ async function handleCreateSubtask(record, data, ctx, { current = null, pmActor 
 
   let subtaskId = await idempotency.getOutcome(client, 'subtask-create', messageId);
   if (subtaskId === undefined) {
-    subtaskId = crypto.randomUUID();
+    // The id the tool minted, so the agent can name this subtask as a blocker
+    // (Refinement Blockers and Write Sets REQ-01); a message from an older
+    // copy of the tool carries none, and gets one here as it always did.
+    subtaskId = data.subtaskId || crypto.randomUUID();
     // v4.1 REQ-01 — the two optional references ride inside this
     // subtask entry untouched, forwarded unchanged to materialize.py,
     // which passes them through create_work_item exactly as `create`
@@ -1140,6 +1169,12 @@ async function handleCreateSubtask(record, data, ctx, { current = null, pmActor 
     const subtaskEntry = { id: subtaskId, displayName: summary, description: description || '', agent: agentFieldValue };
     if (specificationLink) subtaskEntry.specificationLink = specificationLink;
     if (artifactLinks) subtaskEntry.artifactLinks = artifactLinks;
+    // REQ-05 — the declarations ride unchanged, under the key the materializer
+    // already reads for blockers. Absent stays absent: an undeclared write set
+    // is the absence of both lists (REQ-04), never an empty one.
+    if (data.blockedBy) subtaskEntry['Blocked By'] = data.blockedBy;
+    if (data.writesFiles) subtaskEntry.writesFiles = data.writesFiles;
+    if (data.writesServices) subtaskEntry.writesServices = data.writesServices;
     // The requesting agent is the actor (human-work-items.md REQ-12): the
     // work item's CURRENT agent assignee, read from its own record, so a
     // reassigned item's request is not attributed to the agent it was first

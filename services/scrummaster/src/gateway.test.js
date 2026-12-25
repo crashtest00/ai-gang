@@ -535,6 +535,106 @@ test('a subtask request that leaves both references out is created all the same 
   assert.equal(subtask.displayName, 'Backend: implement endpoint');
 });
 
+// Refinement Blockers and Write Sets REQ-01 and REQ-05: the id the tool minted
+// is the subtask's id, and the three declarations reach Core's command unchanged.
+
+const MINTED_ID = '5f0c1c0e-6a39-4d0e-9c52-3a1d2b7e8f10';
+const BLOCKER_ID = '0b9d6a52-1f3c-4c0e-8f1a-2d5e6a7b8c9d';
+
+async function submitSubtask(t, calls, data) {
+  const { contextId, messageId } = registerTask({ agentId: 'refinement-agent' });
+  const outcomes = new Map();
+  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(idempotency, 'getOutcome', async (_client, kind, id) => outcomes.get(`${kind}:${id}`));
+  t.mock.method(idempotency, 'recordOutcome', async (_client, kind, id, value) => { outcomes.set(`${kind}:${id}`, value); });
+  const submission = envelope({
+    contextId, referenceMessageId: messageId, state: 'working',
+    parts: [
+      buildTextPart('Creating subtask'),
+      buildDataPart({ operation: 'create_subtask', summary: 'Backend: implement endpoint', description: 'full desc', agentFieldValue: 'backend-agent', ...data }),
+    ],
+  });
+  const outcome = await handleA2ASubmission(submission, PROJECT_NAME);
+  return { outcome, submission, materializations: () => calls.filter(c => c.payload.command === 'materializeDecomposition') };
+}
+
+test('RB REQ-01: the subtask is created with the id the message carries, also when the gateway handles the message twice', async (t) => {
+  const calls = mockCanonicalWrites(t);
+  const { submission, materializations } = await submitSubtask(t, calls, { subtaskId: MINTED_ID });
+  assert.equal(materializations().length, 1);
+  assert.equal(materializations()[0].payload.message.subtasks[0].id, MINTED_ID);
+
+  await handleA2ASubmission(submission, PROJECT_NAME);
+  assert.equal(materializations().length, 1, 'the repeated message creates nothing more');
+});
+
+test('RB REQ-01: a message without subtaskId still creates a subtask, under an id the gateway mints', async (t) => {
+  const calls = mockCanonicalWrites(t);
+  const { materializations } = await submitSubtask(t, calls, {});
+  assert.match(materializations()[0].payload.message.subtasks[0].id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+});
+
+test('RB REQ-01: a subtaskId that is not a UUID creates nothing and leaves the parent\'s rejection comment', async (t) => {
+  const calls = mockCanonicalWrites(t);
+  const { outcome, materializations } = await submitSubtask(t, calls, { subtaskId: 'backend' });
+  assert.equal(outcome, null);
+  assert.equal(materializations().length, 0);
+  const comments = calls.filter(c => c.payload.command === 'appendComment');
+  assert.equal(comments.length, 1);
+  assert.match(comments[0].payload.body, /subtaskId/);
+});
+
+test('RB REQ-05: blockedBy, writesFiles and writesServices are in the command unchanged, blockedBy under the key the materializer reads', async (t) => {
+  const calls = mockCanonicalWrites(t);
+  const declared = { blockedBy: [BLOCKER_ID], writesFiles: ['src/api/', 'CLAUDE.md', 'src/app/[id]/page.tsx'], writesServices: ['database'] };
+  const { materializations } = await submitSubtask(t, calls, { subtaskId: MINTED_ID, ...declared });
+  const entry = materializations()[0].payload.message.subtasks[0];
+  assert.deepEqual(entry['Blocked By'], declared.blockedBy);
+  assert.deepEqual(entry.writesFiles, declared.writesFiles);
+  assert.deepEqual(entry.writesServices, declared.writesServices);
+  assert.equal('blockedBy' in entry, false, 'one key, the materializer\'s own');
+});
+
+test('RB REQ-05: a message with none of the three produces the command it did before, apart from the id', async (t) => {
+  const calls = mockCanonicalWrites(t);
+  const { materializations } = await submitSubtask(t, calls, { subtaskId: MINTED_ID });
+  assert.deepEqual(materializations()[0].payload.message.subtasks[0], {
+    id: MINTED_ID, displayName: 'Backend: implement endpoint', description: 'full desc', agent: 'backend-agent',
+  });
+});
+
+for (const bad of [{ blockedBy: 'x' }, { blockedBy: [] }, { writesFiles: [] }, { writesFiles: ['a', ''] }, { writesServices: [3] }]) {
+  test(`RB REQ-05: a malformed declaration ${JSON.stringify(bad)} is reported on the parent and creates nothing`, async (t) => {
+    const calls = mockCanonicalWrites(t);
+    const { outcome, materializations } = await submitSubtask(t, calls, bad);
+    assert.equal(outcome, null);
+    assert.equal(materializations().length, 0);
+    const comments = calls.filter(c => c.payload.command === 'appendComment');
+    assert.equal(comments.length, 1);
+    assert.match(comments[0].payload.body, new RegExp(Object.keys(bad)[0]));
+  });
+}
+
+test('RB REQ-03/REQ-05: the write set the constructor publishes arrives in the command unchanged', async (t) => {
+  const calls = mockCanonicalWrites(t);
+  const { contextId, messageId } = registerTask({ agentId: 'refinement-agent' });
+  const submission = await submitThroughConstructor([
+    'create-subtask', '--summary', 'Backend: implement endpoint', '--description', 'full desc', '--agent', 'backend-agent',
+    '--writes-file', 'src/api/', '--writes-file', 'db/schema.sql', '--writes-service', 'database',
+  ], { contextId, messageId });
+  const minted = submission.payload.message.parts.find(p => p.kind === 'data').data.subtaskId;
+
+  t.mock.method(redis, 'getClient', () => ({}));
+  t.mock.method(idempotency, 'getOutcome', async () => undefined);
+  t.mock.method(idempotency, 'recordOutcome', async () => {});
+  await handleA2ASubmission(submission, PROJECT_NAME);
+
+  const entry = calls.find(c => c.payload.command === 'materializeDecomposition').payload.message.subtasks[0];
+  assert.equal(entry.id, minted);
+  assert.deepEqual(entry.writesFiles, ['src/api/', 'db/schema.sql']);
+  assert.deepEqual(entry.writesServices, ['database']);
+});
+
 test('create_subtask does not derive an agent when two of the project\'s agents answer to the same role prefix', async (t) => {
   const calls = mockCanonicalWrites(t);
   const { contextId, messageId } = registerTask({ agentId: 'refinement-agent' });

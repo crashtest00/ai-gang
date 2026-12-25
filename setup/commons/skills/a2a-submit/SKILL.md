@@ -29,6 +29,10 @@ this session; the tool reads them itself and keeps track of the thread on its
 own. You will never be asked for one, and there is nothing for you to record,
 remember or copy between submissions.
 
+**One exception: a subtask's id.** `create-subtask` mints the new subtask's id
+and prints it on its success line as `subtask <id>`. That is the only id you
+copy, and only into `--blocked-by` of a later `create-subtask`.
+
 ## The operations
 
 | Operation | Use it to | Required | Optional |
@@ -38,7 +42,7 @@ remember or copy between submissions.
 | `input-required` | stop and ask a human for a clarification only a person can give | `--text` | `--reference-file`, `--reference-function` |
 | `auth-required` | stop and ask a human for a credential or an authorization you lack | `--text` | `--reference-file`, `--reference-function` |
 | `reassign` | hand the work item's recorded owner to another agent this project permits | `--agent` | `--text` |
-| `create-subtask` | request a new subtask under the work item you are working on | `--summary`, `--description`, `--agent` | `--text`, `--specification-artifact` with `--specification-requirement`, `--artifact-link` |
+| `create-subtask` | request a new subtask under the work item you are working on | `--summary`, `--description`, `--agent` | `--text`, `--specification-artifact` with `--specification-requirement`, `--artifact-link`, `--blocked-by`, `--writes-file`, `--writes-service` |
 | `completed` | say your work on this task is done | `--text` | `--pull-request`, `--pull-request-summary` |
 | `failed` | say something broke that you cannot get past | `--text` | — |
 | `canceled` | say this task should not be carried out after all | `--text` | — |
@@ -67,8 +71,8 @@ would reach nothing.
 
 ## create-subtask
 
-Three fields are required, and two optional ones carry the new subtask's
-references:
+Three fields are required. Two optional ones carry the new subtask's
+references, and three more declare what it waits for and what it changes:
 
 - `--summary` (required) — the subtask's one-line summary, starting with the
   implementing agent's role and a colon, as in `Backend: add the /health endpoint`.
@@ -84,6 +88,26 @@ references:
   `specificationLink`.
 - `--artifact-link` (optional, repeatable) — one artifact id this subtask needs,
   repeated once per id; they become its `artifactLinks`.
+- `--blocked-by` (optional, repeatable) — the id of a sibling subtask this one
+  must wait for, as printed by an earlier `create-subtask` as `subtask <id>`
+  or listed by Core under this story. It becomes the subtask's `blockedBy`.
+  Any other value is refused and nothing is published.
+- `--writes-file` (optional, repeatable) — a file or directory this subtask
+  creates, changes or deletes, as a path relative to the repository root with
+  `/` separators, and case-sensitive. A path that ends with `/` is a directory
+  and covers everything below it. The path need not exist yet. It may not be
+  empty, start with `/`, or contain a backslash, a `*`, an empty segment
+  (`//`), or a `.` or `..` segment. These become its `writesFiles`.
+- `--writes-service` (optional, repeatable) — something this subtask changes
+  that other subtasks can change without touching the same file, such as
+  `database`: lower-case letters, digits and single hyphens, and the compose
+  file's service name when it has one. Give it only together with
+  `--writes-file`. These become its `writesServices`.
+
+When you cannot predict the files a subtask will change, give neither
+`--writes-file` nor `--writes-service`: the write set is then recorded as
+undeclared. Never declare the whole repository, or guess a broad directory,
+in place of an unknown.
 
 A subtask created without either of the two optional references is created
 normally; a reference whose value is malformed is refused before anything is
