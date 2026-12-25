@@ -323,9 +323,12 @@ edited or removed, with its action). A consumer that handles only
 
 An agent writes its file under `_incoming/<agentId>/` on the artifact volume,
 then calls `POST /artifacts/register` with
-`{"incomingPath": "_incoming/<agentId>/<file>", "originalFilename": "<name>", "sessionId": "<id>", "documentType": "<type>"}`
+`{"incomingPath": "_incoming/<agentId>/<file>", "originalFilename": "<name>", "sessionId": "<id>", "documentType": "<type>", "governingPrd": "<artifact id>"}`
 (`documentType` optional, one of the valid types; any other is 400 and
-creates nothing). In one step Core assigns the id, renames the file to its
+creates nothing). `governingPrd` is the artifact id of a `Major-version PRD`:
+the type `Feature Specification` needs it, and with any other type, or none,
+it must be left out. A call that breaks this rule is 400 with the reason in
+`error`, and creates nothing. In one step Core assigns the id, renames the file to its
 id path, creates the record (`source` `agent`, `uploadedBy`
 `<agentId>:<sessionId>`) and writes `artifact.uploaded` (`created`) to the
 outbox. Responds `201 {"id", "path", "uploadedBy"}`.
