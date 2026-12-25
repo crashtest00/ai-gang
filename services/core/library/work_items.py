@@ -105,6 +105,8 @@ def list_work_items(request, caller):
         values = request.GET.getlist(name)
         if len(values) != 1 or values[0] == '':
             return JsonResponse({'error': f'{name} takes one non-empty value'}, status=400)
+        if not _is_storable(values[0]):
+            return JsonResponse({'error': f'{name} holds a character that cannot be stored'}, status=400)
         selection[name] = values[0]
     if selection.get('assignee', ASSIGNEE_ME) != ASSIGNEE_ME:
         return JsonResponse({'error': f'assignee takes only the value {ASSIGNEE_ME!r}'}, status=400)

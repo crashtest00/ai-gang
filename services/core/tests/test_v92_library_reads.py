@@ -153,7 +153,7 @@ def test_req04_the_selection_is_not_empty_where_the_acceptance_needs_it(seeded):
 @pytest.mark.parametrize('query', [
     {'assignee': 'bob'}, {'assignee': 'ME'}, {'assignee': ''}, {'project': ''}, {'type': ''}, {'status': ''},
     {'assigneeUser': 'alice'}, {'assigneeAgentId': 'backend-agent'}, {'parentId': str(uuid.uuid4())},
-    {'limit': '5'}, {'project': PROJECT, 'bogus': '1'},
+    {'limit': '5'}, {'project': PROJECT, 'bogus': '1'}, {'project': '\x00'},
 ])
 def test_req04_an_unknown_parameter_an_empty_value_or_an_assignee_other_than_me_is_400(seeded, query):
     response = _api(person('alice'), **query)
