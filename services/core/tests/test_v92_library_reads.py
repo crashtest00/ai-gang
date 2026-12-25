@@ -93,7 +93,7 @@ def _internal(**query) -> list:
 def _library(items: list) -> list:
     """What the library API adds to the internal fields (Work Item Modal REQ-06). The seeded items have no
     specification link, so both are ``null``; ``test_library_work_item_governing`` covers the rule."""
-    return [{**item, 'feature': None, 'prd': None} for item in items]
+    return [{**item, 'feature': None, 'prd': None, 'parked': None} for item in items]
 
 
 def _api(client: Client, **query):

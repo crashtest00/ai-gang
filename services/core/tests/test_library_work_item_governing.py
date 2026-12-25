@@ -17,6 +17,7 @@ from django.test.utils import CaptureQueriesContext
 from artifacts.models import SOURCE_AGENT, SOURCE_GIT, Artifact
 from tests.test_library_app_support import lib, person
 from tests.test_library_work_item import PROJECT, new_item
+from tests.test_parking import PULL_REQUEST, marker, park, unpark
 from workitems import store
 
 __all__ = ['lib']
@@ -166,3 +167,41 @@ def test_req06_the_list_read_makes_the_same_number_of_queries_for_5_items_and_fo
     print(f'list read queries, parents not listed: {small_without_parents} and {large_without_parents}')
     assert small == large
     assert small_without_parents == large_without_parents
+
+
+# --------------------------------------------------- Verdict Check and Rework REQ-09
+
+def test_req09_the_list_and_the_single_read_carry_the_marker_with_its_verification_and_pull_request(lib):
+    client, item = person('alice'), new_item(status='in-progress')
+    verification = new_item(status='done', displayName='Verify the change')
+
+    def parked():
+        [entry] = [row for row in client.get('/api/work-items').json() if row['id'] == item]
+        assert client.get(f'/api/work-items/{item}').json()['parked'] == entry['parked']
+        return entry['parked']
+
+    assert parked() is None
+    park(item, verificationId=verification, pullRequest=PULL_REQUEST)
+    assert parked() == {
+        'cause': 'rework-exhausted', 'reason': 'Two rounds are used.', 'parkedAt': marker(item).parked_at.isoformat(),
+        'verification': {'id': verification, 'name': 'Verify the change'}, 'pullRequest': PULL_REQUEST}
+    unpark(item)
+    assert parked() is None
+    park(item, key='v2')
+    assert (parked()['verification'], parked()['pullRequest']) == (None, None)
+
+
+def test_req09_parked_items_add_no_query_and_an_item_that_is_not_parked_is_null(lib):
+    client, verification = person('alice'), new_item(status='failed')
+
+    def add(count):
+        for _ in range(count):
+            park(new_item(status='in-review'), 'no-verdict', verificationId=verification)
+
+    add(1)
+    small = _queries(client)
+    add(48)
+    assert _queries(client) == small
+    rows = client.get('/api/work-items').json()
+    assert len(rows) == 50
+    assert [row['id'] for row in rows if row['parked'] is None] == [verification]

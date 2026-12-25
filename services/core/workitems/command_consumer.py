@@ -17,7 +17,7 @@ import logging
 import os
 from typing import Any
 
-from . import activity, assignment, beta_deployment, late_push, store, write_gate
+from . import activity, assignment, beta_deployment, late_push, parking, store, write_gate
 from .materialize import (
     REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT, MaterializationUnknownBlockerError, materialize_decomposition,
 )
@@ -66,7 +66,9 @@ def handle_command(envelope: dict[str, Any]) -> Any:
     activity and is not routed, and from v6.0
     recordA2AVerdict
     (durable-a2a-message-record.md REQ-04), which is not routed either, and
-    from v8.0 recordDecision (decision-records.md REQ-07), likewise unrouted.
+    from v8.0 recordDecision (decision-records.md REQ-07), likewise unrouted,
+    and park and unpark (verdict-check-and-rework.md REQ-08), whose comment
+    and status are routed and whose marker is Core's alone.
 
     Origin is always DIRECT here — this consumer IS the "direct" internal-API
     write path the router routes; a Jira-originated write instead goes through
@@ -185,6 +187,12 @@ def handle_command(envelope: dict[str, Any]) -> Any:
         # ValidationError, dead-lettered at once with no rejection comment,
         # since it names no work item to comment on.
         return store.record_decision(payload, envelope['project'], actor=actor)
+    if command == 'park':
+        # verdict-check-and-rework.md REQ-08. The cause key makes a repeated
+        # command change nothing, so the `messageId` is not needed.
+        return parking.park(payload, actor=actor)
+    if command == 'unpark':
+        return parking.unpark(payload, actor=actor, message_id=message_id)
 
     err = ValueError(f'unknown command "{command}"')
     err.permanent = True  # not retryable — a malformed/unsupported command will never succeed.

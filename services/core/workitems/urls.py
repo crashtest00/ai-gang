@@ -6,6 +6,9 @@ unchanged:
 
   GET  /health
   GET  /projects/<project>/mode
+  GET  /projects/<project>/parked-items  — verdict-check-and-rework.md
+    REQ-08: each item that is parked or was ever cleared, with its open
+    marker and its newest clearing. Access-logged.
   GET  /work-items/<uuid>[?full=true]  — work-items.md REQ-01/REQ-02/REQ-05:
     both the specification link and the ordered artifact links appear on
     this read, bare or full.
@@ -102,6 +105,7 @@ from . import views
 urlpatterns = [
     path('health', views.health),
     path('projects/<str:project>/mode', views.project_mode),
+    path('projects/<str:project>/parked-items', views.parked_items),
     path('work-items', views.list_work_items),
     path('work-items/changes', views.changed_work_items),
     path('work-item-comments/changes', views.changed_work_item_comments),

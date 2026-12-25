@@ -125,7 +125,9 @@ def test_the_migration_adds_only_the_activity_table_and_can_go_back(clean_db):
     migration = executor.loader.get_migration('workitems', '0019_project_activity')
     try:
         executor.migrate(migration.dependencies)
-        assert before - tables() == {'project_activity'}
+        without = tables()
+        MigrationExecutor(connection).migrate([('workitems', migration.name)])
+        assert tables() - without == {'project_activity'}
     finally:
         MigrationExecutor(connection).migrate(leaves)
     assert tables() == before

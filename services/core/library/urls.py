@@ -17,6 +17,7 @@ urlpatterns = [
     path('api/work-items', work_items.list_work_items),
     path('api/work-items/<uuid:work_item_id>', work_items.work_item),
     path('api/work-items/<str:work_item_id>/comments', work_items.comment_on_work_item),
+    path('api/work-items/<str:work_item_id>/resume', work_items.resume_work_item),
     path('api/decisions', decisions.decisions),
     path('api/decisions/<uuid:decision_id>', decisions.decision),
     path('api/decisions/<uuid:decision_id>/answer', decisions.answer),

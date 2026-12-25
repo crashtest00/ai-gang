@@ -63,7 +63,9 @@ from django.utils import timezone
 
 from artifacts.models import Artifact
 
-from . import assignment, audit_story, delivery_check, jira_writer, project_config, status_vocabulary, write_gate
+from . import (
+    assignment, audit_story, delivery_check, jira_writer, parking, project_config, status_vocabulary, write_gate,
+)
 from .envelope import validate_envelope
 from .models import (
     A2AArtifact, A2AConflict, A2AMessage, A2ATask, A2AVerdict,
@@ -579,6 +581,8 @@ def _apply_status_change(item: WorkItem, new_status: str, actor: Optional[str],
     # task, and Definition Work Tracking REQ-16's Delivered task.
     audit_story.after_status_change(item, new_status)
     delivery_check.after_status_change(item, new_status)
+    # Verdict Check and Rework REQ-08: some changes clear the parked marker.
+    parking.after_status_change(item, old_status, actor, origin)
     return {'id': item.id, 'status': new_status, 'previous': old_status}
 
 

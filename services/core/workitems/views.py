@@ -28,7 +28,7 @@ from artifacts import credentials
 from artifacts.models import SCOPE_STATUS
 from library import auth
 
-from . import authorship, jira_client, pass_records, project_config, readstore, registry, relay, store, write_gate
+from . import authorship, jira_client, parking, pass_records, project_config, readstore, registry, relay, store, write_gate
 from .models import ProjectConfig
 from .envelope import Kind, build_envelope
 from .serializers import (
@@ -246,6 +246,29 @@ def jira_webhook(request):
 def project_mode(request, project: str):
     mode = project_config.get_mode(project)
     return JsonResponse(mode)
+
+
+@require_http_methods(['GET'])
+def parked_items(request, project: str):
+    """verdict-check-and-rework.md REQ-08: each item of the project that is
+    parked now or whose marker was ever cleared, with its open marker and its
+    newest clearing. ScrumMaster reads here that an item is parked or was
+    resumed, because the work-item reads do not say it (REQ-09)."""
+    readstore.log_access('listParkedItems', project=project, actor=request.headers.get('X-Actor', 'http-client'))
+    return JsonResponse([{
+        'workItemId': str(item_id),
+        'parked': marker and {
+            'cause': marker.cause,
+            'causeKey': marker.cause_key,
+            'reason': marker.reason,
+            'parkedAt': marker.parked_at.isoformat(),
+            'verificationId': str(marker.verification_id) if marker.verification_id else None,
+            'pullRequest': marker.pull_request,
+        },
+        'lastCleared': cleared and {
+            'at': cleared.cleared_at.isoformat(), 'how': cleared.cleared_how, 'actor': cleared.cleared_by,
+        },
+    } for item_id, marker, cleared in parking.project_markers(project)], safe=False)
 
 
 @require_http_methods(['GET'])

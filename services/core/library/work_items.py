@@ -6,6 +6,8 @@ A person's work-item calls through the library API:
                                       Modal REQ-03)
   POST /api/work-items/<id>/comments  a comment by the session's person (Work
                                       Item Modal REQ-05)
+  POST /api/work-items/<id>/resume    a parked item, resumed by the session's
+                                      person (Verdict Check and Rework REQ-10)
 
 Each is authenticated as every library API call is (``library.auth``): a
 person's session holding ``artifacts.change_artifact``, else 401 with
@@ -14,8 +16,8 @@ any other method answers 405.
 
 The list's answer is the array ``GET /work-items`` returns for the same selection,
 the same fields in the same order, then ``feature`` and ``prd`` (Work Item
-Modal REQ-06): the read store's ``list_work_items`` and the serializer are the
-same two functions ``workitems.views`` calls. Each read
+Modal REQ-06) and ``parked`` (Verdict Check and Rework REQ-09): the read
+store's ``list_work_items`` and the serializer are the same two functions ``workitems.views`` calls. Each read
 is logged as every work-item read is, with the person's username as actor.
 """
 
@@ -29,7 +31,7 @@ from django.urls.converters import UUIDConverter
 
 from artifacts.models import FEATURE_TYPE, PRD_TYPE, SOURCE_GIT, Artifact
 from artifacts.storage import GIT_DIR
-from workitems import readstore, store
+from workitems import parking, readstore, store
 from workitems.models import WorkItem, WorkItemComment, WorkItemSpecificationLink
 from workitems.serializers import serialize_comment, serialize_work_item
 from workitems.write_gate import Origins, WriteGateRejectedError
@@ -86,13 +88,28 @@ def _governing_documents(items) -> dict:
     return out
 
 
+def _parked(marker) -> dict | None:
+    if marker is None:
+        return None
+    verification = marker.verification
+    return {
+        'cause': marker.cause,
+        'reason': marker.reason,
+        'parkedAt': marker.parked_at.isoformat(),
+        'verification': verification and {'id': str(verification.id), 'name': verification.display_name},
+        'pullRequest': marker.pull_request,
+    }
+
+
 def library_work_items(items) -> list[dict]:
     """The one form every library API answer gives a work item. It takes the
     answer's items together, so that a field read from other rows costs the
     same queries for any number of items."""
     items = list(items)
     governing = _governing_documents(items) if items else {}
-    return [{**serialize_work_item(item), **governing[item.id]} for item in items]
+    markers = parking.open_markers(items) if items else {}
+    return [{**serialize_work_item(item), **governing[item.id], 'parked': _parked(markers.get(item.id))}
+            for item in items]
 
 
 @library_view(['GET'])
@@ -172,3 +189,28 @@ def comment_on_work_item(request, caller, work_item_id):
     except WriteGateRejectedError as err:
         return JsonResponse({'error': err.code, 'message': str(err)}, status=409)
     return JsonResponse(serialize_comment(comment), status=201)
+
+
+@library_view(['POST'])
+def resume_work_item(request, caller, work_item_id):
+    """Every refusal of the move itself is a conflict with the present state,
+    so it answers 409 with its reason, and nothing is written."""
+    try:
+        unknown = set(_json_object(request))
+    except ValueError as err:
+        return JsonResponse({'error': str(err)}, status=400)
+    if unknown:
+        return JsonResponse({'error': f'unknown keys: {sorted(unknown)}'}, status=400)
+    if not re.fullmatch(UUIDConverter.regex, work_item_id):
+        return _not_found()
+    try:
+        with transaction.atomic():
+            item = WorkItem.objects.select_for_update().filter(id=work_item_id).first()
+            if item is None:
+                return _not_found()
+            parking.resume(item, username=caller.username)
+    except (parking.ResumeRefusedError, WriteGateRejectedError, store.DependencyGateError,
+            store.ValidationError) as err:
+        return JsonResponse({'error': err.code, 'message': str(err)}, status=409)
+    [body] = library_work_items([WorkItem.objects.get(id=work_item_id)])
+    return JsonResponse(body)
