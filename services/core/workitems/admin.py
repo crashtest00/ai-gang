@@ -383,8 +383,8 @@ class AssignedToMeFilter(admin.SimpleListFilter):
 ADMISSION_URL_NAME = 'workitems_workitem_admission'
 
 # A flight ends when a later status row moves its item to one of these
-# (the record format's `statusRowId`); until the gate's next admission
-# removes the record, a reader can see a flight whose item has finished.
+# (the record format's `statusRowId`); until an admission or the next offer
+# pass removes the record, a reader can see a flight whose item has finished.
 FINISHED_STATUSES = ('done', 'cancelled')
 
 
