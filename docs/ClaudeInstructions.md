@@ -788,6 +788,17 @@ the default flow above.
 
 **Before running this**: `JENKINS_GITHUB_USER` must be set in `~/vertair/.env` (the platform `.env`, not the project's) — see `.env.template`. Without it, `dev` branch protection is still applied but `beta`/`prod` protection is skipped with a warning. Also, applying branch protection at all requires the `GH_TOKEN` you provide here to include **Administration: Read and write** on top of its Contents/Pull requests/Metadata scopes (see 3.2 below) — without it, the branch-creation step still succeeds but each protection call gets a `403` and prints a warning to configure it manually per `setup/JenkinsConfig.md` §7.
 
+**Manual step after init, every time it is run by hand**:
+- `[HUMAN]` Restart the PM Agents container once the script has finished:
+  ```bash
+  docker restart pm-agents
+  ```
+  It reads `projects.json` and each project's Core token only when it starts,
+  so until it restarts the new project has no PM Agent. The script does not
+  restart it for you, because a restart ends the work the container has in
+  hand and only you know whether that is acceptable. The full install
+  (`scripts/startup/`) does this restart in its own step, so skip it there.
+
 **Manual step after init, only if `--connect-jira` was used**:
 - `[HUMAN]` In Jira: **Project Settings → People → Add Member** — add the service account with role Member
 - `[HUMAN]` Configure board columns: **Board Settings → Columns** — add Shovel Ready and In Review, remove Selected for Development
