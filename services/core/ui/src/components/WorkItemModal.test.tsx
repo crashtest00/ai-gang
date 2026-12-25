@@ -213,6 +213,21 @@ describe('REQ-01: the document behind the modal', () => {
     return { ...doc, open, close };
   }
 
+  it('keeps its unsaved edit and its scroll position, in the same editor, when the modal opens and closes', async () => {
+    const { api, open, close } = await overAnEdit();
+    const scroller = document.querySelector('.cm-scroller')!;
+    // jsdom lays nothing out, but it keeps a scroll position for as long as the element lives.
+    scroller.scrollTop = 120;
+    await open();
+    expect(document.querySelector('.cm-scroller')).toBe(scroller);
+    await close();
+    expect(document.querySelector('.cm-scroller')).toBe(scroller);
+    expect(scroller.scrollTop).toBe(120);
+    expect(docText()).toBe('first line edited');
+    expect(screen.getAllByLabelText('unsaved changes').length).toBeGreaterThan(0);
+    expect(api.requests.filter((r) => r.method === 'PUT')).toHaveLength(0);
+  });
+
   it('gets none of its shortcuts while the modal is open, and all of them again after it closes', async () => {
     const { api, user, open, close } = await overAnEdit();
     await user.click(await open());
@@ -259,12 +274,12 @@ describe('REQ-02: the three links open the modal and nothing asks for an admin p
   });
 
   it("an ontology work item source opens the modal", async () => {
-    const api = mockApi({ files: FILES, workItems: ITEMS, details: DETAILS });
+    const api = mockApi({ files: FILES, workItems: [...ITEMS, item('w-7', { display_name: 'Gamma source' })] });
     mockSemantics(api, semanticsOptions());
     const user = renderApp(`#/graph?node=${encodeURIComponent('urn:vertair:work-item:w-7')}`);
     const link = await screen.findByRole('link', { name: 'Work item w-7' });
     await user.click(link);
-    expect(await dialog()).toBeInTheDocument();
+    expect(await dialog()).toHaveAccessibleName('Gamma source');
     expect(api.requests.some((r) => r.path.includes(ADMIN))).toBe(false);
   });
 });
