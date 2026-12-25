@@ -188,7 +188,8 @@ def _decision_body(decision_id) -> dict | None:
     return _decision_bodies(items)[0] if items else None
 
 
-def _listed(request, caller) -> JsonResponse:
+def _selection(request) -> dict:
+    """The list's parameters, or the refusal."""
     unknown = sorted(set(request.GET) - set(LIST_PARAMETERS))
     if unknown:
         raise _malformed(f'The list has no parameters named {unknown}.')
@@ -200,6 +201,16 @@ def _listed(request, caller) -> JsonResponse:
         if name in LIST_VALUES and values[0] not in LIST_VALUES[name]:
             raise _malformed(f'The parameter {name} takes only these values: {list(LIST_VALUES[name])}.')
         selection[name] = values[0]
+    return selection
+
+
+def _listed(request, caller) -> JsonResponse:
+    try:
+        selection = _selection(request)
+    except Refused:
+        # REQ-01: each call writes its row, and so does a refused one.
+        readstore.log_access('listDecisions', actor=caller.username)
+        raise
     rows = decision_state.decisions() if selection.get('state') == 'all' else decision_state.open_decisions()
     if 'project' in selection:
         rows = rows.filter(project=selection['project'])
