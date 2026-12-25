@@ -36,6 +36,11 @@ const { readChangeRequests, startChangeRequestChecks } = require('./changeReques
 // asked, while it never reads mergeable.
 const MAX_DISPATCHES = 3;
 
+// REQ-07: how long a turn still counts as open after its last step has ended.
+// The runtime records the end of a step before it publishes the session's
+// report, and the report of a silent session dispatches the item again.
+const REPORT_GRACE_MS = 2 * 60 * 1000;
+
 // ---------------------------------------------------------------------------
 // The records
 // ---------------------------------------------------------------------------
@@ -135,11 +140,12 @@ function firstRecorder(items, url) {
 //
 // Core archives a dispatch a moment after it is sent, so a dispatch that went
 // out and is not in Core yet is a queued turn too: the record's own, or the one
-// that began the flight.
-async function turnIsOpen({ full, flight }, record) {
+// that began the flight. A turn whose last step has just ended is open too:
+// its report may not have been handled yet.
+async function turnIsOpen({ full, flight }, record, now) {
   const task = await canonicalWorkItems.getA2ATask(String(full.id));
   const steps = (task && task.steps) || [];
-  if (steps.some(step => !step.endedAt)) return true;
+  if (steps.some(step => !step.endedAt || now() - Date.parse(step.endedAt) < REPORT_GRACE_MS)) return true;
 
   const dispatches = ((task && task.messages) || []).filter(message => message.direction === 'dispatch');
   const newest = dispatches.reduce((a, b) => (a && Date.parse(a.timestamp) > Date.parse(b.timestamp) ? a : b), null);
@@ -162,7 +168,7 @@ async function turnIsOpen({ full, flight }, record) {
 // One check of one project
 // ---------------------------------------------------------------------------
 
-async function checkProject(project, { read = readChangeRequests } = {}) {
+async function checkProject(project, { read = readChangeRequests, now = Date.now } = {}) {
   // Required here, because dispatchConsumer.js reaches this module again
   // through gateway.js.
   const { projectRepository } = require('./dispatchConsumer');
@@ -183,7 +189,7 @@ async function checkProject(project, { read = readChangeRequests } = {}) {
     // A second conflict of the same item waits for the turn the first one got.
     if (!item || sentBack.has(item.full.id)) continue;
     try {
-      if (await recover(project, url, request, item, answer.integrationHead)) sentBack.add(item.full.id);
+      if (await recover(project, url, request, item, answer.integrationHead, now)) sentBack.add(item.full.id);
     } catch (err) {
       sentBack.add(item.full.id);
       console.error(`[conflict] ${project}: ${request.url} on ${item.full.id} was not finished (${err.message}) — the next check tries again`);
@@ -207,7 +213,7 @@ async function removeEndedRecords(project, open, items) {
 
 // One conflicting pull request of one item in flight. Returns whether it sent
 // the item back or asked for a person.
-async function recover(project, url, request, item, integrationHead) {
+async function recover(project, url, request, item, integrationHead, now) {
   const { full } = item;
   const id = String(full.id);
   if ((await admission.readHolds(project))[id]) return false;
@@ -223,7 +229,7 @@ async function recover(project, url, request, item, integrationHead) {
   if (record && !record.dispatched && await sentEnvelopeId(record)) {
     record = await markDispatched(project, evidenceOf(record, integrationHead));
   }
-  if (await turnIsOpen(item, record)) return false;
+  if (await turnIsOpen(item, record, now)) return false;
 
   const write = next => updateRecord('conflicts', project, url, () => next);
   if (record && record.stopped) return stopRecovery(full, record);
