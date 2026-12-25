@@ -109,18 +109,19 @@ ScrumMaster does not make decisions about work. It routes, fetches context, cons
 │  │                                                       │  │
 │  │  Inbound (core -> ScrumMaster):                       │  │
 │  │   vertair:workitems:{project}:events                  │  │
-│  │     groups: dispatch, jira-writer                     │  │
+│  │     groups: dispatch, jira-writer,                    │  │
+│  │       memory-indexer, memory-semantics-records        │  │
 │  │                                                       │  │
 │  │  Inbound (ScrumMaster -> agents):                     │  │
-│  │   vertair:agent:{project}:{suffix}                     │  │
+│  │   vertair:agent:{project}:{suffix}                    │  │
 │  │     groups: agent-{suffix}, core-a2a-archive          │  │
 │  │                                                       │  │
 │  │  Outbound (agents -> ScrumMaster):                    │  │
-│  │   vertair:gateway:{project}                            │  │
+│  │   vertair:gateway:{project}                           │  │
 │  │     groups: scrummaster, core-a2a-archive             │  │
 │  │                                                       │  │
 │  │  Outbound (ScrumMaster -> core):                      │  │
-│  │   vertair:workitems:{project}     group: core          │  │
+│  │   vertair:workitems:{project}     group: core         │  │
 │  │                                                       │  │
 │  │  Failed messages: <source-stream>:dead                │  │
 │  └───────────────────────────────────────────────────────┘  │
