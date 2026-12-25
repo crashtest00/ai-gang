@@ -169,7 +169,7 @@ export default function App() {
           {route.view === 'prototypes' && <PrototypeView route={route} go={go} />}
           {documentsOpened && (
             <div hidden={route.view !== 'documents'} className="h-full">
-              <DocumentView username={username} openRef={route.view === 'documents' ? route.ref : undefined} go={go} active={route.view === 'documents'} />
+              <DocumentView username={username} openRef={route.view === 'documents' ? route.ref : undefined} go={go} active={route.view === 'documents' && !modalOpen} />
             </div>
           )}
         </main>

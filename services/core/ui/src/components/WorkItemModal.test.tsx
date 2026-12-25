@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createElement } from 'react';
-import { mockApi, renderApp, type MockApi } from '../testing/mockApi';
+import { caretAt, docText, type as typeText } from '../testing/editor';
+import { mockApi, openDocument, renderApp, type MockApi } from '../testing/mockApi';
 import { mockSemantics } from '../views/ontology/mockSemantics';
 import { FILES, semanticsOptions, SPEC } from '../views/ontology/ontologyFixture';
 import type { WorkItem, WorkItemDetail } from '../platform/workItems';
@@ -188,6 +189,50 @@ describe('REQ-01: the open work item is part of the fragment', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('REQ-01: the document behind the modal', () => {
+  /** An open document with an unsaved edit, and the modal over it. */
+  async function overAnEdit() {
+    const doc = await openDocument('first line', { workItems: ITEMS, details: DETAILS });
+    caretAt('first line');
+    typeText(' edited');
+    const hash = window.location.hash;
+    const open = async () => {
+      act(() => {
+        window.location.hash = `${hash}&item=a1`;
+      });
+      return within(await dialog()).findByRole('textbox', { name: 'Comment' });
+    };
+    const close = async () => {
+      await doc.user.click(screen.getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    };
+    return { ...doc, open, close };
+  }
+
+  it('gets none of its shortcuts while the modal is open, and all of them again after it closes', async () => {
+    const { api, user, open, close } = await overAnEdit();
+    await user.click(await open());
+    await user.keyboard('{Control>}s{/Control}');
+    expect(api.requests.filter((r) => r.method === 'PUT')).toHaveLength(0);
+    screen.getByRole('button', { name: 'Close' }).focus();
+    await user.keyboard('{Control>}z{/Control}');
+    expect(docText()).toBe('first line edited');
+    // One undo with the modal closed, so that there is something to redo.
+    await close();
+    act(() => (document.activeElement as HTMLElement).blur());
+    await user.keyboard('{Control>}z{/Control}');
+    expect(docText()).toBe('first line');
+    await open();
+    screen.getByRole('button', { name: 'Close' }).focus();
+    await user.keyboard('{Control>}y{/Control}{Control>}{Shift>}z{/Shift}{/Control}');
+    expect(docText()).toBe('first line');
+    await close();
+    act(() => (document.activeElement as HTMLElement).blur());
+    await user.keyboard('{Control>}y{/Control}{Control>}s{/Control}');
+    await waitFor(() => expect(api.lastSave()).toBe('first line edited'));
   });
 });
 
