@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { defineAgent, defineHandler, definePrompt } from '../../../../../modules/core/define.ts';
 import { threadDir } from '../../../../thread-dir.ts';
+import memoryQuery from '../../../../../commons/tools/memory-query.js';
 
 const prompt = (name: string, text: string, tools: string[] = []) => definePrompt({
   name, toolDescription: `Runs ${name}.`, prompt: text, model: 'standard', tools, hooks: [], instructions: [], skills: [],
@@ -23,13 +24,13 @@ const promptAgent = (name: string, promptName: string, side: Record<string, unkn
   sideA: { prompt: promptName, ...side }, sideB: { human: true }, hooks: [], ...agent,
 } as any);
 
-const TOOLS = ['add-numbers', 'fail-tool', 'summarize', 'handoff-agent', 'ask-decision', 'set-value'];
+const TOOLS = ['add-numbers', 'fail-tool', 'summarize', 'handoff-agent', 'ask-decision', 'set-value', 'memory-query', 'show-context'];
 
 export const prompts = {
   turn: prompt('turn', 'You run one harness turn.'),
   'prompt-agent': prompt('prompt-agent', 'You are the prompt agent of {{project}}.', TOOLS),
   'steps-agent': prompt('steps-agent', 'You are the steps agent.', ['add-numbers']),
-  handoff: prompt('handoff', 'You are the handoff agent.', ['add-numbers']),
+  handoff: prompt('handoff', 'You are the handoff agent.', ['add-numbers', 'memory-query']),
   summarize: prompt('summarize', 'Summarize {{subject}}.'),
 };
 
@@ -129,6 +130,13 @@ export const tools = {
   'set-value': {
     description: 'Sets one of the thread\'s values.',
     async execute(state: any, args: { key: string; value: unknown }) { await state.setValue(args.key, args.value); return { status: 'success', result: null }; },
+  },
+  // The shared tool's function form (Agent Memory Query REQ-01).
+  'memory-query': { description: 'Asks Memory a question.', execute: memoryQuery.execute },
+  // What the runtime passed as the call's context (Agent Memory Query REQ-02).
+  'show-context': {
+    description: 'Answers with its call context.',
+    async execute(_state: unknown, _args: unknown, context: unknown) { return { status: 'success', result: context }; },
   },
   // A function tool that calls decide() from a prompt-backed side's step.
   'ask-decision': {

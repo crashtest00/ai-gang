@@ -12,7 +12,10 @@
 // The tools. A prompt-backed side is offered four kinds of tool (CP-14):
 //   - a function tool, the `tools` record's object of a module, declared as
 //     the specification's defineTool declares one: `{ description, args?,
-//     execute(state, args) }`, whose execute answers `{ status, result }`;
+//     execute(state, args, context) }`, whose execute answers
+//     `{ status, result }`. The context names the caller: the agent whose
+//     prompt is running, the thread and the runtime's session (Agent Memory
+//     Query REQ-02);
 //   - a prompt tool, a module's prompt, run as one structured turn;
 //   - an agent handoff tool, an agent whose definition sets `exposeAsTool`,
 //     which hands the thread's later steps to that agent;
@@ -175,11 +178,20 @@ export interface ToolResult {
   result: unknown;
 }
 
+// Who makes a call: a function tool's third argument. The agent is the one
+// whose prompt runs the step, so after a handoff it is the one that took over.
+export interface CallContext {
+  agentId: string;
+  threadId: string;
+  session: string;
+}
+
 // What a tool call needs from the step that runs it: the thread's state, the
-// tools offered to this side, a structured turn for a prompt tool, and the
-// handoff, which takes effect from the next step.
+// caller, the tools offered to this side, a structured turn for a prompt tool,
+// and the handoff, which takes effect from the next step.
 export interface ToolContext {
   state: any;
+  caller: CallContext;
   offered: Map<string, ToolEntry>;
   runPromptTool(prompt: any, args: any): Promise<unknown>;
   handoff(agentId: string): void;
@@ -197,7 +209,7 @@ async function executeTool(call: ToolCall, ctx: ToolContext): Promise<ToolResult
     switch (entry.kind) {
       case 'function':
       case 'lifecycle': {
-        const answer = await entry.definition.execute(ctx.state, args);
+        const answer = await entry.definition.execute(ctx.state, args, ctx.caller);
         const status = answer?.status === 'error' ? 'error' : 'success';
         return { name: entry.name, status, result: answer?.result ?? null };
       }
