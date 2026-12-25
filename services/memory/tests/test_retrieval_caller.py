@@ -40,6 +40,7 @@ def refused(client, body, token, status=400):
     (caller(sessionId=7), 'caller.sessionId must be'),
     (caller(workItemId='V10-1'), 'caller.workItemId must be'),
     (caller(workItemId=None), 'caller.workItemId must be'),
+    (caller(workItemId=ITEM + '\n'), 'caller.workItemId must be'),
 ])
 def test_req05_a_mid_task_query_states_its_session_and_work_item(client, token, stated, said):
     assert said in refused(client, {'question': QUESTION, 'caller': stated}, token)

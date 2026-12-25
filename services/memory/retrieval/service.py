@@ -100,7 +100,7 @@ CALLER_FIELDS = {
 NAME_MAX_CHARS = 200
 NAME_RULE = f'text of 1 to {NAME_MAX_CHARS} characters'
 # Core's canonical work item id is a UUID (services/core/workitems/models.py).
-_CANONICAL_ID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+_CANONICAL_ID = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
 
 
 class Refused(Exception):
@@ -158,7 +158,7 @@ def _caller(body: dict) -> dict:
 
 
 def _work_item_id(value, field: str) -> str:
-    if not isinstance(value, str) or not _CANONICAL_ID.match(value):
+    if not isinstance(value, str) or not _CANONICAL_ID.fullmatch(value):
         raise Refused(f'{field} must be a work item\'s canonical id, a UUID '
                       f'(xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx), not {value!r}')
     return value.lower()
