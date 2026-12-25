@@ -48,6 +48,8 @@ export interface WorkItemComment {
   reference_file: string | null;
   reference_function: string | null;
   source_message_id: string | null;
+  /** The username that passed on an answer given in chat (Decision Card REQ-10), or null. */
+  relayed_by: string | null;
   created_at: string;
 }
 

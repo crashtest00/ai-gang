@@ -40,6 +40,7 @@ const COMMENT = (id: string, author: string, body: string) => ({
   reference_file: null,
   reference_function: null,
   source_message_id: null,
+  relayed_by: null,
   created_at: '2026-12-20T09:30:00Z',
 });
 

@@ -35,6 +35,7 @@ export const comment = (id: string, author: string, body: string, created_at = '
   reference_file: null,
   reference_function: null,
   source_message_id: null,
+  relayed_by: null,
   created_at,
 });
 
@@ -42,13 +43,13 @@ export const comment = (id: string, author: string, body: string, created_at = '
 export const decision = (id: string, patch: Partial<Decision> = {}): Decision => ({
   id,
   project: 'alpha',
-  type: 'decision',
+  type: 'task',
   display_name: `Question ${id}`,
-  status: 'waiting-on-dependency',
+  status: 'ready',
   assignee_user: 'alice',
   assignee_agent_id: null,
   priority: 0,
-  description: `Question key: ${KEY}\n\n${MENU}`,
+  description: `Question key: ${KEY}\n${MENU}`,
   created_at: '2026-12-20T09:00:00Z',
   comments: [],
   outcome: 'open',
@@ -70,7 +71,7 @@ export const answered = (id: string, body: string, status = 'ready', patch: Part
   });
 
 const json = (status: number, body: unknown) => ({ status, body });
-const refuse = (status: number, message: string) => json(status, { error: 'refused', message });
+const refuse = (status: number, error: string, message: string) => json(status, { error, message });
 
 export function mockDecisions(api: MockApi, seed: Decision[], options: { closedStatuses?: string[] } = {}) {
   const decisions = new Map(seed.map((d) => [d.id, d]));
@@ -113,14 +114,15 @@ export function mockDecisions(api: MockApi, seed: Decision[], options: { closedS
     const one = /^\/api\/decisions\/([^/]+)(\/answer)?$/.exec(url.pathname);
     if (one === null) return undefined;
     const d = decisions.get(one[1]);
-    if (d === undefined) return refuse(404, 'No such decision.');
+    if (d === undefined) return refuse(404, 'NOT_A_DECISION', 'There is no decision with this id.');
     if (one[2] === undefined) return json(200, d);
     const body = JSON.parse(String(req.body)) as { option: number; reason?: string };
     answers.push({ id: d.id, body });
     if (req.headers.get('X-CSRFToken') === null) return json(403, { error: 'CSRF' });
-    if (isClosed(d)) return refuse(404, 'No such open decision.');
-    if (d.assignee_user !== api.username) return refuse(403, `Only ${d.assignee_user} may answer this decision.`);
-    if (d.recordTask.status !== 'proposed') return refuse(409, 'This decision already has an answer.');
+    // Core's order: the person, then the record task, then whether the decision is closed.
+    if (d.assignee_user !== api.username) return refuse(403, 'NOT_THE_ASSIGNEE', `Only ${d.assignee_user} can answer this decision.`);
+    if (d.recordTask.status !== 'proposed') return refuse(409, 'ALREADY_ANSWERED', 'An answer to this decision was already taken.');
+    if (isClosed(d)) return refuse(404, 'DECISION_CLOSED', 'This decision is closed, so it takes no answer.');
     const text = body.reason === undefined ? String(body.option) : `${body.option}. ${body.reason.trim()}`;
     const next: Decision = {
       ...d,

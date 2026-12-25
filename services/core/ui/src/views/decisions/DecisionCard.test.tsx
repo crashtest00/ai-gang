@@ -216,11 +216,22 @@ describe('REQ-06: one click answers', () => {
     await user.type(box()!, 'my words');
     core.change('d1', answered('d1', '1. first tab'));
     await user.click(option(2));
-    expect(await screen.findByText(/already has an answer/)).toBeInTheDocument();
+    expect(await screen.findByText(/An answer to this decision was already taken/)).toBeInTheDocument();
     await waitFor(() => expect(controls()).toHaveLength(0));
     expect(outcome()).toHaveTextContent('Answer taken: option 1.');
     expect(screen.getByText('The text you typed: my words')).toBeInTheDocument();
     expect(outcome()).toHaveFocus();
+  });
+
+  it('after a 409 because the decision was answered and closed meanwhile, shows the answer and no control', async () => {
+    const { core, user } = setup(decision('d1'));
+    await card();
+    core.change('d1', answered('d1', '1. first tab', 'done', { status: 'done' }));
+    await user.click(option(2));
+    // Core looks at the record task before it looks at whether the decision is closed.
+    expect(await screen.findByText(/An answer to this decision was already taken/)).toBeInTheDocument();
+    await waitFor(() => expect(controls()).toHaveLength(0));
+    expect(outcome()).toHaveTextContent('Answer taken: option 1.');
   });
 
   it('leaves the page in place, with the message, when the decision was reassigned and Core answers 403', async () => {
@@ -228,7 +239,7 @@ describe('REQ-06: one click answers', () => {
     await card();
     core.change('d1', { assignee_user: 'bob' });
     await user.click(option(2));
-    expect(await screen.findByText(/Only bob may answer this decision/)).toBeInTheDocument();
+    expect(await screen.findByText(/Only bob can answer this decision/)).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     await waitFor(() => expect(outcome()).toHaveTextContent('Waiting for an answer from bob'));
     expect(controls()).toHaveLength(0);

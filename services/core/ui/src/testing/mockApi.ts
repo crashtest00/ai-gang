@@ -117,7 +117,7 @@ export function mockApi(options: MockOptions = {}) {
     if (one) {
       const id = decodeURIComponent(one[1]);
       const listed = (options.workItems ?? []).find((i) => i.id === id);
-      if (listed === undefined) return { status: 404, body: { error: 'No such work item.' } };
+      if (listed === undefined) return { status: 404, body: { error: 'no such work item' } };
       const extra = (comments[id] ??= [...(options.details?.[id]?.comments ?? [])]);
       if (one[2] === undefined) {
         const d = options.details?.[id] ?? {};
@@ -134,6 +134,7 @@ export function mockApi(options: MockOptions = {}) {
         reference_file: null,
         reference_function: null,
         source_message_id: null,
+        relayed_by: null,
         created_at: '2026-12-24T10:00:00Z',
       };
       extra.push(comment);
