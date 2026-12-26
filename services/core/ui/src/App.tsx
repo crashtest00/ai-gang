@@ -12,6 +12,7 @@ import { OntologyView } from './views/ontology/OntologyView';
 import { WorkflowView } from './views/workflow/WorkflowView';
 import { PrototypeView } from './views/prototypes/PrototypeView';
 import { WorkItemModal } from './components/WorkItemModal';
+import { SearchPanel } from './components/SearchPanel';
 
 /** Django's admin, one click from every view (UI Core Views REQ-03). */
 const ADMIN_HREF = '/django-admin/';
@@ -102,13 +103,49 @@ export default function App() {
       live = false;
     };
   }, [signedIn, route.view, answers]);
-  // The view behind the work item modal is out of reach of keyboard and pointer while the modal is open (Work Item Modal REQ-01).
+  // The search panel (Universal Search REQ-02, REQ-03): open while the fragment holds `search`, or after the Search button
+  // with nothing submitted yet. That second state is not in the fragment, and any change to a fragment without `search` ends it.
+  const [searchOpen, setSearchOpen] = useState(false);
+  useEffect(() => {
+    const onChange = () => {
+      if (parseHash(window.location.hash).search === undefined) setSearchOpen(false);
+    };
+    window.addEventListener('hashchange', onChange);
+    return () => window.removeEventListener('hashchange', onChange);
+  }, []);
+  const panelOpen = (route.search !== undefined || searchOpen) && username !== null && gate === null;
+  // The view behind the work item modal and the search panel is out of reach of keyboard and pointer while either is open (Work Item Modal REQ-01).
   const shell = useRef<HTMLDivElement>(null);
   const modalOpen = route.item !== undefined && username !== null && gate === null;
   useLayoutEffect(() => {
-    shell.current?.toggleAttribute('inert', modalOpen);
-  }, [modalOpen]);
+    shell.current?.toggleAttribute('inert', modalOpen || panelOpen);
+  }, [modalOpen, panelOpen]);
   const { item: openItem } = route;
+  // When the panel closes, focus goes to the header's Search button, except after a document result, when it goes nowhere (R-3).
+  // This passive effect runs after the layout effect above has taken `inert` off the shell.
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const followedDocument = useRef(false);
+  const panelWasOpen = useRef(panelOpen);
+  useEffect(() => {
+    if (panelWasOpen.current && !panelOpen) {
+      if (!followedDocument.current && !modalOpen) searchButton.current?.focus();
+      followedDocument.current = false;
+    }
+    panelWasOpen.current = panelOpen;
+  }, [panelOpen, modalOpen]);
+  // Each document result followed from the panel closes the document view's library tray (REQ-04).
+  const [trayCloses, setTrayCloses] = useState(0);
+  const onDocumentResult = useCallback(() => {
+    followedDocument.current = true;
+    setTrayCloses((n) => n + 1);
+  }, []);
+  const submitSearch = useCallback((text: string) => go({ ...parseHash(window.location.hash), search: text }), [go]);
+  // Close goes to the same fragment without `search`; a panel with nothing submitted changes no fragment.
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    const current = parseHash(window.location.hash);
+    if (current.search !== undefined) go({ ...current, search: undefined });
+  }, [go]);
   // When the view changes, the current link is brought into sight by scrolling the list of links only, never the page (BF-091).
   const nav = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -131,10 +168,21 @@ export default function App() {
 
   return (
     <>
-      <div ref={shell} className="flex h-full w-full flex-col overflow-hidden bg-background font-sans text-foreground">
-        {/* Narrower than 768 pixels the header has two rows: the name and the account links, then the view links, which scroll sideways (BF-091). */}
+      {/* `isolate` keeps the shell's own dialogs, such as the document view's question about unsaved edits, below the search panel. */}
+      <div ref={shell} className="isolate flex h-full w-full flex-col overflow-hidden bg-background font-sans text-foreground">
+        {/* Narrower than 768 pixels the header has two rows: the name, Search and the account links, then the view links, which scroll sideways (BF-091).
+            The first row must not wrap: a wrapping row breaks lines by each item's full width before it shrinks one, so there the username
+            has a base width of zero and grows into the room left, and the spacer takes no part. */}
         <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 bg-inverse px-4 py-2 text-on-inverse md:flex-nowrap md:gap-x-6 md:px-6">
           <span className="score-subheading shrink-0">Vertair</span>
+          <button
+            ref={searchButton}
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            className="score-ui shrink-0 cursor-pointer whitespace-nowrap rounded-control border border-current bg-transparent px-2 py-0.5 text-cobalt-light"
+          >
+            Search
+          </button>
           <nav ref={nav} aria-label="Views" className="relative order-last flex min-w-0 basis-full gap-1 overflow-x-auto md:order-none md:basis-auto">
             {VIEWS.map(({ view, label }) => {
               const current = route.view === view;
@@ -159,8 +207,8 @@ export default function App() {
               );
             })}
           </nav>
-          <span className="flex-1" />
-          <span className="score-ui min-w-0 truncate" aria-label="Signed in as">
+          <span className="hidden md:block md:flex-1" />
+          <span className="score-ui min-w-0 grow basis-0 truncate text-right md:grow-0 md:basis-auto md:text-left" aria-label="Signed in as">
             {username}
           </span>
           <a href={ADMIN_HREF} className="score-ui shrink-0 whitespace-nowrap text-cobalt-light">
@@ -179,12 +227,20 @@ export default function App() {
           {route.view === 'prototypes' && <PrototypeView route={route} go={go} />}
           {documentsOpened && (
             <div hidden={route.view !== 'documents'} className="h-full">
-              <DocumentView username={username} openRef={route.view === 'documents' ? route.ref : undefined} go={go} active={route.view === 'documents' && !modalOpen} />
+              <DocumentView
+                username={username}
+                openRef={route.view === 'documents' ? route.ref : undefined}
+                go={go}
+                active={route.view === 'documents' && !modalOpen && !panelOpen}
+                trayCloses={trayCloses}
+              />
             </div>
           )}
         </main>
       </div>
+      {/* The modal comes first, so that its layout effect reads the result that opened it before the panel below it turns inert. */}
       {openItem !== undefined && <WorkItemModal key={openItem} itemId={openItem} username={username} onClose={closeItem} onAnswered={onAnswered} card={DecisionCard} />}
+      {panelOpen && <SearchPanel search={route.search} covered={modalOpen} onSubmit={submitSearch} onClose={closeSearch} onDocument={onDocumentResult} />}
     </>
   );
 }

@@ -50,7 +50,7 @@ describe('the graph view (REQ-04)', () => {
     expect(await screen.findByRole('heading', { name: 'Ontology' })).toBeInTheDocument();
     expect(screen.getByText('Search for a node to start from.')).toBeInTheDocument();
     await user.type(screen.getByRole('searchbox', { name: 'Title or identifier' }), 'ontology');
-    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Search' }));
     const matches = await screen.findByRole('list', { name: 'Matches' });
     await user.click(within(matches).getByRole('button', { name: 'Ontology View' }));
     expect(parseHash(window.location.hash)).toEqual({ view: 'graph', node: SPEC, class: undefined });
@@ -60,7 +60,7 @@ describe('the graph view (REQ-04)', () => {
   it('finds a node by its local identifier, and never a diagnostic', async () => {
     const { user } = await setup('#/graph');
     await user.type(screen.getByRole('searchbox', { name: 'Title or identifier' }), 'req-04');
-    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Search' }));
     const matches = await screen.findByRole('list', { name: 'Matches' });
     expect(within(matches).getAllByRole('button').map((b) => b.textContent)).toEqual(['REQ-04']);
   });
@@ -151,7 +151,7 @@ describe('the graph view (REQ-04)', () => {
   it('shows a message when Search runs with a malformed class IRI in the fragment, and sends no query', async () => {
     const { sem, user } = await setup('#/graph?class=a%20b');
     await user.type(screen.getByRole('searchbox', { name: 'Title or identifier' }), 'ontology');
-    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Search' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Not an IRI: a b');
     expect(sem.queries).toHaveLength(0);
   });
@@ -163,7 +163,7 @@ describe('the graph view (REQ-04)', () => {
     await user.click(await edge('Release brief cites Ontology View'));
     await screen.findByRole('region', { name: 'Edge' });
     await user.type(screen.getByRole('searchbox', { name: 'Title or identifier' }), 'brief');
-    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Search' }));
     await screen.findByRole('list', { name: 'Matches' });
     expect(sem.queries.length).toBeGreaterThanOrEqual(6);
     for (const q of sem.queries) expect(q).toMatch(/\nLIMIT \d+\n$/);
@@ -245,7 +245,7 @@ describe('the vocabulary view (REQ-06)', () => {
       const box = screen.getByRole('searchbox', { name: 'Title or identifier' });
       await user.clear(box);
       await user.type(box, term);
-      await user.click(screen.getByRole('button', { name: 'Search' }));
+      await user.click(within(screen.getByRole('main')).getByRole('button', { name: 'Search' }));
       return within(await screen.findByRole('list', { name: 'Matches' }));
     };
     const pick = async (name: string) => {

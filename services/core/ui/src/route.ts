@@ -28,17 +28,24 @@ type ViewRoute =
   /** The decisions view (Decision Card REQ-03): "Assigned to me" is on unless `mine=0`; `closed` adds closed decisions. */
   | { view: 'decisions'; project?: string; mine: boolean; closed: boolean };
 
-/** Every view's fragment accepts `item`, the id of the work item whose modal shows over the view (Work Item Modal REQ-01). */
-export type Route = ViewRoute & { item?: string };
+/**
+ * Every view's fragment accepts `item`, the id of the work item whose modal shows over the view (Work Item Modal REQ-01),
+ * and `search`, the submitted text whose results the search panel shows over the view (Universal Search REQ-03).
+ */
+export type Route = ViewRoute & { search?: string; item?: string };
 
 export type ViewName = Route['view'];
 
 /** The route a fragment names; a fragment that names no view opens the overview (REQ-03). */
 export function parseHash(hash: string): Route {
-  const route = parseView(hash);
+  const route: Route = parseView(hash);
   const params = new URLSearchParams(hash.replace(/^#/, '').split('?').slice(1).join('?'));
+  // A search is trimmed when it is read, so a hand-written link with white space at its ends, or only white space, works too.
+  const search = params.get('search')?.trim();
+  if (search !== undefined && search !== '') route.search = search;
   const item = params.get('item');
-  return item === null || item === '' ? route : { ...route, item };
+  if (item !== null && item !== '') route.item = item;
+  return route;
 }
 
 function parseView(hash: string): ViewRoute {
@@ -90,12 +97,15 @@ export function formatRoute(route: Route): string {
     if (!route.mine) params.set('mine', '0');
     if (route.closed) params.set('closed', '1');
   }
+  // `search` after the view's own parameters and before `item`; an empty one is absent.
+  const search = route.search?.trim();
+  if (search !== undefined && search !== '') params.set('search', search);
   if (route.item !== undefined && route.item !== '') params.set('item', route.item);
-  const search = params.toString();
-  return `#/${route.view}${search === '' ? '' : `?${search}`}`;
+  const query = params.toString();
+  return `#/${route.view}${query === '' ? '' : `?${query}`}`;
 }
 
-/** The fragment that opens work item `id` over the current view: the current fragment with `item` set (Work Item Modal REQ-01). */
+/** The fragment that opens work item `id` over the current view: the current fragment with `item` set, `search` kept (Work Item Modal REQ-01). */
 export function itemHref(id: string): string {
   return formatRoute({ ...parseHash(window.location.hash), item: id });
 }

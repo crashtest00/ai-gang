@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { vi } from 'vitest';
 import { mockApi, openDocument, renderApp } from '../testing/mockApi';
 import { selectText, docText, caretAt, type as typeText } from '../testing/editor';
@@ -397,5 +397,142 @@ describe('the library tray and the comments panel on a narrow window (BF-092)', 
     expect(screen.getByRole('complementary', { name: 'Comments' })).toBeInTheDocument();
     await user.click(comments);
     expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
+  });
+});
+
+describe('the search panel over the document view (Universal Search REQ-02, REQ-04)', () => {
+  const OTHER = 'git/library/docs/b.md';
+  const searchAnswer = {
+    decisions: { total: 0, results: [] },
+    workItems: { total: 0, results: [] },
+    documents: {
+      total: 2,
+      results: [
+        { ref: REF, id: null, name: 'library/docs/a.md', documentType: null, status: null, matched: 'text' as const },
+        { ref: OTHER, id: null, name: 'library/docs/b.md', documentType: null, status: null, matched: 'name' as const },
+      ],
+    },
+  };
+  const tray = () => screen.getByRole('complementary', { name: 'Library' });
+  const panel = () => screen.findByRole('dialog', { name: 'Search' });
+  const headerSearch = () => within(screen.getByRole('banner')).getByRole('button', { name: 'Search' });
+  const result = async (name: string) => within(await screen.findByTestId('search-results')).findByRole('link', { name });
+
+  /** jsdom lets an element inside `[inert]` take focus; a browser does not. These tests keep the browser's rule. */
+  let focusSpy: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    const focus = HTMLElement.prototype.focus;
+    focusSpy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+      if (!this.closest('[inert]')) focus.call(this, options);
+    });
+  });
+  afterEach(() => focusSpy.mockRestore());
+
+  test('with an unsaved edit behind the panel, Ctrl+S sends no save; after the close it saves', async () => {
+    const { user, api } = await openDocument('Mine\n', { search: searchAnswer });
+    caretAt('Mine');
+    typeText('!');
+    await user.click(headerSearch());
+    await panel();
+    await user.keyboard('{Control>}s{/Control}');
+    await user.keyboard('{Escape}');
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull());
+    expect(api.saves).toHaveLength(0);
+    expect(docText()).toBe('Mine!\n');
+    await user.keyboard('{Control>}s{/Control}');
+    await vi.waitFor(() => expect(api.saves).toHaveLength(1));
+  });
+
+  test('the view behind stays mounted and reads nothing again when the panel opens and closes', async () => {
+    const { user, api } = await openDocument('Mine\n', { search: searchAnswer });
+    const editor = screen.getByTestId('editor');
+    const reads = api.requests.filter((r) => r.path.startsWith('/api/documents')).length;
+    await user.click(headerSearch());
+    await panel();
+    await user.click(within(await panel()).getByRole('button', { name: 'Close' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull());
+    expect(screen.getByTestId('editor')).toBe(editor);
+    expect(api.requests.filter((r) => r.path.startsWith('/api/documents')).length).toBe(reads);
+  });
+
+  test.each([
+    ['another document', 'library/docs/b.md', OTHER],
+    ['the open document', 'library/docs/a.md', REF],
+  ])('following %s from the panel closes the open library tray', async (_kind, name, ref) => {
+    const { user } = await openDocument('Mine\n', { files: { [OTHER]: 'Other\n' }, search: searchAnswer });
+    await user.click(screen.getByRole('button', { name: 'Library' }));
+    expect(tray()).toHaveAttribute('data-state', 'open');
+    await user.click(headerSearch());
+    await user.type(within(await panel()).getByRole('textbox', { name: 'Words to find' }), 'doc{Enter}');
+    await user.click(await result(name));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull());
+    expect(window.location.hash).toBe(`#/documents?ref=${encodeURIComponent(ref)}`);
+    expect(tray()).toHaveAttribute('data-state', 'closed');
+    await vi.waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(ref === REF ? 'a.md' : 'b.md'));
+    // The focus moves nowhere: not to the header's button, and not into the closed tray.
+    expect(headerSearch()).not.toHaveFocus();
+    expect(tray().contains(document.activeElement)).toBe(false);
+  });
+
+  test.each(['button', 'Escape'] as const)('a close by the %s leaves the tray as it was', async (how) => {
+    const { user } = await openDocument('Mine\n', { search: searchAnswer });
+    await user.click(screen.getByRole('button', { name: 'Library' }));
+    await user.click(headerSearch());
+    const d = await panel();
+    if (how === 'button') await user.click(within(d).getByRole('button', { name: 'Close' }));
+    else await user.keyboard('{Escape}');
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull());
+    expect(tray()).toHaveAttribute('data-state', 'open');
+    await vi.waitFor(() => expect(headerSearch()).toHaveFocus());
+  });
+
+  test('a Ctrl+click on a document result, which opens a new tab, leaves the panel and the tray alone', async () => {
+    const { user } = await openDocument('Mine\n', { search: searchAnswer });
+    await user.click(screen.getByRole('button', { name: 'Library' }));
+    await user.click(headerSearch());
+    await user.type(within(await panel()).getByRole('textbox', { name: 'Words to find' }), 'doc{Enter}');
+    const link = await result('library/docs/a.md');
+    // jsdom would follow the click in this tab; a browser opens a new one.
+    const stop = (e: Event) => e.preventDefault();
+    document.addEventListener('click', stop);
+    try {
+      fireEvent.click(link, { ctrlKey: true });
+    } finally {
+      document.removeEventListener('click', stop);
+    }
+    expect(await panel()).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull());
+    expect(tray()).toHaveAttribute('data-state', 'open');
+  });
+
+  test('Back from an unsaved document to a search over another shows the panel; closing it shows the question with the edit still there', async () => {
+    mockApi({ files: { [REF]: 'Mine\n', [OTHER]: 'Other\n' }, search: searchAnswer });
+    const user = renderApp(`#/documents?ref=${encodeURIComponent(OTHER)}&search=doc`);
+    await panel();
+    await user.click(await result('library/docs/a.md'));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull());
+    await vi.waitFor(() => expect(docText()).toBe('Mine\n'));
+    caretAt('Mine');
+    typeText('!');
+    act(() => window.history.back());
+    const d = await panel();
+    expect(window.location.hash).toBe(`#/documents?ref=${encodeURIComponent(OTHER)}&search=doc`);
+    // The question waits behind the panel, out of reach, and gets no key.
+    const question = await screen.findByRole('dialog', { name: 'Save changes to a.md?' });
+    expect(question.closest('[inert]')).not.toBeNull();
+    expect(d.closest('[inert]')).toBeNull();
+    expect(question.contains(document.activeElement)).toBe(false);
+    await user.keyboard('{Escape}');
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull());
+    expect(window.location.hash).toBe(`#/documents?ref=${encodeURIComponent(OTHER)}`);
+    expect(screen.getByRole('dialog', { name: 'Save changes to a.md?' })).toBe(question);
+    expect(question.closest('[inert]')).toBeNull();
+    expect(docText()).toBe('Mine!\n');
+    // R-4: the focus goes to the header's Search button, and the question can then be answered.
+    await vi.waitFor(() => expect(headerSearch()).toHaveFocus());
+    await user.click(within(question).getByRole('button', { name: 'Cancel' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(docText()).toBe('Mine!\n');
   });
 });
