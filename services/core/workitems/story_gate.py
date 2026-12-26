@@ -90,24 +90,30 @@ def _newest_move(item_ids, custom_statuses, matches) -> Optional[WorkItemHistory
     return None
 
 
+def newest_delivery(story: WorkItem) -> Optional[Delivery]:
+    """The story's delivery as §2.1 defines it, with none of REQ-02's
+    conditions: an unfinished child or a story that left `in-review` does not
+    change which event it is. The acceptance read uses it (Story Acceptance
+    REQ-07)."""
+    children = list(WorkItem.objects.filter(parent_id=story.id).values_list('id', flat=True))
+    if children:
+        finished = _newest_move(children, project_config.get_custom_statuses(story.project),
+                                lambda old, new: new == 'done' and old != 'done')
+        return Delivery(finished.id, finished.occurred_at) if finished else None
+    record = _naming(story.project, story.id).first()
+    return Delivery(record.id, record.recorded_at) if record else None
+
+
 def _delivery(story: WorkItem) -> tuple[Optional[Delivery], str]:
     """The story's delivery when REQ-02's conditions 1 and 4 hold, else None
     and the reason."""
     custom_statuses = project_config.get_custom_statuses(story.project)
-    children = WorkItem.objects.filter(parent_id=story.id).values_list('id', 'status')
-    if children:
-        if any(status_vocabulary.baseline_of(status, custom_statuses) != 'done' for _, status in children):
-            return None, UNFINISHED
-        finished = _newest_move([child_id for child_id, _ in children], custom_statuses,
-                                lambda old, new: new == 'done' and old != 'done')
-        if finished is None:
-            return None, UNFINISHED
-        delivery = Delivery(finished.id, finished.occurred_at)
-    else:
-        record = _naming(story.project, story.id).first()
-        if record is None:
-            return None, NOT_DEPLOYED
-        delivery = Delivery(record.id, record.recorded_at)
+    children = list(WorkItem.objects.filter(parent_id=story.id).values_list('status', flat=True))
+    if any(status_vocabulary.baseline_of(status, custom_statuses) != 'done' for status in children):
+        return None, UNFINISHED
+    delivery = newest_delivery(story)
+    if delivery is None:
+        return None, UNFINISHED if children else NOT_DEPLOYED
 
     left_review = _newest_move([story.id], custom_statuses,
                                lambda old, new: old == 'in-review' and new != 'in-review')
