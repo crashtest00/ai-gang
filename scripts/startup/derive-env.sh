@@ -300,8 +300,12 @@ log "set VERTAIR_HOME=$VERTAIR_ROOT in $SM_ENV"
 
 # ScrumMaster refuses to start without JENKINS_URL. Filled in only when the
 # file has no value for it; an existing value is kept and never printed.
+# Blanks, and a pair of double or single quotation marks holding nothing but
+# blanks (JENKINS_URL="", JENKINS_URL=' '), count as no value: dotenv reads
+# each as empty or blank, and ScrumMaster would refuse to start.
 SM_JENKINS_URL="http://vertair-jenkins:8080"
-if ! grep -qE '^[[:space:]]*JENKINS_URL=[[:space:]]*[^[:space:]]' "$SM_ENV"; then
+SM_JENKINS_URL_NO_VALUE='^[[:space:]]*JENKINS_URL=[[:space:]]*("[[:space:]]*"|'"'"'[[:space:]]*'"'"')?[[:space:]]*$'
+if ! grep -E '^[[:space:]]*JENKINS_URL=' "$SM_ENV" | grep -qvE "$SM_JENKINS_URL_NO_VALUE"; then
   set_env_var "$SM_ENV" JENKINS_URL "$SM_JENKINS_URL"
   log "set JENKINS_URL=$SM_JENKINS_URL in $SM_ENV"
 fi

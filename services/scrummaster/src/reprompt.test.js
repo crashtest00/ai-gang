@@ -341,6 +341,25 @@ for (const [name, { verdict, envelope }] of Object.entries(SUBMITS)) {
   }
 }
 
+// The mark comes before the handling (Delivery Monitoring audit F4): a
+// submission whose handling throws was still sent, so its session is not
+// silent.
+test('REQ-04: a session whose submission throws while it is handled is not re-prompted', async t => {
+  const w = await running(t);
+  const report = reportOf(w, 'A');
+  const envelope = submission('A');
+  const lookup = t.mock.method(taskStore, 'getTaskById', () => { throw new Error('the handling failed'); });
+  await assert.rejects(deliver(envelope), /the handling failed/);
+  assert.ok(lookup.mock.callCount() > 0, 'the handling ran, and threw');
+  lookup.mock.restore();
+  assert.equal(w.flight('A').submitted, true, 'the submission is marked although its handling threw');
+  await deliver(report);
+  await deliver(report);
+  assert.equal(w.sentTo('A').length, 1, 'no second dispatch went out');
+  assert.equal(w.rePrompts('A').length, 0);
+  assert.deepEqual(w.flight('A').reports, [{ id: report.messageId, silent: false }]);
+});
+
 test('REQ-04: a session that sent a decomposition is not re-prompted', async t => {
   const w = await running(t, { agent: 'refinement-agent' });
   await deliver({ kind: 'gateway_operation', project: PROJECT, messageId: nextId(), taskId: null, payload: { operation: 'materializeDecomposition', parentWorkItemId: 'A', requestingAgentId: 'refinement-agent', subtasks: [] } }).catch(() => {});

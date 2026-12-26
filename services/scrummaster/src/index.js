@@ -95,12 +95,15 @@ let conflictChecks = null;
 // The CI address is required (Delivery Monitoring REQ-09): every release
 // trigger goes to it, and the trigger function no longer skips silently when
 // it is missing. Unset, empty or blank refuses to start. Only presence is
-// checked — ScrumMaster starts whether or not the server answers.
+// checked — ScrumMaster starts whether or not the server answers. The value
+// comes from services/scrummaster/.env, which scripts/startup/derive-env.sh
+// fills at start-up; scripts/init-jenkins.sh fills only the platform's own
+// .env, which ScrumMaster does not read.
 function requireCiAddress() {
   if (!(process.env.JENKINS_URL || '').trim()) {
     throw new Error(
       'JENKINS_URL is not set — ScrumMaster requires the CI address to trigger release jobs ' +
-      '(scripts/init-jenkins.sh writes it to the .env file)'
+      '(scripts/startup/derive-env.sh writes it to services/scrummaster/.env)'
     );
   }
 }
