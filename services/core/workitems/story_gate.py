@@ -49,6 +49,10 @@ UNFINISHED = 'not due: not every child is done'
 NOT_DEPLOYED = 'not due: no Beta deployment names it'
 REJECTED = 'not due: nothing was delivered since it left in-review'
 STARTED = 'its check was started before'
+# The event was written, but ScrumMaster has not created the check from it. It
+# does that within seconds, so this lasting means the event was lost.
+NO_CHECK = ('its check was due, but no check exists. If this lasts longer than a few minutes, replay the event with '
+            'services/scrummaster/scripts/redis-streams-replay.js')
 DUE = 'check started'
 
 
@@ -170,7 +174,8 @@ def _obstacle(story: WorkItem) -> Optional[tuple[str, str, str]]:
 def evaluate(story_id) -> str:
     """REQ-02: write the event for one story when its check is due, or
     REQ-09's comment when only an obstacle keeps it from starting. Returns the
-    result in words. Repeating it writes nothing."""
+    result in words. Repeating it writes nothing, also when the event exists
+    and ScrumMaster has created no check from it."""
     from . import store
 
     story = WorkItem.objects.select_for_update().filter(id=story_id).first()
@@ -181,7 +186,9 @@ def evaluate(story_id) -> str:
         return reason
     check_id = _check_id(story, delivery)
     if OutboxEvent.objects.filter(id=check_id).exists():
-        return STARTED
+        # A check that the admin marked deleted still has its row, and a replay
+        # could not create it again, so it counts as started.
+        return STARTED if WorkItem.all_objects.filter(id=check_id).exists() else NO_CHECK
     obstacle = _obstacle(story)
     if obstacle:
         key, result, comment = obstacle

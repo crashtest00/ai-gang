@@ -382,9 +382,11 @@ images first. Then, while no session runs, for each existing project:
    and restore what the script changed.
 2. Add the lines that it prints to the project's `Dockerfile`: the user
    `verifier`, and anything else it says is missing.
-3. Restart ScrumMaster, and Core's `api` and `consumers`. They read the
+3. In the project's folder, run `docker compose up -d --build`. This
+   rebuilds the containers with the verifier's user, which must exist before
+   ScrumMaster restarts and can start a verifier.
+4. Restart ScrumMaster, and Core's `api` and `consumers`. They read the
    project list only when they start.
-4. In the project's folder, run `docker compose up -d --build`.
 
 Once for the installation, after every part runs the new version, run
 `python manage.py evaluate_story_checks` in Core. It starts the checks of
