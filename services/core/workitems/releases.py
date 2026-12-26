@@ -208,7 +208,8 @@ def contained(release: WorkItem, facts: CutFacts) -> Contained:
 
 def _contents(found: Contained, facts: CutFacts) -> dict:
     """REQ-05's record. Every commit with no pull request is listed, so that
-    its code stays visible to the person."""
+    its code stays visible to the person. A commit that an item recorded is
+    listed too, because only a pull request is resolved to its items."""
     def entry(item: WorkItem) -> dict:
         return {'id': str(item.id), 'name': item.display_name, 'status': item.status}
 

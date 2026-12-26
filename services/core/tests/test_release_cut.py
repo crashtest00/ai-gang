@@ -433,6 +433,14 @@ def test_req05_the_release_lists_exactly_the_contained_stories_and_the_loose_pul
     }
 
 
+def test_req05_a_commit_that_an_item_recorded_is_listed_too(clean_db):
+    store.attach_artifact(make_story('Recorded it', status='done'), 'commit', OTHER)
+
+    contents = released(commits=[OTHER])['contents']
+
+    assert contents == {'stories': [], 'items': [], 'pullRequests': [], 'commits': [OTHER]}
+
+
 def test_req05_an_item_with_no_story_is_listed_apart(clean_db):
     parent = make('Parent')
     item = make('Loose task', parent=parent, status='done', pr=1)
