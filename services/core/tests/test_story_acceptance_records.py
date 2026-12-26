@@ -450,7 +450,8 @@ def test_req01_the_migration_goes_back_and_forward(clean_db):
     try:
         old.migrate(migration.dependencies)
         assert _objects() == (set(), set(), 0)
-        assert WorkItem.objects.filter(id=story.id, status='in-review').exists()
+        # Not `objects`: it filters on `deleted_at`, which is gone here too.
+        assert WorkItem._base_manager.filter(id=story.id, status='in-review').exists()
     finally:
         MigrationExecutor(connection).migrate(forward)
 

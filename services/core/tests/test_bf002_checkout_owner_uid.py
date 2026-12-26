@@ -131,7 +131,7 @@ def test_init_project_builds_the_agent_user_as_the_checkouts_owner(tmp_path):
 def test_init_project_gives_the_harness_subdirectory_the_same_owner(tmp_path):
     result, _, docker_calls = run_init_project(tmp_path)
     assert result.returncode == 0, result.stderr + result.stdout
-    (run,) = [c for c in docker_calls if c.startswith('run ')]
+    (run,) = [c for c in docker_calls if c.startswith('run ') and ' chown ' in c]
     assert f'chown {FAKE_UID}:{FAKE_GID} ' in run
     assert run.endswith(' uid-project')
     assert f'owned by {FAKE_UID}:{FAKE_GID}' in result.stdout
