@@ -162,7 +162,7 @@ function entrypoint({ mount = '/dev/loop7 /home/rootless/.local/share/docker ext
       fs.writeFileSync(path.join(dir, name), `#!/bin/sh\necho "${name} $*" >> '${dir}/calls'\ncase "${name} $*" in *'${fail}'*) echo refused >&2; exit 1;; esac\n`, { mode: 0o755 });
     }
     fs.writeFileSync(path.join(dir, 'setpriv'), `#!/bin/sh\necho "setpriv $*" | head -n 1 >> '${dir}/calls'\nwhile [ "$1" != sh ]; do shift; done\nexec "$@"\n`, { mode: 0o755 });
-    fs.writeFileSync(path.join(dir, 'dockerd-entrypoint.sh'), `#!/bin/sh\necho started >> '${dir}/calls'\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'dockerd-entrypoint.sh'), `#!/bin/sh\nprintf '%s\\n' "flags $DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS" started >> '${dir}/calls'\n`, { mode: 0o755 });
     const script = read(path.join(TEMPLATES, 'engine', 'engine-entrypoint.sh'))
       .replace('data=/home/rootless/.local/share/docker', `data='${data}'`)
       .replace('/proc/mounts', path.join(dir, 'mounts'))
@@ -181,8 +181,12 @@ test('REQ-08: the engine starts only after every private and link-local range, a
   const refused = calls.filter(call => call.endsWith('-j REJECT')).map(call => call.split(' ')[4]);
   assert.deepEqual(refused, ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/4', '240.0.0.0/4', '203.0.113.7', '198.51.100.0/24']);
   assert.ok(calls.includes('ip6tables -P OUTPUT DROP'));
-  assert.match(calls.at(-2), /^setpriv --reuid=300000 --regid=300000 .*--inh-caps=-all --bounding-set=-net_admin,-setpcap/);
+  assert.match(calls.at(-3), /^setpriv --reuid=300000 --regid=300000 .*--inh-caps=-all --bounding-set=-net_admin,-setpcap/);
   assert.equal(calls.at(-1), 'started');
+});
+
+test('REQ-08: the engine forwards ports without the mode that stalls connections of verifiers that run at once', () => {
+  assert.equal(entrypoint().calls.at(-2), 'flags --source-ip-transparent=false');
 });
 
 test('REQ-08: the engine does not start when any one rule cannot be put in place', () => {

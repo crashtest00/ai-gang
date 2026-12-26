@@ -22,6 +22,9 @@ ip6tables -A OUTPUT -o lo -j ACCEPT
 ip6tables -P OUTPUT DROP
 
 export HOME=/home/rootless USER=rootless
+# Forward a port without keeping the caller's own address: that mode stalls
+# some connections for minutes, and nothing here reads the address.
+export DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS=--source-ip-transparent=false
 # The disk file belongs to this user. Another file system that took the same
 # loop device does not.
 # shellcheck disable=SC2016
