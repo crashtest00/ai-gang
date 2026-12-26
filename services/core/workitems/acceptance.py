@@ -1,11 +1,11 @@
 """
 Acceptance records (story-acceptance.md REQ-01, REQ-02 and the person rule of
 REQ-05): the one write and the one read that other features use, and the rule
-for who may accept. Below them is what the acceptance view shows of a story
-(REQ-07).
+for who may accept. Below them are what the acceptance view shows of a story
+(REQ-07) and a person's write on a story (REQ-03, REQ-04).
 
 ``record_acceptance`` stores what a person decided and changes no status. The
-caller decides what follows: a story's write moves the story, and a release's
+caller decides what follows: ``accept_story`` moves the story, and a release's
 approval does what the release needs.
 """
 
@@ -50,6 +50,19 @@ class CriteriaMismatchError(Exception):
                  (repeated, 'more than one entry for')]
         super().__init__('the entries do not match the acceptance criteria: ' + '; '.join(
             f'{label}: ' + ', '.join(f'"{text}"' for text in texts) for texts, label in parts if texts))
+
+
+class StoryNotFoundError(Exception):
+    """No story has this id."""
+
+
+class AcceptanceConflictError(Exception):
+    """The story cannot be accepted as the person was shown it. ``code`` tells
+    a program which check refused."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
 
 
 def may_accept(user) -> bool:
@@ -363,3 +376,82 @@ def timestamp(at: datetime) -> str:
     """Every digit of the stored time. The JSON encoder keeps milliseconds
     only, and two verdicts of one second must differ (REQ-07)."""
     return at.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
+
+
+# ---------------------------------------------------------------------------
+# REQ-03, REQ-04: a person's write on a story
+# ---------------------------------------------------------------------------
+
+@transaction.atomic
+def accept_story(story_id, *, person: str, review_id: Optional[str], check_id: Optional[str],
+                 verdict_at: Optional[str], deployment_id: Optional[str], entries: list[dict]) -> AcceptanceRecord:
+    """Records what ``person`` decided on a story and moves it: to `done`, or
+    to `in-progress` when an entry is `rejected`. The four values are what the
+    read gave, as text, and ``entries`` come from ``validate_entries``.
+
+    The story's row is locked first, so of two writes sent at once the second
+    sees the first one's status. The check is read once and is not locked:
+    Story Gate locks a check before its story, so locking it here could
+    deadlock. An exception leaves nothing written: ``StoryNotFoundError``,
+    ``AcceptanceConflictError``, ``CriteriaMismatchError``, or the gate's or
+    the transition's own refusal."""
+    from . import store  # it imports story_gate, as this module does
+
+    story = WorkItem.objects.select_for_update().filter(id=story_id, type='story').first()
+    if story is None:
+        raise StoryNotFoundError(f'no story {story_id}')
+    review = newest_status_row(story.id)
+    if story.status != 'in-review':
+        raise AcceptanceConflictError(
+            'NOT_IN_REVIEW', f'The story is `{story.status}`, and only a story at `in-review` can be accepted.')
+    if review is None or review_id != str(review.id):
+        raise AcceptanceConflictError(
+            'REVIEW_CHANGED', 'The story left review and came back after it was shown. Read it again.')
+    check = current_check(story)
+    if (check_id, verdict_at) != ((str(check.id), timestamp(check.verdict_at)) if check else (None, None)):
+        raise AcceptanceConflictError(
+            'CHECK_CHANGED', "The story's check or its verdict changed after it was shown. Read it again.")
+    deployment = _shown_deployment(story, deployment_id)
+    criteria = story_criteria(story)
+    if not criteria:
+        raise AcceptanceConflictError(
+            'NO_CRITERIA', 'The story has no acceptance criteria. Write them before you accept it.')
+    match_entries(criteria, entries)
+    if write_gate.route(story.project, write_gate.Origins.ADMIN_UI) != write_gate.RECORD:
+        write_gate.refuse(write_gate.Origins.ADMIN_UI, 'accepting a story or sending it back')
+
+    record = record_acceptance(
+        story, person=person, criteria=criteria, entries=entries,
+        **({'deployment_id': deployment.id, 'revision': deployment.deployed_sha,
+            'build_identifier': deployment.build_identifier, 'beta_url': deployment.beta_url} if deployment else {}),
+        **({'check_id': check.id, 'verdict': check.verdict, 'verdict_at': check.verdict_at,
+            'verifier_verdicts': check.verifier_verdicts} if check else {}))
+    # REQ-04: whatever reads the story after its move finds the reasons.
+    for entry in record.entries.all():
+        if entry.decision == AcceptanceEntry.REJECTED:
+            store.append_comment(story.id, person, f'Rejected: {entry.criterion}\n\n{entry.note}',
+                                 source_message_id=f'acceptance:{record.id}:{entry.position}',
+                                 origin=write_gate.Origins.ADMIN_UI)
+    store._transition_status_core(
+        story.id, 'done' if record.outcome == AcceptanceRecord.ACCEPTED else 'in-progress',
+        actor=person, origin=write_gate.Origins.ADMIN_UI)
+    return record
+
+
+def _shown_deployment(story: WorkItem, deployment_id: Optional[str]) -> Optional[BetaDeploymentRecord]:
+    """The deployment that the person was shown. It need not be the newest:
+    Beta may be deployed again while the person reads."""
+    of_project = story_gate.deployments(story.project)
+    if deployment_id is None:
+        if of_project.exists():
+            raise AcceptanceConflictError(
+                'DEPLOYMENT_CHANGED', 'The project was deployed to Beta after the story was shown. Read it again.')
+        return None
+    try:
+        shown = of_project.filter(id=UUID(deployment_id)).first()
+    except ValueError:
+        shown = None
+    if shown is None:
+        raise AcceptanceConflictError(
+            'UNKNOWN_DEPLOYMENT', "The deployment is not one of the project's Beta deployments. Read the story again.")
+    return shown
