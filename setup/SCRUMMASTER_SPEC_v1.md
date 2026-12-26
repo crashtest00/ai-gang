@@ -215,7 +215,10 @@ check passes on Beta (`services/core/workitems/story_gate.py`,
   application at the Beta address that its prompt gives; the pinned commit,
   the revision Beta runs, is used only to read the code.
 - A pass moves the story to `in-review` (`core`, in the transaction that
-  moves the check to `done`), where it waits for a person.
+  moves the check to `done`), where it waits for a person. The person opens
+  the story's acceptance view, reads each criterion with the check's
+  verdict, and accepts the story or sends it back. Only that acceptance
+  moves the story to `done`.
 - A fail creates a subtask "Fix story check: <story>", at most two for one
   story. The next failure parks the story for a person, with a comment that
   lists the ways to continue.

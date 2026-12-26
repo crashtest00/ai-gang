@@ -102,7 +102,7 @@ test('a story parked by Story Gate has no Resume and lists its three ways to con
   expect(within(panel()).getByText('The story check failed.')).toBeInTheDocument();
   expect(within(panel()).queryByRole('button')).toBeNull();
   const ways = within(panel()).getAllByRole('listitem').map((li) => li.textContent);
-  expect(ways).toEqual(['Add a subtask. Its completion starts a new check.', 'Move the story by hand to in-review or done. That overrides the check.', 'Cancel the story.']);
+  expect(ways).toEqual(['Add a subtask. Its completion starts a new check.', 'Move the story by hand to in-review, then accept it in the acceptance view on its card. That overrides the check.', 'Cancel the story.']);
 });
 
 test('a cause this version does not know still shows its reason and offers Resume', async () => {

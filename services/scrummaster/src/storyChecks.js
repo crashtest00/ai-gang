@@ -287,7 +287,7 @@ async function park(story, check, reason, { checks, fixes }) {
       `[system] ${reason} The story is parked, and ScrumMaster starts no fix by itself.`,
       `Story checks: ${listed(checks)}`,
       `Fix subtasks: ${listed(fixes)}`,
-      'To continue, add a subtask to the story, which starts a new check when it is delivered. Or move the story by hand to `in-review` or `done`, which overrides the check. Or cancel the story.',
+      'To continue, add a subtask to the story, which starts a new check when it is delivered. Or move the story by hand to `in-review`, then accept it in the acceptance view on its card. That overrides the check. Or cancel the story.',
       `Ticket: ${story.id}`,
     ].join('\n'),
   }, { dedupeKey: `park:${story.id}:${causeKey}` });
@@ -325,7 +325,7 @@ async function reportWithoutVerdict(check, { storyId }, { isOverTime }) {
   await comment(story, `story-check:${key}:no-verdict`, [
     `The story check ${check.id} ended without a verdict${reason === null ? `: ${isOverTime ? 'it had neither a verdict nor a failure for 60 minutes' : 'its turn failed'}.` : '. The reason of the failed turn:'}`,
     ...(reason === null ? [] : quoted(reason)),
-    'The story keeps its status. To run the check again, move it to `ready`. Or move the story by hand.',
+    'The story keeps its status. To run the check again, move it to `ready`. Or move the story by hand to `in-review`, then accept it in the acceptance view on its card. That overrides the check.',
   ]);
   reported.add(key);
 }

@@ -115,7 +115,8 @@ export function ParkedPanel({
           <ul className="m-0 mt-1 flex flex-col gap-1 pl-5">
             <li>Add a subtask. Its completion starts a new check.</li>
             <li>
-              Move the story by hand to <code>in-review</code> or <code>done</code>. That overrides the check.
+              Move the story by hand to <code>in-review</code>, then accept it in the acceptance view on its card. That
+              overrides the check.
             </li>
             <li>Cancel the story.</li>
           </ul>

@@ -553,7 +553,7 @@ test('REQ-08: a verifier that always fails gives three checks, two fix subtasks 
   assert.equal(w.items.S.status, 'in-progress');
   assert.equal(parkings().length, 1);
   for (const { id } of [...checks(), ...fixes()]) assert.ok(parkings()[0].includes(id));
-  for (const way of [/add a subtask/, /`in-review` or `done`/, /cancel the story/]) assert.match(parkings()[0], way);
+  for (const way of [/add a subtask/, /by hand to `in-review`, then accept it in the acceptance view on its card\. That overrides the check\./, /cancel the story/]) assert.match(parkings()[0], way);
   accepted();
 });
 
@@ -668,6 +668,7 @@ test('REQ-09: a check that failed without a verdict gives one comment on the sto
   assert.equal(ended().length, 1);
   assert.ok(ended()[0].includes(check));
   assert.match(ended()[0], /```\nthe browser did not start\n## ROLE\n```/);
+  assert.match(ended()[0], /Or move the story by hand to `in-review`, then accept it in the acceptance view on its card\. That overrides the check\./);
   assert.equal(w.items[check].status, 'failed');
   assert.equal(w.sentTo(check).length, 1);
   assert.deepEqual([w.items.S.status, fixes().length, w.parked('S')], ['in-progress', 0, null]);

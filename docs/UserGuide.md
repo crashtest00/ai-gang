@@ -688,6 +688,9 @@ subtask is `done` and Beta runs them, ScrumMaster creates a check named
 application at the Beta address against the story's acceptance criteria.
 It uses the code of the revision that Beta runs only to read it. A pass
 moves the story to `in-review`, where it waits for you to accept it.
+Open the story, and its card shows the acceptance view. Read each
+criterion with the check's verdict, then accept the story or send it back.
+Only that acceptance moves a delivered story to `done`.
 
 A failed check creates a subtask "Fix story check: <story>" for an agent,
 at most two for one story. A pull request's own check works the same way:
@@ -707,8 +710,8 @@ The story keeps its status, and its card and its parking comment list three
 ways to continue:
 
 1. Add a subtask to the story. When it is delivered, it starts a new check.
-2. Move the story by hand to `in-review` or `done`. That overrides the
-   check.
+2. Move the story by hand to `in-review`, then accept it in the
+   acceptance view on its card. That overrides the check.
 3. Cancel the story.
 
 A story parked by its check has no **Resume** control. An item parked for
@@ -720,7 +723,9 @@ comment first if you want to give the agent your words, then click
 
 A check that ends without a verdict leaves one comment on the story, and
 the story keeps its status. To run the check again, move the check
-(`Verify story: <id>`) to `ready`. Or move the story by hand.
+(`Verify story: <id>`) to `ready`. Or move the story by hand to
+`in-review`, then accept it in the acceptance view on its card. That
+overrides the check.
 
 ---
 

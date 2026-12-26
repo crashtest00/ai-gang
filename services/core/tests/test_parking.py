@@ -18,7 +18,7 @@ from tests.test_command_consumer import _running_consumer, publish_command
 from tests.test_library_work_item import PROJECT, new_item, status_of
 from tests.test_library_work_item_comment import finish, in_thread, wait_for_a_blocked_backend
 from tests.wait_support import wait_for
-from workitems import project_config, store
+from workitems import parking, project_config, store
 from workitems.command_consumer import _handler, handle_command
 from workitems.models import AccessLog, OutboxEvent, WorkItem, WorkItemComment, WorkItemHistory, WorkItemParking
 from workitems.stream_topology import command_stream_name
@@ -89,6 +89,18 @@ def test_req08_a_verification_without_a_verdict_parks_the_item_and_leaves_its_st
     assert str(marker(item).verification_id) == verification
     assert (status_of(item), status_of(verification)) == ('in-review', 'failed')
     assert len(comments(item)) == 1
+
+
+def test_req08_the_refused_resume_of_a_story_check_tells_a_person_to_move_the_story_to_in_review_then_accept_it(db):
+    story = new_story()
+    park(story, 'story-check')
+    with pytest.raises(parking.ResumeRefusedError) as refused:
+        parking.resume(WorkItem.objects.select_for_update().get(pk=story), username='tester')
+    assert refused.value.code == 'STORY_CHECK'
+    assert ('move the story by hand to in-review, then accept it in the acceptance view on its card. '
+            'That overrides the check.') in str(refused.value)
+    assert 'or done' not in str(refused.value)
+    assert marker(story) is not None
 
 
 @pytest.mark.parametrize('status, args, after', [
