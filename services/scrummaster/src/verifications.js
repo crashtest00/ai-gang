@@ -126,6 +126,11 @@ function readyAt(full) {
   return row ? Date.parse(row.occurred_at) : null;
 }
 
+// When the item's newest verification began: its creation, or its newest move
+// to `ready` when that is later. An answer of the source that was requested
+// before it can name an older head (REQ-05).
+const begunAt = full => Math.max(Date.parse(full.created_at), readyAt(full) ?? 0);
+
 // Verdict Check and Rework REQ-01: the verdict on the item's thread, when it
 // was recorded after the item's newest move to `ready`. Null for none.
 function verdictOf(full, task) {
@@ -343,7 +348,7 @@ async function decide(project, url, reading, { requestedAt, report = null, rows,
 
   // REQ-05: an answer that was requested before the newest verification was
   // created or last moved to `ready` can be older than the head it names.
-  const begun = known.map(({ full }) => Math.max(Date.parse(full.created_at), readyAt(full) ?? 0));
+  const begun = known.map(({ full }) => begunAt(full));
   if (requestedAt < Math.max(0, actedAt.get(`${project} ${url}`) || 0, ...begun)) return;
 
   const act = async (id, run) => {
@@ -506,7 +511,7 @@ async function checkVerifications(project, { open, requestedAt, now }) {
       if (touched.has(String(read.full.id))) continue;
       await attempt(read.full.id, () => endWithoutVerdict(read, holds, now));
     }
-    if (rows.length > 0) await attempt('the verdicts', () => rework.advance(project, { open, now }));
+    if (rows.length > 0) await attempt('the verdicts', () => rework.advance(project, { open, requestedAt, now }));
   }));
 }
 
@@ -574,6 +579,7 @@ module.exports = {
   verdictOf,
   statusOf,
   statusRows,
+  begunAt,
   listVerifyItems,
   hasOpenTurn,
   readByAddress,

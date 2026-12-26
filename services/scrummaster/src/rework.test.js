@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  w, world, building, reports, verifying, accepted, PROJECT, MINUTE, CRITERIA, url, sha,
+  w, world, building, reports, again, verifying, accepted, PROJECT, MINUTE, CRITERIA, url, sha,
 } = require('../test/support/verificationWorld');
 const admission = require('./admission');
 const { offerHeldWork } = require('./dispatchConsumer');
@@ -490,6 +490,93 @@ test('REQ-08: a new head commit takes away the marker of a verification without 
   await w.checks(2);
   assert.equal(w.parked('A'), null);
   assert.equal(w.parking.A.lastCleared.how, 'new-head');
+});
+
+test('REQ-08: a pull request closed without a merge takes away the marker of a verification without a verdict, and the item\'s next pull request that fails gets one round', async t => {
+  const id = await withoutVerdict(t);
+  w.pull(1, sha(1), { state: 'closed' });
+  await w.checks(2);
+  assert.equal(w.items[id].status, 'cancelled');
+  assert.equal(w.parked('A'), null);
+  assert.equal(w.parking.A.lastCleared.how, 'pull-request-closed');
+  accepted();
+
+  await again();
+  w.pull(2, sha(2));
+  await reports('A', 2);
+  w.endTurn('A');
+  const second = newest();
+  assert.notEqual(second.id, id);
+  assert.equal(second.status, 'in-progress');
+  await turn(second.id, 'fail', failing());
+  await w.checks(2);
+  assert.equal(reworks().length, 1);
+  assert.equal(w.parked('A'), null);
+});
+
+test('REQ-08: a source that does not answer leaves the marker of a verification without a verdict', async t => {
+  for (const down of ['source', 'list', 'address']) {
+    await withoutVerdict(t);
+    w.pull(1, sha(1), { state: 'closed' });
+    if (down === 'source') w.sourceDown = true;
+    if (down === 'list') w.listDown = true;
+    // The list answers, without the pull request, and its own address does not.
+    if (down === 'address') w.afterList = () => { w.sourceDown = true; };
+    await w.checks(2);
+    assert.equal(w.parked('A').cause, 'no-verdict', down);
+    assert.equal(w.made('unpark', 'A'), 0, down);
+  }
+});
+
+test('REQ-08: a pull request that is open and targets another branch leaves the marker of a verification without a verdict', async t => {
+  for (const head of [sha(1), sha(2)]) {
+    const id = await withoutVerdict(t);
+    w.pull(1, head, { base: 'main' });
+    const { length } = w.pullRequests;
+    await w.checks(2);
+    assert.ok(w.pullRequests.length > length, 'read by its own address');
+    // A new head supersedes the verification, as it does on any branch.
+    assert.equal(w.items[id].status, head === sha(1) ? 'failed' : 'cancelled', head);
+    assert.equal(w.parked('A').cause, 'no-verdict', head);
+    assert.equal(w.made('unpark', 'A'), 0, head);
+  }
+});
+
+test('REQ-06: a list that was requested before the verification began is not trusted: the pull request is read by its own address, and no round starts for the old head', async t => {
+  world(t);
+  await building('A');
+  // The list shows head 1. While it is slow, the builder reports head 1, the
+  // verifier fails it during the builder's turn, and the builder pushes head 2.
+  w.pull(1);
+  let meanwhile = null;
+  w.afterList = () => {
+    w.afterList = null;
+    meanwhile = (async () => {
+      await reports();
+      const [verification] = w.verifications();
+      await turn(verification.id, 'fail', failing());
+      w.pull(1, sha(2));
+      w.endTurn('A');
+    })();
+  };
+  const { readChangeRequests } = require('./changeRequests');
+  const conflictRecovery = require('./conflictRecovery');
+  let addressReads = null;
+  await conflictRecovery.checkProject(PROJECT, {
+    read: async (...args) => {
+      const answer = await readChangeRequests(...args);
+      await meanwhile;
+      addressReads = w.pullRequests.length;
+      return answer;
+    },
+  });
+  await w.settle();
+  const [verification] = w.verifications();
+  assert.equal(verification.status, 'done');
+  assert.ok(w.pullRequests.length > addressReads, 'read by its own address');
+  assert.equal(reworks().length, 0);
+  const { verdicts } = JSON.parse(w.redis.get(recordKey)).A;
+  assert.deepEqual(verdicts.map(v => [v.commit, v.state]), [[sha(1), 'stale']]);
 });
 
 test('REQ-08: a Resume of a verification without a verdict moves only the verification, and a further failure parks again', async t => {
