@@ -8,9 +8,9 @@ test('the string scrolls sideways', () => {
   expect(classes).toContain('overflow-x-auto');
 });
 
-test('below 768 pixels the bar is hidden both ways', () => {
-  expect(classes).toContain('max-md:[scrollbar-width:none]');
-  expect(classes).toContain('max-md:[&::-webkit-scrollbar]:hidden');
+test('the width of the window alone hides nothing', () => {
+  expect(classes.filter((name) => /^(max-|min-|sm:|md:|lg:)/.test(name))).toEqual([]);
+  expect(classes).not.toContain('[scrollbar-width:none]');
 });
 
 test('on a coarse pointer the bar is hidden both ways', () => {
