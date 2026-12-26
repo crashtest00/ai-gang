@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import audit_story, releases
+from . import acceptance, audit_story, releases
 from .models import (
     WorkItemArtifact, WorkItemArtifactLink, WorkItemComment, WorkItemHistory, WorkItemLink, WorkItemReleaseDetail,
     WorkItemSpecificationLink, WorkItemStoryDetail,
@@ -62,10 +62,13 @@ def serialize_story_detail(detail: WorkItemStoryDetail | None) -> dict | None:
 
 def serialize_release_detail(detail: WorkItemReleaseDetail | None) -> dict | None:
     """`recorded` says whether Core records status for the release's project.
-    When it is false, no approval, check or cut field applies."""
+    When it is false, no approval, check or cut field applies.
+    `approvedRevision` is the revision of the newest accepting record, read
+    each time and stored nowhere."""
     if detail is None:
         return None
     check_id = releases.check_id(detail)
+    approval = acceptance.newest_accepting(detail.work_item_id)
     return {
         'work_item_id': str(detail.work_item_id),
         'release_notes': detail.release_notes,
@@ -84,6 +87,7 @@ def serialize_release_detail(detail: WorkItemReleaseDetail | None) -> dict | Non
         'mergeSha': detail.merge_sha,
         'deployedAt': _iso(detail.deployed_at),
         'tag': detail.tag,
+        'approvedRevision': approval.revision if approval else None,
     }
 
 

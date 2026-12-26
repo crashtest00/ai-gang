@@ -29,8 +29,8 @@ from artifacts.models import SCOPE_STATUS
 from library import auth
 
 from . import (
-    authorship, jira_client, parking, pass_records, project_config, readstore, registry, relay, releases, store,
-    story_gate, write_gate,
+    authorship, jira_client, parking, pass_records, project_config, readstore, registry, relay, release_steps,
+    releases, store, story_gate, write_gate,
 )
 from .models import ProjectConfig
 from .envelope import Kind, build_envelope
@@ -42,11 +42,11 @@ from .streams import classify_health, health as stream_health, publish
 
 CLIENT_ERROR_CODES = {
     'VALIDATION_ERROR', 'ASSIGNMENT_REJECTED', 'DEPENDENCY_GATE_REJECTED', 'WRITE_GATE_REJECTED',
-    'RELEASE_GATE_REJECTED', 'EXPECTED_STATUS_MISMATCH',
+    'RELEASE_GATE_REJECTED', 'EXPECTED_STATUS_MISMATCH', 'RELEASE_STEP_CONFLICT',
 }
 # The client errors that are a conflict with the present state: answered 409,
 # where every other one is answered 400.
-CONFLICT_CODES = {'WRITE_GATE_REJECTED', 'EXPECTED_STATUS_MISMATCH'}
+CONFLICT_CODES = {'WRITE_GATE_REJECTED', 'EXPECTED_STATUS_MISMATCH', 'RELEASE_STEP_CONFLICT'}
 
 
 def _error_response(err: Exception):
@@ -532,6 +532,22 @@ def admin_cut_release(request, work_item_id):
     or `{"decision": "not-requested"}`."""
     try:
         return JsonResponse(releases.decide_cut(work_item_id, json.loads(request.body or b'{}')))
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'VALIDATION_ERROR', 'message': 'the body is not JSON'}, status=400)
+    except Exception as err:
+        return _error_response(err)
+
+
+@csrf_exempt
+@require_http_methods(['POST'])
+def admin_record_release_step(request, work_item_id):
+    """The production job reports each step of a release after it is done
+    (Release in Vertair REQ-09 and REQ-10): the merge, the deployment and the
+    tag. `release_steps.record_step` writes each value once. The answer has
+    status 200 and holds the three values as recorded. Another value than the
+    recorded one is refused with 409, and a malformed step with 400."""
+    try:
+        return JsonResponse(release_steps.record_step(work_item_id, json.loads(request.body or b'{}')))
     except json.JSONDecodeError:
         return JsonResponse({'error': 'VALIDATION_ERROR', 'message': 'the body is not JSON'}, status=400)
     except Exception as err:

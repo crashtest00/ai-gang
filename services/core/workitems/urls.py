@@ -41,6 +41,10 @@ unchanged:
     the release-candidate job sends the facts of the commit it pinned, and
     Core answers `cut` with the candidate, `refused` or `not-requested`, each
     with status 200.
+  POST /admin/work-items/<uuid>/release-steps  — Release in Vertair REQ-09
+    and REQ-10: the production job reports the merge, the deployment and the
+    tag, and Core writes each value once. 409 for another value than the
+    recorded one.
   POST /admin/work-items/<uuid>/release-candidate  — the release-candidate
     writeback target, new in V2.1
 
@@ -127,6 +131,7 @@ urlpatterns = [
     path('admin/work-items/<uuid:work_item_id>/transition', views.admin_transition_work_item),
     path('admin/work-items/<uuid:work_item_id>/comments', views.admin_add_comment),
     path('admin/work-items/<uuid:work_item_id>/release-cut', views.admin_cut_release),
+    path('admin/work-items/<uuid:work_item_id>/release-steps', views.admin_record_release_step),
     path('admin/work-items/<uuid:work_item_id>/release-candidate', views.admin_record_release_candidate),
     path('webhooks/jira', views.jira_webhook),
     path('a2a/tasks', views.list_a2a_tasks),
