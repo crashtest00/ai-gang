@@ -317,3 +317,76 @@ def test_req09_a_failure_before_the_link_leaves_no_work_item(lib, pm_agents, mon
     assert put(session, put_body()).status_code == 500
     assert counts() == (0, 0)
     assert WorkItemHistory.objects.count() == 0
+
+
+# ----------------------------------------------------------------- REQ-13
+
+def decision_number(item_id: str):
+    return WorkItem.objects.get(pk=item_id).decision_number
+
+
+def test_req13_a_put_returns_the_next_number_and_an_agents_decision_the_one_after(lib, pm_agents):
+    alice, session = person(), manager()
+    earlier, _ = new_decision()
+    response = put(session, put_body())
+    assert response.status_code == 201, response.content
+    number = response.json()['decisionNumber']
+    assert number == decision_number(earlier) + 1
+    agents, _ = new_decision()
+    assert read_decision(alice, agents)['decisionNumber'] == number + 1
+
+
+def test_req13_a_repeat_of_a_put_keeps_its_number(lib, pm_agents):
+    person()
+    session = manager()
+    body = put_body()
+    first = put(session, body)
+    put_decision(session)
+    again = put(session, body)
+    assert again.status_code == 200, again.content
+    assert again.json()['decisionNumber'] == first.json()['decisionNumber']
+
+
+def test_req13_a_decision_that_re_presents_another_gets_a_number_of_its_own(lib, pm_agents):
+    alice, session = person(), manager()
+    earlier = put_decision(session)
+    store.append_comment(earlier, 'alice', '3')
+    later = put_decision(session, rePresents=earlier)
+    assert read_decision(alice, later)['decisionNumber'] == read_decision(alice, earlier)['decisionNumber'] + 1
+
+
+def advisory_lock_waiters() -> int:
+    from django.db import connection
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+        return cursor.fetchone()[0]
+
+
+def test_req13_two_puts_at_once_get_two_consecutive_numbers(committed_lib, pm_agents, monkeypatch):
+    """Two real connections. The first put holds the number lock, uncommitted,
+    until PostgreSQL reports the second one waiting on it."""
+    person()
+    session = manager()
+    token = csrf(session)
+    numbered, commit = threading.Event(), threading.Event()
+    real = store._number_decision
+
+    def held_number(*args, **kwargs):
+        real(*args, **kwargs)
+        if not numbered.is_set():
+            numbered.set()
+            assert commit.wait(15)
+
+    monkeypatch.setattr(store, '_number_decision', held_number)
+    first = in_thread(lambda: put(session, put_body(), token=token))
+    assert numbered.wait(15)
+    second = in_thread(lambda: put(session, put_body(), token=token))
+    wait_for_a_blocked_backend()
+    assert advisory_lock_waiters() == 1
+    assert second[1] == {}
+    commit.set()
+
+    one, two = finish(*first), finish(*second)
+    assert (one.status_code, two.status_code) == (201, 201)
+    assert two.json()['decisionNumber'] == one.json()['decisionNumber'] + 1
+

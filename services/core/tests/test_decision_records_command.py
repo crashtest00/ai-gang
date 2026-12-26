@@ -396,3 +396,27 @@ def test_req10_a_refused_write_writes_no_outbox_row(decision_db):
     with pytest.raises(store.ValidationError):
         send(decision_payload(chosen=4))
     assert not decision_outbox_rows()
+
+
+# --- decision-card.md REQ-14: the record of an own answer -------------------
+
+def test_req14_a_record_of_an_own_answer_is_accepted_with_the_added_option_chosen(decision_db):
+    """A menu of three rows, and the owner's own answer added after them as
+    option 4: no example, the fixed cost, chosen 4, the menu's pick kept."""
+    own = 'Mark items deleted, and keep the rows'
+    payload = decision_payload(
+        options=[
+            {'number': 1, 'whatHappens': 'Rows in Core', 'example': 'decision_option', 'cost': 'One migration'},
+            {'number': 2, 'whatHappens': 'A JSON blob', 'example': 'options column', 'cost': 'Options not addressable'},
+            {'number': 3, 'whatHappens': 'Need more info'},
+            {'number': 4, 'whatHappens': own, 'cost': "Not stated: the owner's own answer"},
+        ],
+        menuPick=1, chosen=4, reason='no reason given',
+    )
+    stored = send(payload)
+    assert stored['deduped'] is False
+    view = store.get_decision_record(payload['id'], actor='tester')
+    assert (view['menu_pick_number'], view['chosen_option_number'], view['reason']) == (1, 4, 'no reason given')
+    [added] = [option for option in DecisionOption.objects.filter(record_id=payload['id']) if option.number == 4]
+    assert (added.what_happens, added.example, added.cost) == (own, None, "Not stated: the owner's own answer")
+

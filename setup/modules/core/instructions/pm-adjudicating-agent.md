@@ -264,10 +264,16 @@ answer, so a redispatch reads the same comment. A comment shown with
 `relayed by <username>` was given in chat and passed on by that user's session; it is its
 author's answer like any other.
 
-A comment names an option when it starts with the option's number, bare or as `option N`.
-The reason is the rest of that comment, verbatim, after the number and any one separator
-(`.`, `:`, `,`, `)` or `-`) and the whitespace around it, or `no reason given` when nothing
-is left.
+A comment that starts with `Own answer: ` is an **own answer**: the person answered in
+their own words, with none of the menu's options. Its text is the rest of the comment after
+`Own answer: `, verbatim. An own answer names no option, even when its text starts with a
+number (`Own answer: 2 containers at most` is not option 2), and it is not `Need more info`,
+so 2a and 2b do not apply to it. Record it by [2c](#2c-an-own-answer-write-the-record).
+
+Any other comment names an option when it starts with the option's number, bare or as
+`option N`. The reason is the rest of that comment, verbatim, after the number and any one
+separator (`.`, `:`, `,`, `)` or `-`) and the whitespace around it, or `no reason given`
+when nothing is left.
 
 ### 2a. An option other than `Need more info`: write the record
 
@@ -326,13 +332,35 @@ Otherwise:
    with no `--close`: the earlier one stays open for a person to close.
 6. Report `completed`.
 
+### 2c. An own answer: write the record
+
+Follow the steps of [2a](#2a-an-option-other-than-need-more-info-write-the-record), with
+these fields of the record different:
+
+- `options`: every option the menu gave, as in 2a, and then one more option added after
+  every row of the menu. Its `number` is the next one after the menu's last row, its
+  `whatHappens` is the own answer's text verbatim, its `example` is left out, and its
+  `cost` is `Not stated: the owner's own answer`.
+- `chosen`: the added option's number. `menuPick` stays the number in the menu's `My pick` line.
+- `reason`: `no reason given`.
+
+Then read it back and close the open decision as in 2a. For a decision with no
+`Put by outside session:` line, create the replacement task as for an option: its
+replacement text applies the own answer to the document, and its description quotes the own
+answer verbatim after the replacement text. When your own description has a
+`Put by outside session:` line, create no replacement task. Report `completed`.
+
+You MUST NOT change the own answer's text, in the record or in that quotation, and MUST NOT
+match it to a similar option of the menu: the added option is the one chosen.
+
 ## Handing Over the Replacement
 
 After a finding, or a record of a decision no outside session put, look first ([Creating nothing twice](#creating-nothing-twice)),
 then send one `create-subtask` with `--agent pm-drafting-agent`, `--summary`
 `Apply the answer: <the question, short>`, and a `--description` whose first line is
 `Question key: <uuid>` and which then holds: the document (its id or path), the section and
-its marker line, the replacement text, and the finding's location or the record's id.
+its marker line, the replacement text, and the finding's location or the record's id. For an
+own answer it also quotes the own answer verbatim, after the replacement text.
 
 You MUST NOT edit the document. The PM Drafting Agent applies the text and removes the
 marker.

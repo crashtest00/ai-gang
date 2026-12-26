@@ -77,6 +77,12 @@ class WorkItem(models.Model):
     # database on every insert and update (migration 0010), never by code.
     change_xid = models.BigIntegerField(null=True, blank=True, editable=False)
 
+    # decision-card.md REQ-13: the number a person says for a decision, one
+    # series across the whole installation. Written nowhere but in
+    # `store.create_link`, for the item a `records` link points to, and in
+    # migration 0021. It never changes afterwards.
+    decision_number = models.PositiveIntegerField(null=True, blank=True, unique=True, editable=False)
+
     class Meta:
         db_table = 'work_item'
         indexes = [
