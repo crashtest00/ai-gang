@@ -515,6 +515,33 @@ def test_req08_files_that_read_slowly_reach_the_document_limit_and_leave_no_desc
     assert len(reads) == done  # no work goes on after the answer
 
 
+def test_req08_one_file_of_many_blocks_that_read_slowly_reaches_the_document_limit(held, monkeypatch):
+    """The limit is checked before each block, not only before each file: one
+    file of 100 blocks at 0.2 seconds each would take 20 seconds."""
+    client, _ = held
+    monkeypatch.setattr(search, 'BLOCK_BYTES', 64)
+    tree = search.gitrepo.Repo('library').work_dir
+    with open(os.path.join(tree, 'slow.md'), 'wb') as file:
+        file.write(b'x' * (search.BLOCK_BYTES * 100))
+    real_read, reads = os.read, []
+
+    def slow_read(fd, size):
+        if size == search.BLOCK_BYTES:
+            reads.append(fd)
+            time.sleep(0.2)
+        return real_read(fd, size)
+
+    _timed(client)
+    monkeypatch.setattr(os, 'read', slow_read)
+    body, seconds = _timed(client)
+    assert 4.5 < seconds < 7
+    assert _is_error(body['documents'])
+    assert body['decisions']['total'] == body['workItems']['total'] == 1
+    done = len(reads)
+    time.sleep(1)
+    assert len(reads) == done  # no work goes on after the answer
+
+
 def test_req08_two_statements_of_three_seconds_each_reach_the_work_item_limit(held, monkeypatch):
     client, other = held
     real_rows, finished = search._work_item_rows, []

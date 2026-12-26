@@ -395,6 +395,27 @@ describe('REQ-07: the display', () => {
     }
   });
 
+  test('an external key and a project of 80 characters without a space may break anywhere; the status keeps its form', async () => {
+    const key = 'K'.repeat(80);
+    const project = 'p'.repeat(80);
+    setup(`${TASKS}&search=backup`, {
+      search: { ...ANSWER, workItems: { total: 1, results: [{ ...STORY, external_key: key, project }] } },
+    });
+    const story = (await within(await panel()).findByRole('link', { name: 'Backup story' })).closest('li')!;
+    const keyField = story.querySelector('[data-field="external_key"]')!;
+    expect(keyField).toHaveTextContent(key);
+    expect(keyField).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
+    const projectField = story.querySelector('[data-field="project"]')!;
+    expect(projectField).toHaveTextContent(project);
+    // The flex item that holds "Project: <project>" is what may shrink and break.
+    expect(projectField.parentElement).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
+    for (const short of ['status', 'type']) {
+      const wrapper = story.querySelector(`[data-field="${short}"]`)!.parentElement!;
+      expect(wrapper).not.toHaveClass('[overflow-wrap:anywhere]');
+      expect(wrapper).not.toHaveClass('min-w-0');
+    }
+  });
+
   test('null values show nothing, and names are shown as text', async () => {
     setup(`${TASKS}&search=x`, {
       search: {
