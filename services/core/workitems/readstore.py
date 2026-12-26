@@ -37,7 +37,10 @@ def get_work_item_full(work_item_id, *, actor: Optional[str] = None) -> Optional
 
     detail = WorkItemStoryDetail.objects.filter(work_item_id=work_item_id).first()
     release_detail = WorkItemReleaseDetail.objects.filter(work_item_id=work_item_id).first()
-    links = list(WorkItemLink.objects.filter(models_q_from_or_to(work_item_id)))
+    # BF-042: a link whose other end is deleted is left out. ScrumMaster's
+    # `readBlockers` holds an item whose blocker it cannot find.
+    links = list(WorkItemLink.objects.filter(models_q_from_or_to(work_item_id)).filter(
+        from_work_item__deleted_at__isnull=True, to_work_item__deleted_at__isnull=True))
     history = list(WorkItemHistory.objects.filter(work_item_id=work_item_id).order_by('occurred_at'))
     artifacts = list(WorkItemArtifact.objects.filter(work_item_id=work_item_id).order_by('created_at'))
     comments = list(WorkItemComment.objects.filter(work_item_id=work_item_id).order_by('created_at'))
@@ -88,7 +91,7 @@ def get_specification_link_for_delivery_artifact(work_item_artifact_id, *, actor
     carries no specification link, `specArtifactId`/`requirementId` are
     both None — a real, distinct outcome from "no such association"."""
     wia = WorkItemArtifact.objects.select_related('work_item__specification_link').filter(
-        id=work_item_artifact_id,
+        id=work_item_artifact_id, work_item__deleted_at__isnull=True,  # BF-042: a deleted item's is not found
     ).first()
     log_access(
         'resolveSpecificationLinkForDeliveryArtifact',

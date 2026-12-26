@@ -39,7 +39,9 @@ NAME_PREFIX = 'Delivered check: '
 
 def _open_task_exists(item: WorkItem) -> bool:
     custom_statuses = project_config.get_custom_statuses(item.project)
-    linked = WorkItemLink.objects.filter(to_work_item_id=item.id, link_type=DELIVERY_CHECK_LINK) \
+    # BF-042: a deleted check task is not an open one.
+    linked = WorkItemLink.objects.filter(to_work_item_id=item.id, link_type=DELIVERY_CHECK_LINK,
+                                         from_work_item__deleted_at__isnull=True) \
         .values_list('from_work_item__status', flat=True)
     return any(status_vocabulary.baseline_of(status, custom_statuses) not in status_vocabulary.TERMINAL_STATUSES
                for status in linked)

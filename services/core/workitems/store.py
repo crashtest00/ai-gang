@@ -283,6 +283,19 @@ def _add_artifact_link(item: WorkItem, artifact_id) -> tuple[WorkItemArtifactLin
     return link, False
 
 
+def refuse_identity_of_deleted_item(work_item_id, external_key=None, *, what: str) -> None:
+    """BF-042: a deleted item keeps its row, so its id and its external key
+    stay taken. A new item that names either is refused here, with a message
+    that says so, rather than ending in the database's unique-key error."""
+    deleted = WorkItem.all_objects.filter(deleted_at__isnull=False)
+    if work_item_id and _parse_uuid(str(work_item_id)) and deleted.filter(id=work_item_id).exists():
+        raise ValidationError(f'{what}: the id {work_item_id} belongs to a deleted work item; '
+                              'restore that item in the admin, or use another id')
+    if external_key and deleted.filter(external_key=external_key).exists():
+        raise ValidationError(f'{what}: the external key {external_key} belongs to a deleted work item; '
+                              'restore that item in the admin, or use another key')
+
+
 @transaction.atomic
 def create_work_item(input: dict, *, actor: Optional[str] = None, origin: str = write_gate.Origins.DIRECT) -> WorkItem:
     """input: { id (REQUIRED), project, type, displayName, description,
@@ -334,6 +347,8 @@ def create_work_item(input: dict, *, actor: Optional[str] = None, origin: str = 
     if agent_id or username:
         verdict = _assert_assignment_valid(input['project'], input['id'], agent_id, username=username)
         assignee_user = verdict.get('user')
+
+    refuse_identity_of_deleted_item(input['id'], input.get('externalKey'), what='createWorkItem')
 
     item = WorkItem.objects.create(
         id=input['id'],
@@ -511,6 +526,8 @@ def _assign_work_item_core(work_item_id, agent_id: Optional[str] = None, *, user
 def _blockers_of(work_item_id) -> list[dict]:
     rows = WorkItemLink.objects.filter(
         to_work_item_id=work_item_id, link_type='blocks',
+        # BF-042: a deleted blocker blocks nothing, or its dependents would wait forever.
+        from_work_item__deleted_at__isnull=True,
     ).select_related('from_work_item').values('from_work_item_id', 'from_work_item__status')
     return [{'blocker_id': r['from_work_item_id'], 'blocker_status': r['from_work_item__status']} for r in rows]
 
@@ -548,6 +565,8 @@ def inward_blockers_of(item: WorkItem) -> list[dict]:
             blocker = WorkItem.objects.filter(external_key=blocker_key).first()
         if blocker is None and blocker_proposal_id:
             blocker = WorkItem.objects.filter(id=blocker_proposal_id).first()
+        if blocker is None and _names_deleted_work_item(blocker_key, blocker_proposal_id):
+            continue  # BF-042: a deleted blocker blocks nothing; a pair with no row at all still does.
         blocker_id = str(blocker.id) if blocker is not None else (blocker_proposal_id or blocker_key)
         if str(blocker_id) in seen:
             continue
@@ -555,6 +574,15 @@ def inward_blockers_of(item: WorkItem) -> list[dict]:
         blockers.append({'blocker_id': blocker_id,
                           'blocker_status': blocker.status if blocker is not None else None})
     return blockers
+
+
+def _names_deleted_work_item(external_key, work_item_id) -> bool:
+    deleted = WorkItem.all_objects.filter(deleted_at__isnull=False)
+    if external_key and deleted.filter(external_key=external_key).exists():
+        return True
+    if work_item_id and _parse_uuid(work_item_id) and deleted.filter(id=work_item_id).exists():
+        return True
+    return False
 
 
 def _apply_status_change(item: WorkItem, new_status: str, actor: Optional[str],
@@ -733,6 +761,7 @@ def _release_beta_queue_outstanding(project: str) -> list[WorkItem]:
     custom_statuses = project_config.get_custom_statuses(project)
     delivered_children = WorkItemArtifact.objects.filter(
         artifact_type='pull_request', work_item__parent__project=project, work_item__parent__type='story',
+        work_item__deleted_at__isnull=True,
     ).values_list('work_item__parent_id', 'work_item__status').distinct()
     story_ids = {parent_id for parent_id, child_status in delivered_children
                  if status_vocabulary.baseline_of(child_status, custom_statuses) == 'done'}
@@ -1335,6 +1364,7 @@ def work_item_ids_recording_pull_request(project: str, reference: Optional[str])
         return []
     rows = WorkItemArtifact.objects.filter(
         artifact_type='pull_request', reference=normalized, work_item__project=project,
+        work_item__deleted_at__isnull=True,
     ).order_by('created_at', 'id').values_list('work_item_id', flat=True)
     return list(dict.fromkeys(str(row) for row in rows))
 
@@ -1359,6 +1389,9 @@ def resolve_work_items_for_reference(reference: str, *, message: Optional[str] =
     normalized = normalize_reference(reference)
     rows = WorkItemArtifact.objects.filter(
         artifact_type__in=ASSOCIATION_KINDS, reference=normalized,
+        # BF-042: a deleted item is not attributed anything; when only deleted
+        # items match, the reference is logged as unresolved below.
+        work_item__deleted_at__isnull=True,
     ).values_list('work_item_id', flat=True)
     work_item_ids = list(dict.fromkeys(str(row) for row in rows))
 
@@ -1655,7 +1688,8 @@ def _number_decision(work_item_id) -> None:
     """REQ-13: give the item a `records` link points to the next decision
     number, only where it has none. The caller holds
     `DECISION_NUMBER_LOCK_KEY` until its transaction ends."""
-    highest = WorkItem.objects.aggregate(highest=Max('decision_number'))['highest'] or 0
+    # BF-042: a deleted item keeps its number, so the series counts it.
+    highest = WorkItem.all_objects.aggregate(highest=Max('decision_number'))['highest'] or 0
     WorkItem.objects.filter(id=work_item_id, decision_number__isnull=True).update(decision_number=highest + 1)
 
 
@@ -2774,7 +2808,10 @@ def list_work_items_changed(cursor: Optional[str] = None, *, limit: int = 50) ->
         artifact_links = group(WorkItemArtifactLink.objects.filter(work_item_id__in=ids).order_by('position'),
                                lambda r: r.work_item_id)
         links: dict = {}
-        for link in WorkItemLink.objects.filter(Q(from_work_item_id__in=ids) | Q(to_work_item_id__in=ids)):
+        for link in WorkItemLink.objects.filter(Q(from_work_item_id__in=ids) | Q(to_work_item_id__in=ids)).filter(
+            # BF-042: a link whose other end is deleted is left out.
+            from_work_item__deleted_at__isnull=True, to_work_item__deleted_at__isnull=True,
+        ):
             for end in {link.from_work_item_id, link.to_work_item_id}:
                 if end in items:
                     links.setdefault(end, []).append(link)
@@ -2802,7 +2839,9 @@ def list_work_item_comments_changed(cursor: Optional[str] = None, *, limit: int 
     from .serializers import serialize_comment
 
     def build(ids):
-        rows = WorkItemComment.objects.filter(id__in=ids).select_related('work_item').order_by('id')
+        # BF-042: the comments of a deleted item are left out.
+        rows = WorkItemComment.objects.filter(id__in=ids, work_item__deleted_at__isnull=True) \
+            .select_related('work_item').order_by('id')
         return [{**serialize_comment(row), 'project': row.work_item.project} for row in rows]
 
     page = _enumerate_changed(cursor, limit, WorkItemComment, _changed_since, build)
@@ -2819,7 +2858,9 @@ def list_delivery_artifacts_changed(cursor: Optional[str] = None, *, limit: int 
     from .serializers import serialize_artifact, serialize_specification_link
 
     def build(ids):
-        rows = WorkItemArtifact.objects.filter(id__in=ids).select_related('work_item').order_by('id')
+        # BF-042: the delivery artifacts of a deleted item are left out.
+        rows = list(WorkItemArtifact.objects.filter(id__in=ids, work_item__deleted_at__isnull=True)
+                    .select_related('work_item').order_by('id'))
         specs = {s.work_item_id: s for s in WorkItemSpecificationLink.objects.filter(
             work_item_id__in={r.work_item_id for r in rows})}
         return [
@@ -2874,7 +2915,10 @@ def record_deletion(obj, *, actor: str) -> None:
     if isinstance(obj, WorkItemLink):
         survivors = [obj.from_work_item_id, obj.to_work_item_id]
     elif isinstance(obj, WorkItem):
-        survivors = []
+        # BF-042: a deleted work item keeps its row and its links, and every
+        # read leaves the links to it out, so each item at the other end of a
+        # link has changed: `/work-items/changes` returns it without the link.
+        survivors = _linked_work_item_ids(obj.id)
     else:
         survivors = [obj.work_item_id]
     if survivors:
@@ -2882,6 +2926,90 @@ def record_deletion(obj, *, actor: str) -> None:
     _write_outbox_event(
         project=project, event_type=RECORD_DELETED_EVENT_TYPE, work_item_id=work_item_id, payload=data,
     )
+
+
+def _linked_work_item_ids(work_item_id) -> list:
+    """The ids of the work items at the other end of any link to or from this
+    one, each once."""
+    from django.db.models import Q
+    ids = set()
+    for from_id, to_id in WorkItemLink.objects.filter(
+        Q(from_work_item_id=work_item_id) | Q(to_work_item_id=work_item_id),
+    ).values_list('from_work_item_id', 'to_work_item_id'):
+        ids.update((from_id, to_id))
+    ids.discard(work_item_id)
+    ids.discard(uuid.UUID(str(work_item_id)))
+    return list(ids)
+
+
+# ---------------------------------------------------------------------------
+# BF-042 — soft delete of a work item
+# ---------------------------------------------------------------------------
+#
+# The admin's delete marks a work item and keeps its row: the row has history,
+# decision links and pass records, which nothing may remove. These two
+# functions are the only code that writes `WorkItem.deleted_at`. Each runs in
+# its caller's transaction (they are atomic themselves) and refuses a second
+# identical call with a `ValidationError`, writing nothing.
+
+RECORD_RESTORED_EVENT_TYPE = 'work_item.record_restored'
+
+
+def _lock_any_work_item(work_item_id) -> WorkItem:
+    item = WorkItem.all_objects.select_for_update().filter(id=work_item_id).first()
+    if item is None:
+        raise ValidationError(f'Work item {work_item_id} does not exist')
+    return item
+
+
+@transaction.atomic
+def mark_work_item_deleted(work_item_id, *, actor: str) -> WorkItem:
+    """Mark the item deleted. In the same transaction: one history row for
+    `deleted_at`; `record_deletion`'s outbox row, which makes Memory remove the
+    item, its comments and its artifacts, and its stamp of every linked item;
+    the parent's rollup; and the release of the item's dependents, since a
+    deleted blocker no longer blocks. The caller has checked the refusals
+    (flights, children), which need the admin's selection."""
+    item = _lock_any_work_item(work_item_id)
+    if item.deleted_at is not None:
+        raise ValidationError(f'Work item "{item.display_name}" ({item.id}) is already deleted')
+    now = timezone.now()
+    item.deleted_at = now
+    item.save(update_fields=['deleted_at'])
+    _append_history(item.id, 'deleted_at', None, now.isoformat(), actor)
+    record_deletion(item, actor=actor)
+    if item.parent_id:
+        _recompute_parent_rollup(item.parent_id, actor)
+    _unblock_dependents(item.id, actor)
+    return item
+
+
+@transaction.atomic
+def restore_work_item(work_item_id, *, actor: str) -> WorkItem:
+    """Clear the mark. In the same transaction: one history row for
+    `deleted_at`; a stamp of the item (its own save), of its linked items, its
+    comments and its delivery artifacts, so every changed-since enumeration
+    returns them again; and one `work_item.record_restored` outbox row. A
+    parent that finished in the meantime is not reopened: no rollup runs."""
+    item = _lock_any_work_item(work_item_id)
+    if item.deleted_at is None:
+        raise ValidationError(f'Work item "{item.display_name}" ({item.id}) is not deleted')
+    previous = item.deleted_at
+    item.deleted_at = None
+    item.save(update_fields=['deleted_at'])
+    _append_history(item.id, 'deleted_at', previous.isoformat(), None, actor)
+    stamp = {'change_xid': models.F('change_xid')}
+    linked = _linked_work_item_ids(item.id)
+    if linked:
+        WorkItem.objects.filter(id__in=linked).update(**stamp)
+    WorkItemComment.objects.filter(work_item_id=item.id).update(**stamp)
+    WorkItemArtifact.objects.filter(work_item_id=item.id).update(**stamp)
+    _write_outbox_event(
+        project=item.project, event_type=RECORD_RESTORED_EVENT_TYPE, work_item_id=item.id,
+        payload={'recordClass': 'work_item', 'id': str(item.id), 'workItemId': str(item.id),
+                 'restoredBy': actor},
+    )
+    return item
 
 
 # ---------------------------------------------------------------------------

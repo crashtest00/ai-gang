@@ -243,6 +243,20 @@ def deletion_rows():
     return list(OutboxEvent.objects.filter(event_type=store.RECORD_DELETED_EVENT_TYPE).order_by('created_at'))
 
 
+class NoFlights:
+    """The admin reads ScrumMaster's flight records before it deletes a work
+    item (BF-042). This stand-in answers that none exist."""
+
+    def mget(self, keys):
+        return [None for _ in keys]
+
+
+@pytest.fixture
+def no_flights(monkeypatch):
+    from workitems import redis_client
+    monkeypatch.setattr(redis_client, 'get_client', lambda: NoFlights())
+
+
 def test_req07_admin_delete_of_a_comment_writes_an_outbox_row_and_deletes_the_comment(clean_db):
     client = admin_client('delete-comment-admin')
     item = make_work_item(project=PROJECT)
@@ -273,44 +287,38 @@ def test_req07_admin_delete_of_a_delivery_artifact_writes_an_outbox_row(clean_db
     assert row.payload['id'] == delivery['id']
 
 
-def test_req07_admin_delete_of_a_work_item_writes_an_outbox_row_naming_it(clean_db):
+def test_req07_admin_delete_of_a_work_item_writes_an_outbox_row_naming_it(clean_db, no_flights):
+    """BF-042: the delete marks the item and keeps its row, history and all."""
     client = admin_client('delete-item-admin')
     item = make_work_item(project=PROJECT)
     OutboxEvent.objects.all().delete()
-    from workitems.models import WorkItemHistory
-    # create_work_item records history, and history is append-only at the
-    # database, so a work item that has any cannot be deleted at all; the
-    # delete this row names is of one without.
-    with connection.cursor() as db:
-        db.execute('ALTER TABLE work_item_history DISABLE TRIGGER work_item_history_append_only')
-        try:
-            WorkItemHistory.objects.filter(work_item_id=item.id).delete()
-        finally:
-            db.execute('ALTER TABLE work_item_history ENABLE TRIGGER work_item_history_append_only')
 
     resp = client.post(f'/django-admin/workitems/workitem/{item.id}/delete/', {'post': 'yes'})
     assert resp.status_code == 302
     assert not WorkItem.objects.filter(id=item.id).exists()
+    assert WorkItem.all_objects.get(id=item.id).deleted_at is not None
 
     (row,) = deletion_rows()
     assert row.payload['recordClass'] == 'work_item'
     assert row.payload['id'] == str(item.id)
 
 
-def test_req07_the_outbox_row_and_the_delete_commit_or_roll_back_together(clean_db):
-    """The same-transaction claim, through the real admin path: a work item
-    that has history cannot be deleted (`work_item_history.work_item_id` is a
-    foreign key with no cascade, so the DELETE raises `IntegrityError`), the
-    failure comes AFTER `record_deletion` wrote its row inside the admin's
-    `transaction.atomic`, and the row rolls back with the delete."""
+def test_req07_the_outbox_row_and_the_delete_commit_or_roll_back_together(clean_db, no_flights, monkeypatch):
+    """The same-transaction claim, through the real admin path: a failure
+    that comes AFTER `record_deletion` wrote its row (here, in the release of
+    the item's dependents) rolls the row back with the mark."""
     client = admin_client('rollback-delete-admin')
     client.raise_request_exception = False
     item = make_work_item(project=PROJECT)
     OutboxEvent.objects.all().delete()
 
+    def fail(*args, **kwargs):
+        raise RuntimeError('after the outbox row')
+    monkeypatch.setattr(store, '_unblock_dependents', fail)
+
     resp = client.post(f'/django-admin/workitems/workitem/{item.id}/delete/', {'post': 'yes'})
-    assert resp.status_code == 500, 'the admin surfaces the database refusal as an unhandled error, not a message'
-    assert WorkItem.objects.filter(id=item.id).exists()
+    assert resp.status_code == 500
+    assert WorkItem.objects.filter(id=item.id).exists(), 'the mark rolled back'
     assert deletion_rows() == []
     assert not OutboxEvent.objects.filter(event_type=store.RECORD_DELETED_EVENT_TYPE).exists()
 
@@ -585,18 +593,14 @@ def test_req11_a_refused_delete_leaves_the_work_item_unstamped_and_not_re_enumer
     assert changed_ids(cursor) == set()
 
 
-def test_req11_a_deleted_work_item_stamps_no_other_work_item(clean_db):
-    """A deleted work item has no survivor (`survivors = []`): another work
-    item's `change_xid` is untouched and it is not re-enumerated."""
-    from workitems.models import WorkItemHistory
+def test_req11_a_deleted_work_item_stamps_its_linked_items_and_no_other(clean_db, no_flights):
+    """BF-042: a deleted work item keeps its links, and every read leaves them
+    out, so the items at their other ends have changed and are re-enumerated.
+    An unlinked item's `change_xid` is untouched, and the deleted item itself
+    is not enumerated."""
     client = admin_client('stamp-none-admin')
-    item, other = make_work_item(project=PROJECT), make_work_item(project=PROJECT)
-    with connection.cursor() as db:
-        db.execute('ALTER TABLE work_item_history DISABLE TRIGGER work_item_history_append_only')
-        try:
-            WorkItemHistory.objects.filter(work_item_id=item.id).delete()
-        finally:
-            db.execute('ALTER TABLE work_item_history ENABLE TRIGGER work_item_history_append_only')
+    item, linked, other = (make_work_item(project=PROJECT) for _ in range(3))
+    store.create_link(item.id, linked.id, 'relates-to', actor='tester')
     cursor = settled_cursor()
     xid_before = WorkItem.objects.get(id=other.id).change_xid
 
@@ -605,7 +609,7 @@ def test_req11_a_deleted_work_item_stamps_no_other_work_item(clean_db):
     assert not WorkItem.objects.filter(id=item.id).exists()
 
     assert WorkItem.objects.get(id=other.id).change_xid == xid_before
-    assert changed_ids(cursor) == set()
+    assert changed_ids(cursor) == {str(linked.id)}
 
 
 def test_req11_a_refused_bulk_delete_leaves_the_work_item_unstamped_and_not_re_enumerated(clean_db):

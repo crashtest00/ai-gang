@@ -319,7 +319,9 @@ def _reject_new_subtasks_without_criteria(parent_work_item_id, subtasks: list, v
         return
 
     keys = {_id_key(s.get('id')) for s in subtasks} - {None}
-    existing = {str(item_id) for item_id in WorkItem.objects.filter(id__in=keys).values_list('id', flat=True)}
+    # BF-042: a deleted item still holds its id, so its proposal is no new
+    # subtask to check here; `materialize_decomposition` refuses it by name.
+    existing = {str(item_id) for item_id in WorkItem.all_objects.filter(id__in=keys).values_list('id', flat=True)}
     keyed = jira_writer.keyed_proposal_ids(subtasks) if verdict == write_gate.PUSH else set()
 
     faults = []
@@ -551,6 +553,9 @@ def _record_decomposition(project: str, parent_work_item_id, subtasks: list[dict
         for proposal in subtasks:
             existing = store.get_work_item(proposal['id'])
             if existing is None:
+                # BF-042: an id a deleted item holds is refused, with a
+                # message that says so, before anything is written.
+                store.refuse_identity_of_deleted_item(proposal['id'], what='materializeDecomposition')
                 continue
             if _id_key(existing.parent_id) != _id_key(parent_work_item_id):
                 raise MaterializationExistingItemError(proposal['id'])

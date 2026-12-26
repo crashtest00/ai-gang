@@ -177,6 +177,22 @@ class GatedAdminMixin:
             super().delete_queryset(request, queryset)
 
 
+def _parents_first(items: list) -> list:
+    """The selection with every item after any of its ancestors that is also
+    selected. A deleted parent is then gone before its children are marked, so
+    a child's delete does not roll the parent up to a new status first."""
+    selected = {obj.id: obj for obj in items}
+
+    def depth(obj) -> int:
+        level, seen, parent_id = 0, set(), obj.parent_id
+        while parent_id in selected and parent_id not in seen:
+            seen.add(parent_id)
+            level += 1
+            parent_id = selected[parent_id].parent_id
+        return level
+    return sorted(items, key=depth)
+
+
 def _raise_as_form_error(err: Exception):
     """store.py's own exceptions (ValidationError, AssignmentRejectedError,
     DependencyGateError, write_gate.WriteGateRejectedError) all carry a
@@ -366,6 +382,21 @@ class AssignedToMeFilter(admin.SimpleListFilter):
         if self.value() == 'yes':
             return queryset.filter(assignee_user=request.user)
         return queryset
+
+
+class DeletedFilter(admin.SimpleListFilter):
+    """BF-042: the list hides a deleted work item by default; "Deleted" shows
+    only the deleted ones, which is where an operator finds one to restore."""
+    title = 'Deleted'
+    parameter_name = 'deleted'
+
+    def lookups(self, request, model_admin):
+        return [('yes', 'Deleted')]
+
+    def queryset(self, request, queryset):
+        if self.value() == 'yes':
+            return queryset.filter(deleted_at__isnull=False)
+        return queryset.filter(deleted_at__isnull=True)
 
 
 # ---------------------------------------------------------------------------
@@ -573,7 +604,8 @@ class AdmissionPageLinkFilter(admin.SimpleListFilter):
 class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
     list_display = ('display_name', 'type', 'project', 'status', 'assignee_agent_id', 'assignee_user', 'priority',
                     'external_key', 'updated_at')
-    list_filter = (AssignedToMeFilter, 'project', 'type', 'status', AdmissionPageLinkFilter)
+    list_filter = (AssignedToMeFilter, DeletedFilter, 'project', 'type', 'status', AdmissionPageLinkFilter)
+    actions = ['restore_selected']
     list_select_related = ('assignee_user',)
     search_fields = ('=id', 'external_key', 'display_name', 'description')
     readonly_fields = ('created_at', 'updated_at')
@@ -644,6 +676,128 @@ class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
             return [i for i in self.inlines
                     if i not in (WorkItemStoryDetailInline, WorkItemReleaseDetailInline, WorkItemSpecificationLinkInline)]
         return self.inlines
+
+    # ------------------------------------------------------------------
+    # BF-042: the delete marks the item and keeps its row
+    # ------------------------------------------------------------------
+
+    def get_queryset(self, request):
+        # Every row, deleted ones included: `DeletedFilter` decides what the
+        # list shows, and a deleted item's page must still open.
+        queryset = WorkItem.all_objects.get_queryset()
+        ordering = self.get_ordering(request)
+        return queryset.order_by(*ordering) if ordering else queryset
+
+    def has_change_permission(self, request, obj=None):
+        # A deleted item's page opens read-only, with its history and comments.
+        if obj is not None and obj.deleted_at is not None:
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and obj.deleted_at is not None:
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def get_inline_instances(self, request, obj=None):
+        instances = super().get_inline_instances(request, obj)
+        if obj is not None and obj.deleted_at is not None:
+            for inline in instances:
+                inline.has_add_permission = lambda *args, **kwargs: False
+                inline.has_change_permission = lambda *args, **kwargs: False
+                inline.has_delete_permission = lambda *args, **kwargs: False
+        return instances
+
+    def get_deleted_objects(self, objs, request):
+        """Django's confirmation page lists each related row as "will be
+        deleted", and it refuses outright on the `PROTECT` keys of decision
+        links and pass records. Nothing but the work items changes, so the
+        page names only them."""
+        objs = list(objs)
+        named = [f'{WorkItem._meta.verbose_name.capitalize()}: {obj}' for obj in objs]
+        model_count = {WorkItem._meta.verbose_name_plural: len(objs)} if objs else {}
+        perms_needed = set() if self.has_delete_permission(request) else {WorkItem._meta.verbose_name}
+        return named, model_count, perms_needed, []
+
+    def delete_model(self, request, obj):
+        """Marks the item deleted (`store.mark_work_item_deleted`), which also
+        writes `store.record_deletion`'s outbox row and stamps; it never calls
+        Django's delete."""
+        self._mark_deleted(request, [obj], 'deleting this row')
+
+    def delete_queryset(self, request, queryset):
+        """The bulk form of `delete_model`. One refused item refuses the whole
+        selection, and nothing is marked."""
+        self._mark_deleted(request, list(queryset),
+                           'deleting the selected rows (the whole selection is refused)')
+
+    def _mark_deleted(self, request, items, what: str) -> None:
+        for obj in items:
+            self._refuse_if_not_recorded(obj, what)
+        problems = self._delete_refusals(items)
+        if problems:
+            raise DjangoValidationError(problems)
+        actor = _actor(request)
+        with transaction.atomic():
+            for obj in _parents_first(items):
+                try:
+                    store.mark_work_item_deleted(obj.id, actor=actor)
+                except store.ValidationError as err:
+                    _raise_as_form_error(err)
+
+    @staticmethod
+    def _delete_refusals(items) -> list[str]:
+        """Why these items cannot be deleted together; empty when they can.
+        An item in flight must be cancelled first, and when a project's flight
+        records cannot be read, its items are refused for that reason. An item
+        with a child that is not deleted is refused, unless the child is in the
+        same selection. An item that is only held may be deleted: ScrumMaster
+        drops the hold when Core no longer returns the item."""
+        problems = []
+        by_project: dict[str, list[WorkItem]] = {}
+        for obj in items:
+            by_project.setdefault(obj.project, []).append(obj)
+        for project, members in by_project.items():
+            try:
+                flights, _holds = read_admission_records(project)
+            except AdmissionRecordsUnreadable:
+                names = ', '.join(f'"{obj.display_name}"' for obj in members)
+                problems.append(f'The in-flight records of project {project} cannot be read, so it cannot be '
+                                f'shown that {names} is not in flight. Nothing was deleted.')
+                continue
+            in_flight = {_canonical_id(_record_id(key, _as_dict(record))) for key, record in flights.items()}
+            for obj in members:
+                if str(obj.id) in in_flight:
+                    problems.append(f'Work item "{obj.display_name}" ({obj.id}) is in flight. Cancel the work '
+                                    'first, then delete it. Nothing was deleted.')
+        selected = {obj.id for obj in items}
+        children = WorkItem.objects.filter(parent_id__in=selected).exclude(id__in=selected).order_by('created_at')
+        named: dict = {}
+        for child in children:
+            named.setdefault(child.parent_id, []).append(f'"{child.display_name}" ({child.id})')
+        for obj in items:
+            if obj.id in named:
+                problems.append(f'Work item "{obj.display_name}" ({obj.id}) has children that are not deleted: '
+                                f'{", ".join(named[obj.id])}. Delete them first, or select them too. '
+                                'Nothing was deleted.')
+        return problems
+
+    @admin.action(permissions=['change'], description='Restore the selected deleted work items')
+    def restore_selected(self, request, queryset):
+        """BF-042: clears the mark (`store.restore_work_item`). The same
+        refusal in a mode where Core does not own work items applies, and one
+        refused item refuses the whole selection."""
+        items = list(queryset)
+        for obj in items:
+            self._refuse_if_not_recorded(obj, 'restoring the selected rows (the whole selection is refused)')
+        actor = _actor(request)
+        with transaction.atomic():
+            for obj in items:
+                try:
+                    store.restore_work_item(obj.id, actor=actor)
+                except store.ValidationError as err:
+                    _raise_as_form_error(err)
+        self.message_user(request, f'Restored {len(items)} work item(s).', messages.SUCCESS)
 
     def get_readonly_fields(self, request, obj=None):
         """canonical-delivery-state.md REQ-09 — the 2026-09-07 Jira-mode

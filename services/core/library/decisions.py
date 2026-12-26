@@ -136,7 +136,8 @@ def _decision_bodies(items: list[WorkItem]) -> list[dict]:
     # The first created record task, then the lower id.
     task_of = {}
     for link in (WorkItemLink.objects
-                 .filter(to_work_item_id__in=ids, link_type=store.RECORDS_LINK_TYPE)
+                 .filter(to_work_item_id__in=ids, link_type=store.RECORDS_LINK_TYPE,
+                         from_work_item__deleted_at__isnull=True)  # BF-042: no link from a deleted item
                  .select_related('from_work_item').order_by('from_work_item__created_at', 'from_work_item_id')):
         task_of.setdefault(link.to_work_item_id, link.from_work_item)
     # The tasks are read before their history and the comments, so an answer
@@ -156,7 +157,9 @@ def _decision_bodies(items: list[WorkItem]) -> list[dict]:
 
     bodies = []
     for item, shared in zip(items, library_work_items(items)):
-        task = task_of[item.id]
+        task = task_of.get(item.id)
+        if task is None:
+            continue  # BF-042: every record task of this decision is deleted, so it is no decision now.
         moved = answered_at.get(task.id)
         answers = [] if moved is None else [
             comment for comment in comments.get(item.id, [])
@@ -189,7 +192,8 @@ def _decision_bodies(items: list[WorkItem]) -> list[dict]:
 
 def _decision_body(decision_id) -> dict | None:
     items = list(decision_state.decisions().select_related('assignee_user').filter(id=decision_id))
-    return _decision_bodies(items)[0] if items else None
+    bodies = _decision_bodies(items) if items else []
+    return bodies[0] if bodies else None
 
 
 def _selection(request) -> dict:
@@ -352,9 +356,13 @@ def _repeated(put: dict, caller) -> JsonResponse | None:
     same caller put the same content, else 409. None when the id is free. The
     assignee compared is the one the decision was put to, so a reassignment
     since then does not turn a repeat into a conflict."""
-    item = WorkItem.objects.filter(id=put['id']).first()
+    item = WorkItem.all_objects.filter(id=put['id']).first()
     if item is None:
         return None
+    if item.deleted_at is not None:
+        # BF-042: a deleted item keeps its row, so its id stays taken.
+        raise Refused(409, 'DECISION_EXISTS', 'This id belongs to a deleted work item. '
+                                              'Restore it in the admin, or use another id.')
     first_assignee = (WorkItemHistory.objects.filter(work_item_id=item.id, field='assignee_user')
                       .order_by('occurred_at').values_list('new_value', flat=True).first())
     same = ((_put_by(item.id), item.project, first_assignee, item.display_name, item.description)

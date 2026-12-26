@@ -210,10 +210,10 @@ def test_req12_the_rows_are_not_editable_inline_either(decision_db):
         assert not inline.has_delete_permission(None)
 
 
-def test_req06_the_admin_delete_of_a_linked_work_item_is_refused(decision_db):
+def test_req06_the_admin_delete_of_a_linked_work_item_keeps_its_row_and_link(decision_db):
     """REQ-06's last Acceptance clause through the admin's own delete (admin.py
-    `delete_model`): the work item has no history, so only the PROTECT foreign
-    key is in the way."""
+    `delete_model`), which marks the item and keeps its row (BF-042): the
+    decision record still names it."""
     give_second_factor(get_user_model().objects.create_superuser('root', 'root@example.com', 'password123'))
     client = Client()
     assert client.login(username='root', password='password123')
@@ -221,7 +221,6 @@ def test_req06_the_admin_delete_of_a_linked_work_item_is_refused(decision_db):
                                    status='proposed')
     send(decision_payload(workItemIds=[str(item.id)]))
 
-    page = client.get(f'/django-admin/workitems/workitem/{item.id}/delete/')
-    assert 'protected' in page.content.decode().lower() or 'cannot delete' in page.content.decode().lower()
     client.post(f'/django-admin/workitems/workitem/{item.id}/delete/', {'post': 'yes'})
-    assert WorkItem.objects.filter(id=item.id).exists()
+    assert WorkItem.all_objects.get(id=item.id).deleted_at is not None
+    assert DecisionWorkItem.objects.filter(work_item_id=item.id).exists()

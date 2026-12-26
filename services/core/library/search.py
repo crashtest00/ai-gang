@@ -122,12 +122,14 @@ WITH item_text AS MATERIALIZED (
     LEFT JOIN work_item_story_detail story ON story.work_item_id = item.id
     LEFT JOIN (SELECT work_item_id, string_agg(body, chr(10)) AS bodies
                FROM work_item_comment GROUP BY work_item_id) comments ON comments.work_item_id = item.id
+    WHERE item.deleted_at IS NULL
 ), ranked AS (
     SELECT item.id, item.external_key, item.display_name, item.type, item.status, item.project, item.updated_at,
            CASE WHEN item.id::text = %s OR lower(item.external_key COLLATE "C") = %s THEN 0
                 WHEN {name_holds_every_word} THEN 1
                 WHEN {body_holds_every_word} THEN 2 END AS matched
     FROM work_item item JOIN item_text ON item_text.id = item.id
+    WHERE item.deleted_at IS NULL
 ), grouped AS (
     SELECT ranked.*, id IN ({decisions}) AS is_decision, id IN ({open_decisions}) AS is_open
     FROM ranked WHERE matched IS NOT NULL

@@ -20,6 +20,14 @@ from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 
 
+class LiveWorkItemManager(models.Manager):
+    """BF-042: the work items that are not marked deleted. `WorkItem.objects`
+    is this manager, so every read through it leaves a deleted item out."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(deleted_at__isnull=True)
+
+
 class WorkItem(models.Model):
     """Canonical identity, status, assignment,
     and write-scope. `id` is NEVER minted by this service — it is the
@@ -82,6 +90,18 @@ class WorkItem(models.Model):
     # `store.create_link`, for the item a `records` link points to, and in
     # migration 0021. It never changes afterwards.
     decision_number = models.PositiveIntegerField(null=True, blank=True, unique=True, editable=False)
+
+    # BF-042: when the admin marked the item deleted, NULL while it is not.
+    # The row stays; only `store.mark_work_item_deleted` and
+    # `store.restore_work_item` write this column.
+    deleted_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    # The order matters. Django takes the first manager declared as the
+    # model's default manager, which its admin, its related managers and its
+    # uniqueness checks use, so they still see every row. `objects` leaves a
+    # deleted item out, and every other read goes through it.
+    all_objects = models.Manager()
+    objects = LiveWorkItemManager()
 
     class Meta:
         db_table = 'work_item'
