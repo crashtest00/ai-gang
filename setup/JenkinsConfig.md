@@ -31,6 +31,25 @@ which reads `JIRA_URL`, `JIRA_EMAIL` and `JIRA_TOKEN` from
 - [ ] `docker ps | grep jenkins` shows container running
 - [ ] UI reachable at `http://localhost:8080`
 
+### Docker Compose inside Jenkins
+
+The image carries the Docker Compose plugin, so `docker compose` works in builds. `jenkins/Dockerfile` installs one fixed release (`COMPOSE_VERSION`) in `/usr/local/lib/docker/cli-plugins`, after it checks the download against the SHA-256 written beside the version. It does this for amd64 and arm64 only. The build stops on a checksum that does not match or on any other architecture.
+
+A Jenkins that is already running gets the plugin only when its image is rebuilt and its container recreated:
+
+```bash
+docker compose -f jenkins/docker-compose.yml build
+(set -o allexport; source ~/vertair/.env; set +o allexport
+ docker compose -f jenkins/docker-compose.yml up -d)
+docker compose -f jenkins/docker-compose.yml exec -u jenkins jenkins docker compose version
+```
+
+The second command loads `~/vertair/.env` first, because the compose file takes Jenkins' credentials from the calling shell.
+
+Until then, Source's `Jenkinsfile` skips the five engine tests that need Compose and prints a `SKIPPED:` line.
+
+- [ ] `docker compose version` prints the version in `jenkins/Dockerfile`
+
 ---
 
 ## 2. Plugins
@@ -248,7 +267,7 @@ A failed build publishes one `pipeline_retry` message. Core resolves each pull r
 - **An added stage must name itself.** Its first step is `script { env.CURRENT_STAGE = '<name>' }`. Without that line, the message names the stage before it.
 - **The start-time file.** `jenkins/init.groovy.d/00-record-start-time.groovy` writes the time the Jenkins process started, in milliseconds, to `vertair-started-at` in the Jenkins home (`/var/jenkins_home`). It does so at every start. The build file compares that time with the build's own start. When the file is missing, no build is marked for a restart.
 - **A build that never reached its failure steps.** `jenkins/init.groovy.d/pipeline-load-failure.groovy` publishes the message for it. It covers a Jenkinsfile that does not compile, which is not marked, and a pull-request build that a restart ended, which is marked. It publishes nothing for a build that a person aborted, or for a build whose console shows that the failure steps began. For each failed pull-request build, the Jenkins log has a line with the build's name that says `published pipeline_retry` or `published nothing` and why.
-- **How a changed script reaches Jenkins.** The image holds the scripts of `jenkins/init.groovy.d/` under names that end in `.override`. The image's start script copies such a file over the one in the Jenkins home, without the ending, at every start. So rebuild the image and recreate the container: `docker compose -f jenkins/docker-compose.yml build`, then `docker compose -f jenkins/docker-compose.yml up -d`. An edit made inside the Jenkins home is lost at the next start.
+- **How a changed script reaches Jenkins.** The image holds the scripts of `jenkins/init.groovy.d/` under names that end in `.override`. The image's start script copies such a file over the one in the Jenkins home, without the ending, at every start. So rebuild the image and recreate the container: `docker compose -f jenkins/docker-compose.yml build`, then `(set -o allexport; source ~/vertair/.env; set +o allexport; docker compose -f jenkins/docker-compose.yml up -d)`. Without the variables of that file, Jenkins starts with empty credentials. An edit made inside the Jenkins home is lost at the next start.
 - **How an existing project gets the new build file.** Its Jenkinsfile is its own copy, so bring the changes from `setup/Jenkinsfile.template` into it. Until then its failed builds send the older message, which stays valid and is not marked.
 
 ### Infrastructure failure → one more build (`pull-request-rebuild` job)

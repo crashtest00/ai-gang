@@ -25,6 +25,35 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     && apt-get update && apt-get install -y gh \
     && rm -rf /var/lib/apt/lists/*
 
+# Docker Compose plugin, so `docker compose` works in builds (the engine's
+# tests run `docker compose config`). One fixed release, for this machine's
+# architecture. Both checksums come from that release's own checksums.txt
+# (https://github.com/docker/compose/releases/download/v5.8.1/checksums.txt).
+# Move the version and both checksums together. It goes in the system-wide
+# plugin directory, which the docker CLI searches for every user, so the
+# `jenkins` user gets it too.
+ARG COMPOSE_VERSION=v5.8.1
+ARG COMPOSE_SHA256_AMD64=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+ARG COMPOSE_SHA256_ARM64=e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce
+RUN set -eu; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) compose_arch=x86_64;  compose_sha256="$COMPOSE_SHA256_AMD64" ;; \
+      arm64) compose_arch=aarch64; compose_sha256="$COMPOSE_SHA256_ARM64" ;; \
+      *) echo "Docker Compose: no pinned checksum for architecture '$arch' (only amd64 and arm64)" >&2; exit 1 ;; \
+    esac; \
+    plugin_dir=/usr/local/lib/docker/cli-plugins; \
+    mkdir -p "$plugin_dir"; \
+    curl -fsSL -o /tmp/docker-compose \
+      "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-${compose_arch}"; \
+    if ! echo "${compose_sha256}  /tmp/docker-compose" | sha256sum -c -; then \
+      echo "Docker Compose ${COMPOSE_VERSION} for ${compose_arch}: SHA-256 does not match ${compose_sha256}" >&2; \
+      rm -f /tmp/docker-compose; exit 1; \
+    fi; \
+    install -m 0755 /tmp/docker-compose "$plugin_dir/docker-compose"; \
+    rm -f /tmp/docker-compose; \
+    gosu jenkins docker compose version
+
 # Node.js — per-project Jenkinsfiles run `npm ci`/`npm run build` directly on
 # this controller (agent any, no separate build agent), so it needs its own
 # Node toolchain. Version 22 matches Docker Templates/Dockerfile-node.template.
