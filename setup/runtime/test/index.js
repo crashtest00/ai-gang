@@ -12,3 +12,4 @@ import './sides.test.js';
 import './tool-results.test.js';
 import './checkout.test.js';
 import './trees.test.js';
+import './verifier-user.test.js';

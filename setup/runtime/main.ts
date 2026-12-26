@@ -29,6 +29,7 @@ import { createLoop } from './loop.ts';
 import { createQueue } from './queue.ts';
 import { checkLeftTrees, removeEndedTrees, treesRoot } from './trees.ts';
 import { endLeftTurn } from './turn.ts';
+import { checkVerifierUser } from './verifier-user.ts';
 
 const require = createRequire(import.meta.url);
 const { createClient } = require('redis');
@@ -140,6 +141,9 @@ async function main() {
   // both before the first consumer starts.
   if (checkoutDir() && !fs.existsSync(treesRoot())) {
     console.error(`[runtime] There is no trees directory at ${treesRoot()}: every writer of this project fails until its compose file mounts one`);
+  }
+  if (checkoutDir()) {
+    await checkVerifierUser().catch(err => console.error(`[runtime] Every verifier of this project fails: ${err.message}`));
   }
   const passOverTrees = () => removeEndedTrees({ core, holder: `${holder}/trees`, leaseTtlMs: config.leaseTtlMs, stopping: () => stopping });
   await checkLeftTrees();

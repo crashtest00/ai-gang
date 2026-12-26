@@ -10,7 +10,8 @@
 // Any other step, `run-shell` included, is a read-only verifier. It runs in a
 // snapshot of the checkout with no remote configured, and its environment
 // carries no repository credential, so a file its shell changes stays in the
-// snapshot and it cannot push. The snapshot is made at the commit the
+// snapshot and it cannot push. Its session runs as a user of its own, to which
+// the snapshot belongs (setup/runtime/verifier-user.ts). The snapshot is made at the commit the
 // dispatch block's `Pin` names, fetched from the project's remote into the
 // checkout with the runtime's own credential, or, with no `Pin`, at the tip
 // of the remote's development branch, `dev`, as it is now (Writer Working
@@ -20,13 +21,12 @@
 // snapshot: in the PM Agents container, whose sessions run through its
 // launcher (services/pm-agents/Dockerfile: "No project checkout at
 // /workspace"), and wherever the checkout directory does not exist.
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Launch } from './launch.ts';
-import { threadDir } from './thread-dir.ts';
+import { asVerifier, checkObjects, makeTurnDirs, removeTurnFiles } from './verifier-user.ts';
 
 const run = promisify(execFile);
 
@@ -161,39 +161,47 @@ async function pinnedCommit(checkout: string, pin: string): Promise<string> {
 
 export interface Snapshot {
   dir: string;
+  // The turn's home directory, beside the snapshot.
+  home: string;
   commit: string;
-  remove(): void;
+  // Removes both as the verifier's user, and what the turn wrote in the
+  // `state/` of its dispatch directory.
+  remove(dispatchDir?: string): Promise<void>;
 }
 
 // A repository of the verifier's own, in its thread's directory, checked out
 // at the commit and with no remote. It borrows the checkout's objects
 // through git's alternates, so nothing is copied, and anything written in it
-// stays in it.
-export async function makeSnapshot(checkout: string, threadId: string, pin: string | null): Promise<Snapshot> {
+// stays in it. The fetch is the runtime's, which holds the credential; the
+// repository is made as the verifier's user, whose group `gid` names, so it
+// belongs to that user.
+export async function makeSnapshot(checkout: string, threadId: string, pin: string | null, gid: number): Promise<Snapshot> {
   if (!pin) await fetchCheckout(checkout);
   const commit = pin
     ? await pinnedCommit(checkout, pin)
     : await git(checkout, ['rev-parse', '--verify', 'refs/remotes/origin/dev^{commit}']);
   const objects = await objectStore(checkout);
-  const dir = path.join(threadDir(threadId).dir, 'snapshots', crypto.randomUUID());
-  const remove = () => fs.rmSync(dir, { recursive: true, force: true });
+  await checkObjects(objects);
+  const { dir, home } = await makeTurnDirs(threadId, gid);
+  const remove = (dispatchDir?: string) => removeTurnFiles(dispatchDir ?? null, [dir, home]);
+  const own = (...args: string[]) => asVerifier(['git', '-C', dir, ...args], home);
   try {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
-    await git(dir, ['init', '--quiet']);
-    fs.writeFileSync(path.join(dir, '.git', 'objects', 'info', 'alternates'), `${objects}\n`);
-    await git(dir, ['checkout', '--quiet', '--detach', commit]);
-    const remotes = await git(dir, ['remote']);
+    await own('init', '--quiet');
+    await asVerifier(['sh', '-c', 'echo "$1" > "$2"', 'sh', objects, path.join(dir, '.git', 'objects', 'info', 'alternates')]);
+    await own('checkout', '--quiet', '--detach', commit);
+    const remotes = await own('remote');
     if (remotes) throw new Error(`the snapshot has a remote: ${remotes}`);
   } catch (err) {
-    remove();
+    await remove();
     throw err;
   }
-  return { dir, commit, remove };
+  return { dir, home, commit, remove };
 }
 
-// A verifier's environment: the runtime's, without the repository credential.
+// A verifier's environment: the runtime's, without the repository credential
+// and without the directory of every agent's Memory credential.
 export function verifierEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
   const out = { ...env };
-  for (const name of REPOSITORY_CREDENTIALS) delete out[name];
+  for (const name of [...REPOSITORY_CREDENTIALS, 'VERTAIR_MEMORY_TOKEN_DIR']) delete out[name];
   return out;
 }

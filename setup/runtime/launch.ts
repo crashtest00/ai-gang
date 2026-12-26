@@ -192,8 +192,12 @@ export function removeHomeSkills(home: string = os.homedir()): void {
 // this variable names (services/pm-agents/session), by sudo; this process's
 // own user, which may run the launcher as each agent, never runs a session.
 // Without the variable, as in every project container, the harness starts
-// directly.
-export function sessionCommand(launch: Launch, launcher: string = process.env.VERTAIR_SESSION_LAUNCHER || ''): { file: string; args: string[] } {
+// directly, or, for a verifier, behind `prefix`, which starts it as the
+// verifier's own user (setup/runtime/verifier-user.ts).
+export function sessionCommand(
+  launch: Launch, launcher: string = process.env.VERTAIR_SESSION_LAUNCHER || '', prefix: string[] = [],
+): { file: string; args: string[] } {
+  if (prefix.length) return { file: prefix[0], args: [...prefix.slice(1), 'claude', ...launch.args] };
   if (!launcher) return { file: 'claude', args: launch.args };
   return { file: 'sudo', args: ['-n', '-u', launch.agentId, '--', launcher, 'claude', ...launch.args] };
 }

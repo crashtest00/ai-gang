@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { extractPrompt, launchWithSkills, readToolTable, removeHomeSkills, sessionCommand, sessionLaunch } from '../launch.ts';
+import { verifierPrefix } from '../verifier-user.ts';
 
 const TABLE = readToolTable();
 const TOOLS = Object.keys(TABLE);
@@ -100,6 +101,13 @@ test('REQ-06: the session command runs the harness directly, or through the PM A
   const viaLauncher = sessionCommand(launch, '/usr/local/bin/session');
   assert.equal(viaLauncher.file, 'sudo');
   assert.deepEqual(viaLauncher.args, ['-n', '-u', 'backend-agent', '--', '/usr/local/bin/session', direct.file, ...launch.args]);
+});
+
+test('Pull Request Verification REQ-11: a verifier\'s command names its own user, home and search path before the harness, and nothing else', () => {
+  const launch = sessionLaunch(block(), TABLE);
+  const { file, args } = sessionCommand(launch, '', verifierPrefix('/tmp/turn.home', '/snapshot/bin:/usr/bin'));
+  assert.equal(file, 'sudo');
+  assert.deepEqual(args, ['-n', '-u', 'verifier', '--', 'env', 'HOME=/tmp/turn.home', 'PATH=/snapshot/bin:/usr/bin', sessionCommand(launch, '').file, ...launch.args]);
 });
 
 test('extractPrompt joins a message\'s text parts, and answers null without one', () => {
