@@ -86,6 +86,13 @@ jobs:
   - script: |
       pipelineJob('release-candidate') {
         description('Triggered by ScrumMaster when a Release work item is created and beta\'s queue is confirmed clean. Pins beta\'s HEAD as the candidate SHA, cuts release/<sha>, opens the release/<sha> → prod PR, and stands up a private SHA-pinned preview container on the Beta VM.')
+        // One cut at a time (Release in Vertair REQ-03): a trigger that is
+        // delivered twice finds the first build's result. The limit is a property
+        // of the job, because an option in the pipeline's own script applies only
+        // after a build has read it. A waiting build is not dropped.
+        properties {
+          disableConcurrentBuilds { abortPrevious(false) }
+        }
         triggers {
           genericTrigger {
             token('release-candidate')
@@ -114,29 +121,42 @@ jobs:
                   stage('Pin candidate SHA') {
                     steps {
                       sh '/opt/vertair/jenkins/scripts/checkout-project.sh "$PROJECT_NAME" origin/beta "$PROJECT_DIR"'
+                      // The script pins the commit that Beta runs and sends Core the facts
+                      // of the cut. Core decides, and names the candidate. Every later
+                      // stage runs only on the decision "cut". Any other decision ends
+                      // this build as a success, so the failure comment is not posted.
                       dir("^${PROJECT_DIR}") {
                         script {
-                          env.CANDIDATE_SHA = sh(script: 'git rev-parse origin/beta', returnStdout: true).trim()
-                          env.BUILD_IDENTIFIER = "^${PROJECT_NAME}-^${env.CANDIDATE_SHA.take(7)}-^${env.BUILD_NUMBER}"
+                          def output = sh(
+                            script: '/opt/vertair/jenkins/scripts/release-cut.sh cut "$WORK_ITEM_ID"',
+                            returnStdout: true
+                          ).trim()
+                          def values = [:]
+                          output.readLines().each { line ->
+                            def parts = line.split('=', 2)
+                            if (parts.length == 2) { values[parts[0]] = parts[1] }
+                          }
+                          env.CUT_DECISION = values.DECISION
+                          if (env.CUT_DECISION == 'cut') {
+                            env.CANDIDATE_SHA = values.CANDIDATE_SHA
+                            env.BUILD_IDENTIFIER = "^${PROJECT_NAME}-^${env.CANDIDATE_SHA.take(7)}-^${env.BUILD_NUMBER}"
+                          } else {
+                            echo "Core answered '^${env.CUT_DECISION}' for release ^${WORK_ITEM_ID}, so nothing is cut."
+                          }
                         }
                       }
                     }
                   }
                   stage('Cut release/<sha> and open the frozen PR') {
+                    when { expression { return env.CUT_DECISION == 'cut' } }
                     steps {
                       dir("^${PROJECT_DIR}") {
-                        sh """
-                          git checkout -B release/^${CANDIDATE_SHA} ^${CANDIDATE_SHA}
-                          git push origin release/^${CANDIDATE_SHA}
-                          gh pr create --base prod --head release/^${CANDIDATE_SHA} \\
-                            --title "Release ^${WORK_ITEM_ID}: release/^${CANDIDATE_SHA}" \\
-                            --body "Frozen release candidate for ^${WORK_ITEM_ID}. Do not push further commits to this branch — it is pinned to ^${CANDIDATE_SHA}." \\
-                            || echo "PR already open for release/^${CANDIDATE_SHA}"
-                        """
+                        sh '/opt/vertair/jenkins/scripts/release-cut.sh open-pr "$WORK_ITEM_ID" "$CANDIDATE_SHA"'
                       }
                     }
                   }
                   stage('Deploy SHA-pinned preview to the Beta VM') {
+                    when { expression { return env.CUT_DECISION == 'cut' } }
                     steps {
                       // Reuses the image already built and tested on the Beta VM for this SHA —
                       // no rebuild. Runs over the restricted deploy key (the deploy-ssh-key
@@ -155,6 +175,7 @@ jobs:
                     }
                   }
                   stage('Trigger native validation build') {
+                    when { expression { return env.CUT_DECISION == 'cut' } }
                     steps {
                       // Supplementary to the web preview above — no-ops (STATUS=skipped)
                       // for a non-desktop project and never fails this
@@ -177,6 +198,7 @@ jobs:
                     }
                   }
                   stage('Report candidate back to the release') {
+                    when { expression { return env.CUT_DECISION == 'cut' } }
                     steps {
                       script {
                         // One call, store.report_release_candidate, and core decides the
