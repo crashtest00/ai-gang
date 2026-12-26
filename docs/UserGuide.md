@@ -503,6 +503,16 @@ into the admin and grant the permissions they need. Core has no signup,
 email or password-reset page: an operator creates users and resets
 passwords.
 
+**Let a person accept stories.** Only an active member of the group
+`assignable-users` can accept a finished story or send it back. The
+account that startup creates is not in the group, and an administrator
+needs the group too. To add an account, open it under **Authentication and
+Authorization → Users** in the admin, and add `assignable-users` under
+**Groups**. A person who is not an administrator also needs the permission
+**Artifacts | artifact | Can change artifact** (`artifacts.change_artifact`)
+under **User permissions**. That is the only permission the check asks
+for. Keep every account that an agent session uses out of the group.
+
 **Enrol.** A new person's first login leads to enrolment, as described under
 "Writing your first story". The password alone leaves the admin closed.
 
@@ -693,6 +703,8 @@ moves the story to `in-review`, where it waits for you to accept it.
 Open the story, and its card shows the acceptance view. Read each
 criterion with the check's verdict, then accept the story or send it back.
 Only that acceptance moves a delivered story to `done`.
+To accept, your account must be in the group `assignable-users` (see
+[Accounts](#accounts)).
 
 A failed check creates a subtask "Fix story check: <story>" for an agent,
 at most two for one story. A pull request's own check works the same way:

@@ -200,7 +200,7 @@ status onto. ScrumMaster's own vocabulary is the canonical one — `backlog`,
 | `In Progress`  | Agent actively working                                                            |
 | `Blocked`      | Agent waiting for human clarification — note: also reflected in the Blocked field |
 | `In Review`    | A story whose story check passed on Beta (with an external tracker: a story whose subtasks are all delivered), or any other item delivered to beta (canonical `in-review`), awaiting human review |
-| `Done`         | A subtask delivered to beta (set by `core`), or any other item accepted after review on beta (a human's move) |
+| `Done`         | A subtask delivered to beta (set by `core`), a delivered story that a human accepted in the acceptance view, or any other item that a human moved after review on beta |
 
 ### Story checks and pull request checks
 

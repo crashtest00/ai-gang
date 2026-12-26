@@ -581,7 +581,8 @@ End-to-end verification after setup is complete.
       Beta VM redeploys automatically — no Jira transition involved
 - [ ] Confirm `feature/jenkins-smoke` is gone from the repository
 - [ ] Confirm the work item receives a comment with the Beta VM URL and commit SHA
-- [ ] Move the work item to `done` → confirm nothing fires (acceptance only)
+- [ ] Close the work item: accept a story in the acceptance view on its card,
+      or move any other item to `done` → confirm nothing fires (acceptance only)
 - [ ] Create a release work item targeting this project and request it
       (`proposed` → `in-progress`) → confirm `release-candidate` fires and a
       preview link lands on it, after which it is `in-review`
