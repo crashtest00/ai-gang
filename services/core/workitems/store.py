@@ -811,9 +811,10 @@ RELEASE_REJECTION_AUTHOR = 'system'
 def release_request_refusal(item: WorkItem, *, target_project_set: bool = True) -> Optional[ReleaseRefusal]:
     """**The gate at the request** (release-mode-parity.md REQ-11), for a
     Jira-mode project. A project where Core records status has its gate at
-    the cut (`releases.decide_cut`, Release in Vertair REQ-03). Runs the two checks in turn — the Target Project is set, then
-    the Target Project's beta queue is clear — writes nothing, and returns
-    the refusal, or None when the request may proceed.
+    the cut (`releases.decide_cut`, Release in Vertair REQ-03).
+    Runs the two checks in turn — the Target Project is set, then the Target
+    Project's beta queue is clear — writes nothing, and returns the refusal,
+    or None when the request may proceed.
 
     `target_project_set` is the caller's: `_handle_release_requested` passes
     whether `parse_release_fields` found the field, read before

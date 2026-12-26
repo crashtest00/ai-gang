@@ -11,9 +11,9 @@ import uuid
 import pytest
 
 from workitems import project_config, store, write_gate
-from workitems.models import OutboxEvent, WorkItemHistory
+from workitems.models import OutboxEvent, WorkItemHistory, WorkItemReleaseDetail
 
-from tests.jira_fixture import permissive_jira  # noqa: F401 - a pytest fixture, used by name
+from tests.jira_fixture import permissive_jira, posted_comment_texts  # noqa: F401 - a pytest fixture, used by name
 
 PROJECT = 'test-project'
 
@@ -266,9 +266,9 @@ def test_req09_a_local_mode_project_is_unaffected_by_the_router(clean_db):
                                    origin=write_gate.Origins.ADMIN_UI).assignee_agent_id == 'backend-agent'
 
 
-def _make_release(clean_db, project=PROJECT):
+def _make_release(clean_db, project=PROJECT, **extra):
     item_id = uuid.uuid4()
-    store.create_work_item({'id': item_id, 'project': project, 'type': 'release', 'displayName': 'Release'})
+    store.create_work_item({'id': item_id, 'project': project, 'type': 'release', 'displayName': 'Release', **extra})
     return item_id
 
 
@@ -296,12 +296,15 @@ def test_a_local_release_moved_straight_to_in_review_publishes_nothing(clean_db)
     assert not any(e.event_type == store.RELEASE_EVENT_TYPE for e in outbox_events_for(release_id))
 
 
-def test_release_request_rejected_when_beta_queue_dirty(clean_db):
+def test_release_request_in_a_jira_mode_project_is_rejected_when_its_beta_queue_is_dirty(clean_db, permissive_jira):
+    """The gate at the request stays where Core pushes the request to Jira
+    (Release in Vertair REQ-03)."""
     outstanding = uuid.uuid4()
     story_detail = {'behavior': 'b', 'acceptanceCriteria': 'ac', 'constraints': 'c', 'edgeCases': 'e', 'outOfScope': 'oos'}
     store.create_work_item({'id': outstanding, 'project': PROJECT, 'type': 'story', 'displayName': 'Awaiting review',
-                             'status': 'in-review', 'storyDetail': story_detail})
-    release_id = _make_release(clean_db)
+                             'status': 'in-review', 'storyDetail': story_detail, 'externalKey': 'TP-1'})
+    release_id = _make_release(clean_db, externalKey='TP-2')
+    project_config.set_mode(PROJECT, 'jira')
 
     with pytest.raises(store.ReleaseGateError) as exc_info:
         store.transition_status(release_id, 'in-progress', actor='tester')
@@ -311,10 +314,9 @@ def test_release_request_rejected_when_beta_queue_dirty(clean_db):
     assert item.status == 'proposed'  # rejected — never transitioned
     assert not any(e.event_type == store.RELEASE_EVENT_TYPE for e in outbox_events_for(release_id))
 
-    from workitems.models import WorkItemComment
-    comment = WorkItemComment.objects.get(work_item_id=release_id)
-    assert 'Awaiting review' in comment.body
-    assert str(outstanding) in comment.body
+    [comment] = posted_comment_texts()
+    assert 'Awaiting review' in comment
+    assert 'TP-1' in comment
 
 
 def test_release_request_ignores_other_releases_in_review(clean_db):
@@ -353,6 +355,8 @@ def test_release_abandoned_req06_publishes_release_event_kind_abandoned(clean_db
 def test_record_release_candidate_req04_writeback_is_write_once_per_candidate(clean_db):
     release_id = _make_release(clean_db)
     store.transition_status(release_id, 'in-progress', actor='tester')
+    # The candidate that the cut recorded (test_release_cut.py).
+    WorkItemReleaseDetail.objects.create(work_item_id=release_id, candidate_sha='abc123')
 
     item = store.record_release_candidate(
         release_id, candidate_sha='abc123', build_identifier='build-1', preview_url='https://preview.example/abc123',
@@ -366,10 +370,13 @@ def test_record_release_candidate_req04_writeback_is_write_once_per_candidate(cl
     from workitems.models import WorkItemComment
     assert WorkItemComment.objects.filter(work_item_id=release_id, body__icontains='abc123').exists()
 
-    # A second candidate cut replaces, not appends.
-    store.record_release_candidate(release_id, candidate_sha='def456', actor='jenkins')
+    # A second report of the candidate replaces its build, not appends, and
+    # another candidate is refused (Release in Vertair REQ-11).
+    store.record_release_candidate(release_id, candidate_sha='abc123', actor='jenkins')
+    with pytest.raises(store.ValidationError):
+        store.record_release_candidate(release_id, candidate_sha='def456', actor='jenkins')
     detail.refresh_from_db()
-    assert detail.candidate_sha == 'def456'
+    assert detail.candidate_sha == 'abc123'
     assert detail.build_identifier is None
 
 

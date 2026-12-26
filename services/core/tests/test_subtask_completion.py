@@ -16,11 +16,13 @@ a change returns to Core as the webhook that Jira would send for it.
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
 from django.contrib.auth.models import Group
 from django.core.management import call_command
+from django.test import Client
 
 from artifacts.definition_steps import AUDIT_STEP_IRI, STEP_NAMESPACE
 from workitems import jira_writer, project_config, registry, store, write_gate
@@ -28,7 +30,8 @@ from workitems.assignment import ASSIGNABLE_USERS_GROUP
 from workitems.command_consumer import handle_command
 from workitems.envelope import Kind, build_envelope
 from workitems.models import (
-    BetaDeploymentRecord, OutboxEvent, WebhookFailure, WorkItem, WorkItemComment, WorkItemHistory,
+    BetaDeploymentRecord, OutboxEvent, WebhookFailure, WorkItem, WorkItemArtifact, WorkItemComment,
+    WorkItemHistory,
 )
 from workitems.webhook_consumer import handle_webhook_envelope
 
@@ -657,17 +660,51 @@ def refusal(*lines):
             '\n\n' + '\n'.join(lines) + '\n\nResolve this and request the release again.')
 
 
-def refused_locally():
-    """Request a new release; its one refusal comment, or None when it
-    proceeds."""
+CANDIDATE, BASE = 'c' * 40, 'b' * 40
+
+
+def contained_pull_request(number, *, branch='bugfix/a-repair', breaking=False):
+    """A merged pull request, as the release-candidate job sends it."""
+    return {'url': PR.format(number), 'commit': f'{number:040x}', 'branch': branch, 'breaking': breaking}
+
+
+def cut_facts(*pull_requests, **facts):
+    """The body of a cut whose candidate holds `pull_requests`, each a number
+    or a full entry."""
+    return {
+        'candidateSha': CANDIDATE, 'baseSha': BASE,
+        'pullRequests': [contained_pull_request(each) if isinstance(each, int) else each for each in pull_requests],
+        'commits': [], 'versionTags': [], 'declaredVersion': None, 'definitionOfDone': None, **facts,
+    }
+
+
+def post_cut(release, body):
+    return Client().post(f'/admin/work-items/{release}/release-cut', data=json.dumps(body),
+                         content_type='application/json')
+
+
+def cut(release, *pull_requests, **facts):
+    """The answer that the release-candidate job gets for its cut."""
+    response = post_cut(release, cut_facts(*pull_requests, **facts))
+    assert response.status_code == 200, response.content
+    return response.json()
+
+
+def refused_locally(*prs):
+    """Request a new release and cut a candidate that holds `prs`, or every
+    recorded pull request when none is named; its one refusal comment, or None
+    when it proceeds."""
     release = make('A release', type_='release', status='proposed')
-    try:
-        move(release, 'in-progress')
-    except store.ReleaseGateError:
+    move(release, 'in-progress')
+    recorded = WorkItemArtifact.objects.filter(artifact_type='pull_request').order_by('created_at')
+    entries = prs or [{**contained_pull_request(0), 'url': url}
+                      for url in dict.fromkeys(recorded.values_list('reference', flat=True))]
+    decision = cut(release, *entries)['decision']
+    if decision == 'refused':
         assert status(release) == 'proposed'
         [comment] = comments(release)
         return comment.body
-    assert status(release) == 'in-progress' and comments(release) == []
+    assert decision == 'cut' and status(release) == 'in-progress' and comments(release) == []
     return None
 
 
@@ -707,7 +744,8 @@ def test_req11_closing_a_partly_delivered_story_lets_the_release_proceed(clean_d
     assert refused_locally() is None
 
 
-def test_req11_a_story_with_no_delivered_done_subtask_does_not_hold_the_release(clean_db):
+def test_req11_a_story_with_no_code_in_the_candidate_does_not_hold_the_release(clean_db):
+    """Release in Vertair REQ-04: the candidate decides, not the project."""
     make('Not done', parent=make_story('No done subtask'), pr=1)
     no_pull_request = make_story('No pull request')
     store.attach_artifact(make('Done', parent=no_pull_request, status='done'), 'commit', 'a' * 40)
@@ -716,7 +754,8 @@ def test_req11_a_story_with_no_delivered_done_subtask_does_not_hold_the_release(
     make('Grandchild', parent=make('Child', parent=grandparent), status='done', pr=2)
     make('Child', parent=make('Not a story'), status='done', pr=3)
 
-    assert refused_locally() is None
+    assert refused_locally(9) is None
+    assert refused_locally(3) is None, 'no story and nothing at in-review'
 
 
 @pytest.mark.parametrize('closed', ['done', 'cancelled'])
@@ -756,7 +795,7 @@ def test_req11_another_projects_story_does_not_hold_the_release(clean_db):
     make('Delivered', parent=story, status='done', pr=1)
     WorkItem.objects.update(project='another-project')
 
-    assert refused_locally() is None
+    assert refused_locally(9) is None
 
 
 def test_req11_with_an_external_tracker_the_same_rules_and_text_apply(

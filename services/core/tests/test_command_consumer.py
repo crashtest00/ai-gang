@@ -166,8 +166,10 @@ def test_a_redelivered_routed_command_makes_no_second_jira_write(
     assert len(posted) == 1, 'the completed step is skipped on redelivery'
 
 
-def test_release_candidate_cut_against_dirty_queue_is_dead_lettered(clean_db, redis_client, redis_factory):
-    """A store.ReleaseGateError is a
+def test_release_candidate_cut_against_dirty_queue_is_dead_lettered(
+        clean_db, redis_client, redis_factory, permissive_jira):  # noqa: F811
+    """A Jira-mode project keeps its gate at the request (Release in Vertair
+    REQ-03). A store.ReleaseGateError is a
     well-formed rejection (a dirty beta queue, not a transient failure), so
     a candidate-cut command arriving over Streams must be dead-lettered
     immediately rather than retried, same as the write-gate rejection
@@ -175,9 +177,11 @@ def test_release_candidate_cut_against_dirty_queue_is_dead_lettered(clean_db, re
     release_id = uuid.uuid4()
     outstanding_id = uuid.uuid4()
     story_detail = {'behavior': 'b', 'acceptanceCriteria': 'ac', 'constraints': 'c', 'edgeCases': 'e', 'outOfScope': 'oos'}
-    store.create_work_item({'id': release_id, 'project': PROJECT, 'type': 'release', 'displayName': 'Release'})
+    store.create_work_item({'id': release_id, 'project': PROJECT, 'type': 'release', 'displayName': 'Release',
+                             'externalKey': 'TP-1'})
     store.create_work_item({'id': outstanding_id, 'project': PROJECT, 'type': 'story', 'displayName': 'Outstanding',
-                             'status': 'in-review', 'storyDetail': story_detail})
+                             'status': 'in-review', 'storyDetail': story_detail, 'externalKey': 'TP-2'})
+    project_config.set_mode(PROJECT, 'jira')
 
     consumer = create_command_consumer(redis_factory, PROJECT, consumer_name='test-release-1')
     consumer.start()
