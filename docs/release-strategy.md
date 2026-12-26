@@ -55,7 +55,7 @@ For Tauri and Electron, the web beta provides rapid review of layout, navigation
 
 A web beta does not certify native-only behavior. Filesystem access, window management, system tray behavior, deep links, notifications, permissions, auto-update, installers, signing, and OS-specific integration must be tested in native builds before production. This validation is a human responsibility: the workflow does not include an automated native-validation gate. Moving a Release ticket to Done (see below) is the human's approval that any required native validation has been done.
 
-Moving an individual Story to Done means the change is accepted on beta — full stop. It does not trigger production promotion.
+Accepting an individual Story means the change is accepted on beta — full stop. A person accepts a delivered story in Vertair's acceptance view: the person opens the story, reads each criterion with the check's verdict, and accepts the story or sends it back. Acceptance moves the story to Done. It does not trigger production promotion. In a project with an external tracker, the person still moves the Story to Done in the tracker.
 
 ### Production
 
@@ -89,7 +89,8 @@ Tests pass → Jenkins auto-merges to `dev`, promotes to `beta`,
     ↓
 Beta VM URL, build identifier, and commit SHA posted to the ticket
     ↓
-Tester reviews on the Beta VM → moves Story to Done
+Tester reviews on the Beta VM → accepts the Story in its acceptance view
+    (reads each criterion with the check's verdict), which moves it to Done
     ("accepted on beta" — does not trigger production promotion)
 ```
 
@@ -123,10 +124,10 @@ A subtask of a story moves to `done` when its pull request is deployed to `beta`
 
 | Listed item | What the person does |
 |---|---|
-| A story at `in-review` | Accepts it by moving it to `done`, or rejects it and lets the rework finish |
-| A story delivered in part | Lets its remaining subtasks finish and accepts it, or moves it to `done` now to accept what is delivered, or moves it to `cancelled` |
+| A story at `in-review` | Opens the story's acceptance view and reads each criterion with the check's verdict. Then the person accepts the story, or sends it back and lets the rework finish. A comment and a move by hand remain a second way to send it back |
+| A story delivered in part | Lets its remaining subtasks finish and accepts it. Or accepts what is delivered in two steps: moves the story by hand to `in-review`, then accepts it in the acceptance view. Or moves it to `cancelled` |
 | Any other item at `in-review`, such as a delivered item with no parent | Moves it to `done` or `cancelled` |
-| A story waiting for its story check (listed as `waiting for its story check`) | Lets the check finish: a pass moves the story to `in-review`. If the check ended without a verdict, runs it again by moving the check to `ready`. If the story is parked after failed checks, continues it in one of the ways its parking comment lists. Or moves the story by hand to `in-review` or `done`, which overrides the check, or to `cancelled` |
+| A story waiting for its story check (listed as `waiting for its story check`) | Lets the check finish: a pass moves the story to `in-review`. If the check ended without a verdict, runs it again by moving the check to `ready`. If the story is parked after failed checks, continues it in one of the ways its parking comment lists. Or moves the story by hand to `in-review`, then accepts it in the acceptance view, which overrides the check. Or moves it to `cancelled` |
 
 A story at `done`, `cancelled` or `failed` is never listed. The story check is a step of `core` and ScrumMaster only: it publishes no commit status, and no branch protection depends on its verdict, so a green build still merges whatever the verdict says. A project with an external tracker has no story check, and its story keeps the earlier behaviour. Cancelling a story does not remove its code from `beta`, and the next release carries that code.
 
@@ -188,7 +189,7 @@ Projects may choose to create native beta builds on every merge. This is a proje
 |---|---|
 | Feature branch → `dev` | Automated tests pass and the PR merges |
 | `dev` → `beta` | Automatic on merge; no additional gate |
-| Story → Done | Tester accepts the change on beta; does not trigger promotion |
+| Story → Done | Tester accepts the story in its acceptance view after review on beta; does not trigger promotion |
 | `beta` → `release/<sha>` | `beta`'s queue is clean — no story awaiting acceptance, and no open story delivered in part |
 | `release/<sha>` → `prod` | Release ticket moved to Done (human approval); `prod` remains protected, and Jenkins is permitted to merge only this frozen PR, not arbitrary PRs |
 | Store submission → Public release | Human approval unless explicitly configured otherwise |

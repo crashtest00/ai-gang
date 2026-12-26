@@ -430,13 +430,15 @@ provisioned workflow offers from every status; `Done` is not offered from
 
 - [ ] Move a Story's PR through: merge → beta auto-deploys → comment posted →
       the story check on Beta passes and moves the Story to `in-review` →
-      move the Story to `done` (no promotion fires, and no release event is
-      published for it)
+      open the Story, read each criterion with the check's verdict, and
+      accept it in its acceptance view, which moves it to `done` (no
+      promotion fires, and no release event is published for it)
 - [ ] With a Story still `in-review` on the target project, request a release
       work item (move it from `proposed` to `in-progress`) → confirm `core`
       refuses the request and comments on the release naming the outstanding
       work items
-- [ ] Move that Story to `done`, retry the release's request (`proposed` →
+- [ ] Accept that Story in its acceptance view, retry the release's request
+      (`proposed` →
       `in-progress`) → confirm `core` publishes the `requested` release event,
       ScrumMaster triggers `release-candidate`, and a preview link, SHA and
       build identifier land on the release work item, which then moves to

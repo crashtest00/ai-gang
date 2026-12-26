@@ -1164,8 +1164,10 @@ open https://jenkins.yourdomain.com
 A status change reaches Core in one of two ways: the HTTP request `POST /admin/work-items/<id>/transition`, or a `transitionStatus` command on the project's command stream. Both accept an optional `expectedStatus` beside `status`. Send it when the change is right only if nobody else has moved the item first.
 
 ```json
-{"status": "done", "expectedStatus": "in-review"}
+{"status": "in-progress", "expectedStatus": "in-review"}
 ```
+
+A delivered story's `done` comes only from the acceptance write, so neither way moves such a story to `done`.
 
 Core decides in this order:
 

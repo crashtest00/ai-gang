@@ -36,7 +36,7 @@ Work originates as a canonical work item in Django/`core`, the platform's record
 Artifacts built in a project container are promoted through environments (beta → production), never rebuilt. What passes tests is exactly what gets deployed.
 
 **4. Humans Gate Quality, Jenkins Gates Correctness**
-Tests are an automated gate — Jenkins enforces them without exception. Human review happens on the Beta VM, where a merge to `dev` is deployed, not in the PR. A delivered subtask of a story moves to Done by itself, and its story waits at In Review for a person once its story check passes on Beta (a story no longer moves there just because its children are done); any other delivered item moves to In Review. When the human marks a work item Done, they are saying "this is correct" — Jenkins then promotes it. Production promotion is always a deliberate human action.
+Tests are an automated gate — Jenkins enforces them without exception. Human review happens on the Beta VM, where a merge to `dev` is deployed, not in the PR. A delivered subtask of a story moves to Done by itself, and its story waits at In Review for a person once its story check passes on Beta (a story no longer moves there just because its children are done); any other delivered item moves to In Review. A person accepts a delivered story in Vertair's acceptance view: the person opens the story, reads each criterion with the check's verdict, and accepts the story or sends it back. When the human accepts a story, or marks any other work item Done, they are saying "this is correct" — Jenkins then promotes it. Production promotion is always a deliberate human action.
 
 ---
 
@@ -247,7 +247,8 @@ backlog → in-progress → done  (core, on the deployment report)
 Its story, once every subtask is done and Beta runs them:
 
 in-progress → story check on Beta → in-review → done
-              (Quality Engineer)    (on a pass)  (a person)
+              (Quality Engineer)    (on a pass)  (a person, in the
+                                                  acceptance view)
 ```
 
 | Transition | Who / What |
@@ -256,7 +257,7 @@ in-progress → story check on Beta → in-review → done
 | in-progress → in-review | `core`, on the canonical beta-deployment event Jenkins publishes (no tracker identifier), for any delivered item that is not a subtask of a story — through the writer for a Jira-mode project (REQ-04, REQ-05) |
 | in-progress → done | `core`, on the same event, for a delivered subtask of a story. The deployment report never moves the story itself |
 | story → in-review | `core`, when the story's own check passes. When every subtask of a story is done and a Beta deployment contains them, `core` makes a story check due and ScrumMaster creates it (`Verify story: <id>`) for the Quality Engineer, who judges the application that runs at the Beta address; the pinned commit serves only to read the code. A failed check creates a subtask "Fix story check: <story>", at most two for one story, and the next failure parks the story for a person. A check that ends without a verdict leaves one comment on the story, and a person runs it again by moving the check to `ready`. In a project with an external tracker there is no story check, and the story keeps the earlier behaviour |
-| in-review → done | Human (reviewing the change on the **Beta VM**, or moving the ticket in Jira) — means "accepted on beta," not a promotion trigger |
+| in-review → done | Human (reviewing the change on the **Beta VM**, or moving the ticket in Jira) — means "accepted on beta," not a promotion trigger. In a project where `core` records status, a person accepts a story in the acceptance view: the person opens the story, reads each criterion with the check's verdict, and accepts the story or sends it back. `core` refuses every other move of a delivered story to done |
 
 No component moves a ticket back from `in-review` on a failed build: Jenkins'
 failure handler appends the failure comment through `core`'s comment path and
@@ -355,9 +356,12 @@ see The Full Lifecycle and Production Promotion below for the full flow.
 
 6. HUMAN REVIEW
    - Human reviews the change on the Beta VM
-   - If satisfied: moves the work item to done (for a story, whose delivered
-     subtasks are already done, this is the only move to done) — this means
-     "accepted on beta," full stop. It does not trigger production promotion.
+   - If satisfied: moves the work item to done. In a project where `core`
+     records status, a story reaches done only through the acceptance view:
+     the person opens the story, reads each criterion with the check's
+     verdict, and accepts the story or sends it back. Either move to done
+     means "accepted on beta," full stop. It does not trigger production
+     promotion.
 
 7. CUTTING A RELEASE (batched, deliberate)
    - When enough has accumulated on beta, a human creates a Release work

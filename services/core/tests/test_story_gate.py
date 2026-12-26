@@ -504,12 +504,17 @@ def test_req05_an_ordinary_story_of_the_quality_engineer_has_no_effect(gate):
 # REQ-09: a story that cannot be checked says why, and stays
 # ---------------------------------------------------------------------------
 
-def assert_one_comment_and_no_move(story, text):
+TWO_STEPS = 'by hand to `in-review`, then accept it in the acceptance view on its card. That overrides the check.'
+
+
+def assert_one_comment_and_no_move(story, text, *, two_steps=True):
     """One comment, no event, no move, and an evaluation repeated adds
-    nothing."""
+    nothing. Unless ``two_steps`` is false, the comment names the two steps
+    that override the check."""
     for _ in range(2):
         [body] = gate_comments(story)
         assert text in body
+        assert (TWO_STEPS in ' '.join(body.split())) == two_steps
         assert events(story) == [] and history(story) == [] and status(story) == 'in-progress'
         story_gate.evaluate(story)
 
@@ -517,7 +522,7 @@ def assert_one_comment_and_no_move(story, text):
 def test_req09_no_deployment_ever_recorded_is_said_once_and_the_first_one_starts_the_check(gate):
     story = make_story()
     move(make('Decision', parent=story), 'done')
-    assert_one_comment_and_no_move(story, 'no recorded Beta deployment')
+    assert_one_comment_and_no_move(story, 'no recorded Beta deployment', two_steps=False)
 
     make('Unrelated', pr=8)
     report(8)

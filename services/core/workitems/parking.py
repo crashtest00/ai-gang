@@ -195,8 +195,9 @@ def resume(item: WorkItem, *, username: str) -> None:
         raise ResumeRefusedError('NOT_PARKED', 'This item is not parked, so there is nothing to resume.')
     if marker.cause == WorkItemParking.STORY_CHECK:
         raise ResumeRefusedError(
-            'STORY_CHECK', 'This story is parked by its check and cannot be resumed. Add a subtask, move the '
-                           'story by hand to in-review or done, or cancel it.')
+            'STORY_CHECK', 'This story is parked by its check and cannot be resumed. Add a subtask. Or move the '
+                           'story by hand to in-review, then accept it in the acceptance view on its card. That '
+                           'overrides the check. Or cancel the story.')
     _clear(marker, RESUMED, username)
     if marker.cause == WorkItemParking.NO_VERDICT:
         verification = WorkItem.objects.select_for_update().filter(id=marker.verification_id).first()

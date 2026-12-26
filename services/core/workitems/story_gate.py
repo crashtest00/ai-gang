@@ -148,19 +148,21 @@ def _obstacle(story: WorkItem) -> Optional[tuple[str, str, str]]:
         return ('undeployed', f'not due: no Beta deployment contains {", ".join(names)}',
                 'The work of this story is done, but its story check cannot start, because no Beta deployment '
                 'contains the pull request of:\n\n' + '\n'.join(f'- {name}' for name in names)
-                + '\n\nThe deployment that contains it starts the check. You can also move the story by hand.')
+                + '\n\nThe deployment that contains it starts the check. You can also move the story by hand to '
+                '`in-review`, then accept it in the acceptance view on its card. That overrides the check.')
     criteria = WorkItemStoryDetail.objects.filter(work_item_id=story.id).values_list(
         'acceptance_criteria', flat=True).first()
     if not re.search(r'\w', criteria or ''):
         return ('no-criteria', 'not started: it has no acceptance criteria',
                 'The work of this story is done, but its story check cannot start, because the story has no '
-                'acceptance criteria. Write them and run `manage.py evaluate_story_checks`, or move the story by '
-                'hand.')
+                'acceptance criteria. Write them and run `manage.py evaluate_story_checks`. Or move the story by '
+                'hand to `in-review`, then accept it in the acceptance view on its card. That overrides the check.')
     if QUALITY_ENGINEER not in registry.get_installed_project_agents(story.project):
         return ('no-verifier', 'not started: the project does not have the Quality Engineer enabled',
                 'The work of this story is done, but its story check cannot start, because this project does not '
-                'have the Quality Engineer enabled. Enable it and run `manage.py evaluate_story_checks`, or move '
-                'the story by hand.')
+                'have the Quality Engineer enabled. Enable it and run `manage.py evaluate_story_checks`. Or move '
+                'the story by hand to `in-review`, then accept it in the acceptance view on its card. That overrides '
+                'the check.')
     return None
 
 
