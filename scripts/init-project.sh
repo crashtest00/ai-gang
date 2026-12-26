@@ -1575,26 +1575,43 @@ echo "Registering $PROJECT_NAME in services/scrummaster/config/projects.json..."
 # Overridable so tests can point this at a temp fixture instead of the
 # real registry — see setup/graphs/engine/test/config-init-cli.test.js.
 PROJECTS_CONFIG="${VERTAIR_PROJECTS_CONFIG:-$REPO_ROOT/services/scrummaster/config/projects.json}"
+# The agents a new project enables: every installed agent whose manifest entry
+# does not set assignableByRefinement to false, and the Quality Engineer, which
+# sets it and verifies each pull request (Pull Request Verification REQ-10).
+# The two PM Agents and the Archivist stay out. They are read from the module
+# manifests (Roster Changes REQ-06). This script runs on the host, so it reads
+# the checkout's setup/modules unless VERTAIR_MODULES_PATH names another
+# directory (a test points it at a fixture); it never falls back to
+# /agent-docs/modules, which exists only inside a container.
+MODULES_PATH="${VERTAIR_MODULES_PATH:-$REPO_ROOT/setup/modules}"
+shopt -s nullglob
+MANIFESTS=("$MODULES_PATH"/*/package.json)
+shopt -u nullglob
+if [[ ${#MANIFESTS[@]} -eq 0 ]]; then
+  echo "ERROR: no module manifest (package.json) under $MODULES_PATH, so no agents to enable." >&2
+  exit 1
+fi
+PROJECT_AGENTS=$(jq -cn '[inputs | (.vertair.agents // {}) | to_entries[] | select(.value.assignableByRefinement != false or .key == "quality-engineer-agent") | .key]
+                         | reduce .[] as $id ([]; if index($id) then . else . + [$id] end)' "${MANIFESTS[@]}")
 if jq -e --arg name "$PROJECT_NAME" '.projects[] | select(.name == $name)' "$PROJECTS_CONFIG" >/dev/null 2>&1; then
-  echo "  Already registered — skipping."
-else
-  # The agents the project enables: every installed agent whose manifest
-  # entry does not set assignableByRefinement to false (the two PM Agents),
-  # read from the module manifests (Roster Changes REQ-06). This script runs
-  # on the host, so it reads the checkout's setup/modules unless
-  # VERTAIR_MODULES_PATH names another directory (a test points it at a
-  # fixture); it never falls back to /agent-docs/modules, which exists only
-  # inside a container.
-  MODULES_PATH="${VERTAIR_MODULES_PATH:-$REPO_ROOT/setup/modules}"
-  shopt -s nullglob
-  MANIFESTS=("$MODULES_PATH"/*/package.json)
-  shopt -u nullglob
-  if [[ ${#MANIFESTS[@]} -eq 0 ]]; then
-    echo "ERROR: no module manifest (package.json) under $MODULES_PATH, so no agents to enable." >&2
-    exit 1
+  # A project registered before REQ-10 gets the Quality Engineer when it is
+  # missing. Nothing else in its entry changes: an operator may have edited it.
+  if jq -e --arg name "$PROJECT_NAME" --argjson offered "$PROJECT_AGENTS" \
+       '($offered | index("quality-engineer-agent")) and any(.projects[]; .name == $name and (.agents | index("quality-engineer-agent") | not))' \
+       "$PROJECTS_CONFIG" >/dev/null; then
+    TMP_PROJECTS_CONFIG=$(mktemp)
+    jq --arg name "$PROJECT_NAME" \
+       '(.projects[] | select(.name == $name) | .agents) |= (if index("quality-engineer-agent") then . else . + ["quality-engineer-agent"] end)' \
+       "$PROJECTS_CONFIG" > "$TMP_PROJECTS_CONFIG"
+    # Written in place, so the file keeps its mode.
+    cat "$TMP_PROJECTS_CONFIG" > "$PROJECTS_CONFIG"
+    rm -f "$TMP_PROJECTS_CONFIG"
+    echo "  Already registered — added quality-engineer-agent to its agents."
+    echo "  Core and ScrumMaster read this file only when they start: restart both."
+  else
+    echo "  Already registered — skipping."
   fi
-  PROJECT_AGENTS=$(jq -cn '[inputs | (.vertair.agents // {}) | to_entries[] | select(.value.assignableByRefinement != false) | .key]
-                           | reduce .[] as $id ([]; if index($id) then . else . + [$id] end)' "${MANIFESTS[@]}")
+else
   TMP_PROJECTS_CONFIG=$(mktemp)
   jq --arg name "$PROJECT_NAME" \
      --arg key "$PROJECT_KEY" \
