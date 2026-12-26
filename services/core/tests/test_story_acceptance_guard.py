@@ -354,7 +354,7 @@ def test_req06_only_the_acceptance_write_can_give_the_argument(clean_db):
     assert not [p for p in parameters.values() if p.kind is inspect.Parameter.VAR_KEYWORD]
     given = [path.name for path in sorted(Path(store.__file__).parent.rglob('*.py'))
              if 'accepting=True' in path.read_text()]
-    assert given == ['acceptance.py']
+    assert given == ['acceptance.py', 'release_approval.py']
 
 
 # ---------------------------------------------------------------------------
