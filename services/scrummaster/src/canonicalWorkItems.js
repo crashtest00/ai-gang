@@ -100,6 +100,16 @@ async function getA2ATask(taskId, { client = axios } = {}) {
   }
 }
 
+// Every item of the project that is parked or was once (`GET
+// /projects/<project>/parked-items`), each { workItemId, parked, lastCleared }:
+// its open marker and its newest clearing, or null (Verdict Check and Rework
+// REQ-08).
+async function listParkedItems(project, { client = axios } = {}) {
+  const { data } = await client.get(`${baseUrl()}/projects/${encodeURIComponent(registry.normalizeProjectName(project))}/parked-items`, { timeout: READ_TIMEOUT_MS });
+  if (!Array.isArray(data)) throw new Error(`Core's parked items of ${project} did not come as an array`);
+  return data;
+}
+
 // Publish a command onto the internal API's Streams command
 // channel. `payload` is the same { command, actor, ... } shape
 // services/core/workitems/command_consumer.py expects.
@@ -113,4 +123,4 @@ async function publishCommand(project, payload, { redisClient, dedupeKey } = {})
   return streams.publish(client, commandStreamName(project), envelope, { dedupeKey });
 }
 
-module.exports = { READ_TIMEOUT_MS, commandStreamName, getMode, getWorkItem, getA2ATask, listChildren, listWorkItemsForPullRequest, publishCommand };
+module.exports = { READ_TIMEOUT_MS, commandStreamName, getMode, getWorkItem, getA2ATask, listChildren, listWorkItemsForPullRequest, listParkedItems, publishCommand };

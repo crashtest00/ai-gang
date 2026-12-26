@@ -76,6 +76,7 @@ function world(t) {
     return read(w.items[id]);
   });
   t.mock.method(canonicalWorkItems, 'getMode', async () => ({ mode: 'local', jiraProjectKey: null }));
+  t.mock.method(canonicalWorkItems, 'listParkedItems', async () => []);
   t.mock.method(canonicalWorkItems, 'getA2ATask', async id => {
     return read(w.archive[id] && { taskId: id, messages: w.archive[id], steps: [] });
   });
