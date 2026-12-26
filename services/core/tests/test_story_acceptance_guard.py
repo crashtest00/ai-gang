@@ -241,19 +241,17 @@ def test_req06_a_subtask_cancelled_before_the_report_that_names_it_counts(clean_
     assert_refused(story)
 
 
-def test_req06_a_subtask_that_the_live_items_leave_out_still_counts(clean_db, monkeypatch):
+def test_req06_a_deleted_subtask_still_counts(clean_db):
     """A subtask marked as deleted keeps its row and its history, and
-    `WorkItem.objects` will not return it."""
+    `WorkItem.objects` leaves it out."""
     finished, named, created, unrecorded = [make_story(name) for name in ('Finished', 'Named', 'Created', 'Unrecorded')]
     hidden = [make('One', parent=finished), make('Two', parent=named), make('Three', parent=created, status='done'),
               make('Four', parent=unrecorded)]
     move(hidden[0], 'done', 'in-progress')
     deploy('sha-1', hidden[1])
     WorkItem.objects.filter(id=hidden[3]).update(status='done')  # its row alone says so, and no history
-    everything = type(WorkItem.objects).get_queryset
-    monkeypatch.setattr(type(WorkItem.objects), 'get_queryset', lambda self: (
-        everything(self) if self.model is not WorkItem or self is WorkItem._base_manager
-        else everything(self).exclude(id__in=hidden)))
+    for subtask in hidden:
+        store.mark_work_item_deleted(subtask, actor='a-person')
     assert not WorkItem.objects.filter(id__in=hidden).exists()
     for story in (finished, named, created, unrecorded):
         assert_refused(story)
