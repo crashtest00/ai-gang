@@ -31,7 +31,6 @@ process.env.REDIS_PORT = process.env.REDIS_TEST_PORT || '16399';
 
 const registry = require('../src/registry');
 const streams = require('../src/streams');
-const dependencies = require('../src/dependencies');
 const canonicalWorkItems = require('../src/canonicalWorkItems');
 // Core's A2A archive holds no earlier record for any Task here, so no dispatch
 // compares versions (Agent Definitions REQ-07); a test that needs one mocks it.
@@ -126,7 +125,7 @@ async function publishGatewayOp(payload, { messageId } = {}) {
   const envelope = buildEnvelope({
     kind: KIND.GATEWAY_OPERATION,
     project: 'hello-world',
-    taskId: payload.message?.taskId || payload.parentWorkItemId || null,
+    taskId: payload.message?.taskId || null,
     contextId: payload.message?.contextId || null,
     payload,
     messageId,
@@ -312,104 +311,6 @@ test('durably accepted out-of-order subtask chain defers completion until both p
     [firstPayload.message.messageId, secondPayload.message.messageId, completionPayload.message.messageId]
   );
   assert.equal(commandsOf('materializeDecomposition').length, 2);
-});
-
-test('a materializeDecomposition operation routes to dependencies.js and is acked on success', async () => {
-  const originalFn = dependencies.routeMaterialization;
-  let calledWith = null;
-  dependencies.routeMaterialization = async (message, projectName) => {
-    calledWith = { message, projectName };
-    return { deduped: false };
-  };
-
-  try {
-    await publishGatewayOp({
-      operation: 'materializeDecomposition',
-      parentWorkItemId: 'HW-1',
-      subtasks: [{ id: 'proposal-1', displayName: 'x', description: 'y', agent: 'backend-agent', 'Blocked By': [] }],
-    });
-
-    await gateway.startGatewaySubscriber();
-    try {
-      await new Promise(r => setTimeout(r, 400));
-    } finally {
-      await gateway.stopGatewaySubscriber();
-    }
-
-    assert.ok(calledWith, 'dependencies.routeMaterialization should have been called');
-    assert.equal(calledWith.message.parentId, 'HW-1');
-    assert.equal(calledWith.projectName, 'hello-world');
-    assert.equal((await client.xPending(gatewayStream(), registry.GATEWAY_GROUP)).pending, 0, 'entry should be acked');
-  } finally {
-    dependencies.routeMaterialization = originalFn;
-  }
-});
-
-// A rejected or stalled decomposition is core's to report and dead-letter now
-// (materialize.py), so the gateway sees no such failure. What it must still do
-// is dead-letter a permanent failure to forward at all, without retrying it.
-test('a permanent failure from dependencies.js is dead-lettered, not retried', async () => {
-  const originalFn = dependencies.routeMaterialization;
-  let attempts = 0;
-  dependencies.routeMaterialization = async () => {
-    attempts += 1;
-    const err = new Error('the decomposition could not be forwarded');
-    err.permanent = true;
-    throw err;
-  };
-
-  try {
-    await publishGatewayOp({
-      operation: 'materializeDecomposition',
-      parentWorkItemId: 'HW-1',
-      subtasks: [{ id: 'proposal-1', displayName: 'x', description: 'y', agent: 'nope-agent', 'Blocked By': [] }],
-    });
-
-    await gateway.startGatewaySubscriber();
-    try {
-      await waitForXLen(streams.deadLetterStreamName(gatewayStream()), 1);
-    } finally {
-      await gateway.stopGatewaySubscriber();
-    }
-
-    assert.equal(attempts, 1, 'a permanent failure must not be retried');
-  } finally {
-    dependencies.routeMaterialization = originalFn;
-  }
-});
-
-// REQ-06's acceptance, end to end through gateway.js's real, unmocked entry
-// point: a decomposition becomes one canonical command carrying the parent's
-// canonical id, with no mode read and no second destination. The regression
-// this guards is the original one — a passing unit test on
-// routeMaterialization while the gateway's dispatch path bypassed it.
-test('a materializeDecomposition operation publishes one canonical command carrying the parent work item id', async () => {
-  let modeReads = 0;
-  const originalGetMode = canonicalWorkItems.getMode;
-  canonicalWorkItems.getMode = async (...args) => { modeReads += 1; return originalGetMode(...args); };
-
-  try {
-    await publishGatewayOp({
-      operation: 'materializeDecomposition',
-      parentWorkItemId: 'local-parent-work-item-id',
-      subtasks: [{ id: 'proposal-1', displayName: 'x', description: 'y', agent: 'backend-agent', 'Blocked By': [] }],
-    });
-
-    await gateway.startGatewaySubscriber();
-    try {
-      await waitFor(() => commandsOf('materializeDecomposition').length === 1, 'the decomposition to reach core');
-    } finally {
-      await gateway.stopGatewaySubscriber();
-    }
-
-    const materializations = commandsOf('materializeDecomposition');
-    assert.equal(materializations.length, 1);
-    assert.equal(materializations[0].message.parentWorkItemId, 'local-parent-work-item-id');
-    assert.equal(modeReads, 0, 'no mode branch survives on this path');
-    assert.equal((await client.xPending(gatewayStream(), registry.GATEWAY_GROUP)).pending, 0, 'entry should be acked');
-  } finally {
-    canonicalWorkItems.getMode = originalGetMode;
-  }
 });
 
 // Regression test for a gap between what dead-lettering did and what the

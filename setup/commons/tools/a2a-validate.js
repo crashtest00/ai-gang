@@ -15,9 +15,9 @@
  *
  * What it checks mirrors what the server does with the same payload, and it
  * is routed the same way: `services/scrummaster/src/gateway.js`'s
- * `dispatchGatewayOperation` branches on `operation === 'materializeDecomposition'`,
- * then `type === 'beta_deployed'`, then `type === 'pipeline_retry'`, then
- * falls through to `handleA2ASubmission`. `DEFINITIONS` below is that routing
+ * `dispatchGatewayOperation` branches on `type === 'beta_deployed'`, then
+ * `type === 'pipeline_retry'`, then `type === 'late_branch_push'`, then falls
+ * through to `handleA2ASubmission`. `DEFINITIONS` below is that routing
  * table, and adding validation for a further structured action is a new entry
  * in it — no second checker and no third entry point (REQ-07).
  *
@@ -455,22 +455,6 @@ function checkBranches(payload, errors, kind) {
 //     either of them — a future `task_status` producer needs a `kind` argument,
 //     not just an entry below.
 const DEFINITIONS = [
-  {
-    // `gateway.js` -> handleMaterializeDecomposition -> dependencies.js
-    // materializeDecomposition, which requires exactly these two. The array
-    // may be empty, as it may be there: anything narrower would refuse a
-    // payload the gateway accepts.
-    id: 'materializeDecomposition',
-    matches: payload => payload.operation === 'materializeDecomposition',
-    check(payload, errors) {
-      if (!isNonEmptyString(payload.parentWorkItemId)) {
-        errors.push('parentWorkItemId must be a non-empty string for the "materializeDecomposition" operation');
-      }
-      if (!Array.isArray(payload.subtasks)) {
-        errors.push('subtasks must be an array for the "materializeDecomposition" operation');
-      }
-    },
-  },
   {
     // Jenkins' successful post-merge dev build (setup/Jenkinsfile.template's
     // beta-promotion stage) -> gateway.js's relay -> core's

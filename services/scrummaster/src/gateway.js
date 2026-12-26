@@ -5,7 +5,6 @@ const redis = require('./redis');
 const registry = require('./registry');
 const streams = require('./streams');
 const idempotency = require('./idempotency');
-const dependencies = require('./dependencies');
 const canonicalWorkItems = require('./canonicalWorkItems');
 const dispatchContext = require('./dispatchContext');
 const admission = require('./admission');
@@ -197,8 +196,6 @@ async function handleGatewayEnvelope(envelope, projectName, delivery) {
 //  - kind=TASK_STATUS: the project container's own subscriber reporting an
 //    execution outcome — infrastructure-level, not agent-authored A2A
 //    content.
-//  - operation=materializeDecomposition: dependency handling's own
-//    structured-data contract.
 //  - type=beta_deployed: Jenkins-originated, relayed to core (V5.2 Canonical
 //    Delivery State REQ-01). ScrumMaster decides nothing about it.
 //  - type=pipeline_retry: Jenkins-originated too, in two shapes on one
@@ -214,21 +211,15 @@ async function handleGatewayEnvelope(envelope, projectName, delivery) {
 //    Artifact) all arrive here as one canonical
 //    `{ state, message, artifacts? }` submission.
 //
-// The two kinds an agent sends, the decomposition and the submission, mark
-// their item as submitted for before anything decides whether to accept them
-// (Delivery Monitoring REQ-04). Jenkins' messages are no agent's, and mark
-// nothing.
+// An agent's submission marks its item as submitted for before anything
+// decides whether to accept it (Delivery Monitoring REQ-04). Jenkins' messages
+// are no agent's, and mark nothing.
 async function dispatchGatewayOperation(envelope, projectName, delivery) {
   if (envelope.kind === KIND.TASK_STATUS) {
     return handleTaskStatus(envelope, projectName);
   }
 
   const msg = envelope.payload || {};
-
-  if (msg.operation === 'materializeDecomposition') {
-    await reprompt.markSubmitted(projectName, msg.parentWorkItemId);
-    return handleMaterializeDecomposition(msg, projectName);
-  }
 
   if (msg.type === 'beta_deployed') {
     return relayToCore('recordBetaDeployment', msg, envelope, projectName);
@@ -285,24 +276,6 @@ async function relayToCore(command, msg, envelope, projectName) {
   }
   console.log(`[gateway] Relayed ${type} entry ${envelope.messageId} to core as ${command}`);
   return { relayed: command, sourceMessageId: envelope.messageId };
-}
-
-// Forward a Refinement Agent decomposition to core, in every mode:
-// dependencies.js's routeMaterialization publishes one canonical
-// materializeDecomposition command, and core's own materializer validates the
-// proposed owners and applies the plan. A rejected or stalled decomposition is
-// reported by core on the parent work item and dead-lettered there — this
-// gateway sees no such failure, because it makes no decision about the plan.
-// A failure raised here is a failure to publish, which the normal
-// retry/dead-letter path handles, except one already flagged permanent, which
-// dead-letters immediately rather than burning retry attempts.
-async function handleMaterializeDecomposition(msg, projectName) {
-  const result = await dependencies.routeMaterialization(
-    { parentId: msg.parentWorkItemId, subtasks: msg.subtasks },
-    projectName
-  );
-  console.log(`[gateway] Forwarded decomposition under ${msg.parentWorkItemId}`);
-  return result;
 }
 
 // Handle a terminal Task outcome reported by a project container's
@@ -1256,9 +1229,8 @@ async function handleReassign(record, agentFieldValue, agentName, ctx) {
 // Create a subtask under the requesting Task's own work item.
 //
 // This operation has no counterpart of its own: in every mode it reuses the
-// exact same core materializeDecomposition command dependencies.js's
-// routeMaterialization already sends for Refinement Agent decompositions (a
-// single-subtask, no-dependency decomposition is a degenerate case of the
+// exact same core materializeDecomposition command dependency handling sends
+// (a single-subtask, no-dependency decomposition is a degenerate case of the
 // same contract; materialize.py creates it and immediately transitions it to
 // 'ready'). This is deliberate, not a shortcut: every dispatch-eligible
 // transition must go through the same core-event -> dispatchConsumer.js path
