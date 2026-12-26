@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { FilterPanel } from '../components/FilterPanel';
 import { GateError } from '../platform/api';
 import { refusalText } from '../platform/library';
-import { readWorkItems, type GoverningDocument, type WorkItem } from '../platform/workItems';
+import { onWorkItemChanged, parkedOf, readWorkItems, type GoverningDocument, type WorkItem } from '../platform/workItems';
 import { itemHref, type Route } from '../route';
 import { projectsOf, statusOrder } from './counts';
 
@@ -47,6 +47,12 @@ function Card({ item }: { item: WorkItem }) {
         className="block rounded-control border border-border bg-surface p-2 text-foreground no-underline hover:border-primary"
       >
         <span className="score-ui block">{item.display_name}</span>
+        {parkedOf(item) !== null && (
+          // Text, not color alone (REQ-09): the word says it.
+          <span data-field="parked" className="mt-1 inline-block rounded-control border border-caution px-1.5 text-[12px] font-semibold text-foreground">
+            Parked
+          </span>
+        )}
         <span className="mt-1 flex flex-wrap gap-x-3 text-[12px] text-muted-foreground">
           <span>
             Type: <span data-field="type">{item.type}</span>
@@ -70,6 +76,8 @@ function Card({ item }: { item: WorkItem }) {
 export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) => void }) {
   const [projects, setProjects] = useState<string[] | null>(null);
   const [types, setTypes] = useState<string[]>([]);
+  // The chosen project's items, unfiltered: its types, and the number of its parked items whatever the other filters are (REQ-09).
+  const [projectItems, setProjectItems] = useState<WorkItem[] | null>(null);
   const [board, setBoard] = useState<WorkItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const project = route.project ?? projects?.[0];
@@ -88,8 +96,13 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
   useEffect(() => {
     if (project === undefined) return;
     let live = true;
+    setProjectItems(null);
     readWorkItems({ project }).then(
-      (rows) => live && setTypes([...new Set(rows.map((i) => i.type))].sort()),
+      (rows) => {
+        if (!live) return;
+        setTypes([...new Set(rows.map((i) => i.type))].sort());
+        setProjectItems(rows);
+      },
       (e) => live && !(e instanceof GateError) && setError(refusalText(e)),
     );
     return () => {
@@ -110,6 +123,17 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
     };
   }, [project, route.type, route.mine]);
 
+  // An item that a control in the page changed, such as Resume in the modal, shows changed without a new read.
+  useEffect(
+    () =>
+      onWorkItemChanged((changed) => {
+        const replace = (rows: WorkItem[] | null) => rows && rows.map((i) => (i.id === changed.id ? { ...i, ...changed } : i));
+        setBoard(replace);
+        setProjectItems(replace);
+      }),
+    [],
+  );
+
   // The PRD and Feature filters work on the loaded items and make no read. A value that is no choice counts as "All".
   const loaded = board ?? [];
   const prdChoices = useMemo(() => choicesOf(loaded, 'prd', 'No PRD'), [board]);
@@ -117,9 +141,12 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
   const underPrd = useMemo(() => loaded.filter((i) => matches(i, 'prd', prd)), [board, prd]);
   const featureChoices = useMemo(() => choicesOf(underPrd, 'feature', 'No feature'), [underPrd]);
   const feature = featureChoices.some((c) => c.value === route.feature) ? route.feature : undefined;
-  const visible = useMemo(() => underPrd.filter((i) => matches(i, 'feature', feature)), [underPrd, feature]);
+  const parkedOnly = route.parked === true;
+  const visible = useMemo(() => underPrd.filter((i) => matches(i, 'feature', feature) && (!parkedOnly || parkedOf(i) !== null)), [underPrd, feature, parkedOnly]);
   const columns = useMemo(() => statusOrder(board ?? []), [board]);
-  const shown = route.status === undefined ? columns : columns.filter((s) => route.status!.includes(s));
+  // The Parked filter shows parked items at any status, so it shows every column, those the Status filter hides included.
+  const shown = route.status === undefined || parkedOnly ? columns : columns.filter((s) => route.status!.includes(s));
+  const parkedCount = projectItems === null ? null : projectItems.filter((i) => parkedOf(i) !== null).length;
   // A filter change drops a PRD or a feature that the loaded items do not have; while they load, it is not known which those are.
   const governing = board === null ? {} : { prd, feature };
   const set = (patch: Partial<TasksRoute>) => go({ ...route, project, ...governing, ...patch });
@@ -134,7 +161,7 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
     set({ status: next.length === columns.length && columns.every((s) => next.includes(s)) ? undefined : next });
   };
   // The filters set (BF-094). Project always has a value and does not count; Status counts once, when it hides a column.
-  const setCount = [route.type !== undefined, prd !== undefined, feature !== undefined, route.mine, shown.length !== columns.length].filter(Boolean).length;
+  const setCount = [route.type !== undefined, prd !== undefined, feature !== undefined, route.mine, parkedOnly, shown.length !== columns.length].filter(Boolean).length;
   const ready = projects !== null && project !== undefined;
 
   return (
@@ -200,8 +227,15 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
               <input type="checkbox" checked={route.mine} onChange={(e) => set({ mine: e.target.checked })} />
               Assigned to me
             </label>
-            <fieldset className="m-0 flex flex-wrap gap-x-3 gap-y-1 border-0 p-0">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={parkedOnly} onChange={(e) => set({ parked: e.target.checked || undefined })} />
+              <span>
+                Parked{parkedCount !== null && <span className="tabular-nums"> ({parkedCount})</span>}
+              </span>
+            </label>
+            <fieldset disabled={parkedOnly} className="m-0 flex flex-wrap gap-x-3 gap-y-1 border-0 p-0">
               <legend className="mb-1 p-0">Status</legend>
+              {parkedOnly && <p className="m-0 w-full text-[12px] text-muted-foreground">Parked shows every status.</p>}
               {columns.map((s) => (
                 <label key={s} className="flex items-center gap-1 text-[13px]">
                   <input type="checkbox" checked={shown.includes(s)} onChange={() => toggleStatus(s)} />

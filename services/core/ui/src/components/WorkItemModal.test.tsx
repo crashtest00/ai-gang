@@ -489,3 +489,24 @@ describe('REQ-05 (UI half): the comment form', () => {
     expect(within(d).getByRole('button', { name: 'Send comment' })).toBeEnabled();
   });
 });
+
+// Verdict Check and Rework REQ-10: the person writes with the modal's own comment form, then resumes; the modal keeps the comments.
+describe('REQ-10 (UI half): a comment, then Resume', () => {
+  const parked = { cause: 'rework-exhausted', reason: 'Two rounds used.', parkedAt: '2026-12-24T08:00:00Z', verification: null, pullRequest: null };
+
+  it('sends the comment, then Resume, and keeps the comment and the description once the marker is gone', async () => {
+    const api = mockApi({ workItems: [...ITEMS, item('p1', { display_name: 'Parked one', type: 'subtask', parked })], details: { p1: { description: 'Do the thing' } } });
+    const user = renderApp('#/tasks?project=alpha&item=p1');
+    const d = await screen.findByRole('dialog');
+    await within(d).findByRole('region', { name: 'Parked' });
+    await user.type(within(d).getByRole('textbox', { name: 'Comment' }), 'Try the other port');
+    await user.click(within(d).getByRole('button', { name: 'Send comment' }));
+    await within(d).findByText('Try the other port');
+    await user.click(within(d).getByRole('button', { name: 'Resume' }));
+    await waitFor(() => expect(within(d).queryByRole('region', { name: 'Parked' })).toBeNull());
+    expect(within(d).getByText('Try the other port')).toBeInTheDocument();
+    expect(within(d).getByText('Do the thing')).toBeInTheDocument();
+    const posts = api.requests.filter((r) => r.method === 'POST').map((r) => r.path);
+    expect(posts).toEqual(['/api/work-items/p1/comments', '/api/work-items/p1/resume']);
+  });
+});

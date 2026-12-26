@@ -130,3 +130,14 @@ describe('search in the fragment (Universal Search REQ-03)', () => {
     expect(itemHref('w1')).toBe('#/tasks?project=alpha&search=backup&item=w1');
   });
 });
+
+test('the Parked filter has its own key, apart from a custom status named parked (Verdict Check and Rework REQ-09)', () => {
+  expect(parseHash('#/tasks?project=alpha&parked=1')).toEqual({ view: 'tasks', project: 'alpha', type: undefined, mine: false, status: undefined, parked: true });
+  expect(parseHash('#/tasks?project=alpha&status=parked')).not.toHaveProperty('parked');
+  expect(parseHash('#/tasks?project=alpha&status=parked')).toEqual({ view: 'tasks', project: 'alpha', type: undefined, mine: false, status: ['parked'] });
+  expect(parseHash('#/tasks?parked=0')).not.toHaveProperty('parked');
+  expect(formatRoute({ view: 'tasks', project: 'alpha', mine: false, parked: true, status: ['parked'] })).toBe('#/tasks?project=alpha&parked=1&status=parked');
+  expect(formatRoute({ view: 'tasks', project: 'alpha', mine: false, parked: false })).toBe('#/tasks?project=alpha');
+  const route = parseHash('#/tasks?project=alpha&mine=1&parked=1&status=done&item=w1');
+  expect(parseHash(formatRoute(route))).toEqual(route);
+});

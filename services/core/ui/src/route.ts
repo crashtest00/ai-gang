@@ -17,6 +17,11 @@ type ViewRoute =
       prd?: string;
       /** The Feature filter: a document's id, or `none` for "No feature"; undefined is "All". */
       feature?: string;
+      /**
+       * The Parked filter (Verdict Check and Rework REQ-09): only the items with the parked marker, at any status. It is
+       * not a status, so it has its own key, `parked=1`, and never reads or writes `status`, which may name a custom `parked` status.
+       */
+      parked?: boolean;
     }
   | { view: 'documents'; ref?: string }
   /** The ontology view (Ontology View REQ-04): the node it starts from, and the class its search is limited to (REQ-06). */
@@ -59,7 +64,7 @@ function parseView(hash: string): ViewRoute {
   };
   if (path === 'tasks') {
     const status = params.has('status') ? params.getAll('status').filter((s) => s !== '') : undefined;
-    return { view: 'tasks', project: one('project'), type: one('type'), mine: params.get('mine') === '1', status, prd: one('prd'), feature: one('feature') };
+    return { view: 'tasks', project: one('project'), type: one('type'), mine: params.get('mine') === '1', status, prd: one('prd'), feature: one('feature'), ...(params.get('parked') === '1' ? { parked: true } : {}) };
   }
   if (path === 'documents') return { view: 'documents', ref: one('ref') };
   if (path === 'graph') return { view: 'graph', node: one('node'), class: one('class') };
@@ -78,6 +83,7 @@ export function formatRoute(route: Route): string {
     if (route.mine) params.set('mine', '1');
     if (route.prd !== undefined) params.set('prd', route.prd);
     if (route.feature !== undefined) params.set('feature', route.feature);
+    if (route.parked) params.set('parked', '1');
     if (route.status !== undefined) {
       if (route.status.length === 0) params.append('status', '');
       for (const s of route.status) params.append('status', s);
