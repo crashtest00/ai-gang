@@ -413,7 +413,7 @@ export function AcceptancePanel({ itemId, status, onChanged }: { itemId: string;
       setNotice(
         err instanceof ApiError
           ? refusalText(err)
-          : 'No answer arrived, so the story may or may not have been accepted. The acceptance was read again: a new record shows that it was, and the form still here shows that it was not.',
+          : 'No answer arrived, so the decision may or may not have been recorded. The acceptance was read again: a new record shows that it was, and the form still here shows that it was not.',
       );
       onChanged();
       void load();

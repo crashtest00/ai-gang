@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react';
 import { vi } from 'vitest';
 import { mockApi, renderApp } from '../testing/mockApi';
 import type { Acceptance, AcceptanceCriterion, AcceptanceRecord } from '../platform/acceptance';
-import type { WorkItem } from '../platform/workItems';
+import { onWorkItemChanged, type WorkItem } from '../platform/workItems';
 
 /** Story Acceptance REQ-08, what a person reads, in the work item modal, through the whole page against the mocked API. */
 
@@ -276,4 +276,255 @@ test('the section links neither to the code host nor to the admin', async () => 
     expect(href).not.toContain('django-admin');
   }
   expect(api.requests.every((r) => !r.path.includes('django-admin') && !/github\.com/.test(r.path))).toBe(true);
+});
+
+/** Story Acceptance REQ-08, what a person enters and sends. */
+
+type User = ReturnType<typeof open>['user'];
+
+const choose = (user: User, row: HTMLElement, label: 'Accept' | 'Accept with qualification' | 'Reject') => user.click(within(row).getByRole('radio', { name: label }));
+const fill = async (user: User, row: HTMLElement, label: RegExp, text: string) => {
+  const box = within(row).getByRole('textbox', { name: label });
+  await user.clear(box);
+  await user.type(box, text);
+};
+const writes = (api: ReturnType<typeof open>['api']) => api.requests.filter((r) => r.method === 'POST' && r.path === '/api/work-items/s1/acceptance');
+const sent = (api: ReturnType<typeof open>['api'], n = 0) => JSON.parse(String(writes(api)[n].body)) as Record<string, unknown>;
+
+const TWO: AcceptanceCriterion[] = [criterion(1, { criterion: 'A person can sign in' }), criterion(2, { criterion: 'The list is fast', verdict: 'ambiguous', proof: null, readings: ['Under one second'] })];
+
+test('the button is disabled until the last row is chosen and each required text is filled', async () => {
+  const { user } = open(acceptance({ criteria: TWO }));
+  const s = await section();
+  const [one, two] = rows(s);
+  const button = () => within(s).getByRole('button', { name: /Accept story|Send back/ });
+  expect(button()).toBeDisabled();
+  await choose(user, one, 'Accept');
+  expect(button()).toBeDisabled();
+  await choose(user, two, 'Accept with qualification');
+  // The qualification is required; blank text does not count.
+  expect(button()).toBeDisabled();
+  await fill(user, two, /Qualification/, '   ');
+  expect(button()).toBeDisabled();
+  await fill(user, two, /Qualification/, 'Fast enough for now.');
+  expect(button()).toBeEnabled();
+  await choose(user, one, 'Reject');
+  expect(button()).toBeDisabled();
+  await fill(user, one, /Reason/, 'The login fails on Safari.');
+  expect(button()).toBeEnabled();
+});
+
+test('the button reads "Accept story", and "Send back" when one row is rejected', async () => {
+  const { user } = open(acceptance({ criteria: TWO }));
+  const s = await section();
+  const [one, two] = rows(s);
+  await choose(user, one, 'Accept');
+  await choose(user, two, 'Accept with qualification');
+  expect(within(s).getByRole('button', { name: 'Accept story' })).toBeInTheDocument();
+  await choose(user, two, 'Reject');
+  expect(within(s).getByRole('button', { name: 'Send back' })).toBeInTheDocument();
+  expect(within(s).queryByRole('button', { name: 'Accept story' })).toBeNull();
+  await choose(user, two, 'Accept');
+  expect(within(s).getByRole('button', { name: 'Accept story' })).toBeInTheDocument();
+});
+
+test('accepting sends the last read as it came, the story moves to done, and the list behind changes', async () => {
+  const { api, user } = open(acceptance({ criteria: TWO }));
+  const announced: WorkItem[] = [];
+  const stop = onWorkItemChanged((i) => announced.push(i));
+  const s = await section();
+  const [one, two] = rows(s);
+  await choose(user, one, 'Accept');
+  await choose(user, two, 'Accept');
+  await user.click(within(s).getByRole('button', { name: 'Accept story' }));
+  const done = await within(dialog()).findByRole('region', { name: 'Acceptance records' });
+  expect(sent(api)).toEqual({
+    reviewId: '7f6c1c0e-8d1f-4a55-9a49-0d1b2c3d4e5f',
+    checkId: 'chk1',
+    // The verdict time is sent as Core gave it, microseconds included.
+    verdictAt: '2026-12-25T10:00:00.123456Z',
+    deploymentId: 'd1',
+    entries: [
+      { criterion: 'A person can sign in', decision: 'accepted' },
+      { criterion: 'The list is fast', decision: 'accepted' },
+    ],
+  });
+  expect(within(done).getByText('alice')).toBeInTheDocument();
+  await vi.waitFor(() => expect(within(dialog()).queryByRole('region', { name: 'Acceptance' })).toBeNull());
+  await vi.waitFor(() => expect(dialog().querySelector('[data-field="status"]')).toHaveTextContent('done'));
+  // The item was read again after the write, and the board behind shows the story done without a read of its own.
+  const lastItemRead = api.requests.map((r) => r.path).lastIndexOf('/api/work-items/s1');
+  expect(lastItemRead).toBeGreaterThan(api.requests.indexOf(writes(api)[0]));
+  await vi.waitFor(() => expect(announced.some((i) => i.id === 's1' && i.status === 'done')).toBe(true));
+  // The view behind is told the item as the list gives it, without the modal's own fields.
+  expect(announced.find((i) => i.status === 'done')).not.toHaveProperty('comments');
+  stop();
+});
+
+test('a story with no check and no deployment sends nulls', async () => {
+  const { api, user } = open(acceptance({ criteria: [TWO[0]], check: null, deployment: null }));
+  const s = await section();
+  await choose(user, rows(s)[0], 'Accept');
+  await user.click(within(s).getByRole('button', { name: 'Accept story' }));
+  await within(dialog()).findByRole('region', { name: 'Acceptance records' });
+  expect(sent(api)).toMatchObject({ checkId: null, verdictAt: null, deploymentId: null });
+});
+
+test('an accepted risk is sent for the first two choices only, and a note only for the last two', async () => {
+  const three = [TWO[0], TWO[1], criterion(3, { criterion: 'It works offline' })];
+  const { api, user } = open(acceptance({ criteria: three }));
+  const s = await section();
+  const [one, two, tri] = rows(s);
+  await choose(user, one, 'Accept');
+  await fill(user, one, /Accepted risk/, 'Old browsers untested.');
+  await choose(user, two, 'Accept with qualification');
+  await fill(user, two, /Qualification/, 'Fast enough for now.');
+  await fill(user, two, /Accepted risk/, 'Large lists may be slow.');
+  // A risk typed and then hidden by a reject is not sent.
+  await choose(user, tri, 'Accept');
+  await fill(user, tri, /Accepted risk/, 'Typed before rejecting.');
+  await choose(user, tri, 'Reject');
+  expect(within(tri).queryByRole('textbox', { name: /Accepted risk/ })).toBeNull();
+  await fill(user, tri, /Reason/, 'It fails with no network.');
+  await user.click(within(s).getByRole('button', { name: 'Send back' }));
+  await vi.waitFor(() => expect(writes(api)).toHaveLength(1));
+  expect(sent(api).entries).toEqual([
+    { criterion: 'A person can sign in', decision: 'accepted', acceptedRisk: 'Old browsers untested.' },
+    { criterion: 'The list is fast', decision: 'accepted-with-qualification', note: 'Fast enough for now.', acceptedRisk: 'Large lists may be slow.' },
+    { criterion: 'It works offline', decision: 'rejected', note: 'It fails with no network.' },
+  ]);
+});
+
+test('two equal criterion lines share one choice and send one entry', async () => {
+  const { api, user } = open(acceptance({ criteria: [TWO[0], criterion(2, { criterion: 'A person can sign in' })] }));
+  const s = await section();
+  const [one, two] = rows(s);
+  await choose(user, one, 'Accept');
+  expect(within(two).getByRole('radio', { name: 'Accept' })).toBeChecked();
+  await user.click(within(s).getByRole('button', { name: 'Accept story' }));
+  await vi.waitFor(() => expect(writes(api)).toHaveLength(1));
+  expect(sent(api).entries).toEqual([{ criterion: 'A person can sign in', decision: 'accepted' }]);
+});
+
+/** Holds the write's answer until `release` is called with it, or with an error for no answer. */
+function hold(api: ReturnType<typeof open>['api']) {
+  let release: (a: { status: number; body?: unknown } | Error) => void = () => {};
+  api.on((req) =>
+    req.method === 'POST' && req.path === '/api/work-items/s1/acceptance'
+      ? new Promise((resolve, reject) => {
+          release = (a) => (a instanceof Error ? reject(a) : resolve(a));
+        })
+      : undefined,
+  );
+  return (a: { status: number; body?: unknown } | Error) => release(a);
+}
+
+test('a double click sends one request, and every control is disabled while sending', async () => {
+  const { api, user } = open(acceptance({ criteria: TWO }));
+  const release = hold(api);
+  const s = await section();
+  const [one, two] = rows(s);
+  await choose(user, one, 'Accept');
+  await choose(user, two, 'Accept with qualification');
+  await fill(user, two, /Qualification/, 'Fast enough.');
+  await user.dblClick(within(s).getByRole('button', { name: 'Accept story' }));
+  await vi.waitFor(() => expect(writes(api)).toHaveLength(1));
+  for (const r of within(s).getAllByRole('radio')) expect(r).toBeDisabled();
+  for (const t of within(s).getAllByRole('textbox')) expect(t).toBeDisabled();
+  expect(within(s).getByRole('button', { name: 'Accept story' })).toBeDisabled();
+  release({ status: 409, body: { error: 'conflict', message: 'Held.' } });
+  await within(s).findByText('Held.');
+  expect(writes(api)).toHaveLength(1);
+  expect(within(s).getByRole('button', { name: 'Accept story' })).toBeEnabled();
+});
+
+test('a refusal shows the message in place, keeps the text, and reads again', async () => {
+  const { api, user } = open(acceptance({ criteria: TWO }));
+  api.on((req) =>
+    req.method === 'POST' && req.path.endsWith('/acceptance')
+      ? { status: 409, body: { error: 'stale', message: 'The check was run again. Read the new verdict first.' } }
+      : undefined,
+  );
+  const s = await section();
+  const [one, two] = rows(s);
+  await choose(user, one, 'Reject');
+  await fill(user, one, /Reason/, 'The login fails on Safari.');
+  await choose(user, two, 'Accept');
+  const readsBefore = api.requests.filter((r) => r.method === 'GET' && r.path === '/api/work-items/s1/acceptance').length;
+  await user.click(within(s).getByRole('button', { name: 'Send back' }));
+  expect(await within(s).findByRole('alert')).toHaveTextContent('The check was run again. Read the new verdict first.');
+  await vi.waitFor(() => expect(api.requests.filter((r) => r.method === 'GET' && r.path === '/api/work-items/s1/acceptance').length).toBeGreaterThan(readsBefore));
+  const [a, b] = rows(await section());
+  expect(within(a).getByRole('radio', { name: 'Reject' })).toBeChecked();
+  expect(within(a).getByRole('textbox', { name: /Reason/ })).toHaveValue('The login fails on Safari.');
+  expect(within(b).getByRole('radio', { name: 'Accept' })).toBeChecked();
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+test('a new read after a refusal drops only the choice of a changed criterion', async () => {
+  const { api, user } = open(acceptance({ criteria: TWO }));
+  api.on((req) => {
+    if (req.method !== 'POST' || !req.path.endsWith('/acceptance')) return undefined;
+    // The story's second criterion was rewritten while the person read it.
+    api.setAcceptance('s1', acceptance({ criteria: [TWO[0], criterion(2, { criterion: 'The list loads in under a second' })] }));
+    return { status: 409, body: { error: 'entries', message: 'The story lacks "The list is fast".' } };
+  });
+  const s = await section();
+  const [one, two] = rows(s);
+  await choose(user, one, 'Accept with qualification');
+  await fill(user, one, /Qualification/, 'Only on desktop.');
+  await choose(user, two, 'Accept');
+  await user.click(within(s).getByRole('button', { name: 'Accept story' }));
+  await within(s).findByText('The story lacks "The list is fast".');
+  await within(s).findByText('The list loads in under a second');
+  const [a, b] = rows(s);
+  expect(within(a).getByRole('radio', { name: 'Accept with qualification' })).toBeChecked();
+  expect(within(a).getByRole('textbox', { name: /Qualification/ })).toHaveValue('Only on desktop.');
+  for (const r of within(b).getAllByRole('radio')) expect(r).not.toBeChecked();
+  expect(within(s).getByRole('button', { name: 'Accept story' })).toBeDisabled();
+});
+
+test('no answer, and the record was not written: the form is kept and says so', async () => {
+  const { api, user } = open(acceptance({ criteria: [TWO[0]] }));
+  const release = hold(api);
+  const s = await section();
+  await choose(user, rows(s)[0], 'Reject');
+  await fill(user, rows(s)[0], /Reason/, 'It fails.');
+  await user.click(within(s).getByRole('button', { name: 'Send back' }));
+  await vi.waitFor(() => expect(writes(api)).toHaveLength(1));
+  release(new TypeError('Failed to fetch'));
+  expect(await within(s).findByRole('alert')).toHaveTextContent(/may or may not have been recorded/);
+  expect(within(s).getByRole('textbox', { name: /Reason/ })).toHaveValue('It fails.');
+  expect(within(s).getByRole('button', { name: 'Send back' })).toBeEnabled();
+  expect(within(dialog()).queryByRole('region', { name: 'Acceptance records' })).toBeNull();
+});
+
+test('no answer, and the record was written: the next read shows the record', async () => {
+  const { api, user } = open(acceptance({ criteria: [TWO[0]] }));
+  api.on((req) => {
+    if (req.method !== 'POST' || !req.path.endsWith('/acceptance')) return undefined;
+    api.setAcceptance('s1', acceptance({ criteria: [TWO[0]], status: 'done', canAccept: false, reason: 'The story is not in review.', records: [record('rec9', '2026-12-26T10:00:00Z')] }));
+    throw new TypeError('Failed to fetch');
+  });
+  const s = await section();
+  await choose(user, rows(s)[0], 'Accept');
+  await user.click(within(s).getByRole('button', { name: 'Accept story' }));
+  const list = await within(dialog()).findByRole('region', { name: 'Acceptance records' });
+  expect(list.querySelector('[data-record="rec9"]')).not.toBeNull();
+  expect(within(dialog()).queryByRole('region', { name: 'Acceptance' })).toBeNull();
+  expect(within(dialog()).getByRole('alert')).toHaveTextContent(/may or may not have been recorded/);
+});
+
+test('the modal closing while a write is out shows nothing afterwards', async () => {
+  const { api, user } = open(acceptance({ criteria: [TWO[0]] }));
+  const release = hold(api);
+  const s = await section();
+  await choose(user, rows(s)[0], 'Accept');
+  await user.click(within(s).getByRole('button', { name: 'Accept story' }));
+  await vi.waitFor(() => expect(writes(api)).toHaveLength(1));
+  await user.click(within(dialog()).getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  release({ status: 409, body: { error: 'conflict', message: 'Late.' } });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByText('Late.')).toBeNull();
 });
