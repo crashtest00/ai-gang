@@ -136,7 +136,8 @@ def _decision_bodies(items: list[WorkItem]) -> list[dict]:
     # The first created record task, then the lower id.
     task_of = {}
     for link in (WorkItemLink.objects
-                 .filter(to_work_item_id__in=ids, link_type=store.RECORDS_LINK_TYPE)
+                 .filter(to_work_item_id__in=ids, link_type=store.RECORDS_LINK_TYPE,
+                         from_work_item__deleted_at__isnull=True)  # BF-042: no link from a deleted item
                  .select_related('from_work_item').order_by('from_work_item__created_at', 'from_work_item_id')):
         task_of.setdefault(link.to_work_item_id, link.from_work_item)
     # The tasks are read before their history and the comments, so an answer
@@ -156,7 +157,9 @@ def _decision_bodies(items: list[WorkItem]) -> list[dict]:
 
     bodies = []
     for item, shared in zip(items, library_work_items(items)):
-        task = task_of[item.id]
+        task = task_of.get(item.id)
+        if task is None:
+            continue  # BF-042: every record task of this decision is deleted, so it is no decision now.
         moved = answered_at.get(task.id)
         answers = [] if moved is None else [
             comment for comment in comments.get(item.id, [])
@@ -189,7 +192,8 @@ def _decision_bodies(items: list[WorkItem]) -> list[dict]:
 
 def _decision_body(decision_id) -> dict | None:
     items = list(decision_state.decisions().select_related('assignee_user').filter(id=decision_id))
-    return _decision_bodies(items)[0] if items else None
+    bodies = _decision_bodies(items) if items else []
+    return bodies[0] if bodies else None
 
 
 def _selection(request) -> dict:

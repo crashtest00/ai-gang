@@ -74,8 +74,10 @@ def require_basis_done(basis) -> None:
     unlinked: list[str] = []
     open_items: list[str] = []
     for artifact_id in dict.fromkeys(str(a) for a in basis):
-        links = list(WorkItemSpecificationLink.objects.filter(artifact_id=artifact_id).select_related('work_item')
-                     .order_by('work_item_id'))
+        # BF-042: a deleted item is not counted, done or not.
+        links = list(WorkItemSpecificationLink.objects.filter(artifact_id=artifact_id,
+                                                              work_item__deleted_at__isnull=True)
+                     .select_related('work_item').order_by('work_item_id'))
         if not links:
             unlinked.append(artifact_id)
         for link in links:
