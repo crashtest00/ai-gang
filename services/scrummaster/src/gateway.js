@@ -24,6 +24,7 @@ function dispatchModules() {
     dispatchConsumer: require('./dispatchConsumer'),
     buildRetryPrompt: require('./prompt').buildRetryPrompt,
     conflictRecovery: require('./conflictRecovery'),
+    rework: require('./rework'),
     rebuilds: require('./rebuilds'),
     admission: require('./admission'),
   };
@@ -461,10 +462,14 @@ async function handlePipelineRetry(msg, envelope, projectName, { lastAttempt = f
 // Recovery's own with `path` 'conflict'. The item may be held instead of
 // dispatched, and the hold then carries the evidence (Dispatch Admission
 // REQ-05, REQ-07). A conflict's dispatch marks its record here, so that the
-// offer of a hold marks it too (Conflict Recovery REQ-06).
-async function redispatchImplementationOwner(workItemId, evidence, { dispatchId, path = 'pipeline-retry' }) {
+// offer of a hold marks it too (Conflict Recovery REQ-06). So does the dispatch
+// of a failed verification, `path` 'failed-verification'. The offer of its hold
+// asks rework.js first, because the pull request may have moved on while the
+// item was held; `isDecided` says that rework.js has just decided it.
+async function redispatchImplementationOwner(workItemId, evidence, { dispatchId, path = 'pipeline-retry', isDecided = false }) {
   const conflict = evidence?.kind === 'merge_conflict';
-  const cause = conflict ? 'merge conflict' : 'pipeline_retry';
+  const isVerdict = evidence?.kind === 'failed_verification';
+  const cause = conflict ? 'merge conflict' : isVerdict ? 'failed verification' : 'pipeline_retry';
   const full = await canonicalWorkItems.getWorkItem(workItemId, { full: true });
   if (!full) {
     console.error(
@@ -490,7 +495,8 @@ async function redispatchImplementationOwner(workItemId, evidence, { dispatchId,
     return null;
   }
 
-  const { handlers, dispatchConsumer, buildRetryPrompt, conflictRecovery } = dispatchModules();
+  const { handlers, dispatchConsumer, buildRetryPrompt, conflictRecovery, rework } = dispatchModules();
+  if (isVerdict && !isDecided && !await rework.mayStart(full, evidence)) return null;
   // Prepared as on every dispatch path: an assignee no installed module
   // offers is refused (Agent Discovery REQ-07), a PM Agent task gets its
   // identity, model and lifecycle entry (PM Agents REQ-20 to REQ-22), and the
@@ -498,7 +504,7 @@ async function redispatchImplementationOwner(workItemId, evidence, { dispatchId,
   // each refusal keyed by this retry or this conflict.
   const refusalKey = conflict
     ? `merge-conflict:${workItemId}:${evidence.episode_id}`
-    : `pipeline-retry:${workItemId}:${evidence?.build_number ?? ''}`;
+    : isVerdict ? `failed-verification:${workItemId}:${evidence.rework_key}` : `pipeline-retry:${workItemId}:${evidence?.build_number ?? ''}`;
   const prepared = await dispatchConsumer.prepareDispatch(full, refusalKey, { path, dispatchId, evidence });
   if (!prepared || prepared.held) return null;
   const { agent, effectiveConfiguration } = prepared;
@@ -513,6 +519,7 @@ async function redispatchImplementationOwner(workItemId, evidence, { dispatchId,
     });
   });
   if (conflict) await conflictRecovery.markDispatched(full.project, evidence);
+  if (isVerdict) await rework.markDispatched(full.project, workItemId, evidence);
   return { workItemId, agentId: agent.id };
 }
 

@@ -25,6 +25,7 @@ const canonicalWorkItems = require('./canonicalWorkItems');
 const registry = require('./registry');
 const { criteriaOf } = require('./criteria');
 const { readChangeRequest } = require('./changeRequests');
+const rework = require('./rework');
 
 const QUALITY_ENGINEER_ID = 'quality-engineer-agent';
 const VERIFY_PULL_REQUEST = /^Verify pull request: (\S+)$/;
@@ -188,9 +189,11 @@ async function moveWithComment(full, status, reason) {
 }
 
 // The verdict is in Core and the turn has ended: `done`, for `pass` and `fail`
-// alike. Both callers end a verification here and nowhere else, so what
-// Verdict Check and Rework does with a verdict of a pull request starts here.
-async function close(full, verdict) {
+// alike. Every caller ends a verification here and nowhere else, so rework.js
+// gets each verdict of a pull request here. It comes first, because a stop
+// after the move is not repeated.
+async function close(full, verdict, task) {
+  await rework.recordVerdict(full, verificationOf(full), verdict, task);
   console.log(`[verifications] ${full.project}: ${full.id} -> done, verdict ${verdict}`);
   await move(full, 'done');
 }
@@ -348,8 +351,9 @@ async function decide(project, url, reading, { requestedAt, report = null, rows,
   if ((!existing || isCancelled) && !report && await hasOpenTurn(project, delivered, url, now)) return;
   if (isCancelled) {
     // REQ-05: the commit is the head again.
-    const verdict = verdictOf(existing, await canonicalWorkItems.getA2ATask(id));
-    await act(id, () => (verdict ? close(existing, verdict).then(() => true) : move(existing, 'ready')));
+    const task = await canonicalWorkItems.getA2ATask(id);
+    const verdict = verdictOf(existing, task);
+    await act(id, () => (verdict ? close(existing, verdict, task).then(() => true) : move(existing, 'ready')));
     return;
   }
   const lines = existing ? [] : notVerified(report ? report.summary : newestSummary(recorders, url));
@@ -410,13 +414,27 @@ async function closeAtTurnEnd(taskId) {
     const full = await readFull(taskId);
     if (!full || !verificationOf(full)) return false;
     if (!isOpen(full)) return true;
-    const verdict = verdictOf(full, await canonicalWorkItems.getA2ATask(String(taskId)));
+    const task = await canonicalWorkItems.getA2ATask(String(taskId));
+    const verdict = verdictOf(full, task);
     if (!verdict) return false;
-    await close(full, verdict);
+    await close(full, verdict, task);
+    await startRework(full);
     return true;
   } catch (err) {
     console.error(`[verifications] ${taskId}: its verdict could not be read at the end of its turn (${err.message}) — the next check tries again`);
     return false;
+  }
+}
+
+// The rest of a verdict, without waiting for the next check, which does the same
+// after an error.
+async function startRework(full) {
+  const { kind, deliveredId } = verificationOf(full);
+  if (kind !== 'pull-request') return;
+  try {
+    await inTurn(full.project, () => rework.advance(full.project, { now: Date.now, only: deliveredId }));
+  } catch (err) {
+    console.error(`[verifications] ${full.project}: the verdict of ${full.id} was not acted on (${err.message}) — the next check tries again`);
   }
 }
 
@@ -469,6 +487,7 @@ async function checkVerifications(project, { open, requestedAt, now }) {
       if (touched.has(String(read.full.id))) continue;
       await attempt(read.full.id, () => endWithoutVerdict(read, holds, now));
     }
+    if (rows.length > 0) await attempt('the verdicts', () => rework.advance(project, { open, now }));
   }));
 }
 
@@ -485,7 +504,7 @@ async function settle(project, row, touched, now) {
     const flight = (await admission.readFlights(project))[String(full.id)] || null;
     if (!await require('./conflictRecovery').turnIsOpen({ full, flight }, null, now)) {
       touched.add(String(full.id));
-      await close(full, verdict);
+      await close(full, verdict, task);
       return null;
     }
   }
@@ -505,7 +524,11 @@ async function settle(project, row, touched, now) {
 async function endWithoutVerdict({ full, verifies, task, verdict }, holds, now) {
   if (verdict) return;
   if (statusOf(full) === 'failed') {
-    if (verifies.kind !== 'pull-request' || !hasSecondTry(full)) return;
+    if (verifies.kind !== 'pull-request') return;
+    if (!hasSecondTry(full)) {
+      await rework.parkWithoutVerdict(full, verifies);
+      return;
+    }
     console.log(`[verifications] ${full.project}: ${full.id} failed with no verdict -> ready, its second try`);
     await move(full, 'ready');
     return;
@@ -514,6 +537,7 @@ async function endWithoutVerdict({ full, verifies, task, verdict }, holds, now) 
   await moveWithComment(full, 'failed',
     'This verification has had neither a verdict nor a failure for 60 minutes since its newest dispatch, or since its move to `ready` when it was not dispatched. '
     + 'ScrumMaster makes no second try, because the first dispatch may still be waiting to start. A person must see why no verdict came, and can move this item to `ready` to try again.');
+  if (verifies.kind === 'pull-request') await rework.parkWithoutVerdict(full, verifies);
 }
 
 module.exports = {
@@ -523,6 +547,12 @@ module.exports = {
   PULL_REQUEST_URL,
   isVerifyItem,
   verificationOf,
+  verdictOf,
+  statusOf,
+  statusRows,
+  listVerifyItems,
+  hasOpenTurn,
+  readByAddress,
   verifyReported,
   closeAtTurnEnd,
   checkVerifications,

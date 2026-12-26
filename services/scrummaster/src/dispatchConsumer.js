@@ -33,11 +33,13 @@ const streams = require('./streams');
 const canonicalWorkItems = require('./canonicalWorkItems');
 const taskStore = require('./a2a/taskStore');
 const handlers = require('./handlers');
-const { buildTaskPrompt, buildUnblockPrompt, buildRetryPrompt, withLastSessionSection } = require('./prompt');
+const { buildTaskPrompt, buildUnblockPrompt, buildResumedPrompt, buildRetryPrompt, withLastSessionSection } = require('./prompt');
 const dispatchContext = require('./dispatchContext');
 const lifecycle = require('./lifecycle');
 const { resolveDispatch } = require('./dispatchResolver');
 const admission = require('./admission');
+const rework = require('./rework');
+const { criteriaOf } = require('./criteria');
 const {
   QUALITY_ENGINEER_ID, VERIFY_PULL_REQUEST, VERIFY_STORY, PULL_REQUEST_URL, isVerifyItem, verificationOf,
 } = require('./verifications');
@@ -617,6 +619,7 @@ async function dispatchArrival(full, arrivalId) {
     // Task and dispatchTask registering or reopening it, or two consumers
     // dispatching one work item could both read it as new (I-07).
     const { retrieved, record: memoryRecord } = await dispatchContext.retrieveForDispatch(issueLike);
+    const resumed = await rework.resumedBy(full);
     const existingTask = taskStore.getTaskById(issueLike.key);
 
     let promptFactory;
@@ -626,6 +629,10 @@ async function dispatchArrival(full, arrivalId) {
       // Agent's required fields were filled in.
       const allowedAgents = allowedAgentsFor(full);
       promptFactory = (task, message) => buildTaskPrompt(issueLike, agent, { allowedAgents, task, message, retrieved });
+    } else if (resumed) {
+      // Verdict Check and Rework REQ-10. Also after a restart, when this
+      // process holds no Task of the item.
+      promptFactory = (task, message) => buildResumedPrompt(issueLike, agent, task, message, { criteria: criteriaOf(full), retrieved });
     } else if (!existingTask) {
       // A fresh dispatch: the first time this item has ever been assigned a
       // Task.
@@ -740,6 +747,9 @@ async function dispatchRePrompt(full, dispatchId, evidence) {
 // path above chooses it.
 async function endedPrompt(full, issueLike, agent, { endedDispatchId, path: endedPath, evidence }) {
   const { ARRIVAL, REWORK, CLEARED_BLOCK } = admission.PATHS;
+  if (endedPath === ARRIVAL && !needsTaskPrompt(full) && await rework.resumedBy(full)) {
+    return (task, message, retrieved) => buildResumedPrompt(issueLike, agent, task, message, { criteria: criteriaOf(full), retrieved });
+  }
   if (isVerifyItem(full) || (needsTaskPrompt(full) && [ARRIVAL, REWORK].includes(endedPath)) || (endedPath === ARRIVAL && await startedTask(full, endedDispatchId))) {
     const allowedAgents = allowedAgentsFor(full);
     return (task, message, retrieved) => buildTaskPrompt(issueLike, agent, { allowedAgents, task, message, retrieved });
