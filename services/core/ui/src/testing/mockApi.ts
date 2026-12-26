@@ -76,6 +76,10 @@ export function mockApi(options: MockOptions = {}) {
   const unmerged = { ...(options.unmerged ?? {}) };
   const comments: Record<string, WorkItemComment[]> = {};
   let statusSets: { id: string; status: string }[] = [];
+  /** The ids of the items resumed by `POST /api/work-items/<id>/resume`, in order (Verdict Check and Rework REQ-10). */
+  const resumes: string[] = [];
+  /** The work items, copied so that a Resume changes this mock's items and never the test's own array. */
+  const workItems: WorkItem[] = [...(options.workItems ?? [])];
 
   function tree(repo: string): TreeEntry[] {
     const root: TreeEntry[] = [];
@@ -128,10 +132,24 @@ export function mockApi(options: MockOptions = {}) {
       const given = options.search;
       return { status: 200, body: given === undefined ? EMPTY_SEARCH : typeof given === 'function' ? given(q) : given };
     }
+    // Resume clears the marker of a parked item, in place, so later reads give the item without it; any other item is refused with 409.
+    const resume = /^\/api\/work-items\/([^/?]+)\/resume$/.exec(path);
+    if (resume) {
+      const id = decodeURIComponent(resume[1]);
+      const index = workItems.findIndex((i) => i.id === id);
+      if (index < 0) return { status: 404, body: { error: 'no such work item' } };
+      if (method !== 'POST') return { status: 405, body: { error: 'POST only.' } };
+      const listed = workItems[index];
+      if (!listed.parked) return { status: 409, body: { error: 'not-parked', message: 'The item is not parked.' } };
+      resumes.push(id);
+      const cleared: WorkItem = { ...listed, parked: null };
+      workItems[index] = cleared;
+      return { status: 200, body: cleared };
+    }
     const one = /^\/api\/work-items\/([^/?]+)(\/comments)?$/.exec(path);
     if (one) {
       const id = decodeURIComponent(one[1]);
-      const listed = (options.workItems ?? []).find((i) => i.id === id);
+      const listed = workItems.find((i) => i.id === id);
       if (listed === undefined) return { status: 404, body: { error: 'no such work item' } };
       const extra = (comments[id] ??= [...(options.details?.[id]?.comments ?? [])]);
       if (one[2] === undefined) {
@@ -157,7 +175,7 @@ export function mockApi(options: MockOptions = {}) {
     }
     if (path.split('?')[0] === '/api/work-items') {
       const q = new URL(path, 'http://x').searchParams;
-      let items = options.workItems ?? [];
+      let items = workItems;
       if (q.get('project')) items = items.filter((i) => i.project === q.get('project'));
       if (q.get('type')) items = items.filter((i) => i.type === q.get('type'));
       if (q.get('assignee') === 'me') items = items.filter((i) => i.assignee_user === username);
@@ -228,6 +246,7 @@ export function mockApi(options: MockOptions = {}) {
       return statusSets;
     },
     unmerged,
+    resumes,
     /** Answers matching calls with `fn`'s answer before the default handling; return undefined to pass. */
     on(fn: Override) {
       overrides.push(fn);

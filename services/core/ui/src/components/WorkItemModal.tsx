@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent } from 'react';
 import { ApiError, GateError } from '../platform/api';
 import { refusalText } from '../platform/library';
-import { postComment, readWorkItem, type WorkItemComment, type WorkItemDetail } from '../platform/workItems';
+import { announceWorkItem, parkedOf, postComment, readWorkItem, type WorkItemComment, type WorkItemDetail } from '../platform/workItems';
+import { ParkedPanel } from './ParkedPanel';
 import { MarkdownView } from './MarkdownView';
 
 /** Everything the modal can focus, for the Tab trap. */
@@ -162,6 +163,8 @@ export function WorkItemModal({
 }) {
   const [read, setRead] = useState<Read>({ state: 'loading' });
   const [version, setVersion] = useState(0);
+  // Why the last Resume was refused, kept here so that it still shows when the read that follows finds the marker gone (REQ-10).
+  const [resumeRefusal, setResumeRefusal] = useState<string | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const latest = useRef(0);
   const live = useRef(true);
@@ -268,6 +271,28 @@ export function WorkItemModal({
         {item !== null && (
           <>
             <Details item={item} />
+            {parkedOf(item) !== null && (
+              <ParkedPanel
+                key={parkedOf(item)!.parkedAt}
+                itemId={item.id}
+                parked={parkedOf(item)!}
+                onResumed={(resumed) => {
+                  setResumeRefusal(null);
+                  // The answer is the item as the list gives it, its marker cleared; the modal keeps its own fields, and the view behind is told.
+                  setRead((r) => (r.state === 'ok' ? { ...r, item: { ...r.item, ...resumed, parked: null } } : r));
+                  announceWorkItem({ ...resumed, parked: null });
+                }}
+                onRefused={(reason) => {
+                  setResumeRefusal(reason);
+                  void load();
+                }}
+              />
+            )}
+            {parkedOf(item) === null && resumeRefusal !== null && (
+              <p role="alert" className="m-0 text-[13px] text-destructive">
+                {resumeRefusal}
+              </p>
+            )}
             {item.decision !== null && <Card item={item} username={username} version={version} onRefresh={load} onAnswered={onAnswered} />}
             {item.decision === null && <Comments comments={item.comments} />}
             {item.commentable && (
