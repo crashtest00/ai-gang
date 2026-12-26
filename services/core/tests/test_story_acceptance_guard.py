@@ -202,6 +202,25 @@ def test_req06_a_status_once_held_counts_by_what_it_stands_for(clean_db):
     assert_refused(finished)
 
 
+@pytest.mark.parametrize('row, delivered', [
+    (('status', 'in-review', 'in-progress'), True),
+    (('status', 'in-progress', 'in-review'), True),
+    (('assignee_agent_id', 'in-review', 'in-review'), False),
+])
+def test_req06_either_side_of_one_status_row_is_enough_and_no_other_field_counts(clean_db, row, delivered):
+    story = make_story()
+    store._append_history(story, *row, 'tester')
+    assert acceptance.is_delivered(store.get_work_item(story)) is delivered
+
+
+def test_req06_a_custom_status_that_stands_for_another_status_does_not_count(clean_db):
+    project_config.declare_custom_status(PROJECT, 'building', 'in-progress')
+    story = make_story()
+    make('Subtask', parent=story, status='building')
+    move(story, 'building')
+    assert not acceptance.is_delivered(store.get_work_item(story))
+
+
 @pytest.mark.parametrize('to', ['cancelled', 'in-progress'])
 def test_req06_moving_the_only_done_subtask_away_does_not_help(clean_db, to):
     story = make_story()
@@ -225,16 +244,18 @@ def test_req06_a_subtask_cancelled_before_the_report_that_names_it_counts(clean_
 def test_req06_a_subtask_that_the_live_items_leave_out_still_counts(clean_db, monkeypatch):
     """A subtask marked as deleted keeps its row and its history, and
     `WorkItem.objects` will not return it."""
-    finished, named, created = [make_story(name) for name in ('Finished', 'Named', 'Created')]
-    hidden = [make('One', parent=finished), make('Two', parent=named), make('Three', parent=created, status='done')]
+    finished, named, created, unrecorded = [make_story(name) for name in ('Finished', 'Named', 'Created', 'Unrecorded')]
+    hidden = [make('One', parent=finished), make('Two', parent=named), make('Three', parent=created, status='done'),
+              make('Four', parent=unrecorded)]
     move(hidden[0], 'done', 'in-progress')
     deploy('sha-1', hidden[1])
+    WorkItem.objects.filter(id=hidden[3]).update(status='done')  # its row alone says so, and no history
     everything = type(WorkItem.objects).get_queryset
     monkeypatch.setattr(type(WorkItem.objects), 'get_queryset', lambda self: (
         everything(self) if self.model is not WorkItem or self is WorkItem._base_manager
         else everything(self).exclude(id__in=hidden)))
     assert not WorkItem.objects.filter(id__in=hidden).exists()
-    for story in (finished, named, created):
+    for story in (finished, named, created, unrecorded):
         assert_refused(story)
 
 
