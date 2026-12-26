@@ -15,8 +15,8 @@ at `http://127.0.0.1:9100/django-admin/`, behind a login with a
 password and an authenticator-app code), **ScrumMaster** (work
 router), and **Memory** (keeps every agent session's record after its
 container is gone). **Jenkins** (CI/CD — auto-merges to `dev` on test pass, promotes
-`dev` to `beta` on every merge, and ships a release when its Release ticket moves to
-Done) is a later addition an operator
+`dev` to `beta` on every merge, and ships a release once a person approves it in
+Vertair's work item modal) is a later addition an operator
 sets up separately; so are Jira, Cloudflare and the Beta VM.
 
 Each project gets:
@@ -79,7 +79,7 @@ If the repository cannot be selected, check the documented fine-grained-token
 limitations for outside/repository collaborators; another collaborator grant
 alone will not resolve that limitation.
 
-The same token is used by FE/BE agents (push branches + open PRs) and by Jenkins (auto-merge to `dev` on test pass). Jenkins is the merge authority for `dev` — agents never merge directly. Branch protection on `dev`, `beta`, and `prod` with **"Do not allow bypassing the above settings"** enforces the full flow: agents push feature branches → Jenkins merges to `dev` on green tests → Jenkins promotes `dev` to `beta` on every merge → a human requests a release, and Jenkins's `release-candidate` job opens the frozen `release/<sha>` → `prod` PR and deploys its preview → the human reviews the preview and moves the Release ticket to Done → Jenkins's `production-promote` job merges that PR and deploys `prod`. In local mode the Release is a work item in the core admin panel and Done is set there; in Jira mode it is a Jira ticket. No code reaches `prod` without that human sign-off, and a person never opens the `prod` PR by hand.
+The same token is used by FE/BE agents (push branches + open PRs) and by Jenkins (auto-merge to `dev` on test pass). Jenkins is the merge authority for `dev` — agents never merge directly. Branch protection on `dev`, `beta`, and `prod` with **"Do not allow bypassing the above settings"** enforces the full flow: agents push feature branches → Jenkins merges to `dev` on green tests → Jenkins promotes `dev` to `beta` on every merge → a person creates a release in Vertair's Tasks view and chooses "Request release" in its work item modal, and Jenkins's `release-candidate` job pins the commit that Beta runs, opens the frozen `release/<sha>` → `prod` PR and deploys its preview → the person reviews the preview, decides each criterion and chooses "Approve release" → Jenkins's `production-promote` job checks the approval against the candidate, merges that PR, deploys `prod` and tags the merge commit with the approved version. A person who does not accept a release chooses "Cancel release". An agent never requests, approves or cancels a release, and no one does so in the Django admin. In a project with an external tracker, the person moves the release ticket to Done instead of approving, and no approval is recorded. A person never opens or merges the `prod` PR by hand. The approval check does not protect this token: the same token serves a project's own builds, so a project's build could merge into `prod`, or push a tag, without an approval. The job's checks make sure that Vertair's own release flow ships only what a person approved. [Release Strategy](release-strategy.md#cutting-and-promoting-a-release-batched-deliberate) states the whole flow.
 
 ---
 

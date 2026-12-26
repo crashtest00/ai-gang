@@ -53,15 +53,15 @@ The form of beta depends on the product:
 
 For Tauri and Electron, the web beta provides rapid review of layout, navigation, state, business rules, and server integration without requiring testers to install every iteration. The application should keep shared product logic behind interfaces so the web implementation can substitute for native capabilities where appropriate.
 
-A web beta does not certify native-only behavior. Filesystem access, window management, system tray behavior, deep links, notifications, permissions, auto-update, installers, signing, and OS-specific integration must be tested in native builds before production. This validation is a human responsibility: the workflow does not include an automated native-validation gate. Moving a Release ticket to Done (see below) is the human's approval that any required native validation has been done.
+A web beta does not certify native-only behavior. Filesystem access, window management, system tray behavior, deep links, notifications, permissions, auto-update, installers, signing, and OS-specific integration must be tested in native builds before production. This validation is a human responsibility: the workflow does not include an automated native-validation gate. The person's approval of the release (see below) is the person's statement that any required native validation has been done.
 
 Accepting an individual Story means the change is accepted on beta — full stop. A person accepts a delivered story in Vertair's acceptance view: the person opens the story, reads each criterion with the check's verdict, and accepts the story or sends it back. Acceptance moves the story to Done. It does not trigger production promotion. In a project with an external tracker, the person still moves the Story to Done in the tracker.
 
 ### Production
 
-Production changes only after explicit human approval, batched via a Jira Release ticket rather than per story (see Cutting and Promoting a Release). A production VM is required for hosted web applications, APIs, and other server components. It is not required solely because a project produces a desktop or mobile client.
+Production changes only after explicit human approval, batched in a release rather than per story (see Cutting and promoting a release). In a local project, the person approves the release in the work item modal of Vertair's Tasks view. In a project with an external tracker, the person moves the release ticket to Done. A production VM is required for hosted web applications, APIs, and other server components. It is not required solely because a project produces a desktop or mobile client.
 
-Production promotion is one logical, user-visible operation initiated by the approved Release ticket. Underneath, Jenkins runs whichever target-specific commands the project declares:
+Production promotion is one logical, user-visible operation started by the approved release. Underneath, Jenkins runs whichever target-specific commands the project declares:
 
 - Web/server: reuse and deploy the already-built, SHA-pinned server image.
 - Desktop: build, sign, and publish desktop artifacts.
@@ -96,31 +96,73 @@ Tester reviews on the Beta VM → accepts the Story in its acceptance view
 
 ### Cutting and promoting a release (batched, deliberate)
 
+This section states the flow of a local project, where Core records the status of work items itself. A project with an external tracker keeps the flow in [Projects with an external tracker](#projects-with-an-external-tracker).
+
 ```text
-Human creates a Jira Release ticket
+A person creates a release in the Tasks view ("New release")
     ↓
-The `core` service verifies `beta`'s queue is clean
-    (no story waits for acceptance, and no open story has a delivered subtask on `beta`)
-    ↓ clean
-Jenkins pins `beta`'s exact HEAD by creating `release/<sha>`
+The person opens it in the work item modal and chooses "Request release":
+    the release goes `proposed` → `in-progress`, and the
+    `release-candidate` job starts
     ↓
-Jenkins immediately opens a frozen `release/<sha>` → `prod` PR
+The job pins the commit that Beta runs, read from the ref
+    `refs/vertair/beta-deployed` (the tip of `beta` when the ref is absent)
     ↓
-Jenkins creates a private preview and posts the preview link,
-    SHA, and build identifier back to the Release ticket
+The job sends Core the facts of the cut; Core applies the queue gate
+    to what the candidate contains and answers `cut`, `refused` or `not-requested`
+    ↓ cut
+Core records the candidate, its contents, the release's criteria,
+    a draft of the release notes and a proposed version
     ↓
-`beta` may keep advancing — the release candidate does not change
+The job creates `release/<candidate>`, opens the `release/<candidate>` → `prod` PR,
+    builds, deploys the private preview and reports the candidate;
+    the release goes to `in-review`
     ↓
-Human opens the preview, reviews the exact candidate → moves
-    Release ticket to Done
+`beta` may keep advancing — the candidate does not change
     ↓
-Done authorizes Jenkins to merge the frozen PR and perform
-    production promotion — no manual Jenkins or GitHub action required
+The person opens the release in the work item modal, looks at the preview,
+    decides each criterion, edits the notes, confirms or changes the version
+    and chooses "Approve release": the release goes to `done`
+    ↓
+`production-promote` checks the approval and the candidate, merges the PR,
+    deploys the candidate's existing artifact and tags the merge commit
 ```
+
+**The cut.** The request itself checks nothing about the queue. The `release-candidate` job pins the commit that Beta runs. It reads that commit from the ref `refs/vertair/beta-deployed`, not from the tip of `beta`. When the ref does not exist, the pin is the tip of `beta`. When the code host cannot be read, the job fails and cuts nothing. This holds for every project.
+
+The job sends Core the facts of the cut (`POST /admin/work-items/<id>/release-cut`): the pinned commit, the tip of `prod`, the merged pull requests between them, the version tags, a desktop project's declared version, and the text of `docs/release-definition-of-done.md` if the project has that file. Core applies the queue gate (see [Clearing the queue gate](#clearing-the-queue-gate)) and answers:
+
+- `cut`: Core records the candidate, its contents, the release's criteria, a draft of the release notes and a proposed version. These never change for this release, except that the person edits the notes and the version at the approval. A new candidate needs a new release. The job then creates the branch `release/<candidate>`, opens the pull request into `prod`, builds, deploys the preview and reports the candidate. The release goes to `in-review`. A cut that cannot open its pull request fails.
+- `refused`: Core writes one comment on the release that names what blocks, and moves the release back to `proposed`. The person accepts or cancels what is listed, and requests the release again.
+- `not-requested`: the release was not waiting for a cut.
+
+On `refused` and `not-requested`, the job ends without a cut and without a failure.
+
+The Quality Engineer, where the project has enabled it, checks the candidate against the release's criteria. Its verdict does not move the release.
+
+**The approval.** The person opens the release in the work item modal, looks at the preview, decides each criterion, edits the notes, confirms or changes the version, and approves. This moves the release to `done`. Nothing else can move a release to `done`: not the Django admin, a command, an agent or a route. A failed criterion needs a written accepted risk. A person who does not accept the release cancels it with "Cancel release". The person can cancel a release until its merge into `prod` is recorded.
+
+The approval check does not protect the code host credential. The pipeline's one code host credential serves a project's own builds and the `production-promote` job alike. A project's build could therefore merge into `prod`, or push a tag, without an approval. The job's checks make sure that Vertair's own release flow ships only what a person approved. They do not guard the credential.
+
+**The production job.** `production-promote` starts when the release reaches `done`. Before it changes anything, it checks:
+
+- the approval exists and names the recorded candidate;
+- the release branch and the pull request still have that candidate as their head;
+- `prod` has not moved since the cut;
+- a trial merge gives exactly the candidate's files;
+- the version is above every version tag.
+
+When a check fails, the job stops before the merge and writes a comment on the release with the values that differ. The person cancels the release and requests a new one. After a temporary fault, an operator runs the job again. No person merges the pull request by hand.
+
+Then the job merges with a merge commit, deploys the candidate's existing artifact without a new build, and places an annotated tag with the approved version on the merge commit. Every local project gets the tag, web and desktop alike. The job reports the merge, the deployment and the tag to Core, which shows them on the release. A run that stopped part way can be run again. It continues after the last completed step and never moves a tag.
+
+Each of the two jobs runs one build at a time. The cuts of two projects therefore wait for each other, and so do two promotions.
 
 ### Clearing the queue gate
 
-A subtask of a story moves to `done` when its pull request is deployed to `beta`. When every subtask of the story is `done` and `beta` runs them, ScrumMaster gives the Quality Engineer a story check of the application that runs on `beta`, and the story moves to `in-review` only when that check passes. It then waits there for a person. The gate therefore refuses a release while a story is at `in-review`, while an open story has a delivered subtask, and while a story's work is delivered but its story check has not passed. Each listed item has a way out:
+A subtask of a story moves to `done` when its pull request is deployed to `beta`. When every subtask of the story is `done` and `beta` runs them, ScrumMaster gives the Quality Engineer a story check of the application that runs on `beta`, and the story moves to `in-review` only when that check passes. It then waits there for a person.
+
+In a local project, Core applies the gate at the cut, to what the pinned candidate contains. An item at `in-review` blocks only when its code is in the candidate. An open story blocks when part of it is in the candidate, which includes a story whose work is delivered but whose story check has not passed. A candidate that holds nothing new is refused too. A `cancelled` or a deleted item does not block. On a refusal, Core writes one comment on the release that names what blocks, and moves the release back to `proposed`. The person clears each listed item and chooses "Request release" again. Each listed item has a way out:
 
 | Listed item | What the person does |
 |---|---|
@@ -129,32 +171,22 @@ A subtask of a story moves to `done` when its pull request is deployed to `beta`
 | Any other item at `in-review`, such as a delivered item with no parent | Moves it to `done` or `cancelled` |
 | A story waiting for its story check (listed as `waiting for its story check`) | Lets the check finish: a pass moves the story to `in-review`. If the check ended without a verdict, runs it again by moving the check to `ready`. If the story is parked after failed checks, continues it in one of the ways its parking comment lists. Or moves the story by hand to `in-review`, then accepts it in the acceptance view, which overrides the check. Or moves it to `cancelled` |
 
-A story at `done`, `cancelled` or `failed` is never listed. The story check is a step of `core` and ScrumMaster only: it publishes no commit status, and no branch protection depends on its verdict, so a green build still merges whatever the verdict says. A project with an external tracker has no story check, and its story keeps the earlier behaviour. Cancelling a story does not remove its code from `beta`, and the next release carries that code.
+A story at `done`, `cancelled` or `failed` is never listed. A candidate that holds nothing new has no item to clear: the person cancels the release and creates one when there is new work on Beta. The story check is a step of `core` and ScrumMaster only: it publishes no commit status, and no branch protection depends on its verdict, so a green build still merges whatever the verdict says. A project with an external tracker has no story check. Its gate stays at the request (see [Projects with an external tracker](#projects-with-an-external-tracker)). Cancelling a story does not remove its code from `beta`, and the next release carries that code.
 
 ### The local release flow
 
-A project in local mode (the default) runs the same release flow with no tracker. The Release is a work item in the core service, and the human steps happen in its Django admin panel (`http://127.0.0.1:9100/django-admin/`, which leads to the login at `/accounts/login/`: the password, then a code from an authenticator app) instead of in Jira:
+A project in local mode (the default) has no tracker. The release is a work item in Core, and the person acts in Vertair's interface: creates the release in the Tasks view, then requests, approves or cancels it in the work item modal. [Cutting and promoting a release](#cutting-and-promoting-a-release-batched-deliberate) states this flow.
 
-```text
-Human creates a Release work item (Target Project required) in the admin
-    ↓
-Human moves it `proposed` → `in-progress`; that move is the request
-    ↓
-`core` verifies `beta`'s queue is clean, then publishes `requested`;
-    ScrumMaster triggers Jenkins' `release-candidate` job
-    ↓
-Jenkins pins the candidate SHA, cuts `release/<sha>`, opens the
-    `release/<sha>` → `prod` PR and deploys the private preview
-    ↓
-Jenkins reports the candidate to `core`, which records the SHA, build
-    identifier and preview link on the Release and moves it to `in-review`
-    ↓
-Human reviews the preview and moves the Release to Done
-    ↓
-`production-promote` merges the frozen PR and deploys the pinned artifact
-```
+An agent never requests, approves or cancels a release. No person creates, requests, approves, edits or cancels a release in the Django admin, and no person opens or merges the `prod` PR by hand.
 
-Local mode differs from Jira mode only in where the human acts and who writes the status changes. The `release-candidate` job and `production-promote` job are the same in both modes. No person opens the `prod` PR by hand.
+### Projects with an external tracker
+
+A project with an external tracker keeps its own flow, and the tracker records the status of the release ticket:
+
+- The person creates the release ticket in the tracker. The queue gate applies at the request: `core` verifies that no story waits for acceptance and that no open story has a delivered subtask on `beta`.
+- The `release-candidate` job pins the commit that Beta runs, as above, and runs one build at a time.
+- The person reviews the preview and moves the release ticket to Done. That move starts `production-promote`. No approval is recorded.
+- Only a desktop project is tagged: the job places the next patch number as a lightweight tag on the candidate.
 
 ---
 
@@ -164,7 +196,7 @@ Local mode differs from Jira mode only in where the human acts and who writes th
 - Other targets (desktop, mobile, browser extension, low/no-frontend) operate against that same pinned commit using their own project-specific build/publish commands.
 - Git branch movement (e.g., merging `release/<sha>` into `prod`) and artifact deployment are separate but coordinated actions — Jenkins performs both within the same job so what's git history and what's actually running never diverge.
 - Once `release/<sha>` is cut, later changes on `beta` must not enter that frozen release; only the pinned commit ships.
-- Merge method: `production-promote` merges `release/<sha>` into `prod` with a merge commit, never a squash. `prod`'s tip is then a new commit, not literally the candidate SHA, but its tree equals the candidate's and `prod` keeps `dev`'s history, so the next `release/<sha> → prod` PR merges without conflict. A squash would leave `prod` with no history in common with `dev`, and every later release PR would conflict. The deployed artifact remains identified by the candidate SHA it was built and previewed from.
+- Merge method: `production-promote` merges `release/<sha>` into `prod` with a merge commit, never a squash. Before the merge, a trial merge must give exactly the candidate's files. `prod`'s tip is then a new commit, not literally the candidate SHA, but its tree equals the candidate's and `prod` keeps `dev`'s history, so the next `release/<sha> → prod` PR merges without conflict. A squash would leave `prod` with no history in common with `dev`, and every later release PR would conflict. The deployed artifact remains identified by the candidate SHA it was built and previewed from. In a local project, the annotated version tag sits on the merge commit.
 
 ---
 
@@ -177,7 +209,9 @@ Desktop projects use two complementary validation paths:
 
 Every production desktop release requires native validation on each supported operating system. CI should use platform-appropriate runners for packaging, signing, and notarization. The production build must be traceable to the same accepted commit as the web beta, even when native packaging creates a separate artifact.
 
-Native validation is a human responsibility, not an automated gate: the workflow does not verify it directly. Moving the Release ticket to Done is the human's attestation that required native validation has been completed.
+Native validation is a human responsibility, not an automated gate: the workflow does not verify it directly. The person's native check of the built application comes before the approval. In a local project, the approval of the release is the person's statement that required native validation has been completed. In a project with an external tracker, the move of the release ticket to Done is that statement.
+
+The pushed version tag starts the desktop release workflow, which builds from the merge commit.
 
 Projects may choose to create native beta builds on every merge. This is a project-level cost and speed policy, not a platform requirement.
 
@@ -190,8 +224,8 @@ Projects may choose to create native beta builds on every merge. This is a proje
 | Feature branch → `dev` | Automated tests pass and the PR merges |
 | `dev` → `beta` | Automatic on merge; no additional gate |
 | Story → Done | Tester accepts the story in its acceptance view after review on beta; does not trigger promotion |
-| `beta` → `release/<sha>` | `beta`'s queue is clean — no story awaiting acceptance, and no open story delivered in part |
-| `release/<sha>` → `prod` | Release ticket moved to Done (human approval); `prod` remains protected, and Jenkins is permitted to merge only this frozen PR, not arbitrary PRs |
+| `beta` → `release/<sha>` | Local project: Core finds nothing that blocks in the pinned candidate, and the candidate holds something new. External tracker: `beta`'s queue is clean at the request |
+| `release/<sha>` → `prod` | Local project: the person approves the release in the work item modal, and `production-promote`'s checks pass. External tracker: the release ticket moves to Done. `prod` remains protected, and Jenkins merges only this frozen PR |
 | Store submission → Public release | Human approval unless explicitly configured otherwise |
 
 Production credentials must not be available to development agents. CI receives them only inside the protected production workflow after its approval gate.
@@ -208,7 +242,7 @@ Each project declares:
 - Web compatibility strategy for desktop or mobile UI
 - Changes that require a native beta build
 - Supported operating systems and mobile platforms
-- Branch protection and required checks on `prod`, including that Jenkins may merge only the frozen `release/<sha>` → `prod` PR after the Release ticket reaches Done
+- Branch protection and required checks on `prod`, including that Jenkins may merge only the frozen `release/<sha>` → `prod` PR after the release is approved
 - Human approvers
 - Store submission and public-release policy
 - Rollback procedure and artifact retention period

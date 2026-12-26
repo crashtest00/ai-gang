@@ -221,8 +221,8 @@ Before any setup begins, gather enough information to determine the container to
      - Ask the human to choose **Electron** or **Tauri**; do not infer the framework
      - Record the choice in the topology (for example, `deploy target: desktop (Tauri)`)
      - The browser build is the default dev/beta acceptance surface; native Windows,
-       macOS, and Linux builds are supplementary validation requested through the
-       Release ticket flow
+       macOS, and Linux builds are supplementary validation that the person
+       checks before approving a release (see Phase 3.7)
    - Chrome extension: packaged artifact
    - MCP package: published to npm or PyPI
    - Other: reason from first principles (see below)
@@ -423,14 +423,14 @@ This builds and starts the Jenkins container, installs plugins, and applies JCas
 
 - **Required plugins**: `github-branch-source` is required for multibranch pipeline jobs (PR discovery, automatic webhook registration). It is not included in `workflow-aggregator`. Confirm it is in `plugins.txt`.
 
-- **`GITHUB_TOKEN` permissions**: this one credential backs commit-status checks, PR auto-merge, the frozen `release/<sha> → prod` merge, and (for desktop projects) triggering GitHub Actions and pushing release tags. See `setup/JenkinsConfig.md` § GITHUB_TOKEN combined permission requirements for the full, authoritative scope list — do not re-derive it here or elsewhere. Missing the commit-status scope specifically shows up as: builds run and pass but GitHub PRs show no status check, with `Resource not accessible by personal access token` in the console.
+- **`GITHUB_TOKEN` permissions**: this one credential backs commit-status checks, PR auto-merge, the frozen `release/<sha> → prod` merge, pushing release tags (every local project's version tag, and a desktop project's tag in a project with an external tracker), and (for desktop projects) triggering GitHub Actions. See `setup/JenkinsConfig.md` § GITHUB_TOKEN combined permission requirements for the full, authoritative scope list — do not re-derive it here or elsewhere. Missing the commit-status scope specifically shows up as: builds run and pass but GitHub PRs show no status check, with `Resource not accessible by personal access token` in the console.
 
 After Jenkins is up:
 
 - `[HUMAN]` Verify UI: `curl http://localhost:8080`
 - `JENKINS_URL` in ScrumMaster's config, the address ScrumMaster triggers builds at: platform startup (`scripts/startup/derive-env.sh`) fills in `JENKINS_URL=http://vertair-jenkins:8080` in `services/scrummaster/.env` whenever that file has no value for it, and leaves a value already there as it is. Change it there by hand only when Jenkins has another address, then recreate ScrumMaster so it reads the file (`cd ~/vertair/services/scrummaster && docker compose up -d --force-recreate scrummaster`). The address is Jenkins' container name on the shared `vertair` network: inside ScrumMaster's container, `localhost` is ScrumMaster itself, and the root `.env`'s `JENKINS_URL` (written by `init-jenkins.sh`) is Jenkins' public address, the one GitHub's webhook calls, not the one ScrumMaster uses. Unset, ScrumMaster refuses to start.
 
-**Release flow jobs**: `release-candidate`, `production-promote`, and `release-preview-teardown` exist in Jenkins and are ready to receive triggers — ScrumMaster calls them directly (see `setup/JenkinsConfig.md` §6). There is no Jira webhook to configure for any of this: dev → beta deploys automatically on merge (no Jira involvement at all), and the two Release-ticket jobs are called by ScrumMaster's `handleReleaseRequested`/`handleDone`/`handleReleaseAbandoned`, not by a Jira automation rule.
+**Release flow jobs**: `release-candidate`, `production-promote`, and `release-preview-teardown` exist in Jenkins and are ready to receive triggers — ScrumMaster calls them directly (see `setup/JenkinsConfig.md` §6). There is no Jira webhook to configure for any of this: dev → beta deploys automatically on merge (no Jira involvement at all), and the two release jobs are called by ScrumMaster's `handleReleaseRequested`/`handleDone`/`handleReleaseAbandoned`, not by a Jira automation rule.
 
 **Jenkinsfile template**: Copy `setup/Jenkinsfile.template` into the project's repo root and fill in its four TODO blocks (install, test, build, deploy-to-Beta-VM) based on the project's tech stack and deployment target. It already implements the test gate, auto-merge to `dev`, and automatic `beta` promotion + deploy — only the project-specific commands are missing.
 
@@ -448,7 +448,7 @@ After Jenkins is up:
 **Branch protection** (see `setup/JenkinsConfig.md` §7 for the full settings and `gh api` commands):
 - `dev`: require status checks to pass + branch up to date + do not allow bypassing
 - `beta`: no direct pushes — Jenkins only, fast-forward from `dev` only
-- `prod`: require PR + status checks + restrict merges to Jenkins' `github-token` identity + do not allow bypassing. No required human PR review — the human approval gate is moving the Release work item to Done, not a GitHub review.
+- `prod`: require PR + status checks + restrict merges to Jenkins' `github-token` identity + do not allow bypassing. No required human PR review — the human approval gate is the person's approval of the release (Phase 3.7), not a GitHub review.
 
 ### 2.5 Beta VM Bootstrap
 
@@ -911,25 +911,49 @@ For deployment target-specific pipeline steps:
 
 **Prompt the DevOps agent** to write the Jenkinsfile for this project by copying `setup/Jenkinsfile.template` and filling in the TODO blocks above — see Phase 2.3.
 
-### 3.7 Release Promotion (Release ticket, not manual)
+### 3.7 Release Promotion (approved release, not manual)
 
-There is no manual `beta → prod` PR for a human to open — `prod` only changes
-via the Release-ticket flow:
-1. Human creates a Jira Release ticket (Target Project field required) once
-   enough has accumulated on `beta`; its creation is the request, and `core`
-   pushes the ticket to In Progress (a local Release is requested by moving it
-   `proposed` → `in-progress`)
-2. The `core` service checks `beta`'s queue is clean; Jenkins then pins the
-   candidate SHA, cuts `release/<sha>`, opens the `release/<sha> → prod` PR,
-   and deploys a private preview — its report to `core` records the link on the
-   ticket (in local mode it also moves the Release to `in-review`)
-3. Human reviews the preview, then moves the Release ticket to **Done**
-4. Jenkins merges the frozen PR and redeploys that exact artifact to
-   production — no manual Jenkins or GitHub action required
+There is no manual `beta → prod` PR for a human to open, and no person merges
+the release PR by hand. `prod` changes only through a release.
+`docs/release-strategy.md` § Cutting and promoting a release states the whole
+flow. In a local project:
 
-The PR from step 2 stays open the whole time in case a human wants to
-inspect or merge it manually (e.g. from GitHub's mobile app) — Done is
-sufficient on its own, GitHub is available but never required.
+1. The person creates a release in Vertair's Tasks view ("New release"),
+   opens it in the work item modal and chooses "Request release". The release
+   goes `proposed` → `in-progress`, and the `release-candidate` job starts.
+2. The job pins the commit that Beta runs (the ref
+   `refs/vertair/beta-deployed`, or the tip of `beta` when that ref is absent)
+   and sends Core the facts of the cut. Core applies the queue gate to what the
+   candidate contains and answers `cut`, `refused` or `not-requested`. On
+   `refused`, Core writes one comment on the release that names what blocks and
+   moves the release back to `proposed`.
+3. On `cut`, Core records the candidate, its criteria, draft notes and a
+   proposed version. The job cuts `release/<candidate>`, opens the
+   `release/<candidate> → prod` PR, deploys a private preview and reports the
+   candidate. The release goes to `in-review`.
+4. The person looks at the preview, decides each criterion, edits the notes,
+   confirms or changes the version and chooses "Approve release" in the work
+   item modal. That approval is the only way a release reaches `done`. A
+   person who does not accept the release chooses "Cancel release".
+5. `production-promote` checks the approval against the recorded candidate,
+   the PR, `prod` and the version tags, then merges with a merge commit,
+   deploys the candidate's existing artifact and places an annotated version
+   tag on the merge commit. When a check fails, it stops before the merge and
+   comments on the release.
+
+The approval check does not protect the code host credential. The one
+`GITHUB_TOKEN` serves a project's own builds and `production-promote` alike,
+so a project's build could merge into `prod`, or push a tag, without an
+approval. The job's checks make sure only that Vertair's own release flow
+ships what a person approved.
+
+An agent never requests, approves or cancels a release. No one creates,
+requests, approves, edits or cancels a release in the Django admin.
+
+A project with an external tracker keeps its flow: the queue gate applies at
+the request, the move of the release ticket to **Done** starts
+`production-promote`, no approval is recorded, and only a desktop project is
+tagged.
 
 ---
 
