@@ -186,16 +186,116 @@ def apply_deletion(data: dict) -> None:
 # --- Class 6: sessions and their projects' memory/ notes ----------------------
 
 def _session_file_units(session_id: str, project: str, archive_path: str, data: bytes, upto_line: Optional[int],
-                        subagent: Optional[dict]) -> list[dict]:
+                        subagent: Optional[dict], base_line: int = 0) -> tuple[list[dict], sessions.TurnUnits]:
+    """The file's units, and what ``sessions.turn_units`` returned for them."""
     units = []
-    for unit in sessions.turn_units(data, upto_line=upto_line):
+    parsed = sessions.turn_units(data, upto_line=upto_line, base_line=base_line)
+    for unit in parsed:
         reference = {'sessionId': session_id, 'project': project, 'file': archive_path, 'turn': unit.turn,
                      'lines': unit.lines, 'turnLines': unit.turn_lines, 'lineStart': unit.lines[0],
                      'lineEnd': unit.lines[-1], 'offset': unit.offset, 'end': unit.end}
         if subagent is not None:
             reference.update(subagent)
         units.append({'text': unit.text, 'reference': reference, 'written_at': unit.written_at})
-    return units
+    return units, parsed
+
+
+def _units_chain(previous: str, units: list[dict]) -> str:
+    """A digest of a file's units in order, which an append extends from
+    the earlier units' digest without the earlier units."""
+    for unit in units:
+        previous = _digest([previous, unit])
+    return previous
+
+
+class _Resume(NamedTuple):
+    """Where the last run of a main transcript stopped, and that its bytes
+    up to there are unchanged."""
+    line: int
+    offset: int
+    end: int
+    tail: Optional[sessions.Tail]
+    hasher: object  # sha256 of the bytes up to ``offset``, to extend
+
+
+def _resume_point(stamp: Optional[dict], data: bytes, project) -> Optional[_Resume]:
+    """The point an append may be indexed from, or None for a whole parse:
+    no stamp, an old stamp without an offset, a turn left open across the
+    last indexed line, another project, a shorter file, or other bytes
+    before the offset."""
+    if not stamp or not all(k in stamp for k in ('units', 'line', 'offset', 'prefix', 'end', 'tail', 'settled')):
+        return None
+    if not stamp['settled'] or stamp.get('project') != project or len(data) < stamp['offset']:
+        return None
+    hasher = hashlib.sha256(memoryview(data)[:stamp['offset']])
+    if 'sha256:' + hasher.hexdigest() != stamp['prefix']:
+        return None
+    tail = sessions.Tail(**stamp['tail']) if stamp['tail'] else None
+    return _Resume(stamp['line'], stamp['offset'], stamp['end'], tail, hasher)
+
+
+def _main_stamp(units: str, project, line: int, offset: int, prefix: str, end: int,
+                tail: Optional[sessions.Tail], settled: bool) -> dict:
+    return {'units': units, 'project': project, 'line': line, 'offset': offset, 'prefix': prefix, 'end': end,
+            'tail': {'uuid': tail.uuid, 'settled': tail.settled} if tail else None, 'settled': settled}
+
+
+def _index_main(session_id: str, project, path: str, key: str, data: bytes, over: bool, end_line: int,
+                prior: Optional[dict], resume: Optional[_Resume]) -> None:
+    """A main transcript's turns up to its last end record, or every turn
+    once the session is over (REQ-04; BF-041).
+
+    Stamped by the units themselves and the line they reach, not the archive
+    copy's digest: an active session's copy grows with every record its
+    running turn writes, while its units (the turns up to the last end
+    record) stay as they were, and are not written again (REQ-04's
+    freshness bound). The last indexed line is the last end record, or the
+    last complete line once the session is over.
+
+    When the bytes up to that line are unchanged (``_resume_point``) only
+    the complete lines after it are cut, and their units are appended after
+    the earlier ones (``store.append_units``), unless ``sessions.
+    append_refusal`` finds a record that could change an earlier turn or the
+    order of the walk; then, as without a resume point, the whole file is
+    parsed and its units replace the earlier ones.
+
+    The limit: the file's bytes are still read in full, and its prefix is
+    hashed and searched for the new records' ids, because the archive store
+    has no range read. The cutting, the rendering, the embedding and the
+    database writes cover the new turns only."""
+    upto = None if over else end_line
+    if resume is not None:
+        new_data = data[resume.offset:]
+        line = end_line if not over else resume.line + new_data.count(b'\n')
+        if line >= resume.line:
+            units, parsed = _session_file_units(session_id, project, path, new_data, upto, None, resume.line)
+            refusal = sessions.append_refusal(parsed.records, data[:resume.offset], resume.tail)
+            if refusal is None:
+                offset = resume.offset + sessions.line_offset(new_data, line - resume.line)
+                resume.hasher.update(memoryview(data)[resume.offset:offset])
+                stamp = _main_stamp(_units_chain(prior['units'], units), project, line, offset,
+                                    'sha256:' + resume.hasher.hexdigest(), end_line, parsed.tail or resume.tail,
+                                    not parsed.straddles)
+                if stamp != prior:
+                    store.append_units(key, CLASS_SESSION, stamp, units)
+                return
+            log.info('%s: indexing the whole transcript again, not the append: %s', key, refusal)
+    line = end_line if not over else data.count(b'\n')
+    units, parsed = _session_file_units(session_id, project, path, data, upto, None)
+    offset = sessions.line_offset(data, line)
+    stamp = _main_stamp(_units_chain('', units), project, line, offset,
+                        'sha256:' + hashlib.sha256(memoryview(data)[:offset]).hexdigest(), end_line, parsed.tail,
+                        not parsed.straddles)
+    if stamp == prior:
+        return
+    unchanged = prior is not None and (
+        prior.get('units') == stamp['units']
+        # A stamp written before BF-041: the units' digest and the line they reached.
+        or ('offset' not in prior and prior.get('units') == _digest(units) and prior.get('upto') == upto))
+    if unchanged:
+        store.append_units(key, CLASS_SESSION, stamp, [])
+    else:
+        store.replace_units(key, CLASS_SESSION, stamp, units)
 
 
 def index_session(session_id: str) -> None:
@@ -212,24 +312,20 @@ def index_session(session_id: str) -> None:
     if main is None:
         return
     main_data = reads.session_file(session_id, main['archive_path']) or b''
-    end_line = sessions.last_end_line(main_data)
+    main_key = f"session:{session_id}:{main['archive_path']}"
+    prior = store.stamp_of(main_key)
+    resume = _resume_point(prior, main_data, project)
+    if resume is not None:
+        end_line = sessions.last_end_line(main_data[resume.offset:], resume.line) or resume.end
+    else:
+        end_line = sessions.last_end_line(main_data)
     for entry in files:
         path = entry['archive_path']
         key = f'session:{session_id}:{path}'
         payload = {'read': SESSIONS, 'sessionId': session_id}
         if path == main['archive_path']:
-            def index_main(path=path, key=key):
-                # Stamped by the units themselves, not the archive copy's
-                # digest: an active session's copy grows with every record
-                # its running turn writes, while its units (the turns up to
-                # the last end record) stay as they were, and are not
-                # written again (REQ-04's freshness bound).
-                upto = None if over else end_line
-                units = _session_file_units(session_id, project, path, main_data, upto, None)
-                stamp = {'units': _digest(units), 'upto': upto}
-                if store.stamp_of(key) != stamp:
-                    store.replace_units(key, CLASS_SESSION, stamp, units)
-            _guarded(key, CLASS_SESSION, payload, index_main)
+            _guarded(key, CLASS_SESSION, payload, lambda p=path, k=key: _index_main(
+                session_id, project, p, k, main_data, over, end_line, prior, resume))
         elif harness.is_subagent_transcript(path):
             _guarded(key, CLASS_SESSION, payload, lambda e=entry, k=key: _index_subagent(
                 session_id, project, e, k, main_data, end_line, over))
@@ -253,7 +349,7 @@ def _index_subagent(session_id, project, entry, key, main_data, end_line, over) 
         return
     data = reads.session_file(session_id, path) if ready else None
     units = _session_file_units(session_id, project, path, data, None,
-                                {'parentSessionId': session_id, 'toolUseId': tool_use_id}) if data else []
+                                {'parentSessionId': session_id, 'toolUseId': tool_use_id})[0] if data else []
     store.replace_units(key, CLASS_SESSION, stamp, units)
 
 

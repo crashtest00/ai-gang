@@ -13,7 +13,7 @@ from index.models import IndexFailure
 from index.status import index_status
 from tests.index_support import (  # noqa: F401 - fixtures
     archive_api, asst, chained, checkout, core, index_once, prompt, redis_client, resolve_session_unit, search,
-    text_block, thinking, tool_use, units,
+    session_writes, text_block, thinking, tool_use, unit_rows, units, whole_parse_rows,
 )
 from tests.support import Session as Src, conv, cost_state, enqueue, line
 
@@ -242,3 +242,154 @@ def test_req04_a_growing_session_is_reindexed_without_embedding_its_unchanged_tu
     for unit in after:
         if unit.text in before:
             assert bytes(unit.embedding) == before[unit.text][0]
+
+
+# --- BF-041: an append is cut, rendered, embedded and written alone -----------------
+
+def _long_session(harness, runs=30):
+    """A transcript of ``runs`` finished runs, each a prompt, a tool call,
+    its result and an answer; and each run's records."""
+    s = Src(harness)
+    chain, last = [], None
+    for i in range(runs):
+        records = chained(prompt(f'Run {i}: read the heron gauge.'),
+                          asst(f'm{i}', tool_use(f'toolu_{i}', 'Bash', {'command': f'gauge {i}'})),
+                          _result(f'toolu_{i}', f'gauge {i} reads {i * 7}'),
+                          asst(f'm{i}', text_block(f'Heron gauge {i} is fine.')), parent=last)
+        last = records[-1]['uuid']
+        chain.append(records)
+        s.append([enqueue()] + records + [cost_state()])
+    return s, chain
+
+
+def _main_key(s):
+    return next(u.source_key for u in units(source_class='session') if u.reference['file'].endswith(f'{s.id}.jsonl'))
+
+
+def _new_run(s, *records):
+    s.append([enqueue()] + list(records) + [cost_state()])
+
+
+def test_bf041_an_append_cuts_and_writes_the_new_turn_only(indexer, roots, copier, session_writes):
+    harness, _ = roots
+    s, chain = _long_session(harness)
+    copier.reconcile()
+    index_once()
+    key = _main_key(s)
+    before = unit_rows(key)
+    assert len(before) == 30
+    lines_before = s.transcript.read_bytes().count(b'\n')
+
+    session_writes.clear()
+    _new_run(s, *chained(prompt('Run 30: read the ibis gauge.'), asst('m30', text_block('The ibis gauge is fine.')),
+                         parent=chain[-1][-1]['uuid']))
+    copier.reconcile()
+    index_once()
+
+    # turn_units read the lines after the last indexed line only, numbered on from it.
+    [parsed] = [p for p in session_writes.parsed if p['data']]
+    assert parsed['base_line'] == lines_before
+    assert b'ibis gauge' in parsed['data'] and b'heron' not in parsed['data']
+    assert session_writes.replaced == []
+    [(appended_key, appended)] = session_writes.appended
+    assert appended_key == key and [u['reference']['turn'] for u in appended] == ['m30']
+
+    after = unit_rows(key)
+    assert after[:30] == before
+    assert after[30][1].startswith('User: Run 30: read the ibis gauge.')
+    assert after[30][2]['lineStart'] == lines_before + 2  # the enqueue record is line lines_before + 1
+    assert after == whole_parse_rows(s.id, key)
+
+
+def _stamp(key):
+    from index.models import IndexSource
+    return IndexSource.objects.get(pk=key).stamp
+
+
+def _set_stamp(key, stamp):
+    from index.models import IndexSource
+    IndexSource.objects.filter(pk=key).update(stamp=stamp)
+
+
+def _a_new_root(s, chain, key, copier):
+    _new_run(s, *chained(prompt('Run 30: a new root.'), asst('m30', text_block('The ibis gauge is fine.'))))
+
+
+def _a_parent_before_the_last_record(s, chain, key, copier):
+    _new_run(s, *chained(prompt('Run 30: a branch from run 3.'), asst('m30', text_block('The ibis gauge is fine.')),
+                         parent=chain[3][0]['uuid']))
+
+
+def _a_result_of_an_earlier_turns_tool_call(s, chain, key, copier):
+    _new_run(s, *chained(asst('m30', text_block('The ibis gauge is fine.')),
+                         _result('toolu_3', 'gauge 3 reads late'), parent=chain[-1][-1]['uuid']))
+
+
+def _a_message_id_of_an_earlier_turn(s, chain, key, copier):
+    _new_run(s, *chained(asst('m3', text_block('Heron gauge 3, a late word.')), parent=chain[-1][-1]['uuid']))
+
+
+def _an_answer_to_a_prompt_before_the_end_record(s, chain, key, copier):
+    waiting = prompt('Run 30: read the ibis gauge.')
+    waiting['parentUuid'] = chain[-1][-1]['uuid']
+    s.append([enqueue(), waiting, cost_state()])
+    # Indexed now, with the prompt as the last record and no response to it yet.
+    copier.reconcile()
+    index_once()
+    _new_run(s, *chained(asst('m30', text_block('The ibis gauge is fine.')), parent=waiting['uuid']))
+
+
+def _another_prefix(s, chain, key, copier):
+    _new_run(s, *chained(prompt('Run 30.'), asst('m30', text_block('ibis')), parent=chain[-1][-1]['uuid']))
+    _set_stamp(key, {**_stamp(key), 'prefix': 'sha256:' + '0' * 64})
+
+
+def _a_shorter_file(s, chain, key, copier):
+    _new_run(s, *chained(prompt('Run 30.'), asst('m30', text_block('ibis')), parent=chain[-1][-1]['uuid']))
+    _set_stamp(key, {**_stamp(key), 'offset': 10 ** 9})
+
+
+def _an_old_stamp(s, chain, key, copier):
+    _new_run(s, *chained(prompt('Run 30.'), asst('m30', text_block('ibis')), parent=chain[-1][-1]['uuid']))
+    _set_stamp(key, {'units': _stamp(key)['units'], 'upto': _stamp(key)['line']})
+
+
+@pytest.mark.parametrize('change', [
+    _a_new_root, _a_parent_before_the_last_record, _a_result_of_an_earlier_turns_tool_call,
+    _a_message_id_of_an_earlier_turn, _an_answer_to_a_prompt_before_the_end_record, _another_prefix,
+    _a_shorter_file, _an_old_stamp,
+])
+def test_bf041_an_append_that_could_change_an_earlier_turn_is_parsed_whole(
+        indexer, roots, copier, session_writes, change):
+    harness, _ = roots
+    s, chain = _long_session(harness)
+    copier.reconcile()
+    index_once()
+    key = _main_key(s)
+    change(s, chain, key, copier)
+    copier.reconcile()
+    session_writes.clear()
+    index_once()
+
+    assert any(p['base_line'] == 0 for p in session_writes.parsed)
+    assert session_writes.appended == [] and [k for k, _ in session_writes.replaced] == [key]
+    assert unit_rows(key) == whole_parse_rows(s.id, key)
+
+
+def test_bf041_a_run_without_a_change_writes_nothing(indexer, roots, copier, session_writes):
+    from index import follow
+    from index.models import IndexSource
+    harness, _ = roots
+    s, chain = _long_session(harness, runs=5)
+    copier.reconcile()
+    index_once()
+    _new_run(s, *chained(prompt('Run 5.'), asst('m5', text_block('ibis')), parent=chain[-1][-1]['uuid']))
+    copier.reconcile()
+    index_once()  # an append
+    key = _main_key(s)
+    indexed_at, rows = IndexSource.objects.get(pk=key).indexed_at, unit_rows(key)
+
+    session_writes.clear()
+    follow.index_session(s.id)
+    assert session_writes.appended == [] and session_writes.replaced == []
+    assert IndexSource.objects.get(pk=key).indexed_at == indexed_at and unit_rows(key) == rows

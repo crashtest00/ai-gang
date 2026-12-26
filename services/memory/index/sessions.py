@@ -37,11 +37,22 @@ names the archive lines of the records it holds (``lines``,
 (``turnLines``) and its ``offset``/``end`` in the turn's rendering, which
 ``render`` of the records on those lines of the archive copy, in that
 order, reproduces.
+
+**An append** (BF-041). ``turn_units`` can be given only the complete lines
+after an offset, with ``base_line``, the number of the line before them, so
+its units carry the same absolute line numbers as a whole parse. What it
+returns also states what a later append is checked against: the ``tail``,
+the last record at or before ``upto_line`` in walk order, and whether a
+turn ``straddles`` that line. ``append_refusal`` decides whether units cut
+from new lines alone equal those a whole parse would give: the new records
+must hang below the tail, or below each other, and name nothing the earlier
+lines name.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 
 from archive import harness
@@ -74,27 +85,56 @@ class TurnUnit:
     written_at: str | None
 
 
-def complete_lines(data: bytes) -> list[tuple[int, bytes]]:
-    """Each complete line (1-based number, bytes); a partial last line is
-    left for the next read."""
+@dataclass(frozen=True)
+class Tail:
+    """The last record at or before a line, in walk order: the one record of
+    the earlier lines that a new record may hang below (``append_refusal``)."""
+    uuid: str
+    settled: bool  # no prompt at it still waits for the response that answers it
+
+
+class TurnUnits(list):
+    """``turn_units``' units, in order, and what a later append is checked
+    against: the conversational records read, the ``tail`` (None: no record
+    at or before ``upto_line``) and whether a turn has records on both sides
+    of ``upto_line``."""
+
+    def __init__(self, units=(), *, records=(), tail: Tail | None = None, straddles: bool = False):
+        super().__init__(units)
+        self.records = list(records)
+        self.tail = tail
+        self.straddles = straddles
+
+
+def complete_lines(data: bytes, base_line: int = 0) -> list[tuple[int, bytes]]:
+    """Each complete line (1-based number, after ``base_line``, and bytes);
+    a partial last line is left for the next read."""
     pieces = data.split(b'\n')
-    return [(i + 1, line) for i, line in enumerate(pieces[:-1])]
+    return [(base_line + i + 1, line) for i, line in enumerate(pieces[:-1])]
 
 
-def conversational(data: bytes) -> list[tuple[int, dict]]:
+def line_offset(data: bytes, lines: int) -> int:
+    """The byte offset just after the ``lines``-th complete line of ``data``."""
+    offset = 0
+    for _ in range(lines):
+        offset = data.index(b'\n', offset) + 1
+    return offset
+
+
+def conversational(data: bytes, base_line: int = 0) -> list[tuple[int, dict]]:
     out = []
-    for number, raw in complete_lines(data):
+    for number, raw in complete_lines(data, base_line):
         classified = harness.classify_line(raw)
         if classified.cls == harness.CONVERSATIONAL:
             out.append((number, classified.record))
     return out
 
 
-def last_end_line(data: bytes) -> int:
+def last_end_line(data: bytes, base_line: int = 0) -> int:
     """The line of the transcript's last end record (H9), or 0: every turn
     at or before it belongs to a run that is over."""
     last = 0
-    for number, raw in complete_lines(data):
+    for number, raw in complete_lines(data, base_line):
         classified = harness.classify_line(raw)
         if classified.record is not None and harness.is_end_record(classified.record):
             last = number
@@ -110,6 +150,12 @@ def tool_use_line(data: bytes, tool_use_id: str) -> int | None:
 
 
 def turns(records: list[tuple[int, dict]]) -> list[Turn]:
+    return _walk(records, None)[0]
+
+
+def _walk(records: list[tuple[int, dict]], upto_line: int | None) -> tuple[list[Turn], Tail | None]:
+    """The turns, and the last record at or before ``upto_line`` in walk
+    order (None: every record counts)."""
     by_uuid = {}
     children: dict = {}
     for number, record in records:
@@ -126,6 +172,7 @@ def turns(records: list[tuple[int, dict]]) -> list[Turn]:
     order: list[str] = []
     tool_owner: dict[str, str] = {}
     seen = set()
+    tail = None
     stack = [(uid, None, ()) for uid in reversed(roots)]
     while stack:
         uid, inherited, lead = stack.pop()
@@ -153,9 +200,68 @@ def turns(records: list[tuple[int, dict]]) -> list[Turn]:
                 turn_key = owner
         elif rtype == 'user' and (harness.user_prompt_text(record) or '').strip():
             next_lead = lead + ((number, record),)
+        if upto_line is None or number <= upto_line:
+            tail = Tail(uid, settled=not next_lead)
         for child in reversed(children.get(uid, [])):
             stack.append((child, turn_key, next_lead))
-    return [found[k] for k in order]
+    return [found[k] for k in order], tail
+
+
+# An id the earlier lines can only name as this JSON string, unescaped.
+_PLAIN_ID = re.compile(r'[A-Za-z0-9_.:\-]+\Z')
+
+
+def _named_in(prefix: bytes, value) -> bool:
+    """Whether ``prefix`` may name ``value``. An id that JSON could write in
+    another form counts as named, so the caller parses the whole file."""
+    if not isinstance(value, str) or not _PLAIN_ID.match(value):
+        return True
+    return b'"' + value.encode() + b'"' in prefix
+
+
+def append_refusal(records: list[tuple[int, dict]], prefix: bytes, tail: Tail | None) -> str | None:
+    """Why units cut from ``records``, the conversational records after
+    ``prefix``, alone could differ from those of a whole parse, or None when
+    they cannot. ``tail`` is the last record of ``prefix`` in walk order
+    (None: ``prefix`` holds no conversational record).
+
+    A whole parse walks a new record below its parent. When the parent is
+    the tail, with no prompt waiting there, or another new record, the walk
+    reaches it after every earlier turn with nothing carried over, as the
+    walk of the new records alone does. A record whose ``uuid``, message id
+    or tool call id the earlier lines name could join, reorder or re-parent
+    an earlier turn instead. The earlier lines are not parsed for this:
+    their bytes are searched for the id, so a match anywhere, even in a
+    record's text, counts."""
+    new = {record['uuid'] for _, record in records}
+    for number, record in records:
+        uid = record['uuid']
+        if _named_in(prefix, uid):
+            return f'line {number}: the earlier lines name its uuid'
+        parent = record.get('parentUuid')
+        if parent in new and parent != uid:
+            pass
+        elif tail is None:
+            # No earlier record was walked: a parent the earlier lines name
+            # could be one the walk never reaches.
+            if parent is not None and _named_in(prefix, parent):
+                return f'line {number}: its parentUuid is an earlier record no walk reaches'
+        else:
+            if parent != tail.uuid:
+                return f'line {number}: its parentUuid is neither the last indexed record nor a new record'
+            if not tail.settled:
+                return f'line {number}: it answers a prompt of the earlier lines'
+        if record.get('type') == 'assistant':
+            mid = harness.message_id(record)
+            if mid is not None and _named_in(prefix, mid):
+                return f'line {number}: the earlier lines name its message id'
+            for tid, _, _ in harness.tool_uses(record):
+                if _named_in(prefix, tid):
+                    return f'line {number}: the earlier lines name its tool call {tid}'
+        for tid, _ in harness.tool_results(record):
+            if _named_in(prefix, tid):
+                return f'line {number}: it holds the result of a tool call of an earlier turn'
+    return None
 
 
 def _clip(label: str, body: str, line: int) -> str:
@@ -198,13 +304,17 @@ def render(turn: Turn) -> tuple[str, list[tuple[int, int, int]]]:
     return text, spans
 
 
-def turn_units(data: bytes, *, upto_line: int | None) -> list[TurnUnit]:
+def turn_units(data: bytes, *, upto_line: int | None, base_line: int = 0) -> TurnUnits:
     """The units of every turn in ``data`` whose records all lie at or
-    before ``upto_line`` (None: every turn)."""
-    out = []
-    for turn in turns(conversational(data)):
+    before ``upto_line`` (None: every turn). ``data`` holds the lines after
+    line ``base_line`` (0: the whole transcript)."""
+    records = conversational(data, base_line)
+    found, tail = _walk(records, upto_line)
+    out = TurnUnits(records=records, tail=tail)
+    for turn in found:
         lines = turn.lines
         if upto_line is not None and max(lines) > upto_line:
+            out.straddles = out.straddles or min(lines) <= upto_line
             continue
         text, spans = render(turn)
         # When the turn was written: its first record's time, or the first of its
