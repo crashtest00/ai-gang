@@ -585,7 +585,7 @@ def test_req09_a_failed_check_that_runs_again_and_passes_moves_the_story(gate):
 
 def test_req10_a_deployed_childless_story_blocks_in_each_state_of_its_check(gate):
     story = make_story('Checkout', pr=1)
-    assert refused_locally() is None, 'nothing is delivered'
+    assert refused_locally(9) is None, 'the candidate does not hold its code'
     report(1)
     expected = refusal(awaiting_check('Checkout', story))
     assert refused_locally() == expected, 'no check yet'
@@ -601,10 +601,10 @@ def test_req10_a_deployed_childless_story_blocks_in_each_state_of_its_check(gate
     assert refused_locally() == expected, 'a failed verdict'
 
 
-def test_req10_a_story_whose_children_have_no_pull_request_blocks(gate):
-    story = make_story('Decisions')
-    move(make('Decision', parent=story), 'done')
-    assert refused_locally() == refusal(awaiting_check('Decisions', story))
+def test_req10_a_story_whose_children_have_no_pull_request_does_not_block(gate):
+    """Release in Vertair REQ-04: it has no code in the candidate."""
+    move(make('Decision', parent=make_story('Decisions')), 'done')
+    assert refused_locally(9) is None
 
 
 def test_req10_a_story_is_listed_once_until_a_person_accepts_it(gate):
@@ -619,22 +619,24 @@ def test_req10_a_story_is_listed_once_until_a_person_accepts_it(gate):
     assert refused_locally() is None
 
 
-def test_req10_a_partly_delivered_story_keeps_its_line_and_the_order_is_by_creation(gate):
+def test_req10_a_partly_delivered_story_keeps_its_line_and_the_order_is_the_candidates(gate):
     partial = make_story('Partial')
     make('Open', parent=partial)
     make('Code', parent=partial, pr=1)
     waiting = make_story('Waiting', pr=2)
-    reviewed = make_story('Reviewed', status='in-review')
+    reviewed = make_story('Reviewed', status='in-review', pr=3)
     report(1, 2)
-    assert refused_locally() == refusal(
+    assert refused_locally(3, 1, 2) == refusal(
         f'  - Reviewed ({reviewed})', in_part('Partial', partial), awaiting_check('Waiting', waiting))
 
 
-def test_req10_a_rejected_self_delivered_story_with_no_new_delivery_does_not_block(gate):
-    story = make_story(pr=1)
+def test_req10_a_rejected_self_delivered_story_blocks_a_candidate_that_holds_its_code(gate):
+    """Release in Vertair REQ-04, rule 2: the story is open."""
+    story = make_story('Checkout', pr=1)
     report(1)
     move(story, 'in-review', 'in-progress')
-    assert refused_locally() is None
+    assert refused_locally() == refusal(in_part('Checkout', story))
+    assert refused_locally(9) is None
 
 
 def test_req10_an_open_story_check_alone_does_not_block(gate):

@@ -24,7 +24,7 @@ import pytest
 
 from workitems import command_consumer, project_config, store, write_gate
 from workitems.envelope import Kind, build_envelope
-from workitems.models import WorkItemComment
+from workitems.models import JiraWriteCompletion, WorkItemComment
 
 from tests.jira_fixture import permissive_jira  # noqa: F401 - a pytest fixture, used by name
 from tests.jira_fixture import posted_comment_texts
@@ -125,36 +125,44 @@ def test_a_rejection_whose_work_item_does_not_exist_leaves_no_comment(clean_db):
     assert WorkItemComment.objects.count() == 0
 
 
-def test_the_release_gate_keeps_its_own_comment_and_the_handler_adds_no_second(clean_db):
+def test_the_release_gate_keeps_its_own_comment_and_the_handler_adds_no_second(clean_db, permissive_jira):
+    """The gate at the request is the one of a project with an external
+    tracker (Release in Vertair REQ-03)."""
     release_id = uuid.uuid4()
     outstanding_id = uuid.uuid4()
-    store.create_work_item({'id': release_id, 'project': PROJECT, 'type': 'release', 'displayName': 'Release'})
-    store.create_work_item({'id': outstanding_id, 'project': PROJECT, 'type': 'story',
+    store.create_work_item({'id': release_id, 'project': PROJECT, 'type': 'release', 'displayName': 'Release',
+                             'externalKey': 'RC-1'})
+    store.create_work_item({'id': outstanding_id, 'project': PROJECT, 'type': 'story', 'externalKey': 'RC-2',
                              'displayName': 'Outstanding', 'status': 'in-review', 'storyDetail': STORY_DETAIL})
+    project_config.set_mode(PROJECT, 'jira')
 
     envelope = command({'command': 'transitionStatus', 'actor': 'scrummaster',
                          'workItemId': str(release_id), 'status': 'in-progress'})
     with pytest.raises(store.ReleaseGateError):
         command_consumer._handler(envelope)
 
-    bodies = bodies_for(release_id)
+    bodies = posted_comment_texts()
     assert len(bodies) == 1, bodies
-    assert bodies[0].startswith('[system] release request rejected: 1 work item(s) are still awaiting '
+    assert bodies[0].startswith('[system] [system] release request rejected: 1 work item(s) are still awaiting '
                                 'acceptance on beta'), \
         "the release gate's own comment (release-mode-parity.md REQ-11) — the handler adds nothing for it"
 
 
-def test_a_release_gate_rejection_redelivered_with_the_same_completion_key_leaves_one_comment(clean_db):
+def test_a_release_gate_rejection_redelivered_with_the_same_completion_key_leaves_one_comment(
+        clean_db, permissive_jira):
     """REQ-09's acceptance: "a `transitionStatus` rejected by the release
     gate and redelivered with the same `completion_key` leaves one
     release-gate comment, keyed `<completion_key>:release-gate`, in either
-    mode." The key is the envelope's own `messageId`, which
-    `handle_command` threads in as the `completion_key`."""
+    mode." Only a project with an external tracker still has this gate. The key
+    is the envelope's own `messageId`, which `handle_command` threads in as the
+    `completion_key`."""
     release_id = uuid.uuid4()
     outstanding_id = uuid.uuid4()
-    store.create_work_item({'id': release_id, 'project': PROJECT, 'type': 'release', 'displayName': 'Release'})
-    store.create_work_item({'id': outstanding_id, 'project': PROJECT, 'type': 'story',
+    store.create_work_item({'id': release_id, 'project': PROJECT, 'type': 'release', 'displayName': 'Release',
+                             'externalKey': 'RC-1'})
+    store.create_work_item({'id': outstanding_id, 'project': PROJECT, 'type': 'story', 'externalKey': 'RC-2',
                              'displayName': 'Outstanding', 'status': 'in-review', 'storyDetail': STORY_DETAIL})
+    project_config.set_mode(PROJECT, 'jira')
 
     envelope = command({'command': 'transitionStatus', 'actor': 'scrummaster',
                          'workItemId': str(release_id), 'status': 'in-progress'})
@@ -162,9 +170,9 @@ def test_a_release_gate_rejection_redelivered_with_the_same_completion_key_leave
         with pytest.raises(store.ReleaseGateError):
             command_consumer._handler(envelope)
 
-    assert len(bodies_for(release_id)) == 1
-    assert WorkItemComment.objects.get(work_item_id=release_id).source_message_id == \
-        f'{envelope["messageId"]}:release-gate'
+    assert len(posted_comment_texts()) == 1
+    assert JiraWriteCompletion.objects.filter(
+        work_item_id=release_id, completion_key=f'{envelope["messageId"]}:release-gate').count() == 1
 
 
 def test_the_admin_and_the_external_api_get_their_error_and_no_comment(clean_db):
