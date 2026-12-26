@@ -565,3 +565,45 @@ test("the agent is run with no settings source, so the checkout's developer inst
   // here is the part that is ours: that the entrypoint asks for it, on
   // every run, with an empty list.
 });
+
+test('the image installs the entrypoint with an absolute mode every user can read and execute', () => {
+  // The image runs as the unprivileged user `vertair`, and the entrypoint
+  // is a bash script, so that user has to read it as well as execute it.
+  // A relative mode such as `chmod +x` keeps whatever mode the checkout
+  // gave the file: under `umask 077` git writes it as 700, `+x` makes it
+  // 711, and the container stops with exit code 126 because `vertair` can
+  // execute the file but not read it. Only an absolute mode is independent
+  // of the checkout.
+  const INSTALLED = '/opt/vertair/entrypoint.sh';
+  const dockerfile = fs.readFileSync(path.join(REPO_ROOT, 'Dockerfile'), 'utf8');
+  // One instruction per entry, with its continuation lines joined.
+  const instructions = dockerfile
+    .replace(/\\\r?\n/g, ' ')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'));
+
+  // Every place the installed file's mode is set, in order: a COPY with
+  // --chmod onto it, or a chmod of it in a RUN.
+  const modes = [];
+  for (const line of instructions) {
+    if (!line.includes(INSTALLED)) continue;
+    const copy = line.match(/^COPY\b.*--chmod=(\S+)/i);
+    if (copy) modes.push(copy[1]);
+    for (const chmod of line.matchAll(/\bchmod\s+(?:-\S+\s+)*(\S+)\s+([^;&|]*)/g)) {
+      if (chmod[2].split(/\s+/).includes(INSTALLED)) modes.push(chmod[1]);
+    }
+  }
+  assert.ok(modes.length > 0, `the Dockerfile never sets the mode of ${INSTALLED}`);
+
+  // The last one is the mode the image ships.
+  const mode = modes[modes.length - 1];
+  assert.match(mode, /^0?[0-7]{3}$/,
+    `${INSTALLED} is given the mode "${mode}", which is not an absolute octal mode, ` +
+    'so the file keeps whatever mode the checkout gave it');
+  const bits = parseInt(mode, 8);
+  for (const [who, read, execute] of [['owner', 0o400, 0o100], ['group', 0o040, 0o010], ['others', 0o004, 0o001]]) {
+    assert.ok((bits & read) && (bits & execute),
+      `${INSTALLED} is given the mode ${mode}, which does not let ${who} read and execute it`);
+  }
+});
