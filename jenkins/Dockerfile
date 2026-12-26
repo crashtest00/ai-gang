@@ -6,6 +6,16 @@ FROM jenkins/jenkins:2.580.3-lts-jdk21
 
 USER root
 
+# The apt packages here, the GitHub CLI and Node.js from NodeSource (below) are
+# not pinned to exact versions, unlike the base image, the plugins, Docker
+# Compose and the global npm packages. Debian and those two repositories drop
+# a superseded version from their archive, so an exact pin would make a later
+# build fail. Each comes from a fixed suite or major line instead (the base
+# image's Debian release, gh's stable channel, Node 22).
+#
+# python3-pip and python3-venv let a Python project's pipeline run its tests
+# here: its Install stage makes its own virtual environment and installs
+# pytest from the project's own requirements, so the image carries no pytest.
 RUN apt-get update && apt-get install -y \
     docker.io \
     curl \
@@ -13,6 +23,8 @@ RUN apt-get update && apt-get install -y \
     gosu \
     redis-tools \
     jq \
+    python3-pip \
+    python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
 # GitHub CLI — used by the release-flow pipelines to cut release/<sha> PRs
@@ -73,7 +85,9 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
 # node:22-alpine-based project containers use (Docker Templates/
 # Dockerfile-node.template); confirmed by running `npm root -g` in the built
 # image rather than assumed from that other template.
-RUN npm install -g redis
+# One exact version, so every build installs the same client: 6.4.0 is the
+# release an unpinned install got when this pin was set (December 2026).
+RUN npm install -g redis@6.4.0
 ENV NODE_PATH=/usr/lib/node_modules
 
 # Allow Jenkins to talk to the host Docker socket. The `docker` group's GID
@@ -107,6 +121,15 @@ COPY init.groovy.d/ /usr/share/jenkins/ref/init.groovy.d/
 # file named *.override is copied at every start, under the name without the
 # suffix, and so replaces the old copy.
 RUN for script in /usr/share/jenkins/ref/init.groovy.d/*.groovy; do mv "$script" "$script.override"; done
+
+# COPY keeps each file's mode from the checkout the image is built from, so a
+# checkout made under a strict umask (077) gives files that only their owner
+# can read, and the `jenkins` user then cannot copy them into its home at
+# start. Everyone may read every reference file and enter every reference
+# directory, whatever the checkout's permissions. This must stay after the
+# last COPY into /usr/share/jenkins/ref. It runs as root, the user every step
+# above runs as, and the user stays root for the entrypoint below.
+RUN chmod -R a+rX /usr/share/jenkins/ref
 
 # Root-then-drop-privileges entrypoint: fixes up the docker.sock GID at
 # container start, then execs the real Jenkins startup as the `jenkins`
