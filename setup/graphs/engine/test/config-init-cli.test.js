@@ -805,18 +805,16 @@ test('with VERTAIR_MODULES_PATH unset, registration reads the checkout\'s setup/
   const result = runScript(['--config', configPath], { env: withoutPath });
 
   assert.equal(result.status, 0, result.stderr + result.stdout);
-  assert.deepEqual(registeredAgents(projectsConfigPath), CORE_PROJECT_AGENTS);
-  // The checkout's manifest is the source: its project agents are exactly the entries not marked false.
+  assert.deepEqual(registeredAgents(projectsConfigPath), [...CORE_PROJECT_AGENTS, 'quality-engineer-agent']);
+  // The checkout's manifests are the source: the core module's project agents are exactly the entries not marked false.
   const manifest = JSON.parse(fs.readFileSync(CORE_MODULE_MANIFEST, 'utf8'));
   const expected = Object.entries(manifest.vertair.agents)
     .filter(([, entry]) => entry.assignableByRefinement !== false).map(([id]) => id);
-  assert.deepEqual(registeredAgents(projectsConfigPath), expected);
-  // The Quality Engineer and the Archivist are installed modules, marked
-  // `assignableByRefinement: false`, so a project registered after they are
-  // added lists neither (Quality Engineer REQ-01; Archivist REQ-01).
-  for (const id of ['quality-engineer-agent', 'archivist-agent']) {
-    assert.ok(!registeredAgents(projectsConfigPath).includes(id), `${id} is not registered with a project`);
-  }
+  assert.deepEqual(registeredAgents(projectsConfigPath), [...expected, 'quality-engineer-agent']);
+  // The Archivist is an installed module marked `assignableByRefinement: false`,
+  // so it is not listed (Archivist REQ-01). The Quality Engineer has the same
+  // mark and is listed (Pull Request Verification REQ-10).
+  assert.ok(!registeredAgents(projectsConfigPath).includes('archivist-agent'));
 });
 
 test('registration refuses, naming the directory, when VERTAIR_MODULES_PATH holds no manifest', () => {

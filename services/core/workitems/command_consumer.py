@@ -19,7 +19,8 @@ from typing import Any
 
 from . import activity, assignment, beta_deployment, late_push, parking, store, write_gate
 from .materialize import (
-    REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT, MaterializationUnknownBlockerError, materialize_decomposition,
+    REFINEMENT_MAY_NOT_ASSIGN_AGENT, REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT, MaterializationUnknownBlockerError,
+    materialize_decomposition,
 )
 from .stream_topology import COMMAND_GROUP, command_stream_name
 from .streams import create_consumer
@@ -213,6 +214,8 @@ _ASSIGNMENT_REASONS = {
     assignment.USER_INACTIVE: 'user "{0}" is deactivated',
     # PM Agents REQ-03 — the Refinement Agent's batch naming a PM Agent.
     REFINEMENT_MAY_NOT_ASSIGN_PM_AGENT: 'the Refinement Agent may not assign a PM Agent ("{0}")',
+    # Pull Request Verification REQ-10 — its batch naming the Quality Engineer, for one.
+    REFINEMENT_MAY_NOT_ASSIGN_AGENT: 'the Refinement Agent may not assign "{0}"',
     assignment.USER_NOT_ASSIGNABLE: f'user "{{0}}" is not a member of the "{assignment.ASSIGNABLE_USERS_GROUP}" group',
 }
 

@@ -87,7 +87,7 @@ test('definition loads with v10.0\'s validation, maxSessionTurns 3, tools, skill
   assert.deepEqual(prompt.skills, ['quality-engineer', 'memory-query']);
 });
 
-test('a project registered after the module is added does not enable quality-engineer-agent (REQ-01)', () => {
+test('a project registered after the module is added enables quality-engineer-agent (Pull Request Verification REQ-10)', () => {
   // The registration script's own filter, read from it and run over the real manifests.
   const script = fs.readFileSync(path.join(repoRoot, 'scripts', 'init-project.sh'), 'utf8');
   const filter = /PROJECT_AGENTS=\$\(jq -cn '([\s\S]*?)' "\$\{MANIFESTS\[@\]\}"\)/.exec(script);
@@ -95,7 +95,7 @@ test('a project registered after the module is added does not enable quality-eng
   const manifests = fs.readdirSync(modulesDir).map(d => path.join(modulesDir, d, 'package.json')).filter(f => fs.existsSync(f));
   const enabled = JSON.parse(execFileSync('jq', ['-cn', filter[1], ...manifests], { encoding: 'utf8' }));
   assert.ok(enabled.includes('backend-agent'), 'the filter enables the implementation roles');
-  assert.ok(!enabled.includes(ID));
+  assert.ok(enabled.includes(ID));
 });
 
 test('grant holds neither edit-file nor write-file (REQ-03)', () => {
