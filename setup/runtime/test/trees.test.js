@@ -10,7 +10,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { removeScratch, SETUP_DIR, tempDir, waitFor } from './support.js';
-import { gitIn, makeCheckout } from './cancel.test.js';
+import { cancelHome, gitIn, makeCheckout } from './cancel.test.js';
 import { fetchCheckout, makeSnapshot } from '../checkout.ts';
 import { checkLeftTrees, createPorts, openTree, removeEndedTrees, TreeHeld, treeName, turnStarted } from '../trees.ts';
 
@@ -503,9 +503,18 @@ test('REQ-07: ten rounds of fetch, branch, commit and push at once in two trees,
   };
   let done = false;
   const pinned = async () => {
-    for (let i = 0; !done || i < 3; i += 1) (await makeSnapshot(ctx.checkout, newThread(), i % 2 ? 'dev' : ctx.head)).remove();
+    for (let i = 0; !done || i < 3; i += 1) {
+      await (await makeSnapshot(ctx.checkout, newThread(), i % 2 ? 'dev' : ctx.head, process.getgid())).remove();
+    }
   };
-  await Promise.all([Promise.all([rounds(a.dir, 'a'), rounds(b.dir, 'b')]).finally(() => { done = true; }), pinned(), fetchCheckout(ctx.checkout)]);
+  // A snapshot is made as the verifier's user, through a stand-in for sudo.
+  const searchPath = process.env.PATH;
+  process.env.PATH = `${cancelHome().bin}:${searchPath}`;
+  try {
+    await Promise.all([Promise.all([rounds(a.dir, 'a'), rounds(b.dir, 'b')]).finally(() => { done = true; }), pinned(), fetchCheckout(ctx.checkout)]);
+  } finally {
+    process.env.PATH = searchPath;
+  }
   for (const tree of [a, b]) {
     gitIn(tree.dir, 'fsck', '--full', '--strict');
     await tree.release();
