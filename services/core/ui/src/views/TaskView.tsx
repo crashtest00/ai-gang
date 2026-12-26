@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { FilterPanel } from '../components/FilterPanel';
-import { GateError } from '../platform/api';
+import { ApiError, GateError } from '../platform/api';
 import { refusalText } from '../platform/library';
+import { createRelease } from '../platform/releases';
 import { onWorkItemChanged, parkedOf, readWorkItems, type GoverningDocument, type WorkItem } from '../platform/workItems';
 import { itemHref, type Route } from '../route';
 import { projectsOf, statusOrder } from './counts';
 import { sidewaysScroll } from '../components/ui/sidewaysScroll';
+import { button } from '../components/WorkItemModal';
 
 type TasksRoute = Extract<Route, { view: 'tasks' }>;
 
@@ -70,6 +72,120 @@ function Card({ item }: { item: WorkItem }) {
   );
 }
 
+/** What the form says when no answer arrived to a create. */
+const LOST = 'The release may or may not have been created. Look at the board before you create it again.';
+
+/**
+ * The "New release" control (Release REQ-01): a button, and a small form with one field, the name. It sits beside the board
+ * and not in the filters, because the filters can be hidden. `onCreated` gets the new release's id; `onLost` reads the board again.
+ */
+function NewRelease({ project, onCreated, onLost }: { project: string; onCreated: (id: string) => void; onLost: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  // A ref as well as the state, so that a second submit before the re-render sends nothing.
+  const busy = useRef(false);
+  // The project of the open form. An answer that arrives after the project changed is dropped.
+  const current = useRef(project);
+  const live = useRef(true);
+  const opener = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => () => void (live.current = false), []);
+
+  // Focus moves to the field when the form opens, and back to "New release" when it closes.
+  useEffect(() => {
+    if (open) field.current?.focus();
+    else if (wasOpen.current) opener.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
+
+  // When the open project changes, the form closes.
+  useEffect(() => {
+    current.current = project;
+    busy.current = false;
+    setSending(false);
+    setOpen(false);
+    setName('');
+    setNotice(null);
+  }, [project]);
+
+  const close = () => {
+    setOpen(false);
+    setName('');
+    setNotice(null);
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (busy.current || trimmed === '') return;
+    busy.current = true;
+    setSending(true);
+    setNotice(null);
+    const asked = project;
+    const stale = () => !live.current || current.current !== asked;
+    try {
+      const release = await createRelease(asked, trimmed);
+      if (stale()) return;
+      close();
+      onCreated(release.id);
+    } catch (err) {
+      if (stale() || err instanceof GateError) return;
+      if (err instanceof ApiError) {
+        // Core said no: the name stays, with Core's sentence.
+        setNotice(refusalText(err));
+      } else {
+        // No answer arrived: Core may or may not have made it, so the board is read again.
+        setNotice(LOST);
+        onLost();
+      }
+    } finally {
+      if (!stale()) {
+        busy.current = false;
+        setSending(false);
+      }
+    }
+  };
+
+  if (!open) {
+    return (
+      <div className="mb-3">
+        <button ref={opener} type="button" onClick={() => setOpen(true)} className={button}>
+          New release
+        </button>
+      </div>
+    );
+  }
+  return (
+    <form aria-label="New release" onSubmit={(e) => void submit(e)} className="mb-3 flex max-w-full flex-col gap-2 rounded-control border border-border p-3">
+      <label className="flex min-w-0 flex-col gap-1">
+        Name
+        <input
+          ref={field}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="w-full min-w-0 max-w-[24rem] rounded-control border border-border bg-surface-sunken px-2 py-1"
+        />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" disabled={sending || name.trim() === ''} className={button}>
+          Create release
+        </button>
+        <button type="button" onClick={close} className={button}>
+          Keep as it is
+        </button>
+      </div>
+      {notice !== null && (
+        <p role="alert" className="m-0 break-words text-[13px] text-destructive">
+          {notice}
+        </p>
+      )}
+    </form>
+  );
+}
+
 /**
  * The task view (UI Core Views REQ-07): one project's work items as cards in one column per status. Its six
  * filters live in the fragment; the status, PRD and Feature filters work on the loaded items without a new read.
@@ -81,6 +197,8 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
   const [projectItems, setProjectItems] = useState<WorkItem[] | null>(null);
   const [board, setBoard] = useState<WorkItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Counts the reads asked for by a create, so that the board and the types are read again.
+  const [reads, setReads] = useState(0);
   const project = route.project ?? projects?.[0];
 
   useEffect(() => {
@@ -109,7 +227,7 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
     return () => {
       live = false;
     };
-  }, [project]);
+  }, [project, reads]);
 
   useEffect(() => {
     if (project === undefined) return;
@@ -122,7 +240,7 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
     return () => {
       live = false;
     };
-  }, [project, route.type, route.mine]);
+  }, [project, route.type, route.mine, reads]);
 
   // An item that a control in the page changed, such as Resume in the modal, shows changed without a new read.
   useEffect(
@@ -249,6 +367,15 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
       </FilterPanel>
       {ready && (
         <>
+          <NewRelease
+            project={project}
+            onCreated={(id) => {
+              setReads((n) => n + 1);
+              // The new release's modal opens, as a card's link opens one.
+              set({ item: id });
+            }}
+            onLost={() => setReads((n) => n + 1)}
+          />
           {board === null ? (
             <p className="text-muted-foreground">Loading…</p>
           ) : (
