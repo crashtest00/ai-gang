@@ -160,10 +160,10 @@ def test_a_validation_error_from_transition_status_keeps_status_and_evidence_and
 
     validate = store._validate_transition
 
-    def refusing(item, new_status):
+    def refusing(item, new_status, **kwargs):
         if str(item.id) == str(item_id) and new_status == 'done':
             raise store.ValidationError('transitionStatus: refused for this test')
-        return validate(item, new_status)
+        return validate(item, new_status, **kwargs)
 
     monkeypatch.setattr(store, '_validate_transition', refusing)
 

@@ -26,6 +26,7 @@ from workitems.models import (
     WorkItemHistory, WorkItemStoryDetail,
 )
 
+from tests.acceptance_support import accept
 from tests.test_subtask_completion import (
     BETA_URL, OPEN_STATUSES, PR, PROJECT, STORY_DETAIL, awaiting_check, comments, crash, failures, history, in_part,
     make, make_story, move, refusal, refused_locally, report, status,
@@ -446,7 +447,10 @@ def test_req05_a_pass_on_a_story_with_a_reopened_child_moves_nothing(gate):
 def test_req05_a_pass_on_a_settled_story_moves_nothing(gate, settled):
     story, _ = delivered_story()
     check = start_check(story)
-    move(story, settled)
+    if settled == 'done':
+        accept(story)
+    else:
+        move(story, settled)
     finish(check)
     assert status(check) == 'done' and status(story) == settled and gate_comments(story) == []
 
@@ -611,7 +615,7 @@ def test_req10_a_story_is_listed_once_until_a_person_accepts_it(gate):
     finish(check)
     assert refused_locally() == refusal(f'  - Checkout ({story})')
 
-    move(story, 'done')
+    accept(story)
     assert refused_locally() is None
 
 
