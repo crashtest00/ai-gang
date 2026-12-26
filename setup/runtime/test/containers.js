@@ -1,6 +1,7 @@
 // The runtime inside the images it ships in, for what a host process cannot
 // show: the kernel's own values, the agents' users, a memory limit. A
-// container runs one of the two images this host already has, with the
+// container runs one of the two images this host already has, or the project image that
+// VERTAIR_TEST_PROJECT_IMAGE names, with the
 // checkout's setup/ mounted where the runtime is deployed, the checkout's PM
 // Agents session launcher over the image's, and a test's harness stand-in in
 // place of the harness. No test builds an image, and each removes its
@@ -20,7 +21,7 @@ const run = promisify(execFile);
 
 // The agent and its stream that each kind of container serves, and the image.
 export const CONTAINERS = {
-  project: { what: 'a project container', image: 'vertair-source-dev:latest', agent: 'backend-agent', suffix: 'backend' },
+  project: { what: 'a project container', image: process.env.VERTAIR_TEST_PROJECT_IMAGE || 'vertair-source-dev:latest', agent: 'backend-agent', suffix: 'backend' },
   pm: { what: 'the PM Agents container', image: 'vertair-core-pm-agents:latest', agent: 'pm-drafting-agent', suffix: 'pm-drafting' },
 };
 const LAUNCHER = '/usr/local/lib/pm-agents/session';
@@ -76,7 +77,7 @@ export async function startContainer(kind, { home, args = [], installed = false 
     // Starts a runtime in it, as its entrypoint does: the container's user, a
     // HOME and TMPDIR of its own, and the PM Agents launcher where there is
     // one. Two runtimes of one container share both directories.
-    async runtime({ project, token, core, hostname, timings = {} }) {
+    async runtime({ project, token, core, hostname, timings = {}, umask = '027', env: extra = {} }) {
       const url = new URL(redisUrl());
       const output = [];
       const env = {
@@ -93,9 +94,10 @@ export async function startContainer(kind, { home, args = [], installed = false 
         VERTAIR_RUNTIME_TIMINGS: JSON.stringify({ ...FAST_TIMINGS, ...timings }),
         VERTAIR_CHECKOUT_DIR: '/nonexistent', // these sessions work in no checkout
         ...(kind === 'pm' ? { VERTAIR_SESSION_LAUNCHER: LAUNCHER } : {}),
+        ...extra,
       };
       const child = spawn('docker', ['exec', ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]), name,
-        'sh', '-c', 'umask 027; echo "runtime pid $$"; exec node /agent-docs/runtime/main.ts'], { stdio: ['ignore', 'pipe', 'pipe'] });
+        'sh', '-c', `umask ${umask}; echo "runtime pid $$"; exec node /agent-docs/runtime/main.ts`], { stdio: ['ignore', 'pipe', 'pipe'] });
       child.stdout.on('data', chunk => output.push(chunk.toString()));
       child.stderr.on('data', chunk => output.push(chunk.toString()));
       const exited = new Promise(resolve => child.on('exit', resolve));
@@ -113,5 +115,46 @@ export async function startContainer(kind, { home, args = [], installed = false 
       };
     },
   };
+  return container;
+}
+
+// The lines of a template that make the verifier's user, as one shell command.
+function userBlock() {
+  const template = fs.readFileSync(path.join(SETUP_DIR, '..', 'Docker Templates', 'Dockerfile-node.template'), 'utf8');
+  const [, block] = /^# The user of a verifier's session.*\n(?:#.*\n)*RUN ((?:.*\\\n)*.*)\n/m.exec(template);
+  return block;
+}
+
+export const REPOSITORY_TOKEN = 'stand-in-repository-token';
+
+// A project container as a project has one: the runtime's user has its home,
+// a checkout of a bare origin at /workspace, a trees directory, a process
+// manager that holds the repository token, and the Memory credentials of two
+// agents. An image that lacks the verifier's user gets it from the template's
+// own lines, unless `user` is false, which takes the user out.
+export async function startProjectContainer({ home, user = true }) {
+  const container = await startContainer('project', { home });
+  const root = command => container.exec(['sh', '-c', command], { user: 'root' });
+  const has = await root('[ -f /etc/sudoers.d/verifier ] && echo yes; exit 0');
+  if (user && !has) await root(userBlock());
+  if (!user && has) await root('rm /etc/sudoers.d/verifier; if command -v deluser > /dev/null; then deluser verifier; else userdel verifier; fi');
+  await root(`mkdir -p /workspace /trees /run/secrets/memory && for agent in backend-agent frontend-agent; do echo "credential of $agent" > /run/secrets/memory/$agent; done \
+    && chmod 600 /run/secrets/memory/* && chown -R vertair:vertair /workspace /trees /run/secrets/memory`);
+  await container.exec(['sh', '-ec', `umask 022; mkdir -p ~/.claude/projects
+    git config --global user.name test; git config --global user.email test@example.invalid
+    git init --quiet --bare --initial-branch=main /tmp/origin.git
+    git clone --quiet /tmp/origin.git /workspace 2> /dev/null; cd /workspace
+    echo base > README; git add README; git commit --quiet -m base; git push --quiet origin HEAD:main HEAD:dev
+    GH_TOKEN=${REPOSITORY_TOKEN} pm2 ping > /dev/null`]);
+  const start = container.runtime;
+  // The project's environment, as its compose file gives it.
+  container.runtime = options => start({
+    umask: '022',
+    ...options,
+    env: {
+      HOME: '/home/vertair', TMPDIR: '/tmp', VERTAIR_CHECKOUT_DIR: '/workspace', VERTAIR_TREES_DIR: '/trees',
+      GH_TOKEN: REPOSITORY_TOKEN, GITHUB_TOKEN: REPOSITORY_TOKEN, ...options.env,
+    },
+  });
   return container;
 }
