@@ -1,22 +1,18 @@
 'use strict';
 
-// Container-side copy of services/scrummaster/src/envelope.js. Kept in setup/commons/tools
-// (mounted read-only into every project container at /agent-docs/commons/tools) so
-// the runtime and gateway-publish.js can require it without depending on
-// the scrummaster package. Schema must stay identical to the ScrumMaster
-// copy.
+// The one copy of Vertair's stream envelope: its schema, construction and
+// (de)serialization. Agents load it from the commons, mounted read-only into
+// every project container at /agent-docs/commons/tools, where streams.js,
+// gateway-publish.js, a2a-submit.js and request-artifact.js require it.
+// ScrumMaster loads this same file through services/scrummaster/src/envelope.js,
+// from its own /agent-docs mount, so a change here changes both sides at once.
+// It needs only Node's crypto.
 //
-// ARTIFACT_DELIVERY_REQUEST/ARTIFACT_DELIVERY_RESPONSE, added here for
-// request-artifact.js (V4 agent-facing artifact access), also carry over
-// to services/scrummaster/src/envelope.js's KIND (V4 audit Pass 2 row 34)
-// so that parity holds for this pair too. They mirror
-// services/core/workitems/envelope.py's Kind.ARTIFACT_DELIVERY_REQUEST /
-// Kind.ARTIFACT_DELIVERY_RESPONSE byte-for-byte (same strings), which
-// already validates a librarian delivery envelope exactly as it validates
-// a work-item command (that module's own docstring). ScrumMaster consumes
-// neither kind; they exist in its copy only to keep the two schemas
-// identical.
+// The kind strings mirror services/core/workitems/envelope.py's Kind class,
+// core's Python port of this schema.
 //
+// messageId has the shape "msg-<uuid>", the A2A id convention
+// (services/scrummaster/src/a2a/ids.js), so the two never mint competing shapes.
 const crypto = require('crypto');
 
 const SCHEMA_VERSION = '1';
@@ -27,8 +23,8 @@ const KIND = Object.freeze({
   GATEWAY_OPERATION: 'gateway_operation',
   WEBHOOK_EVENT: 'webhook_event',
   // A command into, or an outbound change/rejection event out of, the
-  // core service's canonical work-item store (V2). Carried
-  // here for parity with the ScrumMaster copy; no container-side caller.
+  // core service's canonical work-item store (V2). ScrumMaster and core
+  // use them; no container-side caller.
   WORK_ITEM_COMMAND: 'work_item_command',
   WORK_ITEM_EVENT: 'work_item_event',
   // V4 — artifact custody. The librarian's request/response pair
@@ -40,12 +36,15 @@ const KIND = Object.freeze({
 });
 
 const VALID_KINDS = new Set(Object.values(KIND));
+
+// Kinds that carry A2A task identity and therefore require taskId/contextId.
 const TASK_KINDS = new Set([KIND.TASK, KIND.TASK_STATUS]);
 
 function newMessageId() {
   return `msg-${crypto.randomUUID()}`;
 }
 
+// Build a schema-valid envelope. Throws if required fields are missing.
 function buildEnvelope({ kind, project, taskId, contextId, correlationId, payload, messageId, createdAt }) {
   const envelope = {
     schemaVersion: SCHEMA_VERSION,
@@ -62,6 +61,9 @@ function buildEnvelope({ kind, project, taskId, contextId, correlationId, payloa
   return envelope;
 }
 
+// Validate an envelope's shape. Throws a descriptive Error on the first
+// violation found. Does not validate payload contents — payload shape is
+// owned by the kind-specific handler, not the transport.
 function validateEnvelope(envelope) {
   if (!envelope || typeof envelope !== 'object') {
     throw new Error('envelope must be an object');
@@ -95,10 +97,15 @@ function validateEnvelope(envelope) {
   return envelope;
 }
 
+// Serialize an envelope into the field map used for XADD. A single 'data'
+// field keeps the entry atomic to parse.
 function toStreamFields(envelope) {
   return { data: JSON.stringify(envelope) };
 }
 
+// Parse the field map returned by XREADGROUP/XRANGE back into an envelope.
+// Returns null (never throws) so callers can route parse failures to the
+// dead-letter path instead of crashing the consumer loop.
 function fromStreamFields(fields) {
   try {
     const raw = fields && fields.data;
