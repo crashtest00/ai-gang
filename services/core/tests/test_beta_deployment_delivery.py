@@ -12,6 +12,7 @@ things (Gate 1).
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -30,12 +31,18 @@ PROJECT = 'test-project'
 PR_URL = 'https://github.com/crashtest00/ai-gang/pull/231'
 
 
+STORY_DETAIL = {'behavior': 'b', 'acceptanceCriteria': 'a', 'constraints': 'c', 'edgeCases': 'e',
+                'outOfScope': 'o'}
+
+
 def make_item(*, status='proposed', item_type='task', external_key=None, project=PROJECT,
-              display_name='A delivered task', parent=None):
+              display_name='A delivered task', parent=None, story_detail=False, assignee_agent_id=None):
     item_id = uuid.uuid4()
     store.create_work_item({
         'id': item_id, 'project': project, 'type': item_type, 'displayName': display_name,
         'status': status, 'externalKey': external_key, 'parentId': parent,
+        **({'storyDetail': STORY_DETAIL} if story_detail else {}),
+        **({'assigneeAgentId': assignee_agent_id} if assignee_agent_id else {}),
     })
     return item_id
 
@@ -139,25 +146,36 @@ def test_a_terminal_status_work_item_gets_evidence_no_transition_and_one_webhook
     assert failure.payload['step'] == jira_writer.STEP_STATUS
 
 
-def test_a_validation_error_from_transition_status_keeps_status_and_evidence_and_records_one_failure(clean_db):
-    """A Story leaving `proposed` without its required fields is
-    `transition_status`'s own `ValidationError` — REQ-04 treats it exactly
-    as a no-legal-transition outcome: comment kept, no status change, one
-    webhook failure, nothing raised to the consumer. The story is another
-    story's subtask, because a report moves no other story (Story Gate
-    REQ-01)."""
-    item_id = make_item(item_type='story', display_name='A story with no detail',
-                        parent=make_item(item_type='story', display_name='Its parent'))
+def test_a_validation_error_from_transition_status_keeps_status_and_evidence_and_records_one_failure(
+        clean_db, monkeypatch):
+    """A subtask whose move to `done` the shared transition check refuses
+    with its own `ValidationError` — REQ-04 treats it exactly as a
+    no-legal-transition outcome: comment kept, no status change, one webhook
+    failure, nothing raised to the consumer. The check is made to refuse
+    this one subtask, because a report completes no story (story-acceptance
+    REQ-06) and no plain subtask is refused `done` by itself."""
+    item_id = make_item(status='in-progress', display_name='A refused subtask',
+                        parent=make_item(item_type='story', display_name='Its parent', story_detail=True))
     store.attach_artifact(item_id, 'pull_request', PR_URL)
+
+    validate = store._validate_transition
+
+    def refusing(item, new_status):
+        if str(item.id) == str(item_id) and new_status == 'done':
+            raise store.ValidationError('transitionStatus: refused for this test')
+        return validate(item, new_status)
+
+    monkeypatch.setattr(store, '_validate_transition', refusing)
 
     handle_command(command(_beta_deployed('gw-23')))
 
-    assert store.get_work_item(item_id).status == 'proposed'
+    assert store.get_work_item(item_id).status == 'in-progress'
     assert WorkItemComment.objects.filter(work_item_id=item_id, author='jenkins').count() == 1
 
     failures = WebhookFailure.objects.filter(work_item_id=item_id)
     assert failures.count() == 1
     assert failures.get().payload['step'] == jira_writer.STEP_STATUS
+    assert 'refused for this test' in failures.get().reason
 
 
 def test_n_resolved_work_items_each_get_their_own_evidence_and_transition(clean_db):
@@ -176,6 +194,95 @@ def test_n_resolved_work_items_each_get_their_own_evidence_and_transition(clean_
     assert store.get_work_item(second).status == 'in-review'
     assert WorkItemComment.objects.filter(work_item_id=first).count() == 1
     assert WorkItemComment.objects.filter(work_item_id=second).count() == 1
+
+
+# ---------------------------------------------------------------------------
+# story-acceptance.md REQ-06 — a deployment report never completes a story
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def quality_engineer(clean_db, settings, tmp_path):
+    """The project with the Quality Engineer enabled, so a story can be
+    assigned to it."""
+    original = settings.PROJECTS_CONFIG_PATH
+    path = tmp_path / 'projects-quality-engineer.json'
+    path.write_text(json.dumps({'projects': [{
+        'name': PROJECT, 'jiraProjectKey': 'TP',
+        'agents': ['refinement-agent', 'backend-agent', 'quality-engineer-agent'],
+    }]}))
+    settings.PROJECTS_CONFIG_PATH = str(path)
+    registry.load(force=True)
+    yield
+    settings.PROJECTS_CONFIG_PATH = original
+    registry.load(force=True)
+
+
+def _nested_story(*, status='in-progress', assignee_agent_id=None, external_key=None):
+    """A story whose parent is a story, and that parent, each with its
+    detail. The nested story records PR_URL."""
+    parent = make_item(item_type='story', status='in-progress', display_name='The parent story', story_detail=True)
+    story = make_item(item_type='story', status=status, display_name='A story under a story', parent=parent,
+                      story_detail=True, assignee_agent_id=assignee_agent_id, external_key=external_key)
+    store.attach_artifact(story, 'pull_request', PR_URL)
+    return parent, story
+
+
+def test_a_report_that_names_a_story_whose_parent_is_a_story_does_not_complete_it(clean_db):
+    """A gated story gets no move from the report: only its check on Beta,
+    or a person, moves it (Story Gate REQ-01)."""
+    _, story = _nested_story()
+
+    handle_command(command(_beta_deployed('gw-nested')))
+
+    assert store.get_work_item(story).status == 'in-progress'
+    assert WorkItemComment.objects.filter(work_item_id=story, author='jenkins').count() == 1
+    assert WebhookFailure.objects.filter(work_item_id=story).count() == 0
+
+
+def test_a_report_that_names_a_nested_story_of_the_quality_engineer_moves_it_to_in_review(quality_engineer):
+    """A story assigned to the Quality Engineer is not gated, so the report
+    gives it what it gives a story with no parent: `in-review`, not `done`."""
+    _, story = _nested_story(assignee_agent_id='quality-engineer-agent')
+
+    handle_command(command(_beta_deployed('gw-nested-qe')))
+
+    assert store.get_work_item(story).status == 'in-review'
+    assert WebhookFailure.objects.filter(work_item_id=story).count() == 0
+
+
+@pytest.mark.parametrize('assignee_agent_id', [None, 'quality-engineer-agent'])
+def test_the_parent_story_keeps_its_status_when_a_report_names_its_nested_story(quality_engineer, assignee_agent_id):
+    parent, _ = _nested_story(assignee_agent_id=assignee_agent_id)
+
+    handle_command(command(_beta_deployed('gw-nested-parent')))
+
+    assert store.get_work_item(parent).status == 'in-progress'
+
+
+def test_a_subtask_that_is_not_a_story_still_reaches_done(clean_db):
+    parent = make_item(item_type='story', status='in-progress', display_name='The parent story', story_detail=True)
+    subtask = make_item(status='in-progress', display_name='A subtask', parent=parent)
+    store.attach_artifact(subtask, 'pull_request', PR_URL)
+
+    handle_command(command(_beta_deployed('gw-subtask')))
+
+    assert store.get_work_item(subtask).status == 'done'
+
+
+def test_an_external_tracker_project_keeps_the_move_of_a_nested_story_to_done(clean_db, fixture_jira):
+    """A project with an external tracker keeps today's move: the report
+    pushes the nested story to Done, and no canonical status changes before
+    the tracker's webhook returns."""
+    _, story = _nested_story(external_key='WT-NESTED')
+    jira_mode()
+    allow_comment(fixture_jira, 'WT-NESTED')
+    posted = offer_transition(fixture_jira, 'WT-NESTED', 'In Review', 'Done')
+
+    handle_command(command(_beta_deployed('gw-nested-jira')))
+
+    assert posted == [{'transition': {'id': '11'}}], 'the transition to Done, not to In Review'
+    assert store.get_work_item(story).status == 'in-progress'
+    assert WebhookFailure.objects.filter(work_item_id=story).count() == 0
 
 
 # ---------------------------------------------------------------------------

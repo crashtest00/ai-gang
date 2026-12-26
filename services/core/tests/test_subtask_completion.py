@@ -191,12 +191,22 @@ def test_req01_a_subtask_at_a_custom_status_that_stands_for_in_review_is_done(cl
     assert status(subtask) == 'done'
 
 
-def test_req01_the_subtasks_own_type_does_not_matter(clean_db):
-    subtask = make('A story under a story', type_='story', parent=make_story(), pr=1)
+def test_req01_a_subtask_that_is_a_bug_is_done(clean_db):
+    subtask = make('A bug under a story', type_='bug', parent=make_story(), pr=1)
 
     report(1)
 
     assert status(subtask) == 'done'
+
+
+def test_req01_a_story_under_a_story_is_not_completed_by_a_report(clean_db):
+    """Only a person's acceptance completes a story (story-acceptance.md
+    REQ-06)."""
+    subtask = make('A story under a story', type_='story', parent=make_story(), pr=1)
+
+    report(1)
+
+    assert status(subtask) == 'in-progress'
 
 
 def test_req01_every_other_delivered_item_goes_to_in_review(clean_db):
