@@ -28,6 +28,9 @@ services:
       # (scripts/init-project.sh does both).
       - ./trees:/trees
 
+      # The client certificate of this project's container engine (`engine` below)
+      - engine-certs:/engine-certs:ro
+
       # The project agents' memory credentials, one file per agent id (read-only)
       - ../../services/memory/credentials:/run/secrets/memory:ro
 
@@ -71,12 +74,79 @@ services:
     
     # Restart policy
     restart: unless-stopped
+
+    # `engine` is this project's own network with its container engine.
+    networks:
+      - default
+      - engine
     
     # Optional: Add database or other services
     # Uncomment and customize as needed
     # depends_on:
     #   - db
   
+  engine-disk:
+    # Attaches the disk file of the project's container engine and ends, at each
+    # `docker compose up`. After a restart of the host, run `docker compose up -d`:
+    # until then the engine does not start, and a verifier reports what needs it
+    # as unverifiable. No other project may name the same loop device.
+    build: { context: "../../Docker Templates", dockerfile: Dockerfile-engine }
+    entrypoint: ["/usr/local/bin/engine-disk.sh", "/dev/loop7"]
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [SYS_ADMIN, DAC_OVERRIDE]
+    devices: ["/dev/loop-control:/dev/loop-control", "/dev/loop7:/dev/loop7"]
+    read_only: true
+    # The base image declares volumes at these two places.
+    tmpfs:
+      - /var/lib/docker:size=1m,mode=0555
+      - /home/rootless/.local/share/docker:size=1m,mode=0555
+    volumes:
+      - ./engine-disk:/disk
+    restart: "no"
+
+  engine:
+    # The project's own container engine, in which its verifiers build and run
+    # the project's image (Pull Request Verification REQ-08). It is not
+    # privileged, and never gets the host's Docker socket, the install's network
+    # or this project's .env. Its limits are for everything that runs in it.
+    build: { context: "../../Docker Templates", dockerfile: Dockerfile-engine }
+    depends_on:
+      engine-disk:
+        condition: service_completed_successfully
+    environment:
+      DOCKER_TLS_CERTDIR: /certs
+      DOCKER_TLS_SAN: DNS:engine
+      # Containers in the engine reach no private or link-local address. A host
+      # with a PUBLIC address must name it here, or they can reach the host's
+      # open ports on it. Separate several with spaces: "203.0.113.7 198.51.100.0/24"
+      ENGINE_BLOCK_ALSO: ""
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, SETPCAP, NET_ADMIN]
+    security_opt:
+      - "seccomp=../../Docker Templates/engine-seccomp.json"
+      - apparmor=unconfined
+      - systempaths=unconfined
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /run:size=64m,mode=1777
+      - /var/lib/docker:size=1m,mode=0555
+    # Public name servers: the rules also close the host's own.
+    dns: [1.1.1.1, 9.9.9.9]
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: 2
+    pids_limit: 1024
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "2"}}
+    volumes:
+      # `nocopy`: Docker would otherwise mount the disk before it is attached.
+      - engine-data:/home/rootless/.local/share/docker:nocopy
+      - engine-certs:/certs
+    networks: [engine]
+    restart: unless-stopped
+
   # Optional: Add PostgreSQL database
   # Uncomment if your app needs a database
   # db:
@@ -92,11 +162,19 @@ services:
   #     - "5432:5432"
   #   restart: unless-stopped
 
+networks:
+  engine: {}
+
 # Named volumes. `harness` is the shared harness volume Memory's startup
 # step creates; it is external, so no `docker compose down -v` deletes it.
 volumes:
   harness:
     external: true
     name: vertair-harness
+  engine-data:
+    # The disk file that engine-disk attaches.
+    driver_opts: {type: ext4, device: /dev/loop7, o: nodev}
+  engine-certs:
+    driver_opts: {type: tmpfs, device: tmpfs, o: "size=1m,uid=300000,gid=300000,mode=0755"}
   # Uncomment if using database or other persistent services
   # db-data:

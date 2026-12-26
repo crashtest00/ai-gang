@@ -1039,6 +1039,188 @@ if ! grep -Eq '^[[:space:]]*-[[:space:]]+["'"'"']?[^#"'"'"']+:/trees(:[A-Za-z,]+
   fi
 fi
 
+# --- The project's own container engine (Pull Request Verification REQ-08, REQ-10) ---
+# Its entries are those of Docker Templates/docker-compose.template. This adds
+# the ones a compose file lacks, and changes nothing else in the file, which an
+# operator may have edited. With no engine, a verifier reports what needs one as
+# `unverifiable`, so a host that cannot take it is a warning here, not an error.
+COMPOSE_FILE="$PROJECT_DIR/docker-compose.yml"
+COMPOSE_TEMPLATE="$REPO_ROOT/Docker Templates/docker-compose.template"
+
+# Prints the compose file with the entries it lacks, on the loop device $1.
+# Exits 3, with the reason, when an entry has no place it can safely go.
+compose_with_engine() {
+  awk -v device="/dev/loop$1" '
+    function indent(line) { match(line, /^[ \t]*/); return RLENGTH }
+    function content(line) { return line !~ /^[[:space:]]*(#.*)?$/ }
+    function give_up(why) { print why > "/dev/stderr"; failed = 1; exit 3 }
+    # The last line of the block that `from` opens and whose own lines are
+    # indented by more than `width`. Blank lines and comments after it are not in it.
+    function block_end(from, width,    i, last) {
+      last = from
+      for (i = from + 1; i <= n; i++) {
+        if (!content(file[i])) continue
+        if (indent(file[i]) <= width) break
+        last = i
+      }
+      return last
+    }
+    # The line in (from, to] that holds `key` at the indentation `width`, or 0.
+    function find(key, from, to, width,    i, line) {
+      for (i = from; i <= to; i++) {
+        if (!content(file[i]) || indent(file[i]) != width) continue
+        line = substr(file[i], width + 1)
+        gsub(/^["\047]/, "", line)
+        if (index(line, key) == 1 && substr(line, length(key) + 1) ~ /^["\047]?[[:space:]]*:([[:space:]]|$)/) return i
+      }
+      return 0
+    }
+    function opens(i) { return file[i] ~ /:[[:space:]]*(#.*)?$/ }
+    function add(after, text) { extra[after] = extra[after] text "\n" }
+    # An entry of the template, moved to the indentation `width`.
+    function entry(section, key, width,    lines, count, i, out) {
+      count = split(entries[section, key], lines, "\n")
+      for (i = 1; i < count; i++) out = out (i > 1 ? "\n" : "") sprintf("%" width "s", "") substr(lines[i], 3)
+      return out
+    }
+    function section_entry(section, key,    at, end, first, width) {
+      at = find(section, 1, n, 0)
+      if (!at) {
+        if (!(section in fresh)) { order[++sections] = section; fresh[section] = "" }
+        fresh[section] = fresh[section] entry(section, key, 2) "\n"
+        return
+      }
+      if (!opens(at)) give_up("its `" section "` section is written on one line")
+      end = block_end(at, 0)
+      width = 2
+      for (first = at + 1; first <= end; first++) if (content(file[first])) { width = indent(file[first]); break }
+      if (!find(key, at + 1, end, width)) add(end, (section == "services" ? "\n" : "") entry(section, key, width))
+    }
+
+    # The template: its entries named engine..., without the blank line after each.
+    FNR == NR {
+      if ($0 ~ /^[a-z]+:/) { section = $0; sub(/:.*/, "", section); key = "" }
+      else if (section != "" && $0 ~ /^  engine[a-z-]*:/) { key = $1; sub(/:.*/, "", key) }
+      else if (key != "" && (!content($0) ? $0 !~ /^    / : indent($0) <= 2)) key = ""
+      if (key != "" && $0 !~ /^[a-z]/) { gsub(/\/dev\/loop[0-9]+/, device); entries[section, key] = entries[section, key] $0 "\n" }
+      next
+    }
+    { file[++n] = $0 }
+
+    END {
+      if (failed) exit 3
+      services = find("services", 1, n, 0)
+      if (!services) give_up("it has no `services` section")
+      services_end = block_end(services, 0)
+      for (i = services + 1; i <= services_end; i++) if (content(file[i])) { service_width = indent(file[i]); break }
+      dev = find("dev", services + 1, services_end, service_width)
+      if (!dev) give_up("it has no `dev` service")
+      dev_end = block_end(dev, service_width)
+      for (i = dev + 1; i <= dev_end; i++) if (content(file[i])) { width = indent(file[i]); break }
+
+      mounted = 0; trees = 0
+      for (i = dev + 1; i <= dev_end; i++) {
+        if (!content(file[i])) continue
+        if (file[i] ~ /engine-certs:\/engine-certs/) mounted = 1
+        if (file[i] ~ /^[[:space:]]*-[[:space:]]+["\047]?[^#"\047]+:\/trees(:[A-Za-z,]+)?["\047]?[[:space:]]*(#.*)?$/) trees = i
+      }
+      if (!mounted) {
+        if (!trees) give_up("its `dev` service has no /trees mount in the short form to put the certificate mount after")
+        add(trees, sprintf("%" indent(file[trees]) "s", "") "- engine-certs:/engine-certs:ro")
+      }
+
+      networks = find("networks", dev + 1, dev_end, width)
+      if (!networks) {
+        if (find("network_mode", dev + 1, dev_end, width)) give_up("its `dev` service has a `network_mode`")
+        pad = sprintf("%" width "s", "")
+        add(dev_end, pad "networks:\n" pad "  - default\n" pad "  - engine")
+      } else {
+        joined = 0; item = 0
+        for (i = networks + 1; i <= dev_end; i++) {
+          if (!content(file[i])) continue
+          if (file[i] !~ /^[[:space:]]*-[[:space:]]/ || indent(file[i]) < width) break
+          item = i
+          if (file[i] ~ /^[[:space:]]*-[[:space:]]+["\047]?engine["\047]?[[:space:]]*(#.*)?$/) joined = 1
+        }
+        if (!item || !opens(networks)) give_up("the `networks` of its `dev` service are not a list with one line for each")
+        if (!joined) add(item, sprintf("%" indent(file[item]) "s", "") "- engine")
+      }
+
+      section_entry("services", "engine-disk")
+      section_entry("services", "engine")
+      section_entry("networks", "engine")
+      section_entry("volumes", "engine-data")
+      section_entry("volumes", "engine-certs")
+      for (i = 1; i <= n; i++) { print file[i]; if (i in extra) printf "%s", extra[i] }
+      for (i = 1; i <= sections; i++) printf "\n%s:\n%s", order[i], fresh[order[i]]
+    }
+  ' "$COMPOSE_TEMPLATE" "$COMPOSE_FILE"
+}
+
+# Whether every user and group number the engine uses, 300000 to 365536, is
+# free on this host. Read through Docker, whose host is the one that counts.
+engine_numbers_free() {
+  local files
+  files="$(docker run --rm --network none --cap-drop ALL --user 65534:65534 --entrypoint sh -v /etc:/host-etc:ro redis:7-alpine \
+    -c 'cd /host-etc && sed "s/^/id:/" passwd group && for file in subuid subgid; do [ ! -e "$file" ] || sed "s/^/range:/" "$file"; done')" || return 1
+  [[ -n "$files" ]] || return 1
+  awk -F: '
+    $1 == "id" && $4 >= 300000 && $4 <= 365536 { taken = 1 }
+    $1 == "range" && $3 <= 365536 && $3 + $4 > 300000 { taken = 1 }
+    END { exit taken }
+  ' <<< "$files"
+}
+
+# The number of a loop device that nothing uses and no other project names.
+engine_free_loop() {
+  local blocks="${VERTAIR_SYS_BLOCK_DIR:-/sys/block}" most n
+  most="$(cat /sys/module/loop/parameters/max_loop 2>/dev/null || echo 8)"
+  (( most >= 8 )) || most=8
+  for n in 7 6 5 4 3 2 1 0 $(seq 8 $((most - 1))); do
+    [[ -d "$blocks/loop$n" && ! -e "$blocks/loop$n/loop/backing_file" ]] || continue
+    if ! grep -Eqs "/dev/loop$n([^0-9]|\$)" "$PROJECTS_DIR"/*/docker-compose.yml; then echo "$n"; return 0; fi
+  done
+  return 1
+}
+
+engine_missing() {
+  echo "  ** The container engine of this project was not added to $COMPOSE_FILE:" >&2
+  printf '     %s\n' "$@" "Until it is added, a verifier reports what needs a running image as \`unverifiable\`." >&2
+}
+
+add_engine() {
+  local loop why wanted
+  loop="$(sed -nE '/^[[:space:]]*#/d; s|.*/dev/loop([0-9]+).*|\1|p' "$COMPOSE_FILE" | head -n 1)"
+  wanted="$(mktemp "$PROJECT_DIR/.docker-compose.yml.XXXXXX")"
+  if ! why="$(compose_with_engine "${loop:-7}" 2>&1 > "$wanted")"; then
+    engine_missing "${why:-the file could not be read}." \
+      "Add by hand what it lacks of $COMPOSE_TEMPLATE:" \
+      "the services engine-disk and engine, the network engine, the volumes engine-data and engine-certs," \
+      "and, in the dev service, the engine-certs mount and the engine network."
+  elif cmp -s "$wanted" <(awk 1 "$COMPOSE_FILE"); then
+    mkdir -p "$PROJECT_DIR/engine-disk"
+  elif ! engine_numbers_free; then
+    engine_missing "it could not be confirmed that this host uses no user or group number from 300000 to 365536," \
+      "in /etc/passwd, /etc/group, /etc/subuid and /etc/subgid. The engine runs with these numbers." \
+      "Free them, then run this script again."
+  elif [[ -z "$loop" ]] && ! loop="$(engine_free_loop)"; then
+    engine_missing "this host has no free loop device, which the engine's disk needs. Load the module, now and at each start," \
+      "or raise its max_loop option, then run this script again:" \
+      "  sudo modprobe loop && echo loop | sudo tee /etc/modules-load.d/loop.conf"
+  elif [[ ! -e "$PROJECT_DIR/engine-disk/engine.img" ]] \
+    && ! df -Pk "$PROJECT_DIR" | awk 'NR == 2 && $4 >= 7340032 { enough = 1 } END { exit !enough }'; then
+    engine_missing "its disk takes 6 GB, and $PROJECT_DIR has less than 7 GB free. Make room, then run this script again."
+  else
+    mkdir -p "$PROJECT_DIR/engine-disk"
+    compose_with_engine "$loop" > "$wanted"
+    cat "$wanted" > "$COMPOSE_FILE"
+    echo "Updated: $COMPOSE_FILE (added the project's container engine, on /dev/loop$loop; \`docker compose up -d --build\` in $PROJECT_DIR applies it, and is needed again after each restart of this host)"
+    echo "  If this host has a public address, name it in ENGINE_BLOCK_ALSO there: otherwise the containers a verifier starts can reach the host's open ports on it."
+  fi
+  rm -f "$wanted"
+}
+add_engine
+
 # The image a project is built from needs the user of its verifiers' sessions
 # (Pull Request Verification REQ-11). The build file was copied from a template
 # by hand, so it is not edited: the template's own lines are printed when they
@@ -1054,6 +1236,19 @@ if [[ -f "$PROJECT_DIR/Dockerfile" ]] \
     echo "     build the image again and recreate the container:"
     echo ""
     sed -n "/^# The user of a verifier's session/,/^\$/p" "$REPO_ROOT/Docker Templates/$verifier_template"
+  } >&2
+fi
+
+# The same for the browser and the engine's client (REQ-08).
+if [[ -f "$PROJECT_DIR/Dockerfile" ]] \
+  && grep -Eq '^[[:space:]]*USER[[:space:]]+vertair' "$PROJECT_DIR/Dockerfile" \
+  && ! { grep -Eq '^[^#]*playwright-core' "$PROJECT_DIR/Dockerfile" && grep -Eq '^[^#]*/usr/local/bin/docker' "$PROJECT_DIR/Dockerfile"; }; then
+  {
+    echo "  ** $PROJECT_DIR/Dockerfile lacks the browser and the container engine's client. A verifier of this"
+    echo "     project reports what needs either as \`unverifiable\` until you add these lines before the last"
+    echo "     \`USER vertair\`, build the image again and recreate the container:"
+    echo ""
+    sed -n "/^# The browser that checks a running page/,/^\$/p" "$REPO_ROOT/Docker Templates/Dockerfile-node.template"
   } >&2
 fi
 

@@ -64,6 +64,35 @@ test('the container suite no longer reads or runs the deleted files', () => {
   assert.equal(/subscriber\.(test\.)?js/.test(script), false);
 });
 
+// ---- the engine, in what a verifier is told and is given (REQ-08) ----
+
+const SKILL = path.join(REPO_ROOT, 'setup', 'modules', 'quality-engineer', 'skills', 'quality-engineer', 'SKILL.md');
+
+test('REQ-08: the verifier\'s skill no longer says that nothing can be built, and says when the running software is unverifiable', () => {
+  const skill = read(SKILL);
+  assert.equal(/does not build or start the project's image/.test(skill), false);
+  assert.match(skill, /When `DOCKER_HOST` is not set, .* is `unverifiable`/);
+});
+
+test('REQ-08: every docker command in the skill that makes something gives it the turn\'s label, and no command names another engine', () => {
+  const commands = [...read(SKILL).matchAll(/```sh\n([\s\S]*?)```/g)].flatMap((block) => block[1].split('\n'));
+  const making = commands.filter((line) => /^docker (build|run|create|network create|volume create)\b/.test(line));
+  assert.ok(making.length >= 2, 'the skill builds and runs an image');
+  for (const line of making) assert.ok(line.includes('--label "$VERTAIR_ENGINE_LABEL"'), line);
+  assert.equal(commands.some((line) => /DOCKER_HOST=|docker\.sock|docker (-H|--host)/.test(line)), false);
+});
+
+test('REQ-08: the skill\'s browser script names the browser and the driver that both image templates install', () => {
+  const skill = read(SKILL);
+  for (const name of ['Dockerfile-node.template', 'Dockerfile-tauri.template']) {
+    const template = read(path.join(TEMPLATES, name));
+    for (const part of ['chromium-headless-shell', 'playwright-core']) {
+      assert.ok(skill.includes(part), part);
+      assert.ok(template.includes(part), `${name}: ${part}`);
+    }
+  }
+});
+
 // ---- init-project.sh's token ----
 
 function stubDocker(dir, { answer = ISSUED } = {}) {
