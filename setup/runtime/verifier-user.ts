@@ -165,7 +165,7 @@ export async function checkObjects(objects: string): Promise<void> {
 
 // Gives a directory tree of the runtime's to the verifier's group, to read.
 // What is made in it later belongs to that group too.
-export function shareForReading(target: string, gid: number): void {
+function shareForReading(target: string, gid: number): void {
   const stat = fs.lstatSync(target);
   if (stat.isSymbolicLink()) return;
   fs.chownSync(target, stat.uid, gid);
@@ -207,7 +207,7 @@ export function shareDispatch(snapshot: { dispatchDir: string; stateDir: string 
 
 const snapshotsOf = (threadId: string) => path.join(threadDir(threadId).dir, 'snapshots');
 
-export interface TurnDirs { dir: string; home: string }
+interface TurnDirs { dir: string; home: string }
 
 // A verifier's own directories for one turn, made as its user in its thread's
 // directory: one for its snapshot, and beside it a home that starts empty but
