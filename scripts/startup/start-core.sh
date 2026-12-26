@@ -53,10 +53,19 @@ OVERRIDE
   log "publishing the core service's port 9100 on $publish_address as well as on 127.0.0.1"
 fi
 
+# Core's image is built once, through `migrate`: the six services that run
+# it all name `image: vertair-core` in docker-compose.yml, so one build gives
+# every one of them the new image. `up --build` would build it once per
+# service instead, six builds of the same content at the same time.
+compose_in services/core "${CORE_COMPOSE_FILES[@]}" build migrate \
+  || die "the core service stack did not start"
+
 # Every service in services/core/docker-compose.yml except pm-agents, which
 # step 9 starts after the project registry is reloaded (Agent Runtime
-# REQ-16): its entrypoint reads the project list once, at start.
-compose_in services/core "${CORE_COMPOSE_FILES[@]}" up -d --build \
+# REQ-16): its entrypoint reads the project list once, at start. No
+# `--build`: the image was built above, and `up` still replaces a container
+# whose image changed.
+compose_in services/core "${CORE_COMPOSE_FILES[@]}" up -d \
   core-postgres migrate api relay consumers librarian library-reconcile \
   || die "the core service stack did not start"
 

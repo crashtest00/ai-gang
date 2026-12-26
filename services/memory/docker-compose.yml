@@ -65,10 +65,13 @@
 #
 # scripts/startup/start-memory.sh creates the shared harness volume when it
 # is absent (`docker volume create vertair-harness`, which leaves one
-# scripts/init-project.sh already made as it is), builds memory-proposer's image and
-# brings the rest of this stack up except memory-indexer, memory-proposer and
-# memory-semantics; scripts/startup/start-project.sh starts those three, the
-# proposer before the semantic layer.
+# scripts/init-project.sh already made as it is), pulls or builds
+# memory-proposer's image, builds `vertair-memory` once (through `migrate`;
+# every service with `build: .` names that image) and then memory-extractor's
+# image, and brings the rest of this stack up, without `--build`, except
+# memory-indexer, memory-proposer and memory-semantics;
+# scripts/startup/start-project.sh starts those three, the proposer before
+# the semantic layer.
 name: vertair-memory
 
 services:

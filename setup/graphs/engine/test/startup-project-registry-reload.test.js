@@ -360,9 +360,14 @@ test('REQ-16: step 3 starts every service of Core\'s compose file except pm-agen
   const services = compose.slice(compose.indexOf('\nservices:\n'), compose.indexOf('\nnetworks:\n'))
     .split('\n').map((line) => /^  ([a-z][a-z-]*):$/.exec(line)).filter(Boolean).map((m) => m[1]);
   const startCore = fs.readFileSync(path.join(STARTUP_DIR, 'start-core.sh'), 'utf8');
-  const named = /up -d --build \\\n  ([a-z\- ]+) \\\n/.exec(startCore)[1].split(' ');
+  const named = /up -d \\\n  ([a-z\- ]+) \\\n/.exec(startCore)[1].split(' ');
   assert.deepEqual([...named].sort(), services.filter((name) => name !== 'pm-agents').sort(),
     'step 3 names each service of the file but pm-agents');
+  // Core's one image is built first, through migrate, and no `up` builds.
+  const build = startCore.indexOf('build migrate \\\n');
+  const up = startCore.indexOf('up -d \\\n  core-postgres');
+  assert.ok(build >= 0 && up > build, 'step 3 builds migrate, then brings the stack up');
+  assert.doesNotMatch(startCore, /^[^#\n]*\bup\b[^\n]*--build/m, 'no `up` in step 3 asks for --build');
   const list = spawnSync('bash', [path.join(STARTUP_DIR, 'steps.sh'), 'list'], { encoding: 'utf8', timeout: 15000 });
   assert.match(list.stdout.split('\n').find((line) => line.includes('|start-project|')), /PM Agents container/);
 });
