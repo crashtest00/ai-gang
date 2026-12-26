@@ -326,10 +326,33 @@ which each project's container mounts from `projects/<name>/trees`. A
 project created before this change has no such mount, and a coding task
 there fails with `working_tree_failed`. For each existing project:
 
-1. Run `./scripts/init-project.sh` again with the project's own name. It
-   creates `projects/<name>/trees` and adds the one line
-   `- ./trees:/trees` to the project's `docker-compose.yml`, after the
-   `./src:/workspace` mount, and changes nothing else in that file.
+1. Run `./scripts/init-project.sh` again for the project, from the root of
+   the Vertair checkout, with exactly this command:
+
+   ```bash
+   printf '<name>\n\ny\n' | ./scripts/init-project.sh --deployment other
+   ```
+
+   The three lines are the script's three answers: the project's name, an
+   empty repository URL, and `y` to confirm. The script creates
+   `projects/<name>/trees` and adds the one line `- ./trees:/trees` to the
+   project's `docker-compose.yml`, after the `./src:/workspace` mount, and
+   changes nothing else in that file.
+
+   The answers matter:
+
+   - **The type is `other`, not `web`.** The type `web` copies the web
+     template over the project's own files in `src`. `other` copies
+     nothing. It prints that no boilerplate is defined for the target, and
+     that is expected here.
+   - **The repository URL is empty.** A repository URL makes the script
+     commit everything in `src`, push it and set branch protection.
+
+   The script's closing text also names a build, a remote and a push. They
+   are for a new project and do not apply here. Do not run them. Then check
+   that the project's own files are as they were: `git -C
+   projects/<name>/src status --short` prints what it printed before you
+   ran the script.
 2. Recreate the project's container so it gets the new mount:
    `cd projects/<name> && docker compose up -d --force-recreate`.
 3. Look for uncommitted work in `projects/<name>/src`, with `git -C

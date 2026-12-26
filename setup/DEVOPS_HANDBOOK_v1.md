@@ -313,11 +313,14 @@ see The Full Lifecycle and Production Promotion below for the full flow.
      (canonical-delivery-state.md REQ-01). The message also carries the
      failing stage and the end of the build log, and ScrumMaster puts both
      in the redispatched agent's prompt. The work item's status is left
-     as it is. A PR build whose Jenkinsfile does not compile never reaches
-     this handler; a listener inside Jenkins
+     as it is. Two PR builds never reach this handler: one whose Jenkinsfile
+     does not compile, and one that a Jenkins restart ended before its
+     failure steps began. A listener inside Jenkins
      (`jenkins/init.groovy.d/pipeline-load-failure.groovy`) publishes the
-     same message for it, with stage `Jenkinsfile load` and the compile error
-     as the log
+     same message for each. For a Jenkinsfile that does not compile it
+     carries stage `Jenkinsfile load` and the compile error as the log. The
+     message for a build that a restart ended is marked `infrastructure`.
+     See `setup/JenkinsConfig.md`, "What a failed build tells the platform"
 
    ON SUCCESS (PR build):
    - Queues the PR for auto-merge; GitHub squash-merges it into dev as soon

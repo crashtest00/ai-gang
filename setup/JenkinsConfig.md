@@ -44,7 +44,7 @@ Installed plugins:
 - **GitHub Branch Source** — required for `hello-world-pipeline`'s multibranch PR discovery and automatic webhook registration; not included in Workflow: Aggregator (`docs/ClaudeInstructions.md` §2.2)
 - **Credentials Binding** — injects secrets into pipeline steps
 - **Configuration as Code** — JCasC config applied on container start
-- **Job DSL** — `release-candidate`, `production-promote`, and `release-preview-teardown` jobs created on first boot (see §6); `jenkins-cache-retention-nightly` and `jenkins-disk-usage-sweep` jobs also created on first boot (see §10)
+- **Job DSL** — `release-candidate`, `production-promote`, `release-preview-teardown` and `pull-request-rebuild` jobs created on first boot (see §6); `jenkins-cache-retention-nightly` and `jenkins-disk-usage-sweep` jobs also created on first boot (see §10)
 
 Also installed, as pipeline prerequisites rather than Vertair-specific
 configuration: Git, Pipeline: Model Definition, Pipeline: Workflow
@@ -250,6 +250,30 @@ A failed build publishes one `pipeline_retry` message. Core resolves each pull r
 - **A build that never reached its failure steps.** `jenkins/init.groovy.d/pipeline-load-failure.groovy` publishes the message for it. It covers a Jenkinsfile that does not compile, which is not marked, and a pull-request build that a restart ended, which is marked. It publishes nothing for a build that a person aborted, or for a build whose console shows that the failure steps began. For each failed pull-request build, the Jenkins log has a line with the build's name that says `published pipeline_retry` or `published nothing` and why.
 - **How a changed script reaches Jenkins.** The image holds the scripts of `jenkins/init.groovy.d/` under names that end in `.override`. The image's start script copies such a file over the one in the Jenkins home, without the ending, at every start. So rebuild the image and recreate the container: `docker compose -f jenkins/docker-compose.yml build`, then `docker compose -f jenkins/docker-compose.yml up -d`. An edit made inside the Jenkins home is lost at the next start.
 - **How an existing project gets the new build file.** Its Jenkinsfile is its own copy, so bring the changes from `setup/Jenkinsfile.template` into it. Until then its failed builds send the older message, which stays valid and is not marked.
+
+### Infrastructure failure → one more build (`pull-request-rebuild` job)
+
+This job belongs to no release. ScrumMaster starts it when a `pipeline_retry` message is marked `infrastructure`, meaning the infrastructure failed a pull request's build, not the project (Delivery Monitoring REQ-07). `services/scrummaster/src/rebuilds.js` decides, and `triggerPullRequestRebuild` in `services/scrummaster/src/jenkins.js` sends the trigger. A pull request's head commit gets this one re-run. ScrumMaster reports a later marked message for the same head commit to `core` instead, and starts no agent for either.
+
+- **What it does.** Its one stage, `Start the build`, finds the job to build from the failed build's address, `/<multibranch job>/PR-<n>`, and starts that build without waiting for it. It refuses an address that is not a build of the pull request the trigger names.
+- **When it cannot start the build.** Its `unsuccessful` step publishes `pipeline_retry`, marked `infrastructure`, for that pull request, because the build could not be started. This also happens when a person stops the job. Both steps run `jenkins/scripts/publish-rebuild-failure.js`.
+- **Its parameters.** Each comes from the trigger's body, and each is untrusted. The job passes them to the script in the environment only, never in a command.
+
+| Parameter | Body field | What it holds |
+|---|---|---|
+| `PROJECT_NAME` | `projectName` | The project |
+| `CHANGE_ID` | `changeId` | The pull request's number |
+| `CHANGE_URL` | `changeUrl` | The pull request's address |
+| `HEAD_COMMIT` | `headCommit` | The pull request's head commit, or empty |
+| `FAILED_BUILD_URL` | `buildUrl` | The failed build's address, or empty |
+| `FAILED_STAGE` | `failedStage` | The stage that failed, or empty |
+
+```
+POST http://<JENKINS_URL>/generic-webhook-trigger/invoke?token=pull-request-rebuild
+Body: { "projectName": "hello-world", "changeId": "42", "changeUrl": "https://github.com/<owner>/hello-world/pull/42", "headCommit": "<40 hex characters>", "buildUrl": "http://<JENKINS_URL>/job/hello-world-pipeline/job/PR-42/7/", "failedStage": "Resolve" }
+```
+
+- [ ] Verify job exists: Jenkins UI → `pull-request-rebuild`
 
 ### beta → release candidate (`release-candidate` job)
 
