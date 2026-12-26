@@ -348,6 +348,64 @@ def resolve_session_unit(api_url, unit):
     return sessions.render(turn)[0][ref['offset']:ref['end']], data
 
 
+# --- A session's appends (BF-041) ----------------------------------------------------
+
+class SessionWrites:
+    """What indexing a session asked of ``sessions.turn_units`` (each call's
+    data, ``base_line`` and ``upto_line``) and wrote through
+    ``store.append_units`` and ``store.replace_units`` (each call's source
+    key and units)."""
+
+    def __init__(self):
+        self.parsed, self.appended, self.replaced = [], [], []
+
+    def clear(self):
+        self.parsed.clear(), self.appended.clear(), self.replaced.clear()
+
+
+@pytest.fixture
+def session_writes(monkeypatch):
+    from index import sessions, store
+    writes = SessionWrites()
+    turn_units, append_units, replace_units = sessions.turn_units, store.append_units, store.replace_units
+
+    def parse(data, *, upto_line, base_line=0):
+        writes.parsed.append({'data': data, 'base_line': base_line, 'upto_line': upto_line})
+        return turn_units(data, upto_line=upto_line, base_line=base_line)
+
+    def append(key, source_class, stamp, units, **kwargs):
+        units = list(units)
+        writes.appended.append((key, units))
+        return append_units(key, source_class, stamp, units, **kwargs)
+
+    def replace(key, source_class, stamp, units, **kwargs):
+        units = list(units)
+        writes.replaced.append((key, units))
+        return replace_units(key, source_class, stamp, units, **kwargs)
+
+    monkeypatch.setattr(sessions, 'turn_units', parse)
+    monkeypatch.setattr(store, 'append_units', append)
+    monkeypatch.setattr(store, 'replace_units', replace)
+    return writes
+
+
+def unit_rows(source_key):
+    """A source's units as the comparison of BF-041 reads them: position,
+    text, reference and time, in order."""
+    return [(u.position, u.text, u.reference, u.written_at) for u in units(source_key=source_key)]
+
+
+def whole_parse_rows(session_id, source_key):
+    """The units a whole parse of the session's transcript gives: the
+    source's stamp is dropped, so ``follow.index_session`` has no point to
+    resume from, and the session is indexed again."""
+    from index import follow
+    from index.models import IndexSource
+    IndexSource.objects.filter(pk=source_key).delete()
+    follow.index_session(session_id)
+    return unit_rows(source_key)
+
+
 # --- One distinctive fact in each class --------------------------------------------
 
 @pytest.fixture

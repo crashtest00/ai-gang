@@ -1,5 +1,6 @@
 """Writing the index: a source's units are replaced, removed and failed as
-one (Corpus Indexing REQ-02, REQ-07, REQ-08, REQ-09).
+one (Corpus Indexing REQ-02, REQ-07, REQ-08, REQ-09), or, for a source that
+grows at its end, appended to (BF-041).
 
 Source keys, one per source record whose units are replaced together:
 
@@ -23,7 +24,7 @@ from contextlib import contextmanager
 from typing import Iterable, Optional
 
 from django.db import connection, transaction
-from django.db.models import F
+from django.db.models import F, Max
 from django.utils import timezone
 
 from . import embedding
@@ -69,12 +70,7 @@ def replace_units(source_key: str, source_class: str, stamp: dict, units: Iterab
     every unit afresh (REQ-03). A model that cannot run raises, and the
     caller records the source's failure (REQ-09)."""
     units = list(units)
-    texts = [unit['text'] for unit in units]
-    known = _stored_vectors(source_key, texts)
-    new = [text for text in dict.fromkeys(texts) if text not in known]
-    if new:
-        running = embedding.pinned()
-        known.update((text, (vector, running)) for text, vector in zip(new, embedding.embed_units(new)))
+    known = _vectors_for(source_key, [unit['text'] for unit in units])
     now = timezone.now()
     scope = scope_for(source_class)
     rows = [IndexUnit(source_class=source_class, scope=scope, source_key=source_key, work_item_id=work_item_id,
@@ -89,6 +85,44 @@ def replace_units(source_key: str, source_class: str, stamp: dict, units: Iterab
             'source_class': source_class, 'stamp': stamp, 'indexed_at': now, 'work_item_id': work_item_id})
         IndexFailure.objects.filter(source_key=source_key).delete()
     return len(rows)
+
+
+def append_units(source_key: str, source_class: str, stamp: dict, units: Iterable[dict], *,
+                 work_item_id=None) -> int:
+    """Add ``units`` after the source's last position, record ``stamp`` and
+    clear the source's failure, in one transaction (BF-041). No existing
+    unit changes, so a source that grows at its end, such as a session's
+    transcript, writes its new units only; with no units only the stamp is
+    recorded. Each text is embedded as ``replace_units`` embeds it: a text
+    the source already holds keeps its stored vector."""
+    units = list(units)
+    known = _vectors_for(source_key, [unit['text'] for unit in units])
+    now = timezone.now()
+    scope = scope_for(source_class)
+    with transaction.atomic():
+        last = IndexUnit.objects.filter(source_key=source_key).aggregate(last=Max('position'))['last']
+        start = 0 if last is None else last + 1
+        IndexUnit.objects.bulk_create([
+            IndexUnit(source_class=source_class, scope=scope, source_key=source_key, work_item_id=work_item_id,
+                      reference=unit['reference'], text=unit['text'], position=start + index,
+                      current=unit.get('current', True), written_at=unit.get('written_at'), indexed_at=now,
+                      embedding=known[unit['text']][0], embedding_model=known[unit['text']][1])
+            for index, unit in enumerate(units)])
+        IndexSource.objects.update_or_create(source_key=source_key, defaults={
+            'source_class': source_class, 'stamp': stamp, 'indexed_at': now, 'work_item_id': work_item_id})
+        IndexFailure.objects.filter(source_key=source_key).delete()
+    return len(units)
+
+
+def _vectors_for(source_key: str, texts: list[str]) -> dict:
+    """Each text's vector and model id: the stored one where the source
+    already holds the text, else a new embedding by the running model."""
+    known = _stored_vectors(source_key, texts)
+    new = [text for text in dict.fromkeys(texts) if text not in known]
+    if new:
+        running = embedding.pinned()
+        known.update((text, (vector, running)) for text, vector in zip(new, embedding.embed_units(new)))
+    return known
 
 
 def _stored_vectors(source_key: str, texts: Iterable[str]) -> dict:
