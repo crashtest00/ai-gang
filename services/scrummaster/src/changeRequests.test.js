@@ -7,7 +7,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 
-const { readChangeRequests, startChangeRequestChecks, CHECK_INTERVAL_MS } = require('./changeRequests');
+const { readChangeRequests, readChangeRequest, startChangeRequestChecks, CHECK_INTERVAL_MS } = require('./changeRequests');
 
 // The stand-in change request source is a local HTTP server that answers the
 // binding's query. No test reaches GitHub, and no test uses a real token.
@@ -34,7 +34,7 @@ async function standIn(answer) {
     let raw = '';
     req.on('data', c => { raw += c; });
     req.on('end', async () => {
-      const request = { authorization: req.headers.authorization, body: JSON.parse(raw) };
+      const request = { authorization: req.headers.authorization, ...(raw ? { body: JSON.parse(raw) } : { address: `${req.method} ${req.url}` }) };
       requests.push(request);
       const reply = await answer(request, requests.length);
       res.writeHead(reply.status, { 'content-type': 'application/json', ...(reply.headers || {}) });
@@ -432,4 +432,55 @@ test('Delivery Monitoring REQ-02: an answer with errors is logged with the first
   assert.deepEqual(causes.slice(2), Array(2).fill('status 200, with no pull requests in the answer'));
   const written = lines.concat(causes).join('\n');
   for (const text of [token, token.slice(0, 10), 'the-answer', 'a-path', 'a second error']) assert.equal(written.includes(text), false);
+});
+
+// Pull Request Verification REQ-04 and REQ-05: one pull request by its address.
+
+const PULL = { state: 'open', merged: false, base: { ref: 'dev' }, head: { sha: 'abc' } };
+const readOne = (source, over = {}) => readChangeRequest('alpha', { repository: REPO, number: 7, apiUrl: new URL(source.url).origin, ...over });
+
+test('Pull Request Verification REQ-04: one request reads one pull request: its state, its target and its head commit', async (t) => {
+  const token = newToken();
+  projectsWith(t, { alpha: envOf(token) });
+  const answers = [PULL, { ...PULL, state: 'closed' }, { ...PULL, state: 'closed', merged: true }, { ...PULL, base: { ref: 'main' } }];
+  const source = await standIn((_, n) => ({ status: 200, body: answers[n - 1] }));
+  t.after(source.close);
+
+  const read = { ok: true, isOpen: true, isMerged: false, targetsIntegration: true, headCommit: 'abc' };
+  assert.deepEqual(await readOne(source), read);
+  assert.deepEqual(source.requests, [{ authorization: `Bearer ${token}`, address: 'GET /repos/acme/widgets/pulls/7' }]);
+  assert.deepEqual(await readOne(source), { ...read, isOpen: false });
+  assert.deepEqual(await readOne(source), { ...read, isOpen: false, isMerged: true });
+  assert.deepEqual(await readOne(source), { ...read, targetsIntegration: false });
+});
+
+test('Pull Request Verification REQ-04: an answer that does not give the pull request is a named failure that holds no token', async (t) => {
+  const token = newToken();
+  projectsWith(t, { alpha: envOf(token), bare: 'PROJECT_NAME=bare\n' });
+  const lines = captureConsole(t);
+  const answers = [{ status: 404, body: { message: `Not Found ${token}` } }, { status: 502 }, { status: 200, body: { ...PULL, head: null } }, { status: 200, body: { ...PULL, state: 'other' } }];
+  const source = await standIn((_, n) => answers[n - 1]);
+  t.after(source.close);
+
+  for (let i = 0; i < answers.length; i += 1) {
+    const { ok, failure } = await readOne(source);
+    assert.deepEqual([ok, failure], [false, 'request-failed']);
+  }
+  assert.equal((await readChangeRequest('bare', { repository: REPO, number: 7 })).failure, 'no-token');
+  assert.equal((await readOne(source, { repository: null })).failure, 'no-repository');
+  await source.close();
+  assert.equal((await readOne(source)).failure, 'request-failed');
+  assert.equal(lines.join('\n').includes(token), false);
+});
+
+test('Pull Request Verification REQ-04: the list and the single read wait for the same rate limit', async (t) => {
+  projectsWith(t, { alpha: envOf(newToken()) });
+  captureConsole(t);
+  const source = await standIn(() => ({ status: 429, headers: { 'retry-after': '120' } }));
+  t.after(source.close);
+
+  assert.equal((await readOne(source)).failure, 'rate-limited');
+  assert.equal((await readChangeRequests('alpha', { repository: REPO, apiUrl: source.url })).failure, 'rate-limited');
+  assert.equal((await readOne(source)).failure, 'rate-limited');
+  assert.equal(source.requests.length, 1);
 });

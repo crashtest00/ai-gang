@@ -137,7 +137,7 @@ function isOverLimit(full, task, now) {
   const from = readyAt(full) ?? Date.parse(full.created_at);
   const dispatches = ((task && task.messages) || [])
     .filter(message => message.direction === 'dispatch').map(message => Date.parse(message.timestamp));
-  return now - Math.max(from, ...dispatches.filter(at => at >= from)) >= VERDICT_LIMIT_MS;
+  return now - Math.max(from, ...dispatches) >= VERDICT_LIMIT_MS;
 }
 
 async function readFull(id) {

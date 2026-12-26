@@ -97,7 +97,7 @@ function core(address) {
 function source(address, body) {
   if (body) {
     w.listRequests += 1;
-    if (w.sourceDown) return [502, {}];
+    if (w.sourceDown || w.listDown) return [502, {}];
     const shown = Object.entries(w.pulls).filter(([, pull]) => pull.state === 'open' && pull.base === 'dev');
     const answer = [200, { data: { repository: {
       pullRequests: {
@@ -466,6 +466,8 @@ test('REQ-04: a report and checks that run before Core applied the commands publ
   await building();
   w.pull(1);
   const report = submission('A', 1);
+  // Core shows the association and none of the commands after it.
+  w.records_pr('A', 1);
   w.coreLags = true;
   await handleA2ASubmission(report, PROJECT);
   const published = w.commands.length;
@@ -701,7 +703,7 @@ test('REQ-05: a pull request that is missing from the list and still open keeps 
 test('REQ-05: a list that failed cancels nothing', async t => {
   const id = await verifying(t);
   w.pull(1, sha(1), { state: 'closed' });
-  w.sourceDown = true;
+  w.listDown = true;
   await w.checks(2);
   assert.deepEqual([w.items[id].status, w.items[id].comments], ['in-progress', []]);
 });
@@ -885,6 +887,9 @@ test('VCR REQ-01: a `done` verification that a person moves to `ready` is dispat
   assert.equal(w.sentTo(id).length, 2);
   await w.checks(2);
   assert.equal(w.items[id].status, 'in-progress', 'the old verdict does not count');
+  await w.turn(id);
+  assert.equal(w.items[id].status, 'failed', 'nor at the end of a turn');
+  await w.check(3 * MINUTE);
   await w.turn(id, 'fail');
   assert.equal(w.items[id].status, 'done');
   accepted();
