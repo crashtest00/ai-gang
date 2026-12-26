@@ -1437,3 +1437,110 @@ class ProjectActivity(models.Model):
 
     def __str__(self) -> str:
         return f'{self.project}: {self.kind} at {self.occurred_at}'
+
+
+# ---------------------------------------------------------------------------
+# Assure 2 — acceptance records (story-acceptance.md)
+# ---------------------------------------------------------------------------
+#
+# What a person decided about a delivered story or a release, criterion by
+# criterion. Written only by `acceptance.record_acceptance` and never changed
+# afterwards: migration 0023 puts an append-only trigger on both tables
+# (REQ-01). Every foreign key is PROTECT, so a work item that has a record
+# cannot be deleted.
+
+class AcceptanceRecord(models.Model):
+    """REQ-01. `outcome` is derived from the entries, never sent by a caller.
+    A null `verdict` is how the record says that there was no verdict."""
+
+    ACCEPTED = 'accepted'
+    REJECTED = 'rejected'
+    OUTCOMES = (ACCEPTED, REJECTED)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    work_item = models.ForeignKey(
+        WorkItem, on_delete=models.PROTECT, db_column='work_item_id', related_name='acceptance_records',
+    )
+    project = models.TextField()
+    outcome = models.TextField()
+    # The username of the person's session.
+    accepted_by = models.TextField()
+    recorded_at = models.DateTimeField(default=timezone.now)
+    # The Beta deployment the person was shown, with its values copied. For a
+    # release, the candidate's values and no deployment (REQ-02).
+    deployment = models.ForeignKey(
+        BetaDeploymentRecord, null=True, blank=True, on_delete=models.PROTECT, db_column='deployment_id',
+        related_name='+',
+    )
+    revision = models.TextField(null=True, blank=True)
+    build_identifier = models.TextField(null=True, blank=True)
+    beta_url = models.TextField(null=True, blank=True)
+    # The verification work item the record rested on.
+    check_item = models.ForeignKey(
+        WorkItem, null=True, blank=True, on_delete=models.PROTECT, db_column='check_id', related_name='+',
+    )
+    verdict = models.TextField(null=True, blank=True)
+    verdict_at = models.DateTimeField(null=True, blank=True)
+    # The item's newest status history row at the write.
+    review = models.ForeignKey(
+        WorkItemHistory, on_delete=models.PROTECT, db_column='review_id', related_name='+',
+    )
+
+    class Meta:
+        db_table = 'acceptance_record'
+        indexes = [
+            models.Index(fields=['work_item', 'recorded_at'], name='idx_acceptance_record_item'),
+        ]
+        constraints = [
+            models.CheckConstraint(check=models.Q(outcome__in=['accepted', 'rejected']),
+                                   name='ck_acceptance_record_outcome'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.work_item_id}: {self.outcome} by {self.accepted_by}'
+
+
+class AcceptanceEntry(models.Model):
+    """REQ-01. One criterion's decision. `criterion` is its text at the time
+    of the write, so a later edit of the story does not change it."""
+
+    ACCEPTED = 'accepted'
+    QUALIFIED = 'accepted-with-qualification'
+    REJECTED = 'rejected'
+    DECISIONS = (ACCEPTED, QUALIFIED, REJECTED)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    record = models.ForeignKey(AcceptanceRecord, on_delete=models.PROTECT, related_name='entries')
+    position = models.PositiveIntegerField()
+    criterion = models.TextField()
+    decision = models.TextField()
+    # The qualification or the reason.
+    note = models.TextField(null=True, blank=True)
+    accepted_risk = models.TextField(null=True, blank=True)
+    verifier_verdict = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'acceptance_entry'
+        ordering = ['position']
+        constraints = [
+            models.UniqueConstraint(fields=['record', 'position'], name='uq_acceptance_entry_position'),
+            models.CheckConstraint(check=models.Q(position__gte=1), name='ck_acceptance_entry_position'),
+            models.CheckConstraint(
+                check=models.Q(decision__in=['accepted', 'accepted-with-qualification', 'rejected']),
+                name='ck_acceptance_entry_decision',
+            ),
+            # `note__isnull=False` is needed beside the pattern: a null note
+            # makes the pattern null, and a check that is null passes.
+            models.CheckConstraint(
+                check=(models.Q(decision='accepted', note__isnull=True)
+                       | (~models.Q(decision='accepted') & models.Q(note__isnull=False, note__regex=r'\S'))),
+                name='ck_acceptance_entry_note',
+            ),
+            models.CheckConstraint(
+                check=models.Q(accepted_risk__isnull=True) | models.Q(accepted_risk__regex=r'\S'),
+                name='ck_acceptance_entry_risk',
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.record_id} #{self.position}: {self.decision}'
