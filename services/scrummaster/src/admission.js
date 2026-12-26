@@ -498,9 +498,12 @@ async function holdForBlockers(full, attempt) {
 
 // REQ-05 step 3 and REQ-11: hold an arrival while a marked repair is in flight
 // and not itself held. A marked item waits for no repair, and a repair's own
-// subtask does not wait for it. Returns the hold, or null.
+// subtask does not wait for it. A verification that ScrumMaster made waits for
+// none: it writes nothing to the working tree, and the repair's own pull
+// request needs it (Pull Request Verification REQ-04). Returns the hold, or
+// null.
 function holdForRepairs(full, attempt) {
-  if (attempt.path !== PATHS.ARRIVAL) return null;
+  if (attempt.path !== PATHS.ARRIVAL || require('./verifications').verificationOf(full)) return null;
   return inProjectQueue(full.project, async () => {
     const repairs = await readRepairs(full.project);
     const own = repairs[String(full.id)];

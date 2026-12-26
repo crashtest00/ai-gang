@@ -69,9 +69,22 @@ async function listChildren(parentId, { client = axios } = {}) {
   return data;
 }
 
+// The work items of a project that record a pull request, in the order in which
+// they recorded it, at any status (`GET /work-items?project=&pullRequest=`, Pull
+// Request Verification REQ-04). Core normalizes the reference. The rows are
+// those of listChildren, and a failed read raises.
+async function listWorkItemsForPullRequest(project, reference, { client = axios } = {}) {
+  const { data } = await client.get(`${baseUrl()}/work-items`, { params: { project, pullRequest: reference }, timeout: READ_TIMEOUT_MS });
+  if (!Array.isArray(data)) {
+    throw new Error(`Core's work-item list for pull request ${reference} did not return an array`);
+  }
+  return data;
+}
+
 // One Task's durable A2A record from Core's archive (`GET /a2a/tasks/<id>`,
 // Durable A2A Message Record REQ-06): its messages in stream order, each with
-// the `metadata` it was sent with. Read before a redispatch to compare the
+// the `metadata` it was sent with, its `steps`, and in `values` the thread's
+// `qe-verdict` and `qe-report`. Read before a redispatch to compare the
 // previous dispatch's recorded versions with the new ones (Agent Definitions
 // REQ-07). Null when Core holds no record for the Task; any other failure
 // raises, so the caller can say the versions could not be compared.
@@ -100,4 +113,4 @@ async function publishCommand(project, payload, { redisClient, dedupeKey } = {})
   return streams.publish(client, commandStreamName(project), envelope, { dedupeKey });
 }
 
-module.exports = { READ_TIMEOUT_MS, commandStreamName, getMode, getWorkItem, getA2ATask, listChildren, publishCommand };
+module.exports = { READ_TIMEOUT_MS, commandStreamName, getMode, getWorkItem, getA2ATask, listChildren, listWorkItemsForPullRequest, publishCommand };
