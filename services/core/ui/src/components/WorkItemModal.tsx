@@ -4,6 +4,7 @@ import { refusalText } from '../platform/library';
 import { announceWorkItem, parkedOf, postComment, readWorkItem, type WorkItemComment, type WorkItemDetail } from '../platform/workItems';
 import { AcceptancePanel } from './AcceptancePanel';
 import { ParkedPanel } from './ParkedPanel';
+import { ReleasePanel } from './ReleasePanel';
 import { MarkdownView } from './MarkdownView';
 import { sidewaysScroll } from './ui/sidewaysScroll';
 
@@ -302,6 +303,7 @@ export function WorkItemModal({
               </p>
             )}
             {item.type === 'story' && <AcceptancePanel key={item.id} itemId={item.id} status={item.status} onChanged={() => void load(true)} />}
+            {item.type === 'release' && <ReleasePanel key={item.id} itemId={item.id} status={item.status} onChanged={() => void load(true)} />}
             {item.decision !== null && <Card item={item} username={username} version={version} onRefresh={() => load()} onAnswered={onAnswered} />}
             {item.decision === null && <Comments comments={item.comments} />}
             {item.commentable && (

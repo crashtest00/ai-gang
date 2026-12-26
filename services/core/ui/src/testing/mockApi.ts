@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { vi } from 'vitest';
 import App from '../App';
 import type { Acceptance, AcceptanceRecord, AcceptanceWrite } from '../platform/acceptance';
+import type { Release } from '../platform/releases';
 import type { DocumentStatus, Listing, TreeEntry } from '../platform/library';
 import type { SearchAnswer } from '../platform/search';
 import type { WorkItem, WorkItemComment, WorkItemDetail } from '../platform/workItems';
@@ -37,6 +38,11 @@ export interface MockOptions {
    * is not a story does. `POST` to the same path writes a record against it (REQ-03), as below.
    */
   acceptance?: Record<string, Acceptance>;
+  /**
+   * What `GET /api/work-items/<id>/release` answers (Release REQ-01), by id; an item with none answers 404. A request or a cancel
+   * of it, and `POST /api/releases`, change it as below.
+   */
+  releases?: Record<string, Release>;
   /** The answer to `GET /api/search` (Universal Search), or a function of the searched text that gives it; three empty groups when none is given. */
   search?: SearchAnswer | ((q: string) => SearchAnswer);
 }
@@ -90,6 +96,10 @@ export function mockApi(options: MockOptions = {}) {
   const acceptances: Record<string, Acceptance> = { ...(options.acceptance ?? {}) };
   /** The bodies of the acceptance writes that Core answered 201, in order, with the item's id. */
   const acceptanceWrites: { id: string; body: AcceptanceWrite }[] = [];
+  /** Each release, copied so that an act changes this mock's answer and never the test's own. */
+  const releases: Record<string, Release> = { ...(options.releases ?? {}) };
+  /** The release writes that Core accepted, in order: the act, the item's id (the new one, for a create) and the body. */
+  const releaseWrites: { act: 'request' | 'cancel' | 'create'; id: string; body: Record<string, string> }[] = [];
 
   function tree(repo: string): TreeEntry[] {
     const root: TreeEntry[] = [];
@@ -197,6 +207,62 @@ export function mockApi(options: MockOptions = {}) {
       if (index >= 0) workItems[index] = { ...workItems[index], status: next };
       return { status: 201, body: record };
     }
+    // A release: the answer the test gave for the item. A request moves it from `proposed` to `in-progress`, a cancel to `cancelled`,
+    // each only when the body's status is the stored one, and the listed item moves with it. A test scripts any other refusal with `on`.
+    const release = /^\/api\/work-items\/([^/?]+)\/release(?:\/(request|cancel))?$/.exec(path);
+    if (release) {
+      const id = decodeURIComponent(release[1]);
+      const found = releases[id];
+      if (found === undefined) return { status: 404, body: { error: 'not-found', message: 'No such release.' } };
+      const act = release[2] as 'request' | 'cancel' | undefined;
+      if (act === undefined) return method === 'GET' ? { status: 200, body: found } : { status: 405, body: { error: 'GET only.' } };
+      if (method !== 'POST') return { status: 405, body: { error: 'POST only.' } };
+      const body = JSON.parse(String(req.body)) as { status: string };
+      if (body.status !== found.status)
+        return { status: 409, body: { error: 'STATUS_CHANGED', message: `The release moved to \`${found.status}\` since you read it.` } };
+      if (act === 'request' ? !found.canRequest : !found.canCancel)
+        return { status: 409, body: { error: 'conflict', message: `The release cannot be ${act === 'request' ? 'requested' : 'cancelled'} at \`${found.status}\`.` } };
+      const next = act === 'request' ? 'in-progress' : 'cancelled';
+      releaseWrites.push({ act, id, body });
+      const changed: Release = { ...found, status: next, canRequest: false, canCancel: act === 'request' && found.recorded, canApprove: false };
+      releases[id] = changed;
+      const index = workItems.findIndex((i) => i.id === id);
+      if (index >= 0) workItems[index] = { ...workItems[index], status: next };
+      return { status: 200, body: changed };
+    }
+    if (path === '/api/releases' && method === 'POST') {
+      const body = JSON.parse(String(req.body)) as { project: string; name: string };
+      const id = `rel${releaseWrites.length + 1}`;
+      const made: Release = {
+        id,
+        project: body.project,
+        name: body.name,
+        status: 'proposed',
+        recorded: true,
+        canRequest: true,
+        canCancel: true,
+        canApprove: false,
+        reason: 'The release is not in review.',
+        notes: null,
+        candidateSha: null,
+        buildIdentifier: null,
+        previewUrl: null,
+        baseSha: null,
+        lastVersionTag: null,
+        proposedVersion: null,
+        proposalRule: null,
+        version: null,
+        mergeSha: null,
+        deployedAt: null,
+        tag: null,
+        contents: null,
+        criteria: [],
+      };
+      releaseWrites.push({ act: 'create', id, body });
+      releases[id] = made;
+      workItems.push({ id, project: body.project, type: 'release', display_name: body.name, status: 'proposed', assignee_user: null, assignee_agent_id: null, priority: 0, parked: null });
+      return { status: 201, body: made };
+    }
     const one = /^\/api\/work-items\/([^/?]+)(\/comments)?$/.exec(path);
     if (one) {
       const id = decodeURIComponent(one[1]);
@@ -299,6 +365,11 @@ export function mockApi(options: MockOptions = {}) {
     unmerged,
     resumes,
     acceptanceWrites,
+    releaseWrites,
+    /** Replaces a release, as Core's would change behind the page: the next read gives it. */
+    setRelease(id: string, r: Release) {
+      releases[id] = r;
+    },
     /** Replaces a story's acceptance, as Core's would change behind the page: the next read gives it. */
     setAcceptance(id: string, a: Acceptance) {
       acceptances[id] = a;
