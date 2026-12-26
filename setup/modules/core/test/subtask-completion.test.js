@@ -33,10 +33,10 @@ test('REQ-10: no listed document still says that every delivered item stops at I
   }
 });
 
-test('REQ-10: the release strategy names the partly delivered story in both of its gate lines', () => {
+test('REQ-10: the release strategy names the partly delivered story in the gate of both kinds of project', () => {
   const text = read('docs/release-strategy.md');
-  assert.ok(text.includes('(no story waits for acceptance, and no open story has a delivered subtask on `beta`)'));
-  assert.ok(text.includes("`beta`'s queue is clean — no story awaiting acceptance, and no open story delivered in part"));
+  assert.ok(text.includes('An open story blocks when part of it is in the candidate'));
+  assert.ok(text.includes('no story waits for acceptance and that no open story has a delivered subtask on `beta`'));
 });
 
 test('REQ-12: the Refinement Agent adds a subtask for work a comment asks for after delivery, and asks when nothing says what to change', () => {
