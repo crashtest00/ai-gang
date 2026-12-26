@@ -772,6 +772,41 @@ test('REQ-05: a `cancelled` verification that holds a verdict goes to `done` whe
   accepted();
 });
 
+test('REQ-05: a verification that a person cancelled at the current head stays `cancelled`, and nothing is published', async t => {
+  const id = await verifying(t);
+  w.move(id, 'cancelled');
+  const published = w.commands.length;
+  await w.check(3 * MINUTE);
+  await w.check();
+  assert.deepEqual([w.states(), w.commands.length, w.sentTo(id).length], [['cancelled'], published, 1]);
+  accepted();
+});
+
+test('REQ-05: after a person cancelled a verification, a new head gets its own, and the old one stays `cancelled` when its head comes back', async t => {
+  const id = await verifying(t);
+  w.move(id, 'cancelled');
+  w.pull(1, sha(2));
+  await w.check(3 * MINUTE);
+  assert.deepEqual([w.states(), w.items[id].comments], [['cancelled', 'in-progress'], []]);
+  assert.equal(pinOf(w.sentTo(w.verifications()[1].id)[0].prompt), sha(2));
+  w.pull(1, sha(1));
+  await w.check(3 * MINUTE);
+  await w.check();
+  assert.deepEqual([w.states(), w.sentTo(id).length], [['cancelled', 'cancelled'], 1]);
+  accepted();
+});
+
+test('REQ-05: a verification that ScrumMaster cancelled runs again when its head comes back', async t => {
+  const id = await verifying(t);
+  w.pull(1, sha(2));
+  await w.check(3 * MINUTE);
+  assert.equal(w.items[id].history.at(-1).actor, 'system:verifications');
+  w.pull(1, sha(1));
+  await w.check(3 * MINUTE);
+  assert.deepEqual([w.states(), w.sentTo(id).length], [['in-progress', 'cancelled'], 2]);
+  accepted();
+});
+
 test('REQ-05: a stop between the comment and the move of a cancellation ends with one of each', async t => {
   const id = await verifying(t);
   w.pull(1, sha(2));

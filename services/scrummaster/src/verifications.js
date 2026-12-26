@@ -130,6 +130,13 @@ function hasSecondTry(full) {
   return !back || back.actor !== ACTOR;
 }
 
+// REQ-05: whether ScrumMaster itself made the item `cancelled`. A cancellation
+// by anyone else stands.
+function isOwnCancellation(full) {
+  const row = statusRows(full).at(-1);
+  return Boolean(row) && row.new_value === 'cancelled' && row.actor === ACTOR;
+}
+
 // REQ-07: whether 60 minutes have passed since the item's newest dispatch. With
 // no dispatch since its newest move to `ready`, the time counts from that move,
 // or from its creation when there was none.
@@ -336,6 +343,7 @@ async function decide(project, url, reading, { requestedAt, report = null, rows,
   if (touched.has(id)) return;
   const existing = await readFull(id);
   const isCancelled = existing && statusOf(existing) === 'cancelled';
+  if (isCancelled && !isOwnCancellation(existing)) return;
 
   if ((!existing || isCancelled) && !report && await hasOpenTurn(project, delivered, url, now)) return;
   if (isCancelled) {
