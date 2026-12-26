@@ -22,6 +22,7 @@ from workitems.models import AccessLog, OutboxEvent, WorkItemComment
 
 from tests.jira_fixture import permissive_jira  # noqa: F401 - a pytest fixture, used by name
 from tests.jira_fixture import posted_comment_texts
+from tests.test_subtask_completion import CANDIDATE, cut
 
 PROJECT = 'test-project'
 
@@ -165,29 +166,31 @@ def _create_release(client, project=PROJECT):
     return item_id
 
 
-def _request_release(client, item_id):
-    """Put the Release at `in-progress`, the only status a release-candidate
-    report is accepted for (release-mode-parity.md REQ-09)."""
+def _request_and_cut_release(client, item_id):
+    """Put the Release at `in-progress` with its candidate recorded, the only
+    state a release-candidate report is accepted in (release-mode-parity.md
+    REQ-09, Release in Vertair REQ-11)."""
     res = client.post(f'/admin/work-items/{item_id}/transition', data=json.dumps({'status': 'in-progress'}),
                       content_type='application/json')
     assert res.status_code == 200, res.content
+    assert cut(item_id, 9) == {'decision': 'cut', 'candidateSha': CANDIDATE}
 
 
 def test_admin_record_release_candidate_success(clean_db):
     client = Client()
     item_id = _create_release(client)
-    _request_release(client, item_id)
+    _request_and_cut_release(client, item_id)
 
     res = client.post(f'/admin/work-items/{item_id}/release-candidate', data=json.dumps({
-        'candidateSha': 'abc123', 'buildIdentifier': 'build-9', 'previewUrl': 'https://preview.example/abc123',
+        'candidateSha': CANDIDATE, 'buildIdentifier': 'build-9', 'previewUrl': f'https://preview.example/{CANDIDATE}',
     }), content_type='application/json')
     assert res.status_code == 200
 
     full = client.get(f'/work-items/{item_id}', {'full': 'true'}).json()
-    assert full['releaseDetail']['candidate_sha'] == 'abc123'
+    assert full['releaseDetail']['candidate_sha'] == CANDIDATE
     assert full['releaseDetail']['build_identifier'] == 'build-9'
-    assert full['releaseDetail']['preview_url'] == 'https://preview.example/abc123'
-    assert any('abc123' in c['body'] for c in full['comments'])
+    assert full['releaseDetail']['preview_url'] == f'https://preview.example/{CANDIDATE}'
+    assert any(CANDIDATE in c['body'] for c in full['comments'])
 
 
 def test_admin_record_release_candidate_publishes_the_canonical_event_once_in_local_mode(clean_db):
@@ -196,10 +199,10 @@ def test_admin_record_release_candidate_publishes_the_canonical_event_once_in_lo
     endpoint (the Jira-mode half is in test_jira_writer.py)."""
     client = Client()
     item_id = _create_release(client)
-    _request_release(client, item_id)
+    _request_and_cut_release(client, item_id)
 
     res = client.post(f'/admin/work-items/{item_id}/release-candidate', data=json.dumps({
-        'candidateSha': 'abc123', 'buildIdentifier': 'build-9', 'previewUrl': 'https://preview.example/abc123',
+        'candidateSha': CANDIDATE, 'buildIdentifier': 'build-9', 'previewUrl': f'https://preview.example/{CANDIDATE}',
     }), content_type='application/json')
     assert res.status_code == 200
 
@@ -207,8 +210,8 @@ def test_admin_record_release_candidate_publishes_the_canonical_event_once_in_lo
     assert rows.count() == 1
     row = rows.get()
     assert row.project == PROJECT
-    assert row.payload == {'id': str(item_id), 'candidateSha': 'abc123', 'buildIdentifier': 'build-9',
-                           'previewUrl': 'https://preview.example/abc123'}
+    assert row.payload == {'id': str(item_id), 'candidateSha': CANDIDATE, 'buildIdentifier': 'build-9',
+                           'previewUrl': f'https://preview.example/{CANDIDATE}', 'checkId': None}
 
 
 def test_admin_record_release_candidate_missing_sha_rejected(clean_db):
@@ -247,9 +250,9 @@ def test_get_work_item_full_includes_release_detail(clean_db):
     full_before = client.get(f'/work-items/{item_id}', {'full': 'true'}).json()
     assert full_before['releaseDetail'] is None
 
-    _request_release(client, item_id)
-    client.post(f'/admin/work-items/{item_id}/release-candidate', data=json.dumps({'candidateSha': 'def456'}),
+    _request_and_cut_release(client, item_id)
+    client.post(f'/admin/work-items/{item_id}/release-candidate', data=json.dumps({'candidateSha': CANDIDATE}),
                 content_type='application/json')
 
     full_after = client.get(f'/work-items/{item_id}', {'full': 'true'}).json()
-    assert full_after['releaseDetail']['candidate_sha'] == 'def456'
+    assert full_after['releaseDetail']['candidate_sha'] == CANDIDATE

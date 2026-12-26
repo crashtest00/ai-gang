@@ -25,7 +25,7 @@ from workitems.models import OutboxEvent, WorkItem, WorkItemComment, WorkItemHis
 from workitems.stream_topology import COMMAND_GROUP, command_stream_name
 from workitems.streams import attempts_key, dead_letter_stream_name, publish
 
-from tests.jira_fixture import permissive_jira  # noqa: F401 - a pytest fixture, used by name
+from tests.jira_fixture import permissive_jira, posted_comment_texts  # noqa: F401 - a pytest fixture, used by name
 from tests.wait_support import wait_for
 
 PROJECT = 'test-project'
@@ -186,33 +186,40 @@ def test_req08_a_wrong_expectation_over_http_is_answered_409_and_leaves_nothing(
 
 
 @pytest.mark.parametrize('surface', ['http', 'command'])
-def test_req08_a_release_request_with_a_wrong_expectation_gets_no_comment_from_the_release_gate(clean_db, surface):
+def test_req08_a_release_request_with_a_wrong_expectation_gets_no_comment_from_the_release_gate(
+        clean_db, permissive_jira, surface):  # noqa: F811
     """The beta queue is not clear, so the gate would refuse and comment if
-    it were reached."""
-    release_id = make('proposed', type='release')
-    make('in-review', type='story', storyDetail=STORY_DETAIL)
+    it were reached. The gate at the request is the one of a project with an
+    external tracker (Release in Vertair REQ-03)."""
+    release_id = make('proposed', type='release', externalKey='TP-1')
+    make('in-review', type='story', storyDetail=STORY_DETAIL, externalKey='TP-2')
+    project_config.set_mode(PROJECT, 'jira')
 
     if surface == 'http':
         res = transition(release_id, 'in-progress', expectedStatus='in-review')
+        assert posted_comment_texts() == []
         assert (res.status_code, res.json()['error']) == (409, MISMATCH)
-        assert bodies(release_id) == []
     else:
         with pytest.raises(Exception) as refused:
             command_consumer._handler(command(release_id, 'in-progress', expectedStatus='in-review'))
+        [comment] = posted_comment_texts()
+        assert 'transitionStatus rejected: ' in comment, 'the refusal, not the gate'
         assert refused.value.code == MISMATCH
-        [comment] = bodies(release_id)
-        assert comment.startswith('[system] transitionStatus rejected: '), 'the refusal, not the gate'
     assert status_of(release_id) == 'proposed'
 
 
-def test_req08_a_release_request_with_the_right_expectation_still_meets_the_release_gate(clean_db):
-    release_id = make('proposed', type='release')
-    make('in-review', type='story', storyDetail=STORY_DETAIL)
+def test_req08_a_release_request_with_the_right_expectation_still_meets_the_release_gate(
+        clean_db, permissive_jira):  # noqa: F811
+    """The gate at the request is the one of a project with an external
+    tracker (Release in Vertair REQ-03)."""
+    release_id = make('proposed', type='release', externalKey='TP-1')
+    make('in-review', type='story', storyDetail=STORY_DETAIL, externalKey='TP-2')
+    project_config.set_mode(PROJECT, 'jira')
 
     res = transition(release_id, 'in-progress', expectedStatus='proposed')
 
     assert (res.status_code, res.json()['error']) == (400, 'RELEASE_GATE_REJECTED')
-    assert len(bodies(release_id)) == 1
+    assert status_of(release_id) == 'proposed'
 
 
 @pytest.mark.parametrize('body', [{}, {'expectedStatus': None}], ids=['left out', 'null'])

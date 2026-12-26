@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import audit_story, releases
 from .models import (
     WorkItemArtifact, WorkItemArtifactLink, WorkItemComment, WorkItemHistory, WorkItemLink, WorkItemReleaseDetail,
     WorkItemSpecificationLink, WorkItemStoryDetail,
@@ -60,14 +61,29 @@ def serialize_story_detail(detail: WorkItemStoryDetail | None) -> dict | None:
 
 
 def serialize_release_detail(detail: WorkItemReleaseDetail | None) -> dict | None:
+    """`recorded` says whether Core records status for the release's project.
+    When it is false, no approval, check or cut field applies."""
     if detail is None:
         return None
+    check_id = releases.check_id(detail)
     return {
         'work_item_id': str(detail.work_item_id),
         'release_notes': detail.release_notes,
         'candidate_sha': detail.candidate_sha,
         'build_identifier': detail.build_identifier,
         'preview_url': detail.preview_url,
+        'recorded': audit_story.records_in_local_mode(detail.work_item.project),
+        'baseSha': detail.base_sha,
+        'contents': detail.contents,
+        'criteria': detail.criteria,
+        'lastVersionTag': detail.last_version_tag,
+        'proposedVersion': detail.proposed_version,
+        'proposalRule': detail.proposal_rule,
+        'checkId': str(check_id) if check_id else None,
+        'version': detail.version,
+        'mergeSha': detail.merge_sha,
+        'deployedAt': _iso(detail.deployed_at),
+        'tag': detail.tag,
     }
 
 

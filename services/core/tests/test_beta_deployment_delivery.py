@@ -25,6 +25,7 @@ from workitems.models import WebhookFailure, WorkItemComment
 
 from tests.jira_fixture import fixture_jira, permissive_jira  # noqa: F401 - pytest fixtures, used by name
 from tests.jira_fixture import FixtureJiraHandler, posted_comment_texts, requests_to
+from tests.test_subtask_completion import contained_pull_request, cut
 
 PROJECT = 'test-project'
 
@@ -100,8 +101,24 @@ def test_a_delivered_work_item_reaches_in_review_in_local_mode_and_blocks_a_rele
     assert comment.source_message_id == f'gw-20:{item_id}'
 
     release_id = make_item(item_type='release', display_name='A release')
-    with pytest.raises(store.ReleaseGateError):
+    store.transition_status(release_id, 'in-progress', actor='a-person')
+    assert cut(release_id, {**contained_pull_request(231), 'url': PR_URL}) == {'decision': 'refused'}
+    assert store.get_work_item(release_id).status == 'proposed'
+
+
+def test_a_delivered_work_item_blocks_the_request_of_a_release_in_a_project_with_an_external_tracker(
+        clean_db, permissive_jira):
+    """The gate at the request is the one of a project with an external
+    tracker (Release in Vertair REQ-03)."""
+    item_id = make_item(external_key='WT-20')
+    store.attach_artifact(item_id, 'pull_request', PR_URL)
+    handle_command(command(_beta_deployed('gw-20')))
+    release_id = make_item(item_type='release', display_name='A release', external_key='WT-21')
+    jira_mode()
+
+    with pytest.raises(store.ReleaseGateError) as refused:
         store.transition_status(release_id, 'in-progress', actor='a-person')
+    assert refused.value.outstanding == [str(item_id)]
 
 
 def test_a_local_mode_promotion_makes_no_outbound_call(clean_db, permissive_jira):

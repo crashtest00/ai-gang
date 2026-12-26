@@ -260,7 +260,7 @@ def test_admin_add_then_edit_saves_story_detail_via_inline(clean_db):
     )
 
 
-def test_admin_add_then_edit_saves_release_detail_via_inline(clean_db):
+def test_admin_add_then_edit_of_a_release_writes_no_release_detail(clean_db):
     client = _admin_client(clean_db)
     item_id = uuid.uuid4()
 
@@ -289,8 +289,8 @@ def test_admin_add_then_edit_saves_release_detail_via_inline(clean_db):
     assert edit_resp.status_code == 302, f'expected a redirect after edit, got {edit_resp.status_code}: {getattr(edit_resp, "context", None) and edit_resp.context.get("errors")}'
 
     from workitems.models import WorkItemReleaseDetail
-    detail = WorkItemReleaseDetail.objects.get(work_item_id=item_id)
-    assert detail.release_notes == 'Notes here'
+    assert not WorkItemReleaseDetail.objects.filter(work_item_id=item_id).exists(), \
+        "the release's detail is read-only here (Release in Vertair REQ-05)"
 
 
 def test_admin_add_two_work_items_with_blank_external_key_both_succeed(clean_db):

@@ -121,9 +121,9 @@ class UnresolvedArtifactError(Exception):
 
 
 class ReleaseGateError(Exception):
-    """A release request — a local Release's `proposed` -> `in-progress`
-    (release-mode-parity.md REQ-09) — refused by the one release gate
-    (`release_request_refusal`, REQ-11). `outstanding` holds the ids of the
+    """A release request — a Release's `proposed` -> `in-progress`
+    (release-mode-parity.md REQ-09) in a Jira-mode project — refused by the
+    gate at the request (`release_request_refusal`, REQ-11). `outstanding` holds the ids of the
     work items still awaiting acceptance on beta, empty when the cause is
     something else."""
     code = 'RELEASE_GATE_REJECTED'
@@ -743,7 +743,8 @@ def _release_event_kind(previous_status: str, new_status: str) -> Optional[str]:
 
 def _release_beta_queue_outstanding(project: str) -> list[WorkItem]:
     """The work items that hold a release of this project, each once
-    (subtask-completion.md REQ-11):
+    (subtask-completion.md REQ-11). Only a Jira-mode project asks this:
+    where Core records status, `releases.gate` asks the candidate instead.
 
     1. any non-release work item still sitting in tester-acceptance review.
        A literal status comparison rather than baseline resolution, matching
@@ -776,46 +777,56 @@ def _release_beta_queue_outstanding(project: str) -> list[WorkItem]:
 
 def _outstanding_line(item: WorkItem) -> str:
     """One listed item of a release refusal. An item at `in-review` awaits
-    acceptance; any other is a story listed by rule 2 or rule 3 of
-    `_release_beta_queue_outstanding`, so its line says why it is there. Rule
-    3 gives the line when both rules find the story."""
+    acceptance; any other is an open story, so its line says why it is there.
+    A story that waits for its check says so, even when it is also delivered
+    in part. Where Core records status, a custom status counts by its
+    baseline, as `releases.gate` counts it."""
     line = f'  - {item.display_name} ({item.external_key or item.id})'
-    if item.status != 'in-review':
+    in_review = item.status == 'in-review' or (
+        audit_story.records_in_local_mode(item.project) and work_item_baseline(item) == 'in-review')
+    if not in_review:
         why = 'waiting for its story check' if story_gate.awaits_check(item) else 'delivered in part'
         line += f': {why}, status {item.status}'
     return line
 
 
 class ReleaseRefusal:
-    """What `release_request_refusal` returns when a release request is
-    refused: the message, and the work items still awaiting acceptance on
-    beta when the beta queue is the cause (empty otherwise)."""
+    """What `release_request_refusal` and `releases.gate` return when a
+    release is refused: the message, and the work items still awaiting
+    acceptance on beta when they are the cause (empty otherwise)."""
 
     def __init__(self, message: str, outstanding: Optional[list] = None):
         self.message = message
         self.outstanding = list(outstanding or [])
 
 
+def beta_queue_refusal(outstanding: list) -> ReleaseRefusal:
+    """The refusal that names the work items still awaiting acceptance."""
+    return ReleaseRefusal(f'{len(outstanding)} work item(s) are still awaiting acceptance on beta', outstanding)
+
+
 RELEASE_REJECTION_AUTHOR = 'system'
 
 
 def release_request_refusal(item: WorkItem, *, target_project_set: bool = True) -> Optional[ReleaseRefusal]:
-    """**The one release gate** (release-mode-parity.md REQ-11), in both
-    modes. Runs the two checks in turn — the Target Project is set, then
-    the Target Project's beta queue is clear — writes nothing, and returns
-    the refusal, or None when the request may proceed.
+    """**The gate at the request** (release-mode-parity.md REQ-11), for a
+    Jira-mode project. A project where Core records status has its gate at
+    the cut (`releases.decide_cut`, Release in Vertair REQ-03).
+    Runs the two checks in turn — the Target Project is set, then the Target
+    Project's beta queue is clear — writes nothing, and returns the refusal,
+    or None when the request may proceed.
 
     `target_project_set` is the caller's: `_handle_release_requested` passes
     whether `parse_release_fields` found the field, read before
     `_materialize_release`'s fallback to the ticket's own project (v5.2
-    REQ-08); a local Release's project is its Target Project, so local mode
-    passes nothing. Only the first failing check is reported, so a request
+    REQ-08); `check_release_request` passes nothing, because the Release it
+    is given has its project already. Only the first failing check is reported, so a request
     is refused for one reason at a time."""
     if not target_project_set:
         return ReleaseRefusal('Target Project is not set')
     outstanding = _release_beta_queue_outstanding(item.project)
     if outstanding:
-        return ReleaseRefusal(f'{len(outstanding)} work item(s) are still awaiting acceptance on beta', outstanding)
+        return beta_queue_refusal(outstanding)
     return None
 
 
@@ -834,9 +845,10 @@ def post_release_rejection(item: WorkItem, refusal: ReleaseRefusal, *, source_me
     """**The one poster of a release refusal** (REQ-11): one comment, through
     the one comment path, keyed `source_message_id` so a redelivered request
     adds none — `<completion_key>:release-gate` from `check_release_request`,
-    `<messageId>:release-check` from the Jira webhook consumer. Called with
-    no transaction open by both, so a Jira-mode post is made in-process and
-    its failure fails the caller's message."""
+    `<messageId>:release-check` from the Jira webhook consumer, both called
+    with no transaction open, so a Jira-mode post is made in-process and its
+    failure fails the caller's message. `releases.decide_cut` calls it inside
+    its own transaction, where the comment is a record in Core."""
     return append_comment(
         item.id, RELEASE_REJECTION_AUTHOR, _release_rejection_text(refusal),
         source_message_id=source_message_id, origin=write_gate.Origins.DIRECT,
@@ -844,11 +856,10 @@ def post_release_rejection(item: WorkItem, refusal: ReleaseRefusal, *, source_me
 
 
 def check_release_request(item: WorkItem, *, source_message_id: Optional[str]) -> None:
-    """Local mode's release gate (REQ-11): runs `release_request_refusal`
-    and, on a refusal, posts it with `post_release_rejection` and then raises
-    `ReleaseGateError`. `transition_status` calls it OUTSIDE
-    `_transition_status_core`'s atomic block, so the comment survives the
-    raise that refuses the transition."""
+    """The gate at a request that Core pushes to Jira (REQ-11): runs
+    `release_request_refusal` and, on a refusal, posts it with
+    `post_release_rejection` and then raises `ReleaseGateError`.
+    `transition_status` calls it with no transaction open."""
     refusal = release_request_refusal(item)
     if refusal is None:
         return
@@ -881,15 +892,13 @@ def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = N
     JIRA_WEBHOOK after its own pre-validation; direct callers
     (Streams commands, admin UI in local mode) pass DIRECT/ADMIN_UI.
 
-    A Release's request — its `proposed` -> `in-progress` move
-    (release-mode-parity.md REQ-09) — additionally passes the one release
-    gate, `check_release_request` (REQ-11), which comments and raises on a
-    refusal. It runs HERE, outside `_transition_status_core`'s atomic
-    block, because a comment written inside the same atomic block as a
-    subsequent raise would roll back along with it. Every internal-API
-    surface (Django Admin, external HTTP API, Streams command) reaches this
-    same gate, since all three call this function rather than the atomic
-    core directly.
+    In a Jira-mode project, a Release's request — its `proposed` ->
+    `in-progress` move (release-mode-parity.md REQ-09) — additionally passes
+    `check_release_request` (REQ-11), which comments and raises on a refusal.
+    It runs HERE, with no transaction open, so its comment outlives the
+    raise. Where Core records status, a request has no gate: the gate reads
+    the pinned commit at the cut (`releases.decide_cut`, Release in Vertair
+    REQ-03).
 
     `completion_key`, when given, is the command or event's `messageId`
     (REQ-09, step 5): on `push` the writer skips any step its completion
@@ -931,7 +940,7 @@ def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = N
     _assert_expected_status(item, new_status, expected_status)
 
     if (item.type == 'release' and item.status == 'proposed' and new_status == 'in-progress'
-            and origin != write_gate.Origins.JIRA_WEBHOOK):
+            and verdict == write_gate.PUSH):
         check_release_request(
             item, source_message_id=f'{completion_key}:release-gate' if completion_key else None,
         )
@@ -1064,7 +1073,9 @@ def release_candidate_note(candidate_sha: str, build_identifier: Optional[str] =
 def record_release_candidate_step(item: WorkItem, *, candidate_sha: str, build_identifier: Optional[str] = None,
                                    preview_url: Optional[str] = None, author: str = 'jenkins') -> None:
     """**The candidate's recording step** (REQ-13): publish
-    `work_item.release_candidate_recorded` and post REQ-12's note. One step,
+    `work_item.release_candidate_recorded` and post REQ-12's note. The event
+    carries `checkId`, the id of the candidate's check, or null when it has
+    none (`releases.check_id`). One step,
     two callers: `record_release_candidate` in local mode, and
     `webhook_consumer.py`'s Release sync in Jira mode, once the webhook has
     recorded a new, non-empty candidate SHA.
@@ -1076,10 +1087,13 @@ def record_release_candidate_step(item: WorkItem, *, candidate_sha: str, build_i
     comment path, which records it in the same transaction in local mode
     and, in Jira mode, registers its post for after the commit (no Jira call
     is made inside an open transaction)."""
+    from . import releases  # it imports this module
+
+    check_id = releases.check_id(WorkItemReleaseDetail.objects.filter(work_item_id=item.id).first())
     _write_outbox_event(
         project=item.project, event_type=RELEASE_CANDIDATE_RECORDED_EVENT_TYPE, work_item_id=item.id,
         payload={'id': str(item.id), 'candidateSha': candidate_sha, 'buildIdentifier': build_identifier,
-                 'previewUrl': preview_url},
+                 'previewUrl': preview_url, 'checkId': str(check_id) if check_id else None},
     )
     append_comment(item.id, author, release_candidate_note(candidate_sha, build_identifier, preview_url))
 
@@ -1087,10 +1101,10 @@ def record_release_candidate_step(item: WorkItem, *, candidate_sha: str, build_i
 def record_release_candidate(work_item_id, *, candidate_sha: str, build_identifier: Optional[str] = None,
                               preview_url: Optional[str] = None, actor: Optional[str] = None) -> WorkItem:
     """Local mode's record of a candidate the release-candidate job reports
-    (REQ-13, "In local mode the endpoint records directly"): the three
-    fields, then the recording step, in one transaction.
-    Write-once-per-candidate: a new candidate replaces the three fields, it
-    does not append.
+    (REQ-13, "In local mode the endpoint records directly"): the build and
+    the preview, then the recording step, in one transaction. The candidate
+    itself is the one that the cut recorded, and a report of any other is
+    refused (Release in Vertair REQ-11).
 
     In Jira mode the report records nothing (`report_release_candidate`
     pushes the fields to Jira) and the same recording step runs from the
@@ -1119,9 +1133,13 @@ def _record_release_candidate_fields(work_item_id, *, candidate_sha: str,
                                       preview_url: Optional[str] = None) -> WorkItem:
     item = _get_release(work_item_id, 'recordReleaseCandidate')
 
-    detail = WorkItemReleaseDetail.objects.filter(work_item_id=item.id).first() \
-        or WorkItemReleaseDetail(work_item=item)
-    detail.candidate_sha = candidate_sha
+    detail = WorkItemReleaseDetail.objects.filter(work_item_id=item.id).first()
+    if detail is None or not detail.candidate_sha:
+        raise ValidationError(f'recordReleaseCandidate: release {item.id} has no recorded candidate, '
+                              f'so the report of {candidate_sha} is refused')
+    if detail.candidate_sha != candidate_sha:
+        raise ValidationError(f'recordReleaseCandidate: the candidate of release {item.id} is '
+                              f'{detail.candidate_sha}, so the report of {candidate_sha} is refused')
     detail.build_identifier = build_identifier
     detail.preview_url = preview_url
     detail.save()
@@ -1170,9 +1188,11 @@ def report_release_candidate(work_item_id, *, candidate_sha: str, build_identifi
     local record — so nothing is recorded, no comment is posted, nothing is
     pushed, and the endpoint returns a 4xx the job's `curl -sf` fails on. A
     late report therefore never reopens a finished Release, and the next
-    Done never publishes a second `done`. A new candidate for an `in-review`
-    Release needs it moved back to `in-progress` first, a move that
-    publishes no release event (`_release_event_kind`).
+    Done never publishes a second `done`. In Jira mode a new candidate for an
+    `in-review` Release needs it moved back to `in-progress` first, a move
+    that publishes no release event (`_release_event_kind`). In local mode
+    the candidate never changes: a report of a commit that the cut did not
+    record is refused (Release in Vertair REQ-11).
 
     In local mode the same check is made again under the Release's row lock,
     in the transaction that posts the native-build comment, records the
@@ -1215,8 +1235,7 @@ def report_release_candidate(work_item_id, *, candidate_sha: str, build_identifi
             preview_url=preview_url, actor=author,
         )
         # The atomic core, not `transition_status`: `in-progress` ->
-        # `in-review` runs no release gate (that is `proposed` ->
-        # `in-progress` only), and this branch is already routed RECORD, so
+        # `in-review` runs no release gate, and this branch is already routed RECORD, so
         # `transition_status` would add only a second `write_gate.route`,
         # whose PUSH branch makes a Jira call — never to be made inside this
         # open transaction, should the project's mode change mid-report.
@@ -1226,15 +1245,15 @@ def report_release_candidate(work_item_id, *, candidate_sha: str, build_identifi
 def _refuse_report_unless_in_progress(item: WorkItem) -> None:
     """REQ-09's precondition on a release-candidate report: `core` holds the
     Release at `in-progress`. The advice to move the Release back to
-    `in-progress` is given only for `in-review`, the one status REQ-09 says
-    takes a new candidate that way; for `done` or `cancelled` that move
+    `in-progress` is given only for `in-review` in a Jira-mode project, the
+    one case that takes a new candidate that way; for `done` or `cancelled` that move
     would lead to a second `done`, and for `proposed` it is the release
     request itself."""
     if item.status == 'in-progress':
         return
     message = (f'reportReleaseCandidate: release {item.id} is at "{item.status}"; a candidate is '
                'reported only for a release at "in-progress"')
-    if item.status == 'in-review':
+    if item.status == 'in-review' and not audit_story.records_in_local_mode(item.project):
         message += ' — move it back to "in-progress" first'
     elif item.status == 'proposed':
         message += ' — the release must be requested first'

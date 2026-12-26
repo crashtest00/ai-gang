@@ -33,6 +33,7 @@ from workitems.webhook_consumer import handle_webhook_envelope
 
 from tests.jira_fixture import jira_instance, permissive_jira  # noqa: F401 - pytest fixtures, used by name
 from tests.jira_fixture import posted_comment_texts, requests_to
+from tests.test_subtask_completion import CANDIDATE, contained_pull_request, cut
 
 PROJECT = 'test-project'
 STORY_DETAIL = {'behavior': 'b', 'acceptanceCriteria': 'ac', 'constraints': 'c', 'edgeCases': 'e',
@@ -104,6 +105,13 @@ def request_release_locally(release_id):
     }))
 
 
+def request_and_cut_locally(release_id):
+    """A local release whose candidate the cut has recorded, which is the only
+    candidate that a report may name (Release in Vertair REQ-11)."""
+    request_release_locally(release_id)
+    assert cut(release_id, 9) == {'decision': 'cut', 'candidateSha': CANDIDATE}
+
+
 def report(release_id, **body):
     """The release-candidate job's report, through the real endpoint."""
     return Client().post(f'/admin/work-items/{release_id}/release-candidate', data=json.dumps(body),
@@ -112,7 +120,7 @@ def report(release_id, **body):
 
 def move_back_to_in_progress(release_id):
     """An `in-review` Release moved back to `in-progress` through the external
-    API's transition view, so a new candidate can be reported (REQ-09)."""
+    API's transition view (REQ-09)."""
     response = Client().post(f'/admin/work-items/{release_id}/transition',
                              data=json.dumps({'status': 'in-progress'}), content_type='application/json')
     assert response.status_code == 200, response.content
@@ -171,8 +179,9 @@ def test_local_a_requested_release_records_proposed_in_progress_in_review_in_ord
     request_release_locally(release_id)
     assert store.get_work_item(release_id).status == 'in-progress', 'no in-review before the candidate'
 
-    response = report(release_id, candidateSha='abc1234', buildIdentifier='b-1',
-                      previewUrl='https://preview.example/abc1234')
+    cut(release_id, 9)
+    response = report(release_id, candidateSha=CANDIDATE, buildIdentifier='b-1',
+                      previewUrl=f'https://preview.example/{CANDIDATE}')
     assert response.status_code == 200, response.content
 
     assert status_sequence(release_id) == ['proposed', 'in-progress', 'in-review']
@@ -326,17 +335,18 @@ MOVE_BACK = 'move it back to "in-progress" first'
 REQUEST_FIRST = 'the release must be requested first'
 
 
-def assert_refused(response, status):
+def assert_refused(response, status, *, local=False):
     """Refused with a 4xx; the message names the status, and only an
-    `in-review` Release is told to move back to `in-progress` (REQ-09 scopes
+    `in-review` Release of a Jira-mode project is told to move back to `in-progress` (REQ-09 scopes
     that to `in-review`: for `done` or `cancelled` it would lead to a second
-    `done`, and for `proposed` it is the release request itself)."""
+    `done`, and for `proposed` it is the release request itself). In local mode the candidate never
+    changes, so there is no such advice (Release in Vertair REQ-11)."""
     assert 400 <= response.status_code < 500, (response.status_code, response.content)
     assert response.json()['error'] == 'VALIDATION_ERROR'
     message = response.json()['message']
     assert f'is at "{status}"' in message
     assert 'reported only for a release at "in-progress"' in message
-    assert (MOVE_BACK in message) == (status == 'in-review'), message
+    assert (MOVE_BACK in message) == (status == 'in-review' and not local), message
     assert (REQUEST_FIRST in message) == (status == 'proposed'), message
 
 
@@ -348,7 +358,8 @@ def local_release_at(status):
         return release_id
     request_release_locally(release_id)
     if status in ('in-review', 'done'):
-        assert report(release_id, candidateSha='abc1234').status_code == 200
+        cut(release_id, 9)
+        assert report(release_id, candidateSha=CANDIDATE).status_code == 200
     if status in ('done', 'cancelled'):
         command_consumer.handle_command(command({
             'command': 'transitionStatus', 'actor': 'scrummaster',
@@ -362,23 +373,27 @@ def test_local_a_report_for_a_release_not_in_progress_is_refused_and_changes_not
     release_id = local_release_at(status)
     before = local_snapshot(release_id)
 
-    assert_refused(report(release_id, **LATE), status)
+    assert_refused(report(release_id, **LATE), status, local=True)
 
     assert local_snapshot(release_id) == before, 'no status change, no candidate, no comment, no event'
     if status == 'done':
         assert kinds(release_id) == ['requested', 'done'], 'a late report never leads to a second `done`'
 
 
-def test_local_an_in_review_release_moved_back_to_in_progress_takes_a_new_candidate_and_cuts_none(clean_db):
+def test_local_an_in_review_release_moved_back_to_in_progress_keeps_its_candidate_and_cuts_none(clean_db):
     release_id = local_release_at('in-review')
 
     move_back_to_in_progress(release_id)
     assert kinds(release_id) == ['requested'], 'the move back publishes no release event (REQ-10)'
-    assert report(release_id, candidateSha='def5678').status_code == 200
+    before = local_snapshot(release_id)
+    refused = report(release_id, candidateSha='d' * 40)
+    assert refused.status_code == 400 and CANDIDATE in refused.json()['message']
+    assert local_snapshot(release_id) == before, 'a report of another commit records nothing'
+    assert report(release_id, candidateSha=CANDIDATE).status_code == 200
 
     assert store.get_work_item(release_id).status == 'in-review'
-    assert WorkItemReleaseDetail.objects.get(work_item_id=release_id).candidate_sha == 'def5678'
-    assert [e.payload['candidateSha'] for e in candidate_events(release_id)] == ['abc1234', 'def5678']
+    assert WorkItemReleaseDetail.objects.get(work_item_id=release_id).candidate_sha == CANDIDATE
+    assert [e.payload['candidateSha'] for e in candidate_events(release_id)] == [CANDIDATE, CANDIDATE]
     assert kinds(release_id) == ['requested']
 
 
@@ -404,7 +419,7 @@ def test_local_a_release_finished_after_the_first_check_refuses_the_report_and_k
 
     monkeypatch.setattr(store, 'native_build_comment_text', finish_then_text)
 
-    assert_refused(report(release_id, **LATE), status)
+    assert_refused(report(release_id, **LATE), status, local=True)
 
     assert after_race, 'the status changed after the first check passed'
     assert after_race['status'] == status
@@ -561,22 +576,26 @@ def _beta_rejection_body(outstanding_name, outstanding_ref):
             f'  - {outstanding_name} ({outstanding_ref})\n\n' + REJECTION_END)
 
 
-def test_local_a_request_with_a_story_awaiting_acceptance_leaves_one_comment_and_raises(clean_db):
+def test_local_a_cut_with_a_story_awaiting_acceptance_leaves_one_comment_and_moves_the_release_back(clean_db):
+    """The request has no gate in local mode; the cut has it (Release in
+    Vertair REQ-03)."""
     outstanding = make_item(item_type='story', status='in-review', display_name='Awaiting')
+    store.attach_artifact(outstanding, 'pull_request', contained_pull_request(1)['url'])
     release_id = make_item(item_type='release')
     envelope = command({'command': 'transitionStatus', 'actor': 'scrummaster',
                          'workItemId': str(release_id), 'status': 'in-progress'})
 
     for _ in range(2):  # the second is a redelivery with the same completion key
-        with pytest.raises(store.ReleaseGateError):
-            command_consumer._handler(envelope)
+        command_consumer._handler(envelope)
+    assert kinds(release_id) == ['requested']
+    assert cut(release_id, 1) == {'decision': 'refused'}
+    assert cut(release_id, 1) == {'decision': 'not-requested'}, 'the trigger is delivered again'
 
     [comment] = WorkItemComment.objects.filter(work_item_id=release_id)
     assert comment.author == 'system'
     assert comment.body == _beta_rejection_body('Awaiting', outstanding)
-    assert store.get_work_item(release_id).status == 'proposed', 'the in-progress move is not recorded'
-    assert status_sequence(release_id) == ['proposed']
-    assert kinds(release_id) == []
+    assert status_sequence(release_id) == ['proposed', 'in-progress', 'proposed']
+    assert kinds(release_id) == ['requested'], 'the move back publishes no release event'
 
 
 def test_jira_both_refusals_leave_one_comment_in_the_same_format_as_local_mode(
@@ -657,8 +676,8 @@ NATIVE = 'Native build (success): https://ci.example/native/12'
 
 def test_local_a_report_with_a_native_build_leaves_one_note_and_one_native_build_comment(clean_db):
     release_id = make_item(item_type='release')
-    request_release_locally(release_id)
-    body = dict(candidateSha='abc1234', buildIdentifier='b-7', previewUrl='https://preview.example/abc1234',
+    request_and_cut_locally(release_id)
+    body = dict(candidateSha=CANDIDATE, buildIdentifier='b-7', previewUrl=f'https://preview.example/{CANDIDATE}',
                 nativeBuildUrl='https://ci.example/native/12', nativeBuildStatus='success')
 
     assert report(release_id, **body).status_code == 200
@@ -667,21 +686,21 @@ def test_local_a_report_with_a_native_build_leaves_one_note_and_one_native_build
 
     bodies = [c.body for c in WorkItemComment.objects.filter(work_item_id=release_id)]
     assert bodies.count(NATIVE) == 1, 'a repeated report posts the native-build comment once'
-    assert NOTE in bodies
+    assert NOTE.replace('abc1234', CANDIDATE) in bodies
     native = WorkItemComment.objects.get(body=NATIVE)
-    assert native.source_message_id == 'release-candidate:abc1234:native-build'
+    assert native.source_message_id == f'release-candidate:{CANDIDATE}:native-build'
     assert not any('Native' in name for name in
                    [f.name for f in WorkItemReleaseDetail._meta.get_fields()]), 'no native-build column'
 
 
 def test_local_a_report_without_a_native_build_leaves_the_note_alone(clean_db):
     release_id = make_item(item_type='release')
-    request_release_locally(release_id)
+    request_and_cut_locally(release_id)
 
-    report(release_id, candidateSha='abc1234')
+    report(release_id, candidateSha=CANDIDATE)
 
     assert [c.body for c in WorkItemComment.objects.filter(work_item_id=release_id)] == [
-        'Release candidate cut: abc1234\nRelease PR: release/abc1234 → prod',
+        f'Release candidate cut: {CANDIDATE}\nRelease PR: release/{CANDIDATE} → prod',
     ], 'the build and preview lines appear only when their values are present'
 
 
@@ -778,7 +797,7 @@ def test_jira_the_candidate_is_recorded_from_one_webhook_and_published_once(
 
     [event] = candidate_events(item.id)
     assert event.payload == {'id': str(item.id), 'candidateSha': 'abc1234', 'buildIdentifier': 'b-7',
-                             'previewUrl': 'https://preview.example/abc1234'}
+                             'previewUrl': 'https://preview.example/abc1234', 'checkId': None}
     detail = WorkItemReleaseDetail.objects.get(work_item_id=item.id)
     jira_fields = jira_instance.issues[key]['fields']
     assert (detail.candidate_sha, detail.build_identifier, detail.preview_url) == \
@@ -806,13 +825,13 @@ def test_jira_a_release_created_with_a_candidate_sha_publishes_no_candidate_even
 
 def test_local_a_report_records_and_publishes_as_today(clean_db):
     release_id = make_item(item_type='release')
-    request_release_locally(release_id)
+    request_and_cut_locally(release_id)
 
-    report(release_id, candidateSha='abc1234', buildIdentifier='b-7')
+    report(release_id, candidateSha=CANDIDATE, buildIdentifier='b-7')
 
     [event] = candidate_events(release_id)
-    assert event.payload['candidateSha'] == 'abc1234'
-    assert WorkItemReleaseDetail.objects.get(work_item_id=release_id).candidate_sha == 'abc1234'
+    assert event.payload['candidateSha'] == CANDIDATE
+    assert WorkItemReleaseDetail.objects.get(work_item_id=release_id).candidate_sha == CANDIDATE
 
 
 # ---------------------------------------------------------------------------
