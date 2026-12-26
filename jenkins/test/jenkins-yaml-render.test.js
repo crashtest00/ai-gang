@@ -188,69 +188,68 @@ test("production-promote's confirm stage passes $body to jq literally", async ()
   assert.match(shText(jq[0]), /'\{body: \$body\}'/);
 });
 
+const PROMOTE = '/opt/vertair/jenkins/scripts/release-promote.sh';
 
-// Runs one rendered `sh` step the way Jenkins does (`sh -xe`), with each
-// Groovy-interpolated value taken from `vars` and a stub `gh` first on PATH
-// that answers `gh pr view` with `prState` and logs every call.
-function runStep(step, vars, prState) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenkins-step-'));
-  try {
-    const log = path.join(dir, 'gh.log');
-    fs.writeFileSync(path.join(dir, 'gh'), [
-      '#!/bin/sh',
-      `echo "$*" >> '${log}'`,
-      'case "$1 $2" in "pr view") echo "$GH_STUB_STATE" ;; esac',
-      '',
-    ].join('\n'), { mode: 0o755 });
-    const text = step.strings.map((s, k) => {
-      if (k >= step.values.length) return s;
-      assert.ok(step.values[k] in vars, `no value given for ${step.values[k]}`);
-      return s + vars[step.values[k]];
-    }).join('');
-    const run = spawnSync('sh', ['-xe', '-c', text], {
-      encoding: 'utf8',
-      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GH_STUB_STATE: prState },
-    });
-    const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
-    return { status: run.status, calls, stderr: run.stderr };
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-function mergeStep(p) {
-  const steps = p.sh.filter((s) => s.path.includes('Merge the frozen release PR'));
-  assert.equal(steps.length, 1, 'expected one sh step in the merge stage');
-  return steps[0];
-}
-
-test('production-promote merges an open release PR with a merge commit, never a squash (BF-055)', async () => {
-  const step = mergeStep(pipelineOf(await renderedJobs(), 'production-promote'));
-  const r = runStep(step, { CANDIDATE_SHA: 'abc1234' }, 'OPEN');
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.calls, [
-    'pr view release/abc1234 --json state --jq .state',
-    'pr merge release/abc1234 --merge --delete-branch=false',
-  ]);
+test('production-promote runs one build at a time, and the limit is in the job itself (Release in Vertair REQ-09)', async () => {
+  const job = (await renderedJobs()).jobs.find((j) => j.name === 'production-promote');
+  const outsideThePipeline = job.xml.replace(/<script>[\s\S]*?<\/script>/, '');
+  assert.match(outsideThePipeline,
+    /<properties>[\s\S]*<disableConcurrentBuilds>\s*<abortPrevious>false<\/abortPrevious>\s*<\/disableConcurrentBuilds>[\s\S]*<\/properties>/);
 });
 
-test('a re-run of production-promote skips a merge that already happened (BF-014)', async () => {
-  const step = mergeStep(pipelineOf(await renderedJobs(), 'production-promote'));
-  const merged = runStep(step, { CANDIDATE_SHA: 'abc1234' }, 'MERGED');
-  assert.equal(merged.status, 0, merged.stderr);
-  assert.deepEqual(merged.calls, ['pr view release/abc1234 --json state --jq .state']);
-  const closed = runStep(step, { CANDIDATE_SHA: 'abc1234' }, 'CLOSED');
-  assert.notEqual(closed.status, 0);
-  assert.ok(!closed.calls.some((c) => c.startsWith('pr merge')));
-});
-
-test("a failed production deploy doesn't stop the desktop tag, and still fails the job (BF-014)", async () => {
+test('production-promote checks the release first, and reports each step after it is done (Release in Vertair REQ-09, REQ-10)', async () => {
   const p = pipelineOf(await renderedJobs(), 'production-promote');
-  const deploy = p.sh.filter((s) => s.path.includes('Redeploy the already-built artifact to production'));
+  const steps = p.sh.filter((s) => s.path[0] !== 'post').map((s) => [s.path[0], shText(s).replace(/ -o \S+| -i \S+/g, '').trim()]);
+  assert.deepEqual(steps.slice(0, 9), [
+    ['Check out the project', 'rm -rf "$PROJECT_DIR"'],
+    ['Check out the project', '/opt/vertair/jenkins/scripts/checkout-project.sh "$PROJECT_NAME" origin/prod "$PROJECT_DIR"'],
+    ['Check the release', `${PROMOTE} check "$WORK_ITEM_ID" "$PROJECT_NAME" "$TRIGGER_CANDIDATE_SHA"`],
+    ['Merge the frozen release PR', `${PROMOTE} merge "$WORK_ITEM_ID"`],
+    ['Merge the frozen release PR', `${PROMOTE} report "$WORK_ITEM_ID" merge`],
+    ['Redeploy the already-built artifact to production', 'ssh prod-deploy@"$PROD_VM_HOST" deploy "$PROJECT_NAME" "$CANDIDATE_SHA"'],
+    ['Redeploy the already-built artifact to production', `${PROMOTE} report "$WORK_ITEM_ID" deployment`],
+    ['Tag the release', '/opt/vertair/jenkins/scripts/tag-release.sh'],
+    ['Tag the release', `${PROMOTE} report "$WORK_ITEM_ID" tag`],
+  ]);
+  assert.match(p.script, /if \(env\.DEPLOY_FAILED == null\) \{\s*dir\("\$\{PROJECT_DIR\}"\) \{\s*sh '[^']*release-promote\.sh report "\$WORK_ITEM_ID" deployment'/);
+});
+
+test("production-promote takes the candidate from release-promote.sh's output, and only that script reads the trigger's (Release in Vertair REQ-09)", async () => {
+  const out = await renderedJobs();
+  const p = pipelineOf(out, 'production-promote');
+  for (const name of ['RELEASE_RECORDED', 'CANDIDATE_SHA', 'BASE_SHA', 'RELEASE_VERSION']) {
+    assert.deepEqual(p.script.match(new RegExp(`env\\.${name} = .*`, 'g')), [`env.${name} = values.${name}`]);
+  }
+  assert.match(p.script, /env\.MERGE_SHA = keyValues\([\s\S]*?\)\.MERGE_SHA/);
+  assert.match(p.script, /env\.RELEASE_TAG = keyValues\([^\n]*\)\.TAG/);
+  assert.equal(p.script.match(/TRIGGER_CANDIDATE_SHA/g).length, 1);
+  const { xml } = out.jobs.find((j) => j.name === 'production-promote');
+  assert.deepEqual([...xml.matchAll(/<key>([^<]+)<\/key>/g)].map((m) => m[1]).filter((k) => k.includes('CANDIDATE')), ['TRIGGER_CANDIDATE_SHA']);
+});
+
+test("production-promote's failure comment quotes the reason and the failed deployment, and never offers a merge by hand (Release in Vertair REQ-09)", async () => {
+  const p = pipelineOf(await renderedJobs(), 'production-promote');
+  const post = p.script.slice(p.script.indexOf('failure {'));
+  assert.match(post, /reasonFile = "\$\{PROJECT_DIR\}\/\.git\/vertair-failure"/);
+  for (const script of ['release-promote.sh', 'tag-release.sh']) {
+    assert.match(fs.readFileSync(path.join(JENKINS_DIR, 'scripts', script), 'utf8'), /> \.git\/vertair-failure/);
+  }
+  assert.match(post, /env\.CURRENT_STAGE \?:/);
+  assert.match(post, /\(reason \? "\\n\\n" \+ reason : ''\)/);
+  assert.match(post, /env\.DEPLOY_FAILED != null && env\.CURRENT_STAGE != env\.DEPLOY_FAILED \? "\\n\\nThe production deploy failed too\."/);
+  assert.doesNotMatch(post, /gh pr|manually|inspect/);
+  const jq = p.sh.filter((s) => s.path[0] === 'post');
+  assert.equal(jq.length, 1);
+  assert.match(shText(jq[0]), /--arg body "\$FAILURE_BODY" '\{body: \$body\}'/);
+});
+
+test("a failed production deploy doesn't stop the tag, and still fails the job (BF-014)", async () => {
+  const p = pipelineOf(await renderedJobs(), 'production-promote');
+  const deploy = p.sh.filter((s) => shText(s).includes('prod-deploy@'));
   assert.equal(deploy.length, 1);
   assert.equal(deploy[0].options.returnStatus, true, 'the deploy must record its status, not throw');
-  const order = ['Check out the candidate', 'Merge the frozen release PR', 'Redeploy the already-built artifact to production',
-    'Tag and publish desktop release', 'Fail on a failed production deploy',
+  const order = ['Check out the project', 'Check the release', 'Merge the frozen release PR', 'Redeploy the already-built artifact to production',
+    'Tag the release', 'Fail on a failed production deploy',
     'Tear down the preview container', 'Confirm on the release'];
   assert.deepEqual(p.stages, order);
   assert.match(p.script, /stage\('Fail on a failed production deploy'\) \{\s*when \{ expression \{ return env\.DEPLOY_FAILED != null \} \}[\s\S]*?error\(/);
@@ -270,7 +269,7 @@ test('no job names a host path; every script a job runs is mounted where the job
     }
   }
   assert.deepEqual([...used].sort(), ['checkout-project.sh', 'close-release-pr.sh', 'disk-usage-sweep.js', 'prune-docker-cache.js',
-    'prune-workspaces.js', 'publish-rebuild-failure.js', 'release-cut.sh', 'tag-desktop-release.sh', 'trigger-native-build.sh']);
+    'prune-workspaces.js', 'publish-rebuild-failure.js', 'release-cut.sh', 'release-promote.sh', 'tag-release.sh', 'trigger-native-build.sh']);
   for (const file of used) assert.ok(fs.existsSync(path.join(JENKINS_DIR, 'scripts', file)), file);
 });
 

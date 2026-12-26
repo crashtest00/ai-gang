@@ -249,15 +249,25 @@ jobs:
   - script: |
       pipelineJob('production-promote') {
         description('Triggered by ScrumMaster when a Release work item moves to Done — the single production-approval gate. Merges the frozen release/<sha> → prod PR and redeploys the exact previewed artifact, never rebuilding, then tears down the preview.')
+        // One promotion at a time (Release in Vertair REQ-09): two builds could
+        // both find prod at their base, and the second would merge on a prod that
+        // the first had changed. The limit is a property of the job, because an
+        // option in the pipeline's own script applies only after a build has read
+        // it. A waiting build is not dropped.
+        properties {
+          disableConcurrentBuilds { abortPrevious(false) }
+        }
         triggers {
           genericTrigger {
             token('production-promote')
             genericVariables {
               genericVariable { key('WORK_ITEM_ID'); value('$.workItemId') }
               genericVariable { key('PROJECT_NAME'); value('$.projectName') }
-              genericVariable { key('CANDIDATE_SHA'); value('$.candidateSha') }
+              // Used only where an external tracker holds the status. Core
+              // names the commit to ship for every other project.
+              genericVariable { key('TRIGGER_CANDIDATE_SHA'); value('$.candidateSha') }
             }
-            causeString('Release $WORK_ITEM_ID approved for $PROJECT_NAME @ $CANDIDATE_SHA')
+            causeString('Release $WORK_ITEM_ID approved for $PROJECT_NAME')
             printContributedVariables(true)
             printPostContent(false)
           }
@@ -265,6 +275,16 @@ jobs:
         definition {
           cps {
             script('''
+              // The KEY=value lines that a script prints, as a map.
+              def keyValues(String output) {
+                def values = [:]
+                output.trim().readLines().each { line ->
+                  def parts = line.split('=', 2)
+                  if (parts.length == 2) { values[parts[0]] = parts[1] }
+                }
+                return values
+              }
+
               pipeline {
                 agent any
                 environment {
@@ -275,31 +295,48 @@ jobs:
                   GIT_CREDS = credentials('github-token')
                 }
                 stages {
-                  stage('Check out the candidate') {
+                  stage('Check out the project') {
                     steps {
                       script { env.CURRENT_STAGE = env.STAGE_NAME }
-                      sh '/opt/vertair/jenkins/scripts/checkout-project.sh "$PROJECT_NAME" "$CANDIDATE_SHA" "$PROJECT_DIR"'
+                      // An earlier build's clone can hold that build's failure reason.
+                      sh 'rm -rf "$PROJECT_DIR"'
+                      sh '/opt/vertair/jenkins/scripts/checkout-project.sh "$PROJECT_NAME" origin/prod "$PROJECT_DIR"'
                     }
                   }
+                  stage('Check the release') {
+                    steps {
+                      script { env.CURRENT_STAGE = env.STAGE_NAME }
+                      // Core names the candidate and its approval. The script stops
+                      // the job here, before anything has changed.
+                      dir("^${PROJECT_DIR}") {
+                        script {
+                          def values = keyValues(sh(
+                            script: '/opt/vertair/jenkins/scripts/release-promote.sh check "$WORK_ITEM_ID" "$PROJECT_NAME" "$TRIGGER_CANDIDATE_SHA"',
+                            returnStdout: true
+                          ))
+                          env.RELEASE_RECORDED = values.RELEASE_RECORDED
+                          env.CANDIDATE_SHA = values.CANDIDATE_SHA
+                          env.BASE_SHA = values.BASE_SHA
+                          env.RELEASE_VERSION = values.RELEASE_VERSION
+                        }
+                      }
+                    }
+                  }
+                  // Each step below is reported to Core after it is done, and a report
+                  // that fails stops the job. A re-run finds what is done and goes on.
                   stage('Merge the frozen release PR') {
                     steps {
                       script { env.CURRENT_STAGE = env.STAGE_NAME }
+                      // prod branch protection restricts Jenkins to merging only this
+                      // frozen release/<sha> PR (see infra ToDo).
                       dir("^${PROJECT_DIR}") {
-                        // The PR's state is read first, so a re-run after a later stage
-                        // failed skips a merge that already happened (BF-014).
-                        // A merge commit, not a squash (BF-055): prod keeps dev's history,
-                        // so its tree equals the candidate and the next release/<sha> →
-                        // prod PR, cut from dev, merges without conflict. prod branch
-                        // protection restricts Jenkins to merging only this frozen
-                        // release/<sha> PR (see infra ToDo).
-                        sh """
-                          state=\\$(gh pr view release/^${CANDIDATE_SHA} --json state --jq .state)
-                          case "\\$state" in
-                            MERGED) echo "release/^${CANDIDATE_SHA} is already merged into prod; not merging again" ;;
-                            OPEN) gh pr merge release/^${CANDIDATE_SHA} --merge --delete-branch=false ;;
-                            *) echo "The release/^${CANDIDATE_SHA} → prod PR is \\$state, so there is nothing to merge" >&2; exit 1 ;;
-                          esac
-                        """
+                        script {
+                          env.MERGE_SHA = keyValues(sh(
+                            script: '/opt/vertair/jenkins/scripts/release-promote.sh merge "$WORK_ITEM_ID"',
+                            returnStdout: true
+                          )).MERGE_SHA
+                        }
+                        sh '/opt/vertair/jenkins/scripts/release-promote.sh report "$WORK_ITEM_ID" merge'
                       }
                     }
                   }
@@ -308,37 +345,34 @@ jobs:
                       script {
                         env.CURRENT_STAGE = env.STAGE_NAME
                         // Same already-built, SHA-pinned image the preview served — no rebuild.
-                        // A failed deploy is recorded rather than thrown, so a desktop
-                        // project's tag (the next stage, its release) is still made;
+                        // A failed deploy is recorded rather than thrown, so the
+                        // release's tag (the next stage) is still made;
                         // 'Fail on a failed production deploy' then fails the job (BF-014).
                         // Over the same deploy key and recorded known_hosts as Beta.
                         withCredentials([sshUserPrivateKey(credentialsId: 'deploy-ssh-key', keyFileVariable: 'DEPLOY_KEY')]) {
                           def status = sh(script: 'ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/vertair/deploy/known_hosts prod-deploy@"$PROD_VM_HOST" deploy "$PROJECT_NAME" "$CANDIDATE_SHA"', returnStatus: true)
                           if (status != 0) { env.DEPLOY_FAILED = env.STAGE_NAME }
                         }
+                        if (env.DEPLOY_FAILED == null) {
+                          dir("^${PROJECT_DIR}") {
+                            sh '/opt/vertair/jenkins/scripts/release-promote.sh report "$WORK_ITEM_ID" deployment'
+                          }
+                        }
                       }
                     }
                   }
-                  stage('Tag and publish desktop release') {
+                  stage('Tag the release') {
                     steps {
                       script { env.CURRENT_STAGE = env.STAGE_NAME }
-                      // Required (not supplementary) for a desktop-lane project. No-ops
-                      // (TAG=) for a non-desktop project. A real git/gh failure here fails this job and is reported
-                      // through the post/failure block below, since the tag IS the production
-                      // approval artifact for desktop, not just a validation signal.
+                      // A real git failure here fails this job and is reported through
+                      // the post/failure block below. A desktop project's pushed tag
+                      // also publishes its GitHub Release.
                       dir("^${PROJECT_DIR}") {
                         script {
-                          def output = sh(
-                            script: '/opt/vertair/jenkins/scripts/tag-desktop-release.sh',
-                            returnStdout: true
-                          ).trim()
-                          def values = [:]
-                          output.readLines().each { line ->
-                            def parts = line.split('=', 2)
-                            if (parts.length == 2) { values[parts[0]] = parts[1] }
-                          }
-                          env.RELEASE_TAG = values.TAG ?: ''
+                          env.RELEASE_TAG = keyValues(sh(script: '/opt/vertair/jenkins/scripts/tag-release.sh', returnStdout: true)).TAG
+                          env.PUBLISHING = env.RELEASE_TAG && fileExists('.github/workflows/build-desktop.yml') ? ' — GitHub Release publishing via release-desktop.yml' : ''
                         }
+                        sh '/opt/vertair/jenkins/scripts/release-promote.sh report "$WORK_ITEM_ID" tag'
                       }
                     }
                   }
@@ -368,7 +402,7 @@ jobs:
                         // since a static groovy.json.JsonOutput.toJson() call would need
                         // one-time manual Script Approval before this pipeline's sandbox
                         // (sandbox(true) above) would allow it to run at all.
-                        env.CONFIRM_BODY = "Promoted to production: ^${PROJECT_NAME} @ ^${CANDIDATE_SHA}." + (env.RELEASE_TAG ? " Tagged ^${env.RELEASE_TAG} — GitHub Release publishing via release-desktop.yml." : "")
+                        env.CONFIRM_BODY = "Promoted to production: ^${PROJECT_NAME} @ ^${env.CANDIDATE_SHA}." + (env.RELEASE_TAG ? " Tagged ^${env.RELEASE_TAG}^${env.PUBLISHING}." : "")
                         // Two backslashes before each `$`: Job DSL's script literal
                         // consumes one, and the pipeline's GString turns the other into
                         // a literal `$` for the shell. The shell expands CONFIRM_BODY, and
@@ -386,20 +420,11 @@ jobs:
                 post {
                   failure {
                     script {
-                      // The comment names the stage that failed and reads the PR's
-                      // state from GitHub, rather than assuming the PR is open.
-                      def prState = 'UNKNOWN'
-                      if (fileExists("^${PROJECT_DIR}/.git")) {
-                        dir("^${PROJECT_DIR}") {
-                          prState = sh(script: "gh pr view release/^${CANDIDATE_SHA} --json state --jq .state 2>/dev/null || echo UNKNOWN", returnStdout: true).trim()
-                        }
-                      }
-                      def prText = [
-                        OPEN: 'open: a human can inspect or merge it manually',
-                        MERGED: 'merged into prod; re-running production-promote completes the remaining stages without merging again',
-                        CLOSED: 'closed without being merged',
-                      ][prState] ?: "in a state that could not be read (^${prState})"
-                      env.FAILURE_BODY = "Production promotion failed at stage '" + (env.CURRENT_STAGE ?: 'before the first stage') + "'. Build log: ^${env.BUILD_URL}\\n\\nThe release/^${CANDIDATE_SHA} → prod PR is " + prText + "."
+                      // The comment names the stage that failed, and quotes the reason
+                      // that release-promote.sh or tag-release.sh left in the clone.
+                      def reasonFile = "^${PROJECT_DIR}/.git/vertair-failure"
+                      def reason = fileExists(reasonFile) ? readFile(reasonFile).trim() : ''
+                      env.FAILURE_BODY = "Production promotion failed at stage '" + (env.CURRENT_STAGE ?: 'before the first stage') + "'. Build log: ^${env.BUILD_URL}" + (reason ? "\\n\\n" + reason : '') + (env.DEPLOY_FAILED != null && env.CURRENT_STAGE != env.DEPLOY_FAILED ? "\\n\\nThe production deploy failed too." : '')
                       sh """
                         jq -n --arg body "\\$FAILURE_BODY" '{body: \\$body}' | curl -sf -X POST \\
                           -H 'Content-Type: application/json' \\
