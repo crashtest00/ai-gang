@@ -85,7 +85,7 @@ jobs:
 
   - script: |
       pipelineJob('release-candidate') {
-        description('Triggered by ScrumMaster when a Release work item is created and beta\'s queue is confirmed clean. Pins beta\'s HEAD as the candidate SHA, cuts release/<sha>, opens the release/<sha> → prod PR, and stands up a private SHA-pinned preview container on the Beta VM.')
+        description('Triggered by ScrumMaster when a Release work item is requested. Pins the commit that Beta runs (refs/vertair/beta-deployed, or the tip of beta when that ref does not exist), sends Core the facts of the cut, and goes on only when Core answers that it is cut. Then cuts release/<sha>, opens the release/<sha> → prod PR, stands up a private SHA-pinned preview container on the Beta VM and reports the candidate. A refused or not-requested release ends the build without a cut and without a failure.')
         // One cut at a time (Release in Vertair REQ-03): a trigger that is
         // delivered twice finds the first build's result. The limit is a property
         // of the job, because an option in the pipeline's own script applies only
@@ -248,7 +248,7 @@ jobs:
 
   - script: |
       pipelineJob('production-promote') {
-        description('Triggered by ScrumMaster when a Release work item moves to Done — the single production-approval gate. Merges the frozen release/<sha> → prod PR and redeploys the exact previewed artifact, never rebuilding, then tears down the preview.')
+        description('Triggered by ScrumMaster when a Release work item reaches done. Checks the approval and the candidate before it changes anything, merges the frozen release/<sha> → prod PR with a merge commit, redeploys the exact previewed artifact without a rebuild, tags the release, reports each step to Core and tears down the preview. A build that stopped part way can run again and goes on after the last completed step.')
         // One promotion at a time (Release in Vertair REQ-09): two builds could
         // both find prod at their base, and the second would merge on a prod that
         // the first had changed. The limit is a property of the job, because an
@@ -327,8 +327,9 @@ jobs:
                   stage('Merge the frozen release PR') {
                     steps {
                       script { env.CURRENT_STAGE = env.STAGE_NAME }
-                      // prod branch protection restricts Jenkins to merging only this
-                      // frozen release/<sha> PR (see infra ToDo).
+                      // The code host credential that merges here also serves every
+                      // project's own builds: the checks of the previous stage, not
+                      // the credential, keep this merge to the approved candidate.
                       dir("^${PROJECT_DIR}") {
                         script {
                           env.MERGE_SHA = keyValues(sh(

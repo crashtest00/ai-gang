@@ -38,11 +38,21 @@ diagnosis but do not constitute a valid cross-platform build. This validation is
 supplementary to the web beta preview — its failure is reported on the Release
 ticket but never blocks cutting the candidate.
 
+Before a person approves the release, they check the native build of the
+application themselves. The approval, in the release's work item modal, takes
+the release to `done`, and that starts the production-promote job (see
+`setup/JenkinsConfig.md` § production-promote). In a project with an external
+tracker, the move of the release ticket to Done takes the place of the approval.
+
 `.github/workflows/release-desktop.yml` is the production counterpart: its only
 trigger is `push: tags: ['v*']`. Jenkins is the only thing that ever pushes that
-tag, from the production-promote job's "Tag and publish desktop release" stage
-(`jenkins/scripts/tag-desktop-release.sh`), when a Release ticket for a desktop
-project moves to Done — never a human or agent running `git tag` directly. Unlike
+tag, from the production-promote job's "Tag the release" stage
+(`jenkins/scripts/tag-release.sh`), after the job has merged the release into
+`prod` — never a human or agent running `git tag` directly. In a project where
+Core records status, the tag is the approved version, annotated, on the merge
+commit, and the workflow builds from that merge commit. In a project with an
+external tracker, it is the next patch number, as a lightweight tag on the
+candidate. Unlike
 the native-build stage, a failure to tag and push fails the production-promote
 job itself, since the tag is the actual desktop release artifact, not a
 supplementary check. Once pushed, the workflow matrix-builds the same three
@@ -123,8 +133,10 @@ The workflow calls `npm run build:desktop` when `src-tauri/` is absent.
   `STATUS=unknown` to the `release-candidate` job, which records it as
   `NATIVE_BUILD_STATUS` — this doesn't fail the release
   candidate; check the repo's Actions tab directly if it recurs.
-- Tag push fails on production approval: `tag-desktop-release.sh` fails the
+- Tag push fails in production-promote: `tag-release.sh` fails the
   `production-promote` job (reported by the job's failure comment on the Release
   work item, as for any other promotion failure) rather than silently skipping the release — check
-  that `GITHUB_TOKEN` still has Contents: Read and write and that the computed
-  `vX.Y.Z` doesn't already exist on the remote.
+  that `GITHUB_TOKEN` still has Contents: Read and write and that the version
+  `vX.Y.Z` doesn't already exist on the remote on another commit. The job never
+  moves a tag. After the cause is fixed, an operator runs the job again, and it
+  goes on after the last completed step.
