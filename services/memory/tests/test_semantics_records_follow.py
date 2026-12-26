@@ -361,3 +361,10 @@ def test_run_semantics_follows_events_while_it_runs(records_env, tmp_path, setti
     finally:
         del store
     assert f'urn:vertair:comment:{comment}' in found
+
+
+def test_bf042_a_restore_asks_for_the_item_its_comments_and_its_artifacts():
+    """BF-042: the semantic layer reads all three sources a restore stamps."""
+    assert catch_ups_for('work_item.record_restored') == {
+        'core:work_items', 'core:comments', 'core:delivery_artifacts'}
+    assert catch_ups_for('work_item.status_changed') == {'core:work_items'}

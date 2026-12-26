@@ -262,3 +262,13 @@ def test_req09_a_malformed_entry_is_recorded_and_acknowledged_and_never_stops_th
     attempts = {f.source_key: f.attempts for f in IndexFailure.objects.all()}
     index_once()                                         # a retry fails again, counted, and still is not fatal
     assert {f.source_key: f.attempts - 1 for f in IndexFailure.objects.all()} == attempts
+
+
+def test_bf042_a_restore_asks_for_the_item_its_comments_and_its_artifacts():
+    """BF-042: Core stamps a restored item, its comments and its delivery
+    artifacts; without its own branch, a `work_item.*` event would ask for
+    work items only, and the restored comments would stay missing."""
+    from index.events import catch_ups_for
+    assert set(catch_ups_for('work_item.record_restored')) == {
+        'core:work_items', 'core:comments', 'core:delivery_artifacts'}
+    assert catch_ups_for('work_item.status_changed') == ('core:work_items',)

@@ -42,6 +42,7 @@ GROUP = 'memory-indexer'
 WORK_ITEM_STREAMS = 'vertair:workitems:*:events'
 ARTIFACT_STREAM = 'vertair:artifacts:events'
 RECORD_DELETED = 'work_item.record_deleted'
+RECORD_RESTORED = 'work_item.record_restored'
 ARTIFACT_UPLOADED = 'artifact.uploaded'
 EVENT_ENTRY = 'event_entry'  # an IndexFailure's class for a stream entry; it has no units
 
@@ -56,6 +57,10 @@ def catch_ups_for(event_type: str) -> tuple[str, ...]:
         return ('core:comments', 'core:work_items')
     if event_type == 'work_item.artifact_attached':
         return ('core:delivery_artifacts', 'core:work_items')
+    if event_type == RECORD_RESTORED:
+        # BF-042: a restore brings back the item, its comments and its
+        # artifacts; Core stamped all three in the restore's transaction.
+        return ('core:work_items', 'core:comments', 'core:delivery_artifacts')
     if event_type.startswith('work_item.'):
         return ('core:work_items',)
     return _ALL_CORE  # an event type this indexer does not know: read everything that may have changed
