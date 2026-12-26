@@ -424,6 +424,22 @@ def test_req13_a_second_records_link_to_the_same_decision_changes_nothing(lib):
     assert number_of(later) == number + 1
 
 
+def test_req13_a_second_decisions_record_task_linked_to_the_first_leaves_its_number(lib):
+    """The second decision's record task gets a ``records`` link to the first
+    decision. The link is new, not a redelivery, so the numbering runs again,
+    and it must leave the first decision's number as it is."""
+    person()
+    first, _ = new_decision()
+    second, [task] = new_decision()
+    number = number_of(first)
+    assert number_of(second) == number + 1
+    link = store.create_link(task, first, store.RECORDS_LINK_TYPE, actor='tester')
+    assert link['deduped'] is False
+    assert number_of(first) == number
+    assert number_of(second) == number + 1
+    assert number_of(task) is None
+
+
 def test_req13_the_number_stays_after_an_answer_a_close_and_a_reassignment(lib):
     alice = person()
     person('bob')

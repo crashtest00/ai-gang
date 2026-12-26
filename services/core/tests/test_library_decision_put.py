@@ -23,6 +23,8 @@ from tests.test_library_work_item import PROJECT, new_decision, new_item, person
 from tests.test_library_work_item_comment import finish, in_thread, wait_for_a_blocked_backend
 from tests.test_v82_audit_story_support import BARE_PROJECT, configure_pm_agents
 from workitems import project_config, registry, store
+from workitems.command_consumer import handle_command
+from workitems.envelope import Kind, build_envelope
 from workitems.models import WorkItem, WorkItemHistory, WorkItemLink
 
 __all__ = ['lib', 'committed_lib', 'permissive_jira']
@@ -332,7 +334,15 @@ def test_req13_a_put_returns_the_next_number_and_an_agents_decision_the_one_afte
     assert response.status_code == 201, response.content
     number = response.json()['decisionNumber']
     assert number == decision_number(earlier) + 1
-    agents, _ = new_decision()
+    # The agent's decision is linked as an agent links it: a createLink
+    # command through the command consumer, not a call of the store.
+    agents = new_item(status='ready', assigneeUser='alice')
+    task = new_item(assigneeAgentId='backend-agent')
+    handle_command(build_envelope(Kind.WORK_ITEM_COMMAND, PROJECT, payload={
+        'command': 'createLink', 'actor': 'pm-agent',
+        'fromWorkItemId': task, 'toWorkItemId': agents, 'linkType': store.RECORDS_LINK_TYPE}))
+    assert WorkItemLink.objects.filter(from_work_item_id=task, to_work_item_id=agents,
+                                       link_type=store.RECORDS_LINK_TYPE).exists()
     assert read_decision(alice, agents)['decisionNumber'] == number + 1
 
 

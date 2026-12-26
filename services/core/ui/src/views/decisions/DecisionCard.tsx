@@ -97,7 +97,7 @@ function OutcomeDetails({ decision, options, closed, mine }: { decision: Decisio
       {stopped && answer !== null && <p className="m-0">Your answer is kept</p>}
       {record !== null && (
         <div data-field="record">
-          <p className="m-0">
+          <p className="m-0 whitespace-pre-wrap break-words">
             Option {record.chosenOptionNumber}: {record.whatHappens}
           </p>
           <p className="m-0 whitespace-pre-wrap break-words">Reason: {record.reason}</p>

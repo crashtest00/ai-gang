@@ -621,6 +621,26 @@ Running it a second time on an unchanged folder changes nothing: no commit and n
 
 ---
 
+## Answering decisions
+
+A decision is a question that an agent or a manager puts to a person, with numbered options.
+The **Decisions** view, in the header beside **Tasks**, lists the open decisions. Open one to see its card.
+
+Each decision has a number, shown on its card as **Decision 7**, for example.
+One series of numbers covers every project. A decision keeps its number for good: an answer, a close or a new assignee does not change it.
+
+To answer with an option:
+
+1. Optionally write a reason in the box **Your words: a reason for the option you choose, or your own answer**.
+2. Click the option. One click sends your answer, with the text in the box as its reason.
+
+When no option fits, write your answer in the same box and click **None of these: send my own answer**.
+The button stays disabled while the box is empty.
+
+The **Outcome** part of the card then shows what became of your answer, and **Refresh** reads it again.
+
+---
+
 ## Searching in Vertair
 
 The **Search** button is in the header of every view, directly after the product name.

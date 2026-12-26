@@ -75,6 +75,8 @@ function Group<T>({ title, group, onRetry, render }: { title: string; group: Sea
 
 const resultClass = 'min-w-0 rounded-control border border-border bg-surface-sunken p-2';
 const linkClass = 'score-ui text-primary [overflow-wrap:anywhere]';
+/** A value with no length limit, an external key or a project, breaks anywhere rather than widening the result. */
+const longValueClass = 'min-w-0 [overflow-wrap:anywhere]';
 
 /**
  * The search panel (Universal Search REQ-02 to REQ-04, REQ-07, REQ-08): one dialog over the current view, below the work item
@@ -210,14 +212,18 @@ export function SearchPanel({
         {r.display_name}
       </a>
       <Meta>
-        {r.external_key !== null && <span data-field="external_key">{r.external_key}</span>}
+        {r.external_key !== null && (
+          <span data-field="external_key" className={longValueClass}>
+            {r.external_key}
+          </span>
+        )}
         <span>
           Type: <span data-field="type">{r.type}</span>
         </span>
         <span>
           Status: <span data-field="status">{r.status}</span>
         </span>
-        <span>
+        <span className={longValueClass}>
           Project: <span data-field="project">{r.project}</span>
         </span>
         <InText matched={r.matched} />

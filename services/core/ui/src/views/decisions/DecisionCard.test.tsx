@@ -523,4 +523,20 @@ describe("REQ-14: an answer in the person's own words", () => {
     expect(outcome().querySelector('[data-field="record"]')).toHaveTextContent(`Option 5: ${TEXT}`);
     expect(outcome().querySelector('[data-field="answer"]')).toHaveTextContent(TEXT);
   });
+
+  it("keeps the line break of a recorded own answer of two lines, and lets its long word break", async () => {
+    const long = 'x'.repeat(120);
+    const twoLines = `Mark items deleted\nkeep ${long} rows`;
+    setup(
+      answered('d1', `Own answer: ${twoLines}`, 'done', {
+        status: 'done',
+        outcome: 'recorded',
+        record: { id: 'rec-9', chosenOptionNumber: 5, whatHappens: twoLines, reason: 'no reason given' },
+      }),
+    );
+    await card();
+    const option = outcome().querySelector('[data-field="record"] > p')!;
+    expect(option.textContent).toBe(`Option 5: ${twoLines}`);
+    expect(option).toHaveClass('whitespace-pre-wrap', 'break-words');
+  });
 });
