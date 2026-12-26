@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { vi } from 'vitest';
 import App from '../App';
 import type { Acceptance, AcceptanceRecord, AcceptanceWrite } from '../platform/acceptance';
-import type { Release } from '../platform/releases';
+import type { Release, ReleaseApprovalWrite } from '../platform/releases';
 import type { DocumentStatus, Listing, TreeEntry } from '../platform/library';
 import type { SearchAnswer } from '../platform/search';
 import type { WorkItem, WorkItemComment, WorkItemDetail } from '../platform/workItems';
@@ -39,8 +39,8 @@ export interface MockOptions {
    */
   acceptance?: Record<string, Acceptance>;
   /**
-   * What `GET /api/work-items/<id>/release` answers (Release REQ-01), by id; an item with none answers 404. A request or a cancel
-   * of it, and `POST /api/releases`, change it as below.
+   * What `GET /api/work-items/<id>/release` answers (Release REQ-01), by id; an item with none answers 404. Each act on
+   * it, and `POST /api/releases`, change it as below.
    */
   releases?: Record<string, Release>;
   /** The answer to `GET /api/search` (Universal Search), or a function of the searched text that gives it; three empty groups when none is given. */
@@ -99,7 +99,7 @@ export function mockApi(options: MockOptions = {}) {
   /** Each release, copied so that an act changes this mock's answer and never the test's own. */
   const releases: Record<string, Release> = { ...(options.releases ?? {}) };
   /** The release writes that Core accepted, in order: the act, the item's id (the new one, for a create) and the body. */
-  const releaseWrites: { act: 'request' | 'cancel' | 'create'; id: string; body: Record<string, string> }[] = [];
+  const releaseWrites: { act: 'request' | 'cancel' | 'approve' | 'check' | 'create'; id: string; body: object }[] = [];
 
   function tree(repo: string): TreeEntry[] {
     const root: TreeEntry[] = [];
@@ -208,23 +208,65 @@ export function mockApi(options: MockOptions = {}) {
       return { status: 201, body: record };
     }
     // A release: the answer the test gave for the item. A request moves it from `proposed` to `in-progress`, a cancel to `cancelled`,
-    // each only when the body's status is the stored one, and the listed item moves with it. A test scripts any other refusal with `on`.
-    const release = /^\/api\/work-items\/([^/?]+)\/release(?:\/(request|cancel))?$/.exec(path);
+    // an approval to `done`, each only when the body's status is the stored one, and the listed item moves with it. The act `check`
+    // names the check's status and moves the check to `ready`. The refusals are Core's; a test scripts any other with `on`.
+    const release = /^\/api\/work-items\/([^/?]+)\/release(?:\/(request|cancel|approve|check))?$/.exec(path);
     if (release) {
       const id = decodeURIComponent(release[1]);
       const found = releases[id];
-      if (found === undefined) return { status: 404, body: { error: 'not-found', message: 'No such release.' } };
-      const act = release[2] as 'request' | 'cancel' | undefined;
+      if (found === undefined) return { status: 404, body: { error: 'no such release', message: 'There is no release with this id.' } };
+      const act = release[2] as 'request' | 'cancel' | 'approve' | 'check' | undefined;
       if (act === undefined) return method === 'GET' ? { status: 200, body: found } : { status: 405, body: { error: 'GET only.' } };
       if (method !== 'POST') return { status: 405, body: { error: 'POST only.' } };
-      const body = JSON.parse(String(req.body)) as { status: string };
-      if (body.status !== found.status)
-        return { status: 409, body: { error: 'STATUS_CHANGED', message: `The release moved to \`${found.status}\` since you read it.` } };
-      if (act === 'request' ? !found.canRequest : !found.canCancel)
-        return { status: 409, body: { error: 'conflict', message: `The release cannot be ${act === 'request' ? 'requested' : 'cancelled'} at \`${found.status}\`.` } };
-      const next = act === 'request' ? 'in-progress' : 'cancelled';
+      const refuse = (error: string, message: string) => ({ status: 409, body: { error, message } });
+      const body = JSON.parse(String(req.body)) as ReleaseApprovalWrite;
+      const keys = act === 'approve' ? ['candidateSha', 'checkId', 'entries', 'notes', 'status', 'verdictAt', 'version'] : ['status'];
+      if (Object.keys(body).sort().join() !== keys.join()) return { status: 400, body: { error: 'invalid body', message: `The keys must be ${keys.join(', ')}.` } };
+      if (act === 'check') {
+        if (found.check !== null && body.status !== found.check.status)
+          return refuse('STATUS_CHANGED', `The release's check is \`${found.check.status}\` and no longer \`${body.status}\`. Read the release again.`);
+        if (found.check === null || !found.canCheck) return refuse('NO_CHECK', 'The release has no check that could run again.');
+        releaseWrites.push({ act, id, body });
+        const again: Release = {
+          ...found,
+          canApprove: false,
+          canCheck: false,
+          reason: "The release's check is running: it is `ready`. Wait for its verdict.",
+          check: { ...found.check, status: 'ready', verdict: null, verdictAt: null },
+          criteria: found.criteria.map((c) => ({ ...c, verdict: null, proof: null, needs: null, readings: null })),
+        };
+        releases[id] = again;
+        return { status: 200, body: again };
+      }
+      if (body.status !== found.status) return refuse('STATUS_CHANGED', `The release is \`${found.status}\` and no longer \`${body.status}\`. Read it again.`);
+      if (act === 'request' && !found.canRequest)
+        return refuse('NOT_PROPOSED', `The release is \`${found.status}\`, and only a release at \`proposed\` can be requested.`);
+      if (act === 'cancel' && !found.canCancel) return refuse('ALREADY_CANCELLED', 'The release is already cancelled.');
+      if (act === 'approve') {
+        if (found.status !== 'in-review') return refuse('NOT_IN_REVIEW', `The release is \`${found.status}\`, and only a release at \`in-review\` can be approved.`);
+        if (body.candidateSha !== found.candidateSha) return refuse('CANDIDATE_CHANGED', 'The candidate is not the one that was shown. Read the release again.');
+        if (body.entries.map((e) => e.criterion).sort().join('\n') !== found.criteria.map((c) => c.criterion).sort().join('\n'))
+          return refuse('CRITERIA_MISMATCH', 'The entries do not match the criteria.');
+        if (body.checkId !== (found.check?.id ?? null) || body.verdictAt !== (found.check?.verdictAt ?? null))
+          return refuse('CHECK_CHANGED', "The release's check or its verdict changed after it was shown. Read the release again.");
+        if (!found.canApprove) return refuse('VERDICT_REFUSED', found.reason ?? '');
+        const failed = found.criteria.filter((c) => c.verdict === 'fail').map((c) => c.criterion);
+        const lacking = body.entries.filter((e) => (failed.length === 0 || failed.includes(e.criterion)) && !e.acceptedRisk?.trim());
+        if (found.check !== null && found.check.verdict !== null && found.check.verdict !== 'pass' && lacking.length > 0)
+          return refuse('VERDICT_REFUSED', `The release's check did not pass. These criteria need an accepted risk: ${lacking.map((e) => `"${e.criterion}"`).join('; ')}`);
+      }
+      const next = act === 'request' ? 'in-progress' : act === 'approve' ? 'done' : 'cancelled';
       releaseWrites.push({ act, id, body });
-      const changed: Release = { ...found, status: next, canRequest: false, canCancel: act === 'request' && found.recorded, canApprove: false };
+      const changed: Release = {
+        ...found,
+        status: next,
+        canRequest: false,
+        canCancel: act !== 'cancel' && found.recorded,
+        canApprove: false,
+        canCheck: false,
+        reason: `The release is \`${next}\`, and only a release at \`in-review\` can be approved.`,
+        ...(act === 'approve' ? { version: body.version, notes: body.notes } : {}),
+      };
       releases[id] = changed;
       const index = workItems.findIndex((i) => i.id === id);
       if (index >= 0) workItems[index] = { ...workItems[index], status: next };
@@ -242,7 +284,8 @@ export function mockApi(options: MockOptions = {}) {
         canRequest: true,
         canCancel: true,
         canApprove: false,
-        reason: 'The release is not in review.',
+        canCheck: false,
+        reason: 'The release is `proposed`, and only a release at `in-review` can be approved.',
         notes: null,
         candidateSha: null,
         buildIdentifier: null,
@@ -256,6 +299,7 @@ export function mockApi(options: MockOptions = {}) {
         deployedAt: null,
         tag: null,
         contents: null,
+        check: null,
         criteria: [],
       };
       releaseWrites.push({ act: 'create', id, body });

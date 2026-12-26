@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, GateError } from '../platform/api';
 import { refusalText } from '../platform/library';
-import { cancelRelease, readRelease, requestRelease, type Release, type ReleaseItem } from '../platform/releases';
+import { approveRelease, cancelRelease, readRelease, requestRelease, runCheckAgain, type Release, type ReleaseItem } from '../platform/releases';
 import { itemHref } from '../route';
 import { isWebAddress } from './ParkedPanel';
+import { ReleaseApproval } from './ReleaseApproval';
 import { button, when } from './WorkItemModal';
 
 /** Why the proposed version is what it is, in words. A rule this version does not know shows as itself. */
@@ -101,8 +102,8 @@ type Read = { state: 'loading' } | { state: 'ok'; release: Release } | { state: 
 
 /**
  * The release section of the work item modal (Release REQ-01, REQ-05, REQ-06): what the release holds and where it is, and
- * the Request and Cancel acts, shown only when Core's `can...` value allows them. Each act sends the status as the panel read
- * it. `onChanged` makes the modal read the item again and tell the board behind.
+ * the acts on it, shown only when Core's `can...` value allows them: Request and Cancel here, the approval and the check's
+ * second run in `ReleaseApproval`. Each act sends the values as the panel shows them. `onChanged` makes the modal read the item again and tell the board behind.
  */
 export function ReleasePanel({ itemId, status, onChanged }: { itemId: string; status: string; onChanged: () => void }) {
   const [read, setRead] = useState<Read>({ state: 'loading' });
@@ -152,14 +153,16 @@ export function ReleasePanel({ itemId, status, onChanged }: { itemId: string; st
     }
   }, [asking]);
 
-  const act = async (send: (id: string, status: string) => Promise<Release>) => {
+  const act = async (send: (shown: Release) => Promise<Release>) => {
     if (busy.current || read.state !== 'ok') return;
     busy.current = true;
     setSending(true);
     setNotice(null);
     try {
-      const release = await send(itemId, read.release.status);
+      const release = await send(read.release);
       if (!live.current) return;
+      // A read that began before this answer is older than it, so it is dropped.
+      latest.current++;
       setAsking(false);
       setRead({ state: 'ok', release });
       onChanged();
@@ -241,10 +244,18 @@ export function ReleasePanel({ itemId, status, onChanged }: { itemId: string; st
           {r.reason}
         </p>
       )}
+      {r.recorded && r.candidateSha !== null && (
+        <ReleaseApproval
+          release={r}
+          sending={sending}
+          onApprove={(body) => void act(() => approveRelease(itemId, body))}
+          onCheck={(status) => void act(() => runCheckAgain(itemId, status))}
+        />
+      )}
       {(r.canRequest || r.canCancel) && !asking && (
         <div className="flex flex-wrap items-center gap-3">
           {r.canRequest && (
-            <button type="button" onClick={() => void act(requestRelease)} disabled={sending} className={button}>
+            <button type="button" onClick={() => void act((shown) => requestRelease(itemId, shown.status))} disabled={sending} className={button}>
               Request release
             </button>
           )}
@@ -259,7 +270,7 @@ export function ReleasePanel({ itemId, status, onChanged }: { itemId: string; st
         <div role="group" aria-label="Cancel the release" className="flex flex-col gap-2 rounded-control border border-caution p-2">
           <p className="m-0 text-[13px]">Cancel this release? It cannot be approved afterwards.</p>
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" onClick={() => void act(cancelRelease)} disabled={sending} className={button}>
+            <button type="button" onClick={() => void act((shown) => cancelRelease(itemId, shown.status))} disabled={sending} className={button}>
               Yes, cancel it
             </button>
             <button

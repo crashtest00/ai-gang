@@ -31,7 +31,8 @@ const release = (patch: Partial<Release> = {}): Release => ({
   canRequest: true,
   canCancel: true,
   canApprove: false,
-  reason: 'The release is not in review.',
+  canCheck: false,
+  reason: 'The release is `proposed`, and only a release at `in-review` can be approved.',
   notes: null,
   candidateSha: null,
   buildIdentifier: null,
@@ -45,6 +46,7 @@ const release = (patch: Partial<Release> = {}): Release => ({
   deployedAt: null,
   tag: null,
   contents: null,
+  check: null,
   criteria: [],
   ...patch,
 });
@@ -103,7 +105,7 @@ test('REQ-01 before the cut every value says "none yet", and the contents say wh
   for (const name of ['version', 'candidate', 'build', 'preview', 'notes', 'merge', 'deployed', 'tag']) expect(field(s, name)).toHaveTextContent('none yet');
   expect(within(s).getByText('The contents are recorded when the candidate is cut.')).toBeInTheDocument();
   expect(field(s, 'proposed-version')).toBeNull();
-  expect(within(s).queryByText('The release is not in review.')).toBeNull();
+  expect(within(s).queryByText(/only a release at `in-review`/)).toBeNull();
   expect(reads(api)).toBe(1);
 });
 
@@ -124,7 +126,7 @@ test('REQ-01 after the cut every value is shown, with the notes line breaks kept
   expect(field(s, 'tag')).toHaveTextContent('v1.2.0');
   expect(field(s, 'version')).toHaveTextContent('none yet');
   expect(field(s, 'proposed-version')).toHaveTextContent('1.2.0, because of a story brings a new feature');
-  // The approval form is a later task: a release in review shows no approval control.
+  // Core does not let this person approve, so there is no approval control.
   expect(within(s).queryByRole('button', { name: /approve/i })).toBeNull();
 });
 
@@ -247,10 +249,10 @@ test('REQ-05 a 409 shows the sentence, reads again, and keeps the sentence visib
   api.setRelease('r1', release({ status: 'cancelled', canRequest: false, canCancel: false }));
   const before = reads(api);
   await user.click(within(s).getByRole('button', { name: 'Request release' }));
-  expect(await within(s).findByRole('alert')).toHaveTextContent('The release moved to `cancelled` since you read it.');
+  expect(await within(s).findByRole('alert')).toHaveTextContent('The release is `cancelled` and no longer `proposed`. Read it again.');
   await vi.waitFor(() => expect(reads(api)).toBeGreaterThan(before));
   await vi.waitFor(() => expect(field(s, 'release-status')).toHaveTextContent('cancelled'));
-  expect(within(s).getByRole('alert')).toHaveTextContent('The release moved to `cancelled` since you read it.');
+  expect(within(s).getByRole('alert')).toHaveTextContent('The release is `cancelled` and no longer `proposed`. Read it again.');
   expect(within(s).queryByRole('button', { name: 'Request release' })).toBeNull();
   expect(api.releaseWrites).toHaveLength(0);
 });
@@ -281,6 +283,31 @@ test('REQ-05 a double click sends one request, and every button is disabled whil
   await vi.waitFor(() => expect(field(s, 'release-status')).toHaveTextContent('in-progress'));
   expect(posts(api, 'request')).toHaveLength(1);
   expect(within(s).getByRole('button', { name: 'Cancel release' })).toBeEnabled();
+});
+
+test('REQ-05 a read that began before an act does not replace the act\'s answer', async () => {
+  const { api, user } = open(release());
+  const s = await section();
+  let answerRead: (a: { status: number; body: unknown }) => void = () => {};
+  let refuse = true;
+  api.on((req) => {
+    if (req.path === '/api/work-items/r1/release/request' && refuse) return { status: 409, body: { error: 'conflict', message: 'Not now.' } };
+    // Only the read that follows the refusal is held; it holds the release as it was before the second request.
+    if (req.path === '/api/work-items/r1/release' && refuse) {
+      refuse = false;
+      return new Promise((resolve) => (answerRead = resolve));
+    }
+    return undefined;
+  });
+  await user.click(within(s).getByRole('button', { name: 'Request release' }));
+  await within(s).findByText('Not now.');
+  // The modal's own read of the item is held back too, so that no status change starts a newer read of the release.
+  api.on((req) => (req.path === '/api/work-items/r1' ? new Promise(() => {}) : undefined));
+  await user.click(within(s).getByRole('button', { name: 'Request release' }));
+  await vi.waitFor(() => expect(field(s, 'release-status')).toHaveTextContent('in-progress'));
+  answerRead({ status: 200, body: release() });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(field(s, 'release-status')).toHaveTextContent('in-progress');
 });
 
 test('REQ-01 a failed first read shows its message and reads again on request', async () => {

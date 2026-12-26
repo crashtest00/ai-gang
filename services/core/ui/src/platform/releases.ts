@@ -1,4 +1,5 @@
-// A release, as `GET /api/work-items/<id>/release` gives it, and the acts on it (Release REQ-01, REQ-05, REQ-06).
+// A release, as `GET /api/work-items/<id>/release` gives it, and the acts on it (Release REQ-01, REQ-05 to REQ-07; Verdict REQ-04 to REQ-06).
+import type { AcceptanceCriterion, AcceptanceWriteEntry } from './acceptance';
 import { getJson, postJson } from './api';
 
 /** Why the proposed version is what it is. Core may send another; the view then shows it as itself. */
@@ -28,9 +29,16 @@ export interface ReleaseContents {
   commits: string[];
 }
 
-export interface ReleaseCriterion {
-  position: number;
-  criterion: string;
+/** One criterion of the release, with the verifier's verdict on it, as a story's criterion has it. */
+export type ReleaseCriterion = AcceptanceCriterion;
+
+/** The check of the release's candidate. `verdict` and its time are null while it has no verdict that counts. */
+export interface ReleaseCheck {
+  id: string;
+  status: string;
+  verdict: string | null;
+  /** Sent back as Core gave it, and never parsed into a date for that, which would lose its microseconds. */
+  verdictAt: string | null;
 }
 
 /** The whole answer of the read and of each act. */
@@ -44,6 +52,8 @@ export interface Release {
   canRequest: boolean;
   canCancel: boolean;
   canApprove: boolean;
+  /** True when the check ended with no verdict and can run again. */
+  canCheck: boolean;
   /** Why the person may not approve; null when they may. */
   reason: string | null;
   notes: string | null;
@@ -60,6 +70,8 @@ export interface Release {
   tag: string | null;
   /** Null before the cut. */
   contents: ReleaseContents | null;
+  /** Null when the candidate has no check. */
+  check: ReleaseCheck | null;
   criteria: ReleaseCriterion[];
 }
 
@@ -78,6 +90,32 @@ export function requestRelease(id: string, status: string): Promise<Release> {
 /** Cancels the release, with the status the person read, as `requestRelease` does. */
 export function cancelRelease(id: string, status: string): Promise<Release> {
   return postJson<Release>(`${path(id)}/cancel`, { status });
+}
+
+/** One entry of an approval. A person who does not accept a release cancels it, so no entry is `rejected` (Release REQ-07). */
+export interface ReleaseEntry extends AcceptanceWriteEntry {
+  decision: 'accepted' | 'accepted-with-qualification';
+}
+
+/** The body of an approval. The status, the candidate, the check and the verdict's time are those that the page showed. */
+export interface ReleaseApprovalWrite {
+  status: string;
+  candidateSha: string;
+  version: string;
+  notes: string;
+  checkId: string | null;
+  verdictAt: string | null;
+  entries: ReleaseEntry[];
+}
+
+/** Approves the release. Core refuses with 409, and writes nothing, when what the page showed has changed. */
+export function approveRelease(id: string, body: ReleaseApprovalWrite): Promise<Release> {
+  return postJson<Release>(`${path(id)}/approve`, body);
+}
+
+/** Runs the release's check again. `status` is the check's, as the person read it. */
+export function runCheckAgain(id: string, status: string): Promise<Release> {
+  return postJson<Release>(`${path(id)}/check`, { status });
 }
 
 /** Creates a release of `project` at `proposed`. Core answers 201 with the new release. */
