@@ -480,7 +480,9 @@ const PROXY_SETTINGS = {
 
 // A docker that records each call, so a test can show startup stopped before
 // Docker was ever asked for anything.
-function recordingDocker(root) {
+// `failing`, when given, is a string: a call whose arguments end with it
+// exits 1 after it is recorded, as a failed build would.
+function recordingDocker(root, { failing = null } = {}) {
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin, { recursive: true });
   const argv = path.join(root, 'docker-argv');
@@ -497,6 +499,7 @@ function recordingDocker(root) {
     '    fi',
     '  done',
     'fi',
+    ...(failing ? [`[[ "$*" == *${JSON.stringify(failing)} ]] && exit 1`] : []),
     'exit 0',
     '',
   ].join('\n'));
@@ -631,11 +634,11 @@ test('REQ-05: derive-env.sh leaves the three out of services/core/.env when the 
 // (Agent Runtime REQ-16); the next test reads the list against the file.
 const CORE_SERVICES_AT_STEP_3 = 'core-postgres migrate api relay consumers librarian library-reconcile';
 
-function runStartCore(coreEnv) {
+function runStartCore(coreEnv, { failing = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vertair-start-core-'));
   fs.mkdirSync(path.join(root, 'services', 'core'), { recursive: true });
   fs.writeFileSync(path.join(root, 'services', 'core', '.env'), coreEnv);
-  const docker = recordingDocker(root);
+  const docker = recordingDocker(root, { failing });
   const env = {
     ...process.env,
     PATH: `${docker.bin}:${process.env.PATH}`,
@@ -654,9 +657,30 @@ function runStartCore(coreEnv) {
 test('REQ-05: without CORE_PUBLISH_ADDRESS, start-core.sh brings Core up with its own compose file alone', () => {
   const { root, result, calls, overrides } = runStartCore('PGUSER=workitem\n');
   assert.equal(result.status, 0, result.stderr);
-  const up = calls.filter((call) => call.includes('compose') && call.includes(' up '));
-  assert.deepEqual(up, [`${path.join(root, 'services', 'core')}|compose -f docker-compose.yml up -d --build ${CORE_SERVICES_AT_STEP_3}`]);
+  const core = path.join(root, 'services', 'core');
+  const composeCalls = calls.filter((call) => call.startsWith(`${core}|compose`));
+  assert.deepEqual(composeCalls, [
+    `${core}|compose -f docker-compose.yml build migrate`,
+    `${core}|compose -f docker-compose.yml up -d ${CORE_SERVICES_AT_STEP_3}`,
+  ], 'Core\'s one image is built once, through migrate, and then the stack comes up without --build');
   assert.deepEqual(overrides, []);
+});
+
+test('start-core.sh stops, with the message it prints today, when Core\'s image does not build', () => {
+  const { result, calls } = runStartCore('PGUSER=workitem\n', { failing: 'build migrate' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /the core service stack did not start/);
+  assert.equal(calls.filter((call) => call.includes('compose') && call.includes(' up ')).length, 0,
+    'no `up` after a failed build');
+});
+
+test('no `up` in start-core.sh or start-memory.sh asks for --build', () => {
+  for (const script of ['start-core.sh', 'start-memory.sh']) {
+    const text = read(path.join(REPO_ROOT, 'scripts', 'startup', script));
+    const ups = text.split('\n').filter((line) => !line.trimStart().startsWith('#') && /\bcompose_in\b.*\bup\b/.test(line));
+    assert.ok(ups.length > 0, script);
+    for (const line of ups) assert.doesNotMatch(line, /--build/, `${script}: ${line}`);
+  }
 });
 
 // Compose's merge of the two files, read by `docker compose config` (as
@@ -687,7 +711,11 @@ for (const address of ['192.0.2.20', '2001:db8::20']) {
     assert.equal(result.status, 0, result.stderr);
     const up = calls.filter((call) => call.includes('compose') && call.includes(' up '));
     assert.equal(up.length, 1, calls.join('\n'));
-    assert.match(up[0], new RegExp(`^${path.join(root, 'services', 'core')}\\|compose -f docker-compose\\.yml -f \\S+ up -d --build ${CORE_SERVICES_AT_STEP_3}$`));
+    assert.match(up[0], new RegExp(`^${path.join(root, 'services', 'core')}\\|compose -f docker-compose\\.yml -f \\S+ up -d ${CORE_SERVICES_AT_STEP_3}$`));
+    const build = calls.filter((call) => call.includes('compose') && call.includes(' build '));
+    assert.equal(build.length, 1, calls.join('\n'));
+    assert.match(build[0], /\|compose -f docker-compose\.yml -f \S+ build migrate$/);
+    assert.ok(calls.indexOf(build[0]) < calls.indexOf(up[0]), 'the image is built before the stack comes up');
     assert.equal(overrides.length, 1);
     assert.deepEqual(mergedApiPorts(overrides[0]), [`${address}|9100|9101|tcp`, '127.0.0.1|9100|9101|tcp'].sort());
     // The override is written for this one command and removed after it.

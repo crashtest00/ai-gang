@@ -2,7 +2,13 @@
 # docker-compose.test.yml's ephemeral pytest fixtures.
 #
 # Eight services: six from one image (see Dockerfile), core-postgres from
-# stock postgres:16-alpine, and pm-agents from its own image (../pm-agents):
+# stock postgres:16-alpine, and pm-agents from its own image (../pm-agents).
+# The six each say `build: .` and `image: vertair-core`: the name makes them
+# one image, which scripts/startup/start-core.sh builds once, through
+# `migrate`, and the `build:` keeps Compose from trying to pull that name on
+# a first start. Every service says `dns_search: .` (BF-046), so a lookup of
+# a service name such as `core-postgres` is answered by Docker's DNS alone
+# and is not asked again with the host's search domain appended:
 #   - core-postgres — persistent datastore (named volume, not tmpfs)
 #   - migrate       — one-shot `manage.py migrate`; others wait on its
 #                     clean exit
@@ -62,6 +68,7 @@ services:
     command: ["postgres"]
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    dns_search: .
     networks:
       - vertair
     restart: unless-stopped
@@ -76,6 +83,7 @@ services:
 
   migrate:
     build: .
+    image: vertair-core
     env_file: .env
     command: python manage.py migrate --noinput
     volumes:
@@ -83,6 +91,7 @@ services:
       # The installed agent modules, read-only, where every reader finds
       # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
       - ../../setup/modules:/agent-docs/modules:ro
+    dns_search: .
     networks:
       - vertair
     depends_on:
@@ -91,6 +100,7 @@ services:
 
   api:
     build: .
+    image: vertair-core
     container_name: core-api
     env_file: .env
     # Before gunicorn, as root: create `_incoming/` and share the library
@@ -144,6 +154,7 @@ services:
       # librarian's read-only mount needs before it starts.
       - library-main:/var/lib/vertair/artifacts/git
       - library-work:/var/lib/vertair/library-work
+    dns_search: .
     networks:
       vertair:
         # `core` is the address every dependent resolves this API at
@@ -161,6 +172,7 @@ services:
 
   relay:
     build: .
+    image: vertair-core
     container_name: core-relay
     env_file: .env
     command: python manage.py relay
@@ -169,6 +181,7 @@ services:
       # The installed agent modules, read-only, where every reader finds
       # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
       - ../../setup/modules:/agent-docs/modules:ro
+    dns_search: .
     networks:
       - vertair
     restart: unless-stopped
@@ -178,6 +191,7 @@ services:
 
   consumers:
     build: .
+    image: vertair-core
     container_name: core-consumers
     env_file: .env
     command: python manage.py run_consumers
@@ -186,6 +200,7 @@ services:
       # The installed agent modules, read-only, where every reader finds
       # them (Agent Discovery REQ-02): VERTAIR_MODULES_PATH defaults here.
       - ../../setup/modules:/agent-docs/modules:ro
+    dns_search: .
     networks:
       - vertair
     restart: unless-stopped
@@ -195,6 +210,7 @@ services:
 
   librarian:
     build: .
+    image: vertair-core
     container_name: core-librarian
     env_file: .env
     command: python manage.py run_librarian
@@ -242,6 +258,7 @@ services:
       # directory the project container sees as /workspace
       # (librarian/README.md).
       - ../../projects:/var/lib/vertair/projects
+    dns_search: .
     networks:
       - vertair
     restart: unless-stopped
@@ -260,6 +277,7 @@ services:
     # minutes, even when LIBRARY_RECONCILE_SECONDS is longer. Its own
     # container from Core's image, as `relay` is.
     build: .
+    image: vertair-core
     container_name: core-library-reconcile
     env_file: .env
     command: python manage.py library_reconcile
@@ -270,6 +288,7 @@ services:
       # The git portion's `main`, READ-ONLY: this container only reads it
       # (REQ-02). It mounts nothing else of the library.
       - library-main:/var/lib/vertair/artifacts/git:ro
+    dns_search: .
     networks:
       - vertair
     restart: unless-stopped
@@ -362,6 +381,7 @@ services:
     tmpfs:
       - /run/secrets:mode=0755
     command: tail -f /dev/null
+    dns_search: .
     networks:
       - vertair
     restart: unless-stopped

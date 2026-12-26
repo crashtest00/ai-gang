@@ -88,9 +88,19 @@ compose_in services/memory stop memory-indexer \
   || die "could not stop the running memory-indexer; Memory's migrations were not run, because the old indexer would delete index units once they had"
 log "memory-indexer is stopped until step 9, so no old indexer runs against the migrated schema"
 
+# Memory's images are built one at a time: `vertair-memory`, which migrate,
+# memory-copier, memory-api, memory-extraction, memory-indexer and
+# memory-semantics all name, once through `migrate`, then memory-extractor's
+# own. `up --build` would build the shared image once per service instead.
+compose_in services/memory build migrate \
+  || die "Memory did not start"
+compose_in services/memory build memory-extractor \
+  || die "Memory did not start"
+
 # Every service in services/memory/docker-compose.yml except memory-indexer,
-# memory-proposer and memory-semantics.
-compose_in services/memory up -d --build \
+# memory-proposer and memory-semantics. No `--build`: the images were built
+# above, and `up` still replaces a container whose image changed.
+compose_in services/memory up -d \
   memory-postgres migrate memory-copier memory-api memory-extraction memory-extractor \
   || die "Memory did not start"
 

@@ -152,6 +152,32 @@ test("step 6 fails, by name, when memory-proposer's image does not build", () =>
   assert.match(result.stderr, /memory-proposer's image did not build/);
 });
 
+// Every Memory service with `build: .` names `image: vertair-memory`, so one
+// build through `migrate` makes that image; memory-extractor's is its own.
+// An `up --build` would build the shared image once per service.
+test("step 6 builds Memory's shared image through migrate, then memory-extractor's, then comes up without --build", () => {
+  const env = makeEnv();
+  const result = runStep('start-memory.sh', env);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const memory = calls(env).filter((c) => c.cwd === 'services/memory').map((c) => c.command);
+  const builds = memory.filter((c) => c.startsWith('compose build') && c !== 'compose build memory-proposer');
+  assert.deepEqual(builds, ['compose build migrate', 'compose build memory-extractor'], JSON.stringify(memory));
+  const up = memory.findIndex((c) => c.startsWith('compose up'));
+  assert.ok(memory.indexOf('compose build migrate') < memory.indexOf('compose build memory-extractor'));
+  assert.ok(memory.indexOf('compose build memory-extractor') < up, 'both images are built before Memory comes up');
+  assert.ok(!memoryUps(env).some((c) => c.command.includes('--build')), 'no `up` in step 6 builds');
+});
+
+for (const failing of ['compose build migrate', 'compose build memory-extractor']) {
+  test(`step 6 stops, with the message it prints today, when \`${failing}\` fails`, () => {
+    const env = makeEnv({ failing });
+    const result = runStep('start-memory.sh', env);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Memory did not start/);
+    assert.equal(memoryUps(env).length, 0, 'no `up` after a failed build');
+  });
+}
+
 // On an upgrade the old version's memory-indexer is still running when step 6
 // begins. The `up` runs Memory's migrations, and after `index` 0005 the old
 // indexer's inserts fail and its failure handler deletes index units, so it
