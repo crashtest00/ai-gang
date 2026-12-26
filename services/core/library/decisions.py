@@ -356,9 +356,13 @@ def _repeated(put: dict, caller) -> JsonResponse | None:
     same caller put the same content, else 409. None when the id is free. The
     assignee compared is the one the decision was put to, so a reassignment
     since then does not turn a repeat into a conflict."""
-    item = WorkItem.objects.filter(id=put['id']).first()
+    item = WorkItem.all_objects.filter(id=put['id']).first()
     if item is None:
         return None
+    if item.deleted_at is not None:
+        # BF-042: a deleted item keeps its row, so its id stays taken.
+        raise Refused(409, 'DECISION_EXISTS', 'This id belongs to a deleted work item. '
+                                              'Restore it in the admin, or use another id.')
     first_assignee = (WorkItemHistory.objects.filter(work_item_id=item.id, field='assignee_user')
                       .order_by('occurred_at').values_list('new_value', flat=True).first())
     same = ((_put_by(item.id), item.project, first_assignee, item.display_name, item.description)

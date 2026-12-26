@@ -84,7 +84,8 @@ def write(request, caller, project, status):
             row = ProjectStatusConfig.objects.select_for_update().filter(project=project, status=status).first()
             if row is None:
                 return _refuse(404, f'project "{project}" has not declared the status "{status}"')
-            carried = WorkItem.objects.filter(project=project, status=status).count()
+            # BF-042: a deleted item counts, or its restore would bring back an unknown status.
+            carried = WorkItem.all_objects.filter(project=project, status=status).count()
             if carried:
                 return _refuse(409, f'{carried} work item(s) of "{project}" carry the status "{status}"; move them first')
             project_config.remove_custom_status(project, status)
