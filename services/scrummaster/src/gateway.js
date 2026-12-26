@@ -9,6 +9,7 @@ const canonicalWorkItems = require('./canonicalWorkItems');
 const dispatchContext = require('./dispatchContext');
 const admission = require('./admission');
 const reprompt = require('./reprompt');
+const verifications = require('./verifications');
 const { deriveAgentFromSummary } = require('./summaryAgent');
 const taskStore = require('./a2a/taskStore');
 const schema = require('./a2a/schema');
@@ -322,6 +323,13 @@ async function handleTaskStatus(envelope, projectName) {
       // Unknown task (restart) or already terminal (race with the agent's
       // own report) — the canonical-projection behavior below still applies.
     }
+  }
+
+  // A verification with its verdict is done, however its session ended, and is
+  // not asked again (Verdict Check and Rework REQ-01).
+  if (['completed', 'failed'].includes(status) && await verifications.closeAtTurnEnd(taskId)) {
+    console.log(`[gateway] Task ${taskId} ended as ${effectiveStatus} (agent=${agent_name || 'unknown'}) — its verification needs nothing more`);
+    return { taskId, status: effectiveStatus };
   }
 
   if (status === 'completed') {
@@ -1022,6 +1030,7 @@ async function handleCompleted(ticketKey, agentName, body, artifacts, ctx) {
 
     const comment = `[${agentName}] PR opened and ready for review: ${prUrl}${summaryPart ? `\n\n${summaryPart.text}` : ''}\n\nTicket: ${ticketKey}`;
     await postComment(ticketKey, ctx, agentName, comment, null);
+    if (prUrl) await verifications.verifyReported(ctx.projectName, { workItemId: ticketKey, reference: prUrl, summary: summaryPart?.text });
 
     const status = await persistedStatus(ticketKey, ctx);
     console.log(

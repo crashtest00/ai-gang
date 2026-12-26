@@ -4,7 +4,8 @@
 // (REQ-03, REQ-05 to REQ-08), and the repair marks of the pipeline retry
 // (REQ-09). changeRequests.js reads the pull requests and runs the timer.
 // gateway.js's redispatchImplementationOwner makes the dispatch. The same check
-// hands what it read to stallChecks.js (Delivery Monitoring REQ-01).
+// hands what it read to stallChecks.js (Delivery Monitoring REQ-01) and to
+// verifications.js (Pull Request Verification REQ-04).
 //
 // THE RECORD. One Redis string per project, kept and written as admission.js's
 // records are: one JSON object, every write inside
@@ -33,6 +34,7 @@ const admission = require('./admission');
 const canonicalWorkItems = require('./canonicalWorkItems');
 const { readChangeRequests, startChangeRequestChecks } = require('./changeRequests');
 const stallChecks = require('./stallChecks');
+const verifications = require('./verifications');
 
 // REQ-08: the conflict dispatches one pull request gets before a person is
 // asked, while it never reads mergeable.
@@ -144,6 +146,10 @@ function firstRecorder(items, url) {
 // out and is not in Core yet is a queued turn too: the record's own, or the one
 // that began the flight. A turn whose last step has just ended is open too:
 // its report may not have been handled yet.
+//
+// An item that is not in flight has a null `flight`. Its newest dispatch alone
+// is judged, and one that was never dispatched has no turn (Pull Request
+// Verification REQ-04).
 async function turnIsOpen({ full, flight }, record, now) {
   const task = await canonicalWorkItems.getA2ATask(String(full.id));
   const steps = (task && task.steps) || [];
@@ -151,7 +157,8 @@ async function turnIsOpen({ full, flight }, record, now) {
 
   const dispatches = ((task && task.messages) || []).filter(message => message.direction === 'dispatch');
   const newest = dispatches.reduce((a, b) => (a && Date.parse(a.timestamp) > Date.parse(b.timestamp) ? a : b), null);
-  if (!newest || Date.parse(newest.timestamp) < Date.parse(flight.admittedAt)) return true;
+  if (!newest) return Boolean(flight);
+  if (flight && Date.parse(newest.timestamp) < Date.parse(flight.admittedAt)) return true;
   if (record && record.dispatched) {
     const sent = await sentEnvelopeId(record);
     const archived = sent
@@ -174,18 +181,21 @@ async function checkProject(project, { read = readChangeRequests, now = Date.now
   // Required here, because dispatchConsumer.js reaches this module again
   // through gateway.js.
   const { projectRepository } = require('./dispatchConsumer');
+  const requestedAt = now();
   const answer = await read(project, { repository: projectRepository(project) });
   const open = answer.ok && new Map(answer.changeRequests.map(request => [normalizeReference(request.url), request]));
   const at = now();
   // Core is read at most once, by the first of the two that needs it.
   let state = null;
   const readState = () => { state = state || readProjectState(project); return state; };
-  // Conflict Recovery first: it acts on what the source said, which grows older
-  // while the stall checks read Core.
+  // Conflict Recovery and the verifications of the pull requests first: they act
+  // on what the source said, which grows older while the stall checks read Core.
   try {
     // The reading has logged why. A failed check changes nothing (REQ-02).
     if (open) await recoverConflicts(project, open, answer.integrationHead, readState, now);
   } finally {
+    // It never throws, and it runs also when the source gave no answer.
+    await verifications.checkVerifications(project, { open, requestedAt, now });
     await checkStalls(project, open, readState, at);
   }
 }
@@ -411,4 +421,4 @@ async function withRepairMark({ project, workItemId, buildUrl, dispatchId }, red
   return result;
 }
 
-module.exports = { checkProject, startConflictChecks, markDispatched, withRepairMark, readConflicts, normalizeReference };
+module.exports = { checkProject, startConflictChecks, markDispatched, withRepairMark, readConflicts, normalizeReference, turnIsOpen };

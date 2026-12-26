@@ -17,6 +17,7 @@ const dotenv = require('dotenv');
 // GitHub binding, "Reading the open change requests of an integration branch".
 
 const DEFAULT_API_URL = 'https://api.github.com/graphql';
+const DEFAULT_REST_URL = 'https://api.github.com';
 const DEFAULT_INTEGRATION_BRANCH = 'dev';
 const CHECK_INTERVAL_MS = 5 * 60 * 1000;
 // REQ-02: a rate-limit answer that gives no time stops requests for this long.
@@ -128,6 +129,45 @@ function failure(name, projectName, cause, extra) {
   return { ok: false, failure: name, cause, ...extra };
 }
 
+// What every read needs first: `{ token }`, or `{ refused }`, a named failure.
+function credentials(projectName, repository) {
+  const token = readToken(projectName);
+  if (!token) return { refused: failure('no-token', projectName, 'the project has no readable token') };
+  if (!repository || !repository.owner || !repository.repo) {
+    return { refused: failure('no-repository', projectName, 'the project has no readable repository') };
+  }
+  return { token };
+}
+
+// One request, `send(config)`, under the rules of REQ-02: none while the token
+// waits for a rate limit, and an answer that names a limit starts the wait.
+// Resolves to `{ response }`, of any status, or to `{ failed }`, a named failure.
+async function request(projectName, token, now, send) {
+  const key = tokenKey(token);
+  const waitUntil = blockedUntil.get(key);
+  if (waitUntil !== undefined && now() < waitUntil) {
+    return { failed: failure('rate-limited', projectName, `waiting for a rate limit until ${new Date(waitUntil).toISOString()}`, { until: waitUntil }) };
+  }
+
+  let response;
+  try {
+    response = await send({
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      validateStatus: () => true,
+      timeout: REQUEST_TIMEOUT_MS,
+    });
+  } catch (err) {
+    return { failed: failure('request-failed', projectName, scrub(err && err.code ? err.code : 'no answer', token)) };
+  }
+
+  const until = rateLimitUntil(response, now());
+  if (until !== null) {
+    blockedUntil.set(key, until);
+    return { failed: failure('rate-limited', projectName, `the source's rate limit is reached until ${new Date(until).toISOString()}`, { until }) };
+  }
+  return { response };
+}
+
 // One check of one project. Resolves to
 //   { ok: true, integrationHead, changeRequests: [{ url, headCommit, mergeState, hasBuild }] }
 // where mergeState is 'conflicting', 'mergeable' or 'unknown', and hasBuild is
@@ -142,47 +182,24 @@ function failure(name, projectName, cause, extra) {
 // `integrationBranch` are for tests and for a project whose integration branch
 // is not `dev`.
 async function readChangeRequests(projectName, { repository, integrationBranch = DEFAULT_INTEGRATION_BRANCH, now = Date.now, apiUrl = DEFAULT_API_URL } = {}) {
-  const token = readToken(projectName);
-  if (!token) return failure('no-token', projectName, 'the project has no readable token');
-  if (!repository || !repository.owner || !repository.repo) {
-    return failure('no-repository', projectName, 'the project has no readable repository');
-  }
+  const { token, refused } = credentials(projectName, repository);
+  if (refused) return refused;
 
-  const key = tokenKey(token);
   const changeRequests = [];
   let integrationHead = null;
   let after = null;
   for (;;) {
-    const waitUntil = blockedUntil.get(key);
-    if (waitUntil !== undefined && now() < waitUntil) {
-      return failure('rate-limited', projectName, `waiting for a rate limit until ${new Date(waitUntil).toISOString()}`, { until: waitUntil });
-    }
-
-    let response;
-    try {
-      response = await axios.post(apiUrl, {
-        query: QUERY,
-        variables: {
-          owner: repository.owner,
-          name: repository.repo,
-          base: integrationBranch,
-          ref: `refs/heads/${integrationBranch}`,
-          after,
-        },
-      }, {
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-        validateStatus: () => true,
-        timeout: REQUEST_TIMEOUT_MS,
-      });
-    } catch (err) {
-      return failure('request-failed', projectName, scrub(err && err.code ? err.code : 'no answer', token));
-    }
-
-    const until = rateLimitUntil(response, now());
-    if (until !== null) {
-      blockedUntil.set(key, until);
-      return failure('rate-limited', projectName, `the source's rate limit is reached until ${new Date(until).toISOString()}`, { until });
-    }
+    const { response, failed } = await request(projectName, token, now, config => axios.post(apiUrl, {
+      query: QUERY,
+      variables: {
+        owner: repository.owner,
+        name: repository.repo,
+        base: integrationBranch,
+        ref: `refs/heads/${integrationBranch}`,
+        after,
+      },
+    }, config));
+    if (failed) return failed;
 
     const repo = response.status === 200 && response.data && !response.data.errors && response.data.data
       && response.data.data.repository;
@@ -201,6 +218,30 @@ async function readChangeRequests(projectName, { repository, integrationBranch =
     if (!page.hasNextPage || !page.endCursor) return { ok: true, integrationHead, changeRequests };
     after = page.endCursor;
   }
+}
+
+// One pull request of the project's repository, read by its own address (Pull
+// Request Verification REQ-04 and REQ-05). Resolves to
+//   { ok: true, isOpen, isMerged, targetsIntegration, headCommit }
+// or to a failure, as readChangeRequests does. It never throws.
+async function readChangeRequest(projectName, { repository, number, integrationBranch = DEFAULT_INTEGRATION_BRANCH, now = Date.now, apiUrl = DEFAULT_REST_URL } = {}) {
+  const { token, refused } = credentials(projectName, repository);
+  if (refused) return refused;
+  const address = `${apiUrl}/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.repo)}/pulls/${number}`;
+  const { response, failed } = await request(projectName, token, now, config => axios.get(address, config));
+  if (failed) return failed;
+
+  const pull = response.status === 200 && response.data;
+  if (!pull || !['open', 'closed'].includes(pull.state) || !(pull.head && pull.head.sha) || !(pull.base && pull.base.ref)) {
+    return failure('request-failed', projectName, `status ${response.status}, with no pull request ${number} in the answer`);
+  }
+  return {
+    ok: true,
+    isOpen: pull.state === 'open',
+    isMerged: Boolean(pull.merged),
+    targetsIntegration: pull.base.ref === integrationBranch,
+    headCommit: pull.head.sha,
+  };
 }
 
 // REQ-01: runs `check(projectName)` for each project at start-up and then every
@@ -235,4 +276,4 @@ function startChangeRequestChecks({ projects, check, intervalMs = CHECK_INTERVAL
   return { stop: () => clearInterval(timer) };
 }
 
-module.exports = { readChangeRequests, startChangeRequestChecks, CHECK_INTERVAL_MS };
+module.exports = { readChangeRequests, readChangeRequest, startChangeRequestChecks, CHECK_INTERVAL_MS };
