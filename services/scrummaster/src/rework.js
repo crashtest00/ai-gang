@@ -478,4 +478,8 @@ async function parkUnchanged(project, full, item, { readHead, now }) {
   }
 }
 
-module.exports = { recordVerdict, advance, markDispatched, mayStart, parkWithoutVerdict, resumedBy };
+module.exports = {
+  recordVerdict, advance, markDispatched, mayStart, parkWithoutVerdict, resumedBy,
+  // What storyChecks.js shares with this module.
+  keyOf, reportOf, entryLines, quoted, isExternal,
+};

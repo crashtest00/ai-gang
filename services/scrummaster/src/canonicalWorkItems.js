@@ -110,6 +110,15 @@ async function listParkedItems(project, { client = axios } = {}) {
   return data;
 }
 
+// The newest Beta deployment record of the project, or null for none (`GET
+// /projects/<project>/newest-beta-deployment`, Story Gate REQ-04):
+// { deployedSha, buildIdentifier, betaUrl, recordedAt }, with a `betaUrl` of
+// null when the project has no address. A failed read raises.
+async function getNewestBetaDeployment(project, { client = axios } = {}) {
+  const { data } = await client.get(`${baseUrl()}/projects/${encodeURIComponent(registry.normalizeProjectName(project))}/newest-beta-deployment`, { timeout: READ_TIMEOUT_MS });
+  return data || null;
+}
+
 // Publish a command onto the internal API's Streams command
 // channel. `payload` is the same { command, actor, ... } shape
 // services/core/workitems/command_consumer.py expects.
@@ -123,4 +132,4 @@ async function publishCommand(project, payload, { redisClient, dedupeKey } = {})
   return streams.publish(client, commandStreamName(project), envelope, { dedupeKey });
 }
 
-module.exports = { READ_TIMEOUT_MS, commandStreamName, getMode, getWorkItem, getA2ATask, listChildren, listWorkItemsForPullRequest, listParkedItems, publishCommand };
+module.exports = { READ_TIMEOUT_MS, commandStreamName, getMode, getWorkItem, getA2ATask, listChildren, listWorkItemsForPullRequest, listParkedItems, getNewestBetaDeployment, publishCommand };

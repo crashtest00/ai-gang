@@ -92,6 +92,7 @@ function world(t, { mode = LOCAL } = {}) {
   t.mock.method(canonicalWorkItems, 'getWorkItem', async id => read(w.items[id] || null));
   t.mock.method(canonicalWorkItems, 'getMode', async () => ({ mode, jiraProjectKey: null }));
   t.mock.method(canonicalWorkItems, 'getA2ATask', async id => read(w.archiveDown ? raise('archive unreadable') : w.archive[id] ? { taskId: id, messages: w.archive[id] } : null));
+  t.mock.method(canonicalWorkItems, 'getNewestBetaDeployment', async () => ({ deployedSha: 'b'.repeat(40), buildIdentifier: 'build-1', betaUrl: null, recordedAt: 'x' }));
   t.mock.method(admission, 'listProjectWorkItems', async () => read(Object.values(w.items).map(({ baseline, history, links, ...row }) => row)));
 
   const commandKeys = new Set();
