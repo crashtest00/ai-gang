@@ -433,7 +433,8 @@ def test_req08_the_migration_goes_back_and_forward_on_a_database_with_rows(trans
     try:
         executor.migrate(added.dependencies)
         assert 'work_item_parking' not in connection.introspection.table_names()
-        assert status_of(item) == 'in-progress'
+        # Only the status: a later migration's column is gone here too.
+        assert WorkItem.objects.values_list('status', flat=True).get(id=item) == 'in-progress'
     finally:
         MigrationExecutor(connection).migrate(leaves)
     assert WorkItemParking.objects.count() == 0
