@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { createElement } from 'react';
 import { vi } from 'vitest';
 import App from '../App';
+import type { Acceptance } from '../platform/acceptance';
 import type { DocumentStatus, Listing, TreeEntry } from '../platform/library';
 import type { SearchAnswer } from '../platform/search';
 import type { WorkItem, WorkItemComment, WorkItemDetail } from '../platform/workItems';
@@ -31,6 +32,8 @@ export interface MockOptions {
   /** What `GET /api/work-items/<id>` adds to a listed item (Work Item Modal REQ-03), by id; the default is a plain item, commentable, with no comments and the null that Core sends for no description. */
   details?: Record<string, Partial<Pick<WorkItemDetail, 'description' | 'comments' | 'decision' | 'commentable'>>>;
   unmerged?: Record<string, number>;
+  /** What `GET /api/work-items/<id>/acceptance` answers (Story Acceptance REQ-07), by id; an item with none answers 404, as one that is not a story does. */
+  acceptance?: Record<string, Acceptance>;
   /** The answer to `GET /api/search` (Universal Search), or a function of the searched text that gives it; three empty groups when none is given. */
   search?: SearchAnswer | ((q: string) => SearchAnswer);
 }
@@ -145,6 +148,14 @@ export function mockApi(options: MockOptions = {}) {
       const cleared: WorkItem = { ...listed, parked: null };
       workItems[index] = cleared;
       return { status: 200, body: cleared };
+    }
+    // A story's acceptance: the answer the test gave for the item, read only; anything else is 404, as Core answers for an item that is not a story.
+    const acceptance = /^\/api\/work-items\/([^/?]+)\/acceptance$/.exec(path);
+    if (acceptance) {
+      const found = options.acceptance?.[decodeURIComponent(acceptance[1])];
+      if (found === undefined) return { status: 404, body: { error: 'no such story' } };
+      if (method !== 'GET') return { status: 405, body: { error: 'GET only.' } };
+      return { status: 200, body: found };
     }
     const one = /^\/api\/work-items\/([^/?]+)(\/comments)?$/.exec(path);
     if (one) {
