@@ -205,14 +205,18 @@ def test_req08_a_release_request_with_a_wrong_expectation_gets_no_comment_from_t
     assert status_of(release_id) == 'proposed'
 
 
-def test_req08_a_release_request_with_the_right_expectation_still_meets_the_release_gate(clean_db):
-    release_id = make('proposed', type='release')
-    make('in-review', type='story', storyDetail=STORY_DETAIL)
+def test_req08_a_release_request_with_the_right_expectation_still_meets_the_release_gate(
+        clean_db, permissive_jira):  # noqa: F811
+    """The gate at the request is the one of a project with an external
+    tracker (Release in Vertair REQ-03)."""
+    release_id = make('proposed', type='release', externalKey='TP-1')
+    make('in-review', type='story', storyDetail=STORY_DETAIL, externalKey='TP-2')
+    project_config.set_mode(PROJECT, 'jira')
 
     res = transition(release_id, 'in-progress', expectedStatus='proposed')
 
     assert (res.status_code, res.json()['error']) == (400, 'RELEASE_GATE_REJECTED')
-    assert len(bodies(release_id)) == 1
+    assert status_of(release_id) == 'proposed'
 
 
 @pytest.mark.parametrize('body', [{}, {'expectedStatus': None}], ids=['left out', 'null'])
