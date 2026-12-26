@@ -304,7 +304,7 @@ const roundsOf = item => item.verdicts.filter(({ roundAt }) => isAfter(roundAt, 
 // `exhausted` or `start`. `ownHold` is true for the offer of its own hold.
 async function judge(project, full, item, entry, { isParked, readHead, now, ownHold = false }) {
   const { statusOf, hasOpenTurn } = require('./verifications');
-  const head = await readHead(entry.url);
+  const head = await readHead(entry.url, entry.verificationId);
   if (!head) return 'wait';
   if (!head.isOpen || head.headCommit !== entry.commit) return 'stale';
   if (statusOf(full) === 'cancelled' || !full.assignee_agent_id || isParked) return 'settled';
@@ -324,7 +324,7 @@ async function mayStart(full, { rework_key: key }) {
   const parkedRow = (await readParked(full.project))[itemId];
   const outcome = !entry || entry.state !== 'pending' ? 'settled'
     : await judge(full.project, full, { ...item, countedSince: countedSince(full, parkedRow, item.countedSince) }, entry, {
-      isParked: Boolean(parkedRow && parkedRow.parked), readHead: headReader(full.project, null, Date.now), now: Date.now, ownHold: true,
+      isParked: Boolean(parkedRow && parkedRow.parked), readHead: headReader(full.project, { now: Date.now }), now: Date.now, ownHold: true,
     });
   if (outcome === 'stale' || outcome === 'settled') {
     if (entry && entry.state === 'pending') await updateVerdict(full.project, itemId, key, { state: outcome });
@@ -337,29 +337,51 @@ async function mayStart(full, { rework_key: key }) {
 // One pass
 // ---------------------------------------------------------------------------
 
-// The head of a pull request, from the list that a check read, or by its own
-// address. Null when the source gave no answer, and `open` is then false for a
-// whole check.
-function headReader(project, open, now) {
+// The head of a pull request that the verification `verificationId` judges,
+// from the list that a check requested at `requestedAt`, or by its own address.
+// Null when the source gave no answer, and `open` is then false for a whole
+// check. `isOpen` is true for a pull request that is open and targets the
+// integration branch. `isClosed` is true only when the source said that it is
+// no longer open: one that is open and targets another branch is neither.
+//
+// A list that was requested before the verification was created or last moved
+// to `ready` can name an older head, as verifications.js's `decide` says, so the
+// pull request is then read by its own address.
+function headReader(project, { open = null, requestedAt = null, now }) {
   const read = new Map();
-  return async url => {
+  const begun = new Map();
+  const isFresh = async verificationId => {
+    if (requestedAt === null || !verificationId) return false;
+    if (!begun.has(verificationId)) {
+      const full = await canonicalWorkItems.getWorkItem(String(verificationId), { full: true });
+      begun.set(verificationId, full ? require('./verifications').begunAt(full) : null);
+    }
+    const at = begun.get(verificationId);
+    return at !== null && requestedAt >= at;
+  };
+  return async (url, verificationId) => {
     if (open === false) return null;
-    if (open && open.has(url)) return { isOpen: true, headCommit: open.get(url).headCommit };
+    if (open && open.has(url) && await isFresh(verificationId)) {
+      return { isOpen: true, isClosed: false, headCommit: open.get(url).headCommit };
+    }
     if (!read.has(url)) {
       const { reading } = await require('./verifications').readByAddress(project, url, now);
-      read.set(url, reading.ok ? { isOpen: Boolean(reading.isOpen && reading.targetsIntegration), headCommit: reading.headCommit } : null);
+      read.set(url, reading.ok ? {
+        isOpen: Boolean(reading.isOpen && reading.targetsIntegration), isClosed: !reading.isOpen, headCommit: reading.headCommit,
+      } : null);
     }
     return read.get(url);
   };
 }
 
-// Take the project's verdicts as far as they can go. `only` names one item, at
-// the end of its verifier's turn. An error in one item stops no other.
-async function advance(project, { open = null, now, only = null }) {
+// Take the project's verdicts as far as they can go. `open` is the list that a
+// check requested at `requestedAt`. `only` names one item, at the end of its
+// verifier's turn. An error in one item stops no other.
+async function advance(project, { open = null, requestedAt = null, now, only = null }) {
   if (await isExternal(project)) return;
   const record = await loadRecord(project);
   const parked = await readParked(project);
-  const readHead = headReader(project, open, now);
+  const readHead = headReader(project, { open, requestedAt, now });
   const attempt = async (itemId, run) => {
     try {
       await run();
@@ -383,15 +405,21 @@ async function advance(project, { open = null, now, only = null }) {
 }
 
 // REQ-08: a new head commit takes away the marker of a verification that gave
-// no verdict on the old one.
+// no verdict on the old one, and so does a pull request that the source says is
+// no longer open: its verification is then `cancelled`, and nothing else would
+// take the marker away. A source that gives no answer, and a pull request that
+// is open and targets another branch, leave it.
 async function clearForNewHead(project, row, readHead) {
   if (!row.parked || row.parked.cause !== 'no-verdict') return;
   const full = await canonicalWorkItems.getWorkItem(String(row.parked.verificationId), { full: true });
   const verifies = full && require('./verifications').verificationOf(full);
   if (!verifies || verifies.kind !== 'pull-request') return;
-  const head = await readHead(verifies.url);
-  if (!head || !head.isOpen || head.headCommit === verifies.commit) return;
-  await unpark(project, row.workItemId, 'new-head', row.parked.causeKey);
+  const head = await readHead(verifies.url, String(full.id));
+  if (!head) return;
+  const why = head.isClosed ? 'pull-request-closed'
+    : head.isOpen && head.headCommit !== verifies.commit ? 'new-head' : null;
+  if (!why) return;
+  await unpark(project, row.workItemId, why, row.parked.causeKey);
   row.parked = null;
 }
 
@@ -411,7 +439,7 @@ async function advanceItem(project, itemId, held, { parkedRow, readHead, now }) 
     }
     if (entry.verdict === 'pass') {
       const isOurs = marker && VERDICT_CAUSES.includes(marker.cause);
-      const head = isOurs ? await readHead(entry.url) : null;
+      const head = isOurs ? await readHead(entry.url, entry.verificationId) : null;
       if (isOurs && !head) continue;
       if (isOurs && head.isOpen && head.headCommit === entry.commit) {
         await unpark(project, itemId, 'passed', entry.key);
@@ -466,7 +494,7 @@ async function parkUnchanged(project, full, item, { readHead, now }) {
     const dispatches = dispatchesOf(await canonicalWorkItems.getA2ATask(itemId));
     if (!dispatches.some(message => (isRound ? carriedKey(message) === entry.key : isAfter(message.timestamp, since)))) continue;
     if ((await admission.readHolds(project))[itemId] || await hasOpenTurn(project, full, entry.url, now)) continue;
-    const head = await readHead(entry.url);
+    const head = await readHead(entry.url, entry.verificationId);
     if (!head || !head.isOpen || head.headCommit !== entry.commit) continue;
     await park(project, itemId, {
       cause: 'rework-exhausted', causeKey: `${dispatchIdOf(entry.key)}:unchanged:${isRound ? 'round' : since}`,
