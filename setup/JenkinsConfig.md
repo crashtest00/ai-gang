@@ -31,6 +31,22 @@ which reads `JIRA_URL`, `JIRA_EMAIL` and `JIRA_TOKEN` from
 - [ ] `docker ps | grep jenkins` shows container running
 - [ ] UI reachable at `http://localhost:8080`
 
+### Docker Compose inside Jenkins
+
+The image carries the Docker Compose plugin, so `docker compose` works in builds. `jenkins/Dockerfile` installs one fixed release (`COMPOSE_VERSION`) in `/usr/local/lib/docker/cli-plugins`, after it checks the download against the SHA-256 written beside the version. It does this for amd64 and arm64 only. The build stops on a checksum that does not match or on any other architecture.
+
+A Jenkins that is already running gets the plugin only when its image is rebuilt and its container recreated:
+
+```bash
+docker compose -f jenkins/docker-compose.yml build
+docker compose -f jenkins/docker-compose.yml up -d
+docker compose -f jenkins/docker-compose.yml exec -u jenkins jenkins docker compose version
+```
+
+Until then, Source's `Jenkinsfile` skips the five engine tests that need Compose and prints a `SKIPPED:` line.
+
+- [ ] `docker compose version` prints the version in `jenkins/Dockerfile`
+
 ---
 
 ## 2. Plugins
