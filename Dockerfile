@@ -62,7 +62,7 @@ RUN git config --system user.name "Vertair" \
 # The entrypoint is baked in; every step it runs comes from the mounted
 # checkout, so an operator's own checkout is what executes.
 COPY scripts/startup/entrypoint.sh /opt/vertair/entrypoint.sh
-RUN chmod +x /opt/vertair/entrypoint.sh
+RUN chmod 0755 /opt/vertair/entrypoint.sh
 
 # A home for the unprivileged user the entrypoint switches to. The
 # entrypoint chowns it to the checkout's own owner at run time, while it
