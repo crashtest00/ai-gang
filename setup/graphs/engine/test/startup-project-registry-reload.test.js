@@ -51,7 +51,7 @@ const CONFIG = {
 // redis-cli's own reply arriving in more than one read: the target group
 // is in the first write, everything after it (consumers, pending, and
 // more) in the second.
-function stubDocker(dir, { restartCreatesGroup = true, groupsReplyPauseSeconds = 0, stoppedContainers = [] } = {}) {
+function stubDocker(dir, { restartCreatesGroup = true, groupsReplyPauseSeconds = 0, stoppedContainers = [], services = [], failing = [] } = {}) {
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin, { recursive: true });
   const stub = path.join(bin, 'docker');
@@ -66,6 +66,13 @@ function stubDocker(dir, { restartCreatesGroup = true, groupsReplyPauseSeconds =
     '#!/usr/bin/env bash',
     'printf "%s|%s\\n" "${PWD#$VERTAIR_TEST_ROOT/}" "$*" >> "$VERTAIR_TEST_ARGV"',
     'if [[ "$1" == "compose" ]]; then',
+    // A project's `up` fails when it starts one of `failing`: one of the
+    // services it names, or of all of them when it names none.
+    `  if [[ "$*" == "compose config --services" ]]; then printf "%s\\n" ${services.join(' ')}; exit 0; fi`,
+    '  if [[ "$PWD" == */projects/* && "$*" == "compose up -d --build"* ]]; then',
+    `    named="$*"; named="\${named#compose up -d --build}"; named="\${named:-${services.join(' ')}}"`,
+    ...failing.map(name => `    [[ " $named " != *" ${name} "* ]] || exit 1`),
+    '  fi',
     '  if [[ "$*" == *" restart "* && "$*" == *"consumers"* ]]; then',
     `    ${restartCreatesGroup ? 'printf "restarted\\n" > "$VERTAIR_TEST_GROUP_FLAG"' : ':'}`,
     '  fi',
@@ -370,4 +377,40 @@ test('REQ-16: step 3 starts every service of Core\'s compose file except pm-agen
   assert.doesNotMatch(startCore, /^[^#\n]*\bup\b[^\n]*--build/m, 'no `up` in step 3 asks for --build');
   const list = spawnSync('bash', [path.join(STARTUP_DIR, 'steps.sh'), 'list'], { encoding: 'utf8', timeout: 15000 });
   assert.match(list.stdout.split('\n').find((line) => line.includes('|start-project|')), /PM Agents container/);
+});
+
+// ---------------------------------------------------------------------------
+// The project's container engine (Pull Request Verification REQ-08)
+// ---------------------------------------------------------------------------
+
+function startWith(t, options) {
+  const root = makeRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = environment(root, options);
+  const result = runStep('start-project.sh', env);
+  const ups = fs.readFileSync(env.VERTAIR_TEST_ARGV, 'utf8').split('\n').filter(line => line.startsWith(`projects/${PROJECT}|compose up`));
+  return { result, output: result.stdout + result.stderr, ups: ups.map(line => line.split('|')[1]) };
+}
+
+test('REQ-08: a project whose container engine does not start is started without it, and the step says so', (t) => {
+  const { result, output, ups } = startWith(t, { services: ['db', 'engine-disk', 'engine', 'dev'], failing: ['engine-disk'] });
+  assert.equal(result.status, 0, output);
+  assert.deepEqual(ups, ['compose up -d --build', 'compose up -d --build db dev']);
+  assert.match(output, /runs without its container engine/);
+});
+
+test('REQ-08: a project whose own container does not start stops the step, with an engine or without', (t) => {
+  for (const services of [['engine-disk', 'engine', 'dev'], ['dev']]) {
+    const { result, output, ups } = startWith(t, { services, failing: ['dev'] });
+    assert.notEqual(result.status, 0);
+    assert.match(output, /the project container did not start/);
+    assert.equal(ups.length, services.length > 1 ? 2 : 1);
+  }
+});
+
+test('REQ-08: a project whose engine starts is started once, with no warning', (t) => {
+  const { result, output, ups } = startWith(t, { services: ['engine-disk', 'engine', 'dev'] });
+  assert.equal(result.status, 0, output);
+  assert.deepEqual(ups, ['compose up -d --build']);
+  assert.doesNotMatch(output, /container engine/);
 });

@@ -58,7 +58,15 @@ PROJECT_DIR="projects/$PROJECT_NAME"
 [[ -d "$VERTAIR_ROOT/$PROJECT_DIR" ]] || die "project directory $VERTAIR_ROOT/$PROJECT_DIR does not exist"
 [[ -f "$VERTAIR_ROOT/$PROJECT_DIR/Dockerfile" ]] || die "$PROJECT_DIR/Dockerfile is missing — run the Dockerfile installation step first"
 
-compose_in "$PROJECT_DIR" up -d --build || die "the project container did not start"
+# A project works without its container engine: its verifiers then report what
+# needs one as `unverifiable`. So an engine that cannot start is left out.
+if ! compose_in "$PROJECT_DIR" up -d --build; then
+  services="$(compose_in "$PROJECT_DIR" config --services)" || die "the project container did not start"
+  grep -qx engine <<< "$services" || die "the project container did not start"
+  mapfile -t others < <(grep -vxE 'engine|engine-disk' <<< "$services")
+  (( ${#others[@]} )) && compose_in "$PROJECT_DIR" up -d --build "${others[@]}" || die "the project container did not start"
+  warn "WARNING: $PROJECT_NAME runs without its container engine, which did not start: see the lines above. Its verifiers report what needs a running image as unverifiable. Correct the cause, then run \`docker compose up -d\` in $PROJECT_DIR"
+fi
 
 CONTAINER="${PROJECT_NAME}-dev"
 for _ in $(seq 1 45); do
