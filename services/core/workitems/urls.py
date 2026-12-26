@@ -9,6 +9,11 @@ unchanged:
   GET  /projects/<project>/parked-items  — verdict-check-and-rework.md
     REQ-08: each item that is parked or was ever cleared, with its open
     marker and its newest clearing. Access-logged.
+  GET  /projects/<project>/newest-beta-deployment  — story-gate.md REQ-04:
+    the project's newest Beta deployment record as `{"deployedSha",
+    "buildIdentifier", "betaUrl", "recordedAt"}`, with `betaUrl` null when
+    the record holds no address; `null` with 200 when the project has no
+    record. Access-logged.
   GET  /work-items/<uuid>[?full=true]  — work-items.md REQ-01/REQ-02/REQ-05:
     both the specification link and the ordered artifact links appear on
     this read, bare or full.
@@ -106,6 +111,7 @@ urlpatterns = [
     path('health', views.health),
     path('projects/<str:project>/mode', views.project_mode),
     path('projects/<str:project>/parked-items', views.parked_items),
+    path('projects/<str:project>/newest-beta-deployment', views.newest_beta_deployment),
     path('work-items', views.list_work_items),
     path('work-items/changes', views.changed_work_items),
     path('work-item-comments/changes', views.changed_work_item_comments),

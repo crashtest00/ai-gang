@@ -28,7 +28,10 @@ from artifacts import credentials
 from artifacts.models import SCOPE_STATUS
 from library import auth
 
-from . import authorship, jira_client, parking, pass_records, project_config, readstore, registry, relay, store, write_gate
+from . import (
+    authorship, jira_client, parking, pass_records, project_config, readstore, registry, relay, store, story_gate,
+    write_gate,
+)
 from .models import ProjectConfig
 from .envelope import Kind, build_envelope
 from .serializers import (
@@ -269,6 +272,20 @@ def parked_items(request, project: str):
             'at': cleared.cleared_at.isoformat(), 'how': cleared.cleared_how, 'actor': cleared.cleared_by,
         },
     } for item_id, marker, cleared in parking.project_markers(project)], safe=False)
+
+
+@require_http_methods(['GET'])
+def newest_beta_deployment(request, project: str):
+    """story-gate.md REQ-04: what Beta runs, for ScrumMaster's dispatch of a
+    story check. `null` when nothing was ever deployed."""
+    readstore.log_access('newestBetaDeployment', project=project, actor=request.headers.get('X-Actor', 'http-client'))
+    record = story_gate.deployments(project).first()
+    return JsonResponse(record and {
+        'deployedSha': record.deployed_sha,
+        'buildIdentifier': record.build_identifier,
+        'betaUrl': record.beta_url or None,
+        'recordedAt': record.recorded_at.isoformat(),
+    }, safe=False)
 
 
 @require_http_methods(['GET'])

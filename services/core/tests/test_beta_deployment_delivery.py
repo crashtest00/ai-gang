@@ -31,11 +31,11 @@ PR_URL = 'https://github.com/crashtest00/ai-gang/pull/231'
 
 
 def make_item(*, status='proposed', item_type='task', external_key=None, project=PROJECT,
-              display_name='A delivered task'):
+              display_name='A delivered task', parent=None):
     item_id = uuid.uuid4()
     store.create_work_item({
         'id': item_id, 'project': project, 'type': item_type, 'displayName': display_name,
-        'status': status, 'externalKey': external_key,
+        'status': status, 'externalKey': external_key, 'parentId': parent,
     })
     return item_id
 
@@ -143,14 +143,17 @@ def test_a_validation_error_from_transition_status_keeps_status_and_evidence_and
     """A Story leaving `proposed` without its required fields is
     `transition_status`'s own `ValidationError` — REQ-04 treats it exactly
     as a no-legal-transition outcome: comment kept, no status change, one
-    webhook failure, nothing raised to the consumer."""
-    item_id = make_item(item_type='story', display_name='A story with no detail')
+    webhook failure, nothing raised to the consumer. The story is another
+    story's subtask, because a report moves no other story (Story Gate
+    REQ-01)."""
+    item_id = make_item(item_type='story', display_name='A story with no detail',
+                        parent=make_item(item_type='story', display_name='Its parent'))
     store.attach_artifact(item_id, 'pull_request', PR_URL)
 
     handle_command(command(_beta_deployed('gw-23')))
 
     assert store.get_work_item(item_id).status == 'proposed'
-    assert WorkItemComment.objects.filter(work_item_id=item_id).count() == 1
+    assert WorkItemComment.objects.filter(work_item_id=item_id, author='jenkins').count() == 1
 
     failures = WebhookFailure.objects.filter(work_item_id=item_id)
     assert failures.count() == 1

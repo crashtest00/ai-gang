@@ -153,12 +153,11 @@ def test_create_link_idempotent(clean_db):
     assert WorkItemLink.objects.filter(from_work_item_id=a).count() == 1
 
 
-def test_req20_parent_story_rolls_up_to_in_review_only_when_all_children_done(clean_db):
+def test_req20_parent_rolls_up_to_done_only_when_all_children_done(clean_db):
     parent = uuid.uuid4()
     c1, c2, c3 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    story_detail = {'behavior': 'b', 'acceptanceCriteria': 'ac', 'constraints': 'c', 'edgeCases': 'e', 'outOfScope': 'oos'}
-    store.create_work_item({'id': parent, 'project': PROJECT, 'type': 'story', 'displayName': 'Parent',
-                             'status': 'in-progress', 'storyDetail': story_detail})
+    store.create_work_item({'id': parent, 'project': PROJECT, 'type': 'task', 'displayName': 'Parent',
+                             'status': 'in-progress'})
     for c in (c1, c2, c3):
         store.create_work_item({'id': c, 'project': PROJECT, 'type': 'task', 'displayName': str(c),
                                  'status': 'in-progress', 'parentId': parent})
@@ -171,8 +170,7 @@ def test_req20_parent_story_rolls_up_to_in_review_only_when_all_children_done(cl
     store.transition_status(c2, 'done', actor='tester')
     store.transition_status(c3, 'done', actor='tester')
 
-    # A story stops here until a person accepts it (subtask-completion.md REQ-03).
-    assert WorkItem.objects.get(id=parent).status == 'in-review'
+    assert WorkItem.objects.get(id=parent).status == 'done'
 
     events = outbox_events_for(parent)
     assert any(e.event_type == 'work_item.status_changed' for e in events)

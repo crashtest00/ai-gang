@@ -3,6 +3,10 @@ subtask-completion.md REQ-01 to REQ-09 and REQ-11: a deployment report moves
 a story's subtask to `done`, the story then waits at `in-review` for a
 person, and a release waits for a story that is delivered in part.
 
+Where Core records status itself, a story reaches `in-review` only after its
+check on Beta or by a person's move (Story Gate REQ-01), so there the finished
+story keeps its status. `test_story_gate.py` covers the check.
+
 Reports are driven through `command_consumer.handle_command`, the path the
 gateway's relay reaches. A person's move goes through
 `store.transition_status`, the function every surface calls. In Jira mode the
@@ -208,8 +212,9 @@ def test_req01_every_other_delivered_item_goes_to_in_review(clean_db):
 
     report(1, 2, 3, 4, 5)
 
-    for item_id in (alone, child_of_subtask, child_of_step, child_of_audit, story):
+    for item_id in (alone, child_of_subtask, child_of_step, child_of_audit):
         assert status(item_id) == 'in-review'
+    assert status(story) == 'in-progress', 'only its story check moves it (Story Gate REQ-01)'
     assert status(subtask) == 'in-progress', 'its child did not complete, so nothing finished it early'
 
 
@@ -269,27 +274,30 @@ def test_req02_with_an_external_tracker_the_writer_gets_one_move_to_done(clean_d
 
 
 # ---------------------------------------------------------------------------
-# REQ-03: a story whose children are all `done` stops at `in-review`
+# REQ-03: a story whose children are all `done` keeps its status until its
+# story check passes (Story Gate REQ-01), and stops at `in-review` with an
+# external tracker
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize('before', OPEN_STATUSES)
-def test_req03_the_last_delivered_subtask_brings_the_story_to_in_review(clean_db, before):
+def test_req03_the_last_delivered_subtask_leaves_the_story_where_it_is(clean_db, before):
     story = make_story(status=before)
     make('Delivered before', parent=story, status='done')
     make('Last', parent=story, pr=1)
 
     report(1)
 
-    assert history(story) == [(before, 'in-review', 'system:rollup')]
+    assert status(story) == before and history(story) == []
 
 
-def test_req03_a_person_finishing_the_last_subtask_brings_the_story_to_in_review(clean_db):
+def test_req03_a_person_finishing_the_last_subtask_leaves_the_story_where_it_is(clean_db):
     story = make_story()
     subtask = make('Subtask', parent=story)
 
     move(subtask, 'done')
 
-    assert history(story) == [('in-progress', 'in-review', 'system:rollup')]
+    assert status(subtask) == 'done'
+    assert status(story) == 'in-progress' and history(story) == []
 
 
 @pytest.mark.parametrize('settled', SETTLED_STATUSES)
@@ -313,7 +321,8 @@ def test_req03_a_custom_status_counts_as_the_status_it_stands_for(clean_db, base
 
     open_story = make_story('Open story')
     move(make('Subtask', parent=open_story), 'shipped')
-    assert status(open_story) == 'in-review'
+    assert status(open_story) == 'in-progress'
+    assert 'its story check cannot start' in comments(open_story)[0].body, 'every child counts as done'
 
 
 def test_req03_a_parent_that_is_not_a_story_still_rolls_up_to_done(clean_db):
@@ -383,7 +392,7 @@ def test_req04_the_effects_of_done_wait_for_the_persons_move(audit_env):  # noqa
 
     report(1, 2)
 
-    assert status(first) == 'in-review'
+    assert status(first) == 'in-progress'
     assert status(second) == 'waiting-on-dependency'
     assert status(parent) == 'in-progress'
     assert delivered_tasks(first) == []
@@ -407,8 +416,11 @@ def test_req05_a_decision_task_counts_like_any_other_child(clean_db):
     report(1)
     assert status(story) == 'in-progress'
 
+    assert comments(story) == []
+
     move(decision, 'done')
-    assert status(story) == 'in-review'
+    assert status(story) == 'in-progress'
+    assert 'The work of this story is done' in comments(story)[0].body, 'the decision was the last child'
 
 
 @pytest.mark.parametrize('closed', ['cancelled', 'failed'])
@@ -425,12 +437,14 @@ def test_req05_a_cancelled_or_failed_child_holds_the_story_until_a_person_moves_
     assert status(story) == to
 
 
-def test_req05_a_story_with_no_children_moves_on_its_own_report(clean_db):
+def test_req05_a_story_with_no_children_keeps_its_status_on_its_own_report(clean_db):
     story = make_story(pr=1)
 
     report(1)
 
-    assert history(story) == [('in-progress', 'in-review', 'jenkins')]
+    assert comments(story)[0].author == 'jenkins' and BETA_URL in comments(story)[0].body
+    assert status(story) == 'in-progress' and history(story) == []
+    assert failures(story) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -471,7 +485,9 @@ def test_req06_a_report_stopped_before_the_move_is_completed_when_repeated(clean
 @pytest.mark.parametrize('before, after', [('in-progress', 'done'), ('cancelled', 'cancelled')])
 def test_req06_a_report_stopped_before_it_was_recorded_repeats_no_finished_step(
         clean_db, monkeypatch, before, after):
-    subtask = make('Subtask', parent=make_story(), status=before, pr=1)
+    story = make_story()
+    make('Open sibling', parent=story)
+    subtask = make('Subtask', parent=story, status=before, pr=1)
     with monkeypatch.context() as stopped:
         stopped.setattr(store, 'pair_merged_commits', crash)
         with pytest.raises(RuntimeError):
@@ -559,7 +575,7 @@ def test_req08_a_person_finishes_an_undelivered_subtask(clean_db):
     move(subtask, 'done')
 
     assert status(dependent) == 'ready'
-    assert status(story) == 'in-review'
+    assert status(story) == 'in-progress'
 
 
 def test_req08_a_reopened_subtask_moves_nothing_else_and_a_new_report_completes_it(clean_db):
@@ -568,28 +584,29 @@ def test_req08_a_reopened_subtask_moves_nothing_else_and_a_new_report_completes_
     dependent = make('Dependent', status='waiting-on-dependency')
     store.create_link(subtask, dependent, 'blocks', actor='tester')
     report(1)
-    assert (status(subtask), status(story), status(dependent)) == ('done', 'in-review', 'ready')
+    assert (status(subtask), status(story), status(dependent)) == ('done', 'in-progress', 'ready')
     before = history(story), history(dependent)
 
     move(subtask, 'in-progress')
-    assert (status(story), status(dependent)) == ('in-review', 'ready')
+    assert (status(story), status(dependent)) == ('in-progress', 'ready')
 
     report(1, build='build-2')
     assert status(subtask) == 'done'
     assert (history(story), history(dependent)) == before
 
 
-def test_req08_a_rejected_story_returns_to_in_review_after_its_new_subtask(clean_db):
+def test_req08_a_rejected_story_waits_for_a_new_check_after_its_new_subtask(clean_db):
     story = make_story()
     make('Subtask', parent=story, pr=1)
     report(1)
-    move(story, 'in-progress')
-    assert status(story) == 'in-progress'
+    move(story, 'in-review', 'in-progress')
+    assert refused_locally() == refusal(in_part('Story', story))
 
     make('Rework', parent=story, pr=2)
     report(2, build='build-2')
 
-    assert status(story) == 'in-review'
+    assert status(story) == 'in-progress'
+    assert refused_locally() == refusal(awaiting_check('Story', story))
 
 
 # ---------------------------------------------------------------------------
@@ -612,7 +629,8 @@ def test_req09_an_upgrade_changes_no_status_and_a_persons_move_then_applies_the_
     assert rows() == before
 
     move(waiting, 'done')
-    assert status(story) == 'in-review'
+    assert status(story) == 'in-progress'
+    assert 'The work of this story is done' in comments(story)[0].body
     assert status(accepted) == 'done'
 
 
@@ -643,6 +661,11 @@ def in_part(name, ref, at='in-progress'):
     return f'  - {name} ({ref}): delivered in part, status {at}'
 
 
+def awaiting_check(name, ref, at='in-progress'):
+    """The line of a story whose children are all `done` (Story Gate REQ-10)."""
+    return f'  - {name} ({ref}): waiting for its story check, status {at}'
+
+
 def test_req11_a_partly_delivered_story_holds_the_release_until_it_is_accepted(clean_db):
     story = make_story('Checkout')
     make('Delivered', parent=story, pr=1)
@@ -669,8 +692,9 @@ def test_req11_closing_a_partly_delivered_story_lets_the_release_proceed(clean_d
 
 def test_req11_a_story_with_no_delivered_done_subtask_does_not_hold_the_release(clean_db):
     make('Not done', parent=make_story('No done subtask'), pr=1)
-    no_pull_request = make('Done', parent=make_story('No pull request'), status='done')
-    store.attach_artifact(no_pull_request, 'commit', 'a' * 40)
+    no_pull_request = make_story('No pull request')
+    store.attach_artifact(make('Done', parent=no_pull_request, status='done'), 'commit', 'a' * 40)
+    make('Open', parent=no_pull_request)
     grandparent = make_story('Only a grandchild delivered')
     make('Grandchild', parent=make('Child', parent=grandparent), status='done', pr=2)
     make('Child', parent=make('Not a story'), status='done', pr=3)
@@ -695,7 +719,7 @@ def test_req11_both_rules_are_counted_and_each_item_is_listed_once(clean_db):
         make('One', parent=story, status='done', pr=first)
         make('Two', parent=story, status='done', pr=first + 1)
 
-    assert refused_locally() == refusal(f'  - Reviewed ({reviewed})', in_part('Partial', partial))
+    assert refused_locally() == refusal(f'  - Reviewed ({reviewed})', awaiting_check('Partial', partial))
 
 
 def test_req11_custom_statuses_count_as_the_status_they_stand_for(clean_db):
@@ -703,7 +727,7 @@ def test_req11_custom_statuses_count_as_the_status_they_stand_for(clean_db):
     project_config.declare_custom_status(PROJECT, 'building', 'in-progress')
     story = make_story('Checkout', status='building')
     make('Delivered', parent=story, status='shipped', pr=1)
-    assert refused_locally() == refusal(in_part('Checkout', story, 'building'))
+    assert refused_locally() == refusal(awaiting_check('Checkout', story, 'building'))
 
     move(story, 'shipped')
     assert refused_locally() is None

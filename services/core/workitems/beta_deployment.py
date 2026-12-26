@@ -36,7 +36,9 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from . import envelope as envelope_module
-from . import jira_writer, project_config, redis_client, registry, status_vocabulary, store, unclaimed, write_gate
+from . import (
+    jira_writer, project_config, redis_client, registry, status_vocabulary, store, story_gate, unclaimed, write_gate,
+)
 from .models import BetaDeploymentRecord, WebhookFailure, WorkItem
 from .streams import publish
 
@@ -142,7 +144,7 @@ def record_beta_deployment(payload: dict[str, Any], project: str, *,
 
     try:
         with transaction.atomic():
-            BetaDeploymentRecord.objects.create(
+            record = BetaDeploymentRecord.objects.create(
                 project=registry.normalize_project_name(project),
                 deployed_sha=payload.get('deployed_sha') or '',
                 build_identifier=payload.get('build_identifier') or '',
@@ -152,7 +154,12 @@ def record_beta_deployment(payload: dict[str, Any], project: str, *,
                 work_item_ids=work_item_ids,
                 recorded_at=timezone.now(),
             )
+            # Story Gate REQ-02: the story checks that this deployment makes
+            # due, in the same transaction as its record.
+            story_gate.after_deployment(project, record)
     except IntegrityError:
+        if not already_recorded(payload):
+            raise
         # `uq_beta_deployment_sha_build` — another delivery of the same
         # deployment recorded it between the check above and here. The
         # record says the deployment is applied; which message applied it
@@ -181,15 +188,19 @@ def evidence_comment_body(payload: dict[str, Any]) -> str:
     return '\n'.join(lines)
 
 
-def _delivered_status(item: WorkItem) -> str:
+def _delivered_status(item: WorkItem) -> Optional[str]:
     """The status a deployment report gives a delivered item
     (subtask-completion.md REQ-01): `done` for a subtask, which is an item
     whose direct parent is a story, and `in-review` for every other item.
     Only the direct parent's type counts. The child of a subtask waits at
     `in-review`, because completing it could let the rollup finish the
-    subtask before the subtask's own pull request is delivered."""
+    subtask before the subtask's own pull request is delivered. None for a
+    gated story that is no subtask: only its check on Beta, or a person,
+    moves it to `in-review` (Story Gate REQ-01)."""
     parent = store.get_work_item(item.parent_id) if item.parent_id else None
-    return 'done' if parent is not None and parent.type == 'story' else 'in-review'
+    if parent is not None and parent.type == 'story':
+        return 'done'
+    return None if story_gate.is_gated(item) else 'in-review'
 
 
 def _record_status_failure(item: WorkItem, reason: str, payload: dict[str, Any], *, completion_key: str) -> None:
@@ -269,7 +280,7 @@ def apply_beta_deployment_to_work_item(work_item_id, payload: dict[str, Any], *,
 
     target = _delivered_status(item)
 
-    if baseline == target:
+    if target is None or baseline == target:
         return
 
     if baseline in status_vocabulary.TERMINAL_STATUSES:
@@ -284,7 +295,7 @@ def apply_beta_deployment_to_work_item(work_item_id, payload: dict[str, Any], *,
     try:
         store.transition_status(
             work_item_id, target, actor=BETA_EVIDENCE_AUTHOR,
-            origin=write_gate.Origins.DIRECT, completion_key=completion_key,
+            origin=write_gate.Origins.DIRECT, completion_key=completion_key, deploying=True,
         )
     except (store.ValidationError, jira_writer.JiraWriteRejectedError) as err:
         # REQ-04: a Jira-mode project whose map writes no Jira status for
