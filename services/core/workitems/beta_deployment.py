@@ -196,11 +196,25 @@ def _delivered_status(item: WorkItem) -> Optional[str]:
     `in-review`, because completing it could let the rollup finish the
     subtask before the subtask's own pull request is delivered. None for a
     gated story that is no subtask: only its check on Beta, or a person,
-    moves it to `in-review` (Story Gate REQ-01)."""
+    moves it to `in-review` (Story Gate REQ-01).
+
+    A report never completes a story in a project where Core records status
+    (story-acceptance.md REQ-06), whatever its parent and its assignee are:
+    only the acceptance write does. Such a story whose parent is a story is
+    given what a story with no parent is given: None when it is gated, and
+    `in-review` when it is not, as one assigned to the Quality Engineer. The
+    rule is decided here and not by the transition guard, because the items
+    move before the deployment record is written, so the story does not yet
+    count as delivered. A project with an external tracker keeps the move to
+    `done`."""
+    if story_gate.is_gated(item):
+        return None
     parent = store.get_work_item(item.parent_id) if item.parent_id else None
-    if parent is not None and parent.type == 'story':
-        return 'done'
-    return None if story_gate.is_gated(item) else 'in-review'
+    if parent is None or parent.type != 'story':
+        return 'in-review'
+    if item.type == 'story' and write_gate.route(item.project, write_gate.Origins.DIRECT) == write_gate.RECORD:
+        return 'in-review'
+    return 'done'
 
 
 def _record_status_failure(item: WorkItem, reason: str, payload: dict[str, Any], *, completion_key: str) -> None:
