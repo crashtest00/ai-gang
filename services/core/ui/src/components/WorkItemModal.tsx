@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Compone
 import { ApiError, GateError } from '../platform/api';
 import { refusalText } from '../platform/library';
 import { announceWorkItem, parkedOf, postComment, readWorkItem, type WorkItemComment, type WorkItemDetail } from '../platform/workItems';
+import { AcceptancePanel } from './AcceptancePanel';
 import { ParkedPanel } from './ParkedPanel';
 import { MarkdownView } from './MarkdownView';
 import { sidewaysScroll } from './ui/sidewaysScroll';
@@ -294,6 +295,7 @@ export function WorkItemModal({
                 {resumeRefusal}
               </p>
             )}
+            {item.type === 'story' && <AcceptancePanel itemId={item.id} status={item.status} />}
             {item.decision !== null && <Card item={item} username={username} version={version} onRefresh={load} onAnswered={onAnswered} />}
             {item.decision === null && <Comments comments={item.comments} />}
             {item.commentable && (
