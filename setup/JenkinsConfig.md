@@ -413,7 +413,7 @@ Body: { "workItemId": "8c1d4a7e-3b52-4f09-9a6d-2e7f1b508c43", "projectName": "he
 
 These steps run against the canonical work items in `core`. They are written
 against a local-mode project; the same sequence on a Jira-mode project's
-Release goes through the ticket in Jira instead of the admin, and through
+Release goes through the ticket in Jira instead of the work item modal, and through
 `core`'s outbound writer (`canonical-delivery-state.md` REQ-09). A Jira-mode
 Release is abandoned by moving its ticket to the `Abandoned` status, which the
 provisioned workflow offers from every status; `Done` is not offered from
@@ -424,25 +424,26 @@ provisioned workflow offers from every status; `Done` is not offered from
       open the Story, read each criterion with the check's verdict, and
       accept it in its acceptance view, which moves it to `done` (no
       promotion fires, and no release event is published for it)
-- [ ] With a Story still `in-review` on the target project, request a release
-      work item (move it from `proposed` to `in-progress`) → confirm `core`
-      refuses the request and comments on the release naming the outstanding
-      work items
-- [ ] Accept that Story in its acceptance view, retry the release's request
-      (`proposed` →
-      `in-progress`) → confirm `core` publishes the `requested` release event,
-      ScrumMaster triggers `release-candidate`, and a preview link, SHA and
-      build identifier land on the release work item, which then moves to
+- [ ] With a Story still `in-review` whose code Beta runs, create a release in
+      the Tasks view and choose "Request release" in its work item modal →
+      confirm `release-candidate` runs, `core` refuses the cut, comments on the
+      release naming the Story, and moves the release back to `proposed`, and
+      the build ends without a failure
+- [ ] Accept that Story in its acceptance view, request the release again →
+      confirm `release-candidate` cuts it, and a preview link, SHA and build
+      identifier land on the release work item, which then moves to
       `in-review`
-- [ ] Move the release work item to `done` → confirm `core` publishes the
-      `done` release event, the frozen PR merges, and production redeploys the
-      previewed artifact
+- [ ] In the release's work item modal, decide each criterion, confirm the
+      version and approve → confirm the release moves to `done`,
+      `production-promote` passes its checks, the frozen PR merges with a merge
+      commit, production redeploys the previewed artifact, and the annotated
+      version tag is on the merge commit
 - [ ] Move a release work item to `cancelled` instead (in Jira mode, move its
       ticket to `Abandoned`) → confirm the `abandoned` release event fires
       `release-preview-teardown`
 - [ ] For a desktop-lane project (e.g. `hello-desktop`): confirm the release
-      candidate carries a separate `Native build (<status>): <URL>` comment, and that moving
-      its release work item to `done` pushes a `vX.Y.Z` tag and produces a
+      candidate carries a separate `Native build (<status>): <URL>` comment, and that approving
+      its release pushes the `vX.Y.Z` tag and produces a
       GitHub Release with Windows/macOS/Linux installers attached
 
 ---
@@ -574,11 +575,12 @@ End-to-end verification after setup is complete.
 - [ ] Confirm the work item receives a comment with the Beta VM URL and commit SHA
 - [ ] Close the work item: accept a story in the acceptance view on its card,
       or move any other item to `done` → confirm nothing fires (acceptance only)
-- [ ] Create a release work item targeting this project and request it
-      (`proposed` → `in-progress`) → confirm `release-candidate` fires and a
+- [ ] Create a release for this project in the Tasks view and choose "Request
+      release" in its work item modal → confirm `release-candidate` fires and a
       preview link lands on it, after which it is `in-review`
-- [ ] Move the release work item to `done` → confirm `production-promote` fires,
-      the frozen PR merges, and production serves the previewed SHA
+- [ ] Approve the release in its work item modal → confirm `production-promote`
+      fires, the frozen PR merges, production serves the previewed SHA, and the
+      approved version tag is on the merge commit
 
 ---
 
