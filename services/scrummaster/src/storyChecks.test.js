@@ -69,8 +69,9 @@ async function fixed(id) {
   await delivers();
   return newestCheck().id;
 }
-// A stop after each command that `matches`, one at a time: `run` meets the stop,
-// and `resume` is what happens after the restart.
+// Redis has forgotten each command that was published, as it does after a week.
+const forget = () => { for (const key of [...w.redis.keys()]) if (key.startsWith('vertair:idem:publish:')) w.redis.delete(key); };
+// The process has stopped after a command. `resume` is what happens next.
 const restarted = async resume => { assert.equal(w.stopped, true); w.restart(); await resume(); };
 
 // ---------------------------------------------------------------------------
@@ -193,9 +194,11 @@ test('REQ-03: a check that a person cancelled is not made again, and a person\'s
   const due = await delivers();
   assert.equal(w.items.PERSONS.status, 'in-progress');
   w.move(due.data.checkId, 'cancelled');
+  forget();
   await redelivers(due);
   assert.equal(w.items[due.data.checkId].status, 'cancelled');
   assert.equal(w.made('create'), 1);
+  accepted();
 });
 
 test('REQ-03: with a self-delivered story as the marked repair in flight, its check is dispatched at once and an ordinary arrival is held', async t => {
@@ -401,6 +404,29 @@ test('REQ-06: a `fail` creates nothing on a story moved to `in-review`, or once 
   assert.equal(w.parked('S'), null);
 });
 
+test('REQ-06: an older check of a childless story that a person runs again creates nothing', async t => {
+  const first = await checking(t, { children: [] });
+  await turn(first, 'pass', []);
+  await delivers();
+  w.move(first, 'ready');
+  await w.settle();
+  await turn(first);
+  assert.deepEqual([w.items[first].status, fixes().length, w.parked('S')], ['done', 0, null]);
+});
+
+test('REQ-06: a check that a person runs again after its fix subtask was cancelled does not start that subtask again', async t => {
+  const check = await checking(t);
+  await turn(check);
+  const [{ id }] = fixes();
+  w.move(id, 'cancelled');
+  forget();
+  w.move(check, 'ready');
+  await w.settle();
+  await turn(check);
+  assert.deepEqual(fixes().map(fix => [fix.id, fix.status]), [[id, 'cancelled']]);
+  accepted();
+});
+
 test('REQ-06: a `fail` of an item that a person made creates nothing', async t => {
   story(t);
   w.add('PERSONS', { assignee_agent_id: QE, display_name: 'Verify story: S', status: 'ready' });
@@ -449,12 +475,14 @@ test('REQ-07: the child whose declared files the failing proofs name gives the a
 
 test('REQ-07: with no such path, the child that became done last gives the agent', async t => {
   assert.deepEqual(await agentAfter(t, 'GET https://beta.acme.test/services/api/orders answered 500'), ['frontend-agent']);
+  // An address is no path, also for a child that declares the whole repository.
+  assert.deepEqual(await agentAfter(t, 'https://beta.acme.test/orders answered 500', () => { w.items.BACK.writes_files = ['.']; }), ['frontend-agent']);
   assert.deepEqual(await agentAfter(t, 'the list is unsorted', () => { w.move('BACK', 'in-progress'); w.move('BACK', 'done'); }), ['backend-agent']);
 });
 
 test('REQ-07: a child with no pull request, no agent, or an agent that the project may not assign gives none', async t => {
   const arrange = () => {
-    finishedChild('NOPR', { files: ['services/api/'], pullRequest: false });
+    finishedChild('NOPR', { agent: 'frontend-agent', files: ['services/api/'], pullRequest: false });
     finishedChild('PERSON', { agent: null, assignee_user: 'ann', files: ['services/api/'] });
     finishedChild('OLD', { agent: 'devops-agent', files: ['services/api/'] });
   };
