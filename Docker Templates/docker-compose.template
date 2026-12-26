@@ -90,7 +90,7 @@ services:
     # `docker compose up`. After a restart of the host, run `docker compose up -d`:
     # until then the engine does not start, and a verifier reports what needs it
     # as unverifiable. No other project may name the same loop device.
-    build: "../../Docker Templates/engine"
+    build: { context: "../../Docker Templates", dockerfile: Dockerfile-engine }
     entrypoint: ["/usr/local/bin/engine-disk.sh", "/dev/loop7"]
     network_mode: none
     cap_drop: [ALL]
@@ -110,7 +110,7 @@ services:
     # the project's image (Pull Request Verification REQ-08). It is not
     # privileged, and never gets the host's Docker socket, the install's network
     # or this project's .env. Its limits are for everything that runs in it.
-    build: "../../Docker Templates/engine"
+    build: { context: "../../Docker Templates", dockerfile: Dockerfile-engine }
     depends_on:
       engine-disk:
         condition: service_completed_successfully
@@ -124,7 +124,7 @@ services:
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID, SETPCAP, NET_ADMIN]
     security_opt:
-      - "seccomp=../../Docker Templates/engine/seccomp.json"
+      - "seccomp=../../Docker Templates/engine-seccomp.json"
       - apparmor=unconfined
       - systempaths=unconfined
     devices: ["/dev/net/tun:/dev/net/tun"]

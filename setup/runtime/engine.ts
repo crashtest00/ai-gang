@@ -39,7 +39,7 @@ const PRUNE_MS = 5 * 60 * 1000;
 // A container that is still being removed holds its network and volumes.
 const PASSES = 3;
 
-// The engine's disk, as Docker Templates/engine/engine-disk.sh makes it, and
+// The engine's disk, as Docker Templates/engine-disk.sh makes it, and
 // the share of it in use at which the images kept for the next build go.
 const DISK_BYTES = 6442450944;
 const NEARLY_FULL = 0.8;

@@ -122,7 +122,7 @@ test('REQ-08: the engine is not privileged, has no host socket, no network of th
   assert.match(engine, /^ {4}cap_add: \[SETUID, SETGID, SETPCAP, NET_ADMIN\]$/m);
   assert.match(engine, /^ {4}devices: \["\/dev\/net\/tun:\/dev\/net\/tun"\]$/m);
   assert.deepEqual(engine.match(/^ {6}- [\s\S]*?$/gm).filter(line => /seccomp|unconfined/.test(line)).map(line => line.trim()), [
-    '- "seccomp=../../Docker Templates/engine/seccomp.json"', '- apparmor=unconfined', '- systempaths=unconfined',
+    '- "seccomp=../../Docker Templates/engine-seccomp.json"', '- apparmor=unconfined', '- systempaths=unconfined',
   ]);
   assert.deepEqual(engine.slice(engine.indexOf('    volumes:')).split('\n').slice(1, 3).map(line => line.trim()), [
     '- engine-data:/home/rootless/.local/share/docker:nocopy', '- engine-certs:/certs',
@@ -146,7 +146,7 @@ test('REQ-08: the compose template says that a public address of the host must b
 });
 
 test('REQ-08: the seccomp profile refuses by default', () => {
-  const profile = JSON.parse(read(path.join(TEMPLATES, 'engine', 'seccomp.json')));
+  const profile = JSON.parse(read(path.join(TEMPLATES, 'engine-seccomp.json')));
   assert.equal(profile.defaultAction, 'SCMP_ACT_ERRNO');
 });
 
@@ -163,7 +163,7 @@ function entrypoint({ mount = '/dev/loop7 /home/rootless/.local/share/docker ext
     }
     fs.writeFileSync(path.join(dir, 'setpriv'), `#!/bin/sh\necho "setpriv $*" | head -n 1 >> '${dir}/calls'\nwhile [ "$1" != sh ]; do shift; done\nexec "$@"\n`, { mode: 0o755 });
     fs.writeFileSync(path.join(dir, 'dockerd-entrypoint.sh'), `#!/bin/sh\nprintf '%s\\n' "flags $DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS" started >> '${dir}/calls'\n`, { mode: 0o755 });
-    const script = read(path.join(TEMPLATES, 'engine', 'engine-entrypoint.sh'))
+    const script = read(path.join(TEMPLATES, 'engine-entrypoint.sh'))
       .replace('data=/home/rootless/.local/share/docker', `data='${data}'`)
       .replace('/proc/mounts', path.join(dir, 'mounts'))
       .replace('/usr/local/bin/dockerd-entrypoint.sh', path.join(dir, 'dockerd-entrypoint.sh'));
@@ -224,7 +224,7 @@ function diskHelper(dir, { attached = null, room = true } = {}) {
   stub('mkfs.ext4', 'for last; do :; done; printf "id-of-this-disk!" | dd of="$last" bs=1 seek=1128 conv=notrunc 2>/dev/null');
   stub('losetup', `[ $# -gt 1 ] || [ -e '${device}' ]`);
   const image = path.join(dir, 'engine.img');
-  const run = spawnSync('/bin/sh', [path.join(TEMPLATES, 'engine', 'engine-disk.sh'), device, image], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}` } });
+  const run = spawnSync('/bin/sh', [path.join(TEMPLATES, 'engine-disk.sh'), device, image], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}` } });
   return { status: run.status, stderr: run.stderr, calls: read(log).trim().split('\n'), image, device };
 }
 
@@ -279,7 +279,7 @@ function blockOf(text) {
 const dockerfile = name => read(path.join(TEMPLATES, `Dockerfile-${name}.template`));
 
 test('REQ-08: each image template installs the browser, its driver and the engine\'s client as root, outside every home folder', () => {
-  const engineImage = /^FROM (\S+)$/m.exec(read(path.join(TEMPLATES, 'engine', 'Dockerfile')))[1];
+  const engineImage = /^FROM (\S+)$/m.exec(read(path.join(TEMPLATES, 'Dockerfile-engine')))[1];
   assert.match(engineImage, /^docker:[\d.]+-dind-rootless@sha256:[0-9a-f]{64}$/);
   for (const name of ['node', 'python', 'tauri']) {
     const text = dockerfile(name);

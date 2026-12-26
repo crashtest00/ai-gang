@@ -301,7 +301,7 @@ test('REQ-08: an engine that answers only after the runtime has started is clear
 });
 
 test('REQ-08: the runtime and the engine\'s disk helper agree on the disk\'s size', () => {
-  const helper = fs.readFileSync(path.join(SETUP_DIR, '..', 'Docker Templates', 'engine', 'engine-disk.sh'), 'utf8');
+  const helper = fs.readFileSync(path.join(SETUP_DIR, '..', 'Docker Templates', 'engine-disk.sh'), 'utf8');
   const runtime = fs.readFileSync(path.join(SETUP_DIR, 'runtime', 'engine.ts'), 'utf8');
   assert.equal(/^const DISK_BYTES = (\d+);$/m.exec(runtime)[1], /^size=(\d+)$/m.exec(helper)[1]);
 });
