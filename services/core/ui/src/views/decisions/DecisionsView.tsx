@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FilterPanel } from '../../components/FilterPanel';
 import { GateError } from '../../platform/api';
-import { readDecisions, type Decision } from '../../platform/decisions';
+import { decisionLabel, readDecisions, type Decision } from '../../platform/decisions';
 import { refusalText } from '../../platform/library';
 import { readWorkItems } from '../../platform/workItems';
 import { itemHref, type Route } from '../../route';
@@ -116,6 +116,13 @@ export function DecisionsView({ route, go, answers }: { route: DecisionsRoute; g
           {rows.map(({ decision, outcome }) => (
             <li key={decision.id} data-decision={decision.id}>
               <a href={itemHref(decision.id)} className="block rounded-control border border-border bg-surface p-3 text-foreground no-underline hover:border-primary">
+                {decisionLabel(decision) !== null && (
+                  <>
+                    <span className="block text-[13px] font-semibold text-muted-foreground" data-field="decision-number">
+                      {decisionLabel(decision)}
+                    </span>{' '}
+                  </>
+                )}
                 <span className="score-ui block break-words" data-field="question">
                   {decision.display_name}
                 </span>{' '}

@@ -1,5 +1,5 @@
 import { MENU } from './mockDecisions';
-import { namedOption, readOptions, withoutMarkers } from './optionsTable';
+import { namedOption, ownAnswer, readOptions, withoutMarkers } from './optionsTable';
 
 /** Decision Card REQ-05's reading of the options table, REQ-07's reading of an answer, and REQ-04's marker lines. */
 const HEAD = '| # | What happens | Example | Cost |\n|---|---|---|---|\n';
@@ -72,6 +72,19 @@ describe('REQ-07: the option an answer names', () => {
 
   it('reads no option when the table cannot be read', () => {
     expect(namedOption('2', null)).toBeNull();
+  });
+});
+
+describe('REQ-14: an own answer', () => {
+  const options = readOptions(MENU);
+  it('reads the text after the fixed start, and names no option, also when the text starts with a number', () => {
+    expect(ownAnswer('Own answer: 2 containers at most')).toBe('2 containers at most');
+    expect(namedOption('Own answer: 2 containers at most', options)).toBeNull();
+    expect(namedOption('Own answer: option 2', options)).toBeNull();
+  });
+
+  it.each(['2. fits', 'own answer: x', 'Own answer:x', 'My own answer: x'])('reads no own answer from %j', (body) => {
+    expect(ownAnswer(body)).toBeNull();
   });
 });
 

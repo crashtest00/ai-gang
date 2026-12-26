@@ -3,8 +3,9 @@ import type { WorkItemComment, WorkItemDetail } from '../../platform/workItems';
 import type { MockApi } from '../../testing/mockApi';
 
 /**
- * A stand-in for Core's decision routes as Decision Card REQ-01, REQ-02 and REQ-06 state them: the list and its three
- * parameters, the one read, and the answer write with its refusals. It also serves each decision's work item read, whose
+ * A stand-in for Core's decision routes as Decision Card REQ-01, REQ-02, REQ-06, REQ-13 and REQ-14 state them: the list
+ * and its three parameters, the one read with its number, and the answer write, by option or in the person's own words,
+ * with its refusals. It also serves each decision's work item read, whose
  * `decision` and `commentable` follow Work Item Modal REQ-03 and REQ-05. The card and its calls run for real; only Core is replaced.
  */
 export const MENU = [
@@ -39,9 +40,13 @@ export const comment = (id: string, author: string, body: string, created_at = '
   created_at,
 });
 
+/** Core's one series of decision numbers (REQ-13); each decision made here takes the next one. */
+let numbered = 0;
+
 /** An open decision put to alice; `patch` changes any field. */
 export const decision = (id: string, patch: Partial<Decision> = {}): Decision => ({
   id,
+  decisionNumber: ++numbered,
   project: 'alpha',
   type: 'task',
   display_name: `Question ${id}`,
@@ -116,14 +121,19 @@ export function mockDecisions(api: MockApi, seed: Decision[], options: { closedS
     const d = decisions.get(one[1]);
     if (d === undefined) return refuse(404, 'NOT_A_DECISION', 'There is no decision with this id.');
     if (one[2] === undefined) return json(200, d);
-    const body = JSON.parse(String(req.body)) as { option: number; reason?: string };
+    const body = JSON.parse(String(req.body)) as { option?: unknown; reason?: unknown; own?: unknown };
     answers.push({ id: d.id, body });
     if (req.headers.get('X-CSRFToken') === null) return json(403, { error: 'CSRF' });
+    // Exactly one of option and own; own is text that is not blank and not Need more info, and takes no reason (REQ-14).
+    const own = 'own' in body;
+    if (own === 'option' in body || (own && 'reason' in body)) return refuse(400, 'BAD_ANSWER', 'Send exactly one of option and own, and no reason with own.');
+    if (own && (typeof body.own !== 'string' || body.own.trim() === '')) return refuse(400, 'BAD_ANSWER', 'An own answer is text that is not blank.');
+    if (own && (body.own as string).trim().replace(/\s+/g, ' ').toLowerCase() === 'need more info') return refuse(400, 'BAD_ANSWER', 'Choose the Need more info option instead.');
     // Core's order: the person, then the record task, then whether the decision is closed.
     if (d.assignee_user !== api.username) return refuse(403, 'NOT_THE_ASSIGNEE', `Only ${d.assignee_user} can answer this decision.`);
     if (d.recordTask.status !== 'proposed') return refuse(409, 'ALREADY_ANSWERED', 'An answer to this decision was already taken.');
     if (isClosed(d)) return refuse(404, 'DECISION_CLOSED', 'This decision is closed, so it takes no answer.');
-    const text = body.reason === undefined ? String(body.option) : `${body.option}. ${body.reason.trim()}`;
+    const text = own ? `Own answer: ${(body.own as string).trim()}` : body.reason === undefined ? String(body.option) : `${body.option}. ${String(body.reason).trim()}`;
     const next: Decision = {
       ...d,
       outcome: 'answer-taken',

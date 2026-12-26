@@ -42,6 +42,7 @@ const COMMENTS = [
 /** `GET /api/decisions/<id>`, and one row of `GET /api/decisions`. */
 export const CORE_DECISION = {
   ...SHARED,
+  decisionNumber: 1,
   comments: COMMENTS,
   outcome: 'answer-taken' as const,
   answer: { body: COMMENTS[0].body, author: 'alice', createdAt: COMMENTS[0].created_at, relayedBy: 'manager' },

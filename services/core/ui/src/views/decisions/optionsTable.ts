@@ -1,5 +1,5 @@
 // What the card reads from a decision's text: the options table (Decision Card REQ-05), the option an answer names
-// (REQ-07), and the description without its marker lines (REQ-04).
+// (REQ-07) or the own answer it holds (REQ-14), and the description without its marker lines (REQ-04).
 import { EditorState } from '@codemirror/state';
 import { libraryMarkdown } from '../../editor/extensions';
 import { parseTable } from '../../editor/tables';
@@ -53,11 +53,21 @@ export function readOptions(text: string): Option[] | null {
   return options.every((option, i) => option.needMoreInfo === (i === options.length - 1)) ? options : null;
 }
 
+/** The fixed start of an own answer's body (REQ-14), which keeps "2 containers at most" from naming option 2. */
+const OWN = 'Own answer: ';
+
+/** The text of an own answer, without its fixed start, or null when the body is not one. */
+export function ownAnswer(body: string): string | null {
+  return body.startsWith(OWN) ? body.slice(OWN.length) : null;
+}
+
 /**
  * The option an answer's body names, with the reason after it: a whole number at the start, alone or after the word
- * `option`, then at most one separator, as the record task's agent reads it. Null when it names none of `options`.
+ * `option`, then at most one separator, as the record task's agent reads it. Null when it names none of `options`, and
+ * for an own answer, which names no option whatever its text.
  */
 export function namedOption(body: string, options: Option[] | null): { option: Option; reason: string } | null {
+  if (ownAnswer(body) !== null) return null;
   const match = /^\s*(?:option\s+)?(\d+)(?![\w]|[.,]\d)\s*[.:,)-]?\s*/i.exec(body);
   const option = match === null ? undefined : options?.find((o) => o.number === Number(match[1]));
   return option === undefined ? null : { option, reason: body.slice(match![0].length).trimEnd() };

@@ -25,7 +25,9 @@ const card = () =>
 const outcome = () => screen.getByRole('region', { name: 'Outcome' });
 const controls = () => [...document.querySelectorAll<HTMLButtonElement>('[data-option]')];
 const option = (n: number) => document.querySelector<HTMLButtonElement>(`[data-option="${n}"]`)!;
-const box = () => screen.queryByRole('textbox', { name: /Reason/ });
+const box = () => screen.queryByRole('textbox', { name: /^Your words/ });
+const own = () => screen.queryByRole('button', { name: 'None of these: send my own answer' });
+const OWN_HINT = 'Write your answer in the box first.';
 const waitingCount = () => document.querySelector('[data-field="waiting"]')?.textContent;
 
 describe('REQ-04: the card shows the decision', () => {
@@ -160,7 +162,7 @@ describe('REQ-06: one click answers', () => {
   it.each([1, 4])('needs no text for option %i, and sends no reason for a blank box', async (n) => {
     const { core, user } = setup(decision('d1'));
     await card();
-    expect(box()).toHaveAccessibleName('Reason (optional for every option)');
+    expect(box()).toHaveAccessibleName('Your words: a reason for the option you choose, or your own answer');
     await user.type(box()!, '  ');
     await user.click(option(n));
     await waitFor(() => expect(outcome()).toHaveTextContent(`Answer taken: option ${n}.`));
@@ -411,5 +413,114 @@ describe('Work Item Modal REQ-04, with the card', () => {
     core.change('d1', { recordTask: { id: 't', status: 'cancelled', statusSince: '2026-12-22T09:00:00Z' } });
     await user.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(form()).not.toBeNull());
+  });
+});
+
+describe('REQ-13: the number of the decision', () => {
+  it('shows "Decision N" above the description', async () => {
+    setup(decision('d1', { decisionNumber: 42 }));
+    const el = await card();
+    const number = el.querySelector('[data-field="decision-number"]')!;
+    expect(number).toHaveTextContent(/^Decision 42$/);
+    expect(number.compareDocumentPosition(within(el).getByRole('region', { name: 'Description' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows no number, and no "undefined", for a decision from an older Core', async () => {
+    const old = decision('d1');
+    delete old.decisionNumber;
+    setup(old);
+    const el = await card();
+    expect(el.querySelector('[data-field="decision-number"]')).toBeNull();
+    expect(el.textContent).not.toContain('undefined');
+  });
+});
+
+describe("REQ-14: an answer in the person's own words", () => {
+  const TEXT = 'Mark items deleted, and keep the rows';
+
+  it('comes after the last option, is no option row, and is disabled with the line beside it while the box is blank', async () => {
+    const { user } = setup(decision('d1'));
+    await card();
+    expect(controls()).toHaveLength(4);
+    expect(own()).not.toHaveAttribute('data-option');
+    expect(option(4).compareDocumentPosition(own()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(own()).toBeDisabled();
+    expect(own()).toHaveAccessibleDescription(OWN_HINT);
+    await user.type(box()!, '   ');
+    expect(own()).toBeDisabled();
+    await user.type(box()!, 'x');
+    expect(own()).toBeEnabled();
+    expect(screen.queryByText(OWN_HINT)).toBeNull();
+    expect(within(screen.getByRole('group', { name: 'Answer' })).getAllByRole('textbox')).toHaveLength(1);
+  });
+
+  it('sends one request with the text, leaves exactly one comment, and shows the own answer without its fixed start', async () => {
+    const { api, core, user } = setup(decision('d1'));
+    const el = await card();
+    await user.type(box()!, TEXT);
+    await user.dblClick(own()!);
+    await waitFor(() => expect(outcome()).toHaveTextContent('Answer taken: own answer. Waiting to be recorded'));
+    expect(core.answers).toEqual([{ id: 'd1', body: { own: TEXT } }]);
+    expect(api.requests.filter((r) => r.path.endsWith('/answer'))).toHaveLength(1);
+    const comments = within(el).getByRole('region', { name: 'Earlier comments' }).querySelectorAll('[data-comment]');
+    expect([...comments].map((c) => c.textContent)).toEqual([expect.stringContaining(`Own answer: ${TEXT}`)]);
+    expect(outcome().querySelector('[data-field="own-answer"]')).toHaveTextContent(new RegExp(`^${TEXT}$`));
+    expect(outcome()).toHaveTextContent('Record task: ready');
+    expect(outcome()).toHaveFocus();
+  });
+
+  it('disables every control while the request runs, like an option', async () => {
+    const { core, user } = setup(decision('d1'));
+    await card();
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    core.first(async (req) => {
+      if (req.path.endsWith('/answer')) await held;
+      return undefined;
+    });
+    await user.type(box()!, TEXT);
+    await user.click(own()!);
+    expect(controls().map((c) => c.disabled)).toEqual([true, true, true, true]);
+    expect(own()).toBeDisabled();
+    expect(box()).toHaveAttribute('readonly');
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+    release();
+    await waitFor(() => expect(outcome()).toHaveTextContent('Answer taken: own answer.'));
+  });
+
+  it('after a refusal shows the reason, keeps the text, and returns focus to the button', async () => {
+    const { core, user } = setup(decision('d1'));
+    await card();
+    await user.type(box()!, ' need  MORE info ');
+    await user.click(own()!);
+    expect(await screen.findByText(/Choose the Need more info option instead/)).toBeInTheDocument();
+    expect(core.answers).toEqual([{ id: 'd1', body: { own: ' need  MORE info ' } }]);
+    await waitFor(() => expect(own()).toBeEnabled());
+    expect(own()).toHaveFocus();
+    expect(box()).toHaveValue(' need  MORE info ');
+    expect(controls()).toHaveLength(4);
+  });
+
+  it('shows an own answer that starts with a number as an own answer, never as that option, and does not say it comes again', async () => {
+    setup(answered('d1', 'Own answer: 2 containers at most', 'done'));
+    await card();
+    expect(outcome()).toHaveTextContent('Answer taken: own answer. No decision record was written.');
+    expect(outcome()).not.toHaveTextContent('option 2');
+    expect(outcome()).not.toHaveTextContent('Option 2');
+    expect(outcome()).not.toHaveTextContent('will put the decision again');
+    expect(outcome().querySelector('[data-field="own-answer"]')).toHaveTextContent(/^2 containers at most$/);
+  });
+
+  it("shows the record's added option, number and text, once the record exists", async () => {
+    setup(
+      answered('d1', `Own answer: ${TEXT}`, 'done', {
+        status: 'done',
+        outcome: 'recorded',
+        record: { id: 'rec-9', chosenOptionNumber: 5, whatHappens: TEXT, reason: 'no reason given' },
+      }),
+    );
+    await card();
+    expect(outcome().querySelector('[data-field="record"]')).toHaveTextContent(`Option 5: ${TEXT}`);
+    expect(outcome().querySelector('[data-field="answer"]')).toHaveTextContent(TEXT);
   });
 });
