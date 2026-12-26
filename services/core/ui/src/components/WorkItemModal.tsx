@@ -4,6 +4,7 @@ import { refusalText } from '../platform/library';
 import { announceWorkItem, parkedOf, postComment, readWorkItem, type WorkItemComment, type WorkItemDetail } from '../platform/workItems';
 import { ParkedPanel } from './ParkedPanel';
 import { MarkdownView } from './MarkdownView';
+import { sidewaysScroll } from './ui/sidewaysScroll';
 
 /** Everything the modal can focus, for the Tab trap. */
 export const FOCUSABLE = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -58,7 +59,7 @@ function Details({ item }: { item: WorkItemDetail }) {
         </Field>
       </p>
       {item.decision === null && (
-        <section aria-label="Description" className="flex shrink-0 flex-col overflow-x-auto [&_.cm-content]:!px-0 [&_.cm-content]:!pb-2 [&_.cm-content]:!pt-0">
+        <section aria-label="Description" className={`flex shrink-0 flex-col ${sidewaysScroll} [&_.cm-content]:!px-0 [&_.cm-content]:!pb-2 [&_.cm-content]:!pt-0`}>
           {description.trim() === '' ? <p className="m-0 text-muted-foreground">No description.</p> : <MarkdownView text={description} />}
         </section>
       )}

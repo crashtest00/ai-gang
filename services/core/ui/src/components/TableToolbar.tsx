@@ -1,6 +1,7 @@
 import { AlignCenter, AlignLeft, AlignRight, BetweenHorizontalEnd, BetweenHorizontalStart, BetweenVerticalEnd, BetweenVerticalStart, Columns3, Minus, Rows3, Trash2, type LucideIcon } from 'lucide-react';
 import { useRef, type KeyboardEvent, type ReactNode } from 'react';
 import type { TableOp, TableTarget } from '../editor/tables';
+import { sidewaysScroll } from './ui/sidewaysScroll';
 
 const button =
   'flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-control border-0 bg-transparent p-0 text-foreground hover:bg-surface disabled:pointer-events-none disabled:text-muted-foreground disabled:opacity-50 aria-pressed:bg-border';
@@ -70,7 +71,7 @@ export function TableToolbar({
         role="toolbar"
         aria-label="Table"
         data-table-toolbar
-        className="flex h-[36px] shrink-0 items-center overflow-x-auto px-3"
+        className={`flex h-[36px] shrink-0 items-center ${sidewaysScroll} px-3`}
         onKeyDown={key}
         onFocus={(e) => {
           const op = (e.target as HTMLElement).dataset.op as TableOp | undefined;

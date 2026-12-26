@@ -1,6 +1,7 @@
 import { Bold, Italic, Link, List, ListChecks, ListOrdered, Redo2, Strikethrough, Table, Underline, Undo2, type LucideIcon } from 'lucide-react';
 import { askUrl } from '../editor/formatCommands';
 import type { Format } from './formatting';
+import { sidewaysScroll } from './ui/sidewaysScroll';
 
 const button =
   'flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-control border-0 bg-transparent p-0 text-foreground hover:bg-surface disabled:pointer-events-none disabled:text-muted-foreground disabled:opacity-50';
@@ -33,7 +34,7 @@ export function EditToolbar({
 }) {
   return (
     <>
-      <div role="toolbar" aria-label="Editing" className="flex h-[42px] shrink-0 items-center overflow-x-auto px-3">
+      <div role="toolbar" aria-label="Editing" className={`flex h-[42px] shrink-0 items-center ${sidewaysScroll} px-3`}>
         {/* Auto margins centre the group when it fits and collapse to zero when it overflows, so it scrolls from the left edge. */}
         <div className="mx-auto flex shrink-0 items-center gap-1">
         <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={onUndo} className={button}>
