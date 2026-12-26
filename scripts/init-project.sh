@@ -1039,6 +1039,24 @@ if ! grep -Eq '^[[:space:]]*-[[:space:]]+["'"'"']?[^#"'"'"']+:/trees(:[A-Za-z,]+
   fi
 fi
 
+# The image a project is built from needs the user of its verifiers' sessions
+# (Pull Request Verification REQ-11). The build file was copied from a template
+# by hand, so it is not edited: the template's own lines are printed when they
+# are missing. A build file with no `vertair` user runs no runtime.
+if [[ -f "$PROJECT_DIR/Dockerfile" ]] \
+  && grep -Eq '^[[:space:]]*USER[[:space:]]+vertair' "$PROJECT_DIR/Dockerfile" \
+  && ! grep -Eq '^[^#]*/etc/sudoers\.d/verifier' "$PROJECT_DIR/Dockerfile"; then
+  verifier_template="Dockerfile-node.template"
+  if grep -Eq '^[^#]*rustup' "$PROJECT_DIR/Dockerfile"; then verifier_template="Dockerfile-tauri.template"; fi
+  {
+    echo "  ** $PROJECT_DIR/Dockerfile lacks the user \`verifier\`. Every verifier of this project fails"
+    echo "     with verifier_user_unavailable until you add these lines before the last \`USER vertair\`,"
+    echo "     build the image again and recreate the container:"
+    echo ""
+    sed -n "/^# The user of a verifier's session/,/^\$/p" "$REPO_ROOT/Docker Templates/$verifier_template"
+  } >&2
+fi
+
 if [[ ! -f "$PROJECT_DIR/.env" ]]; then
   # This file holds the Claude credential and the GitHub PAT, so it is
   # readable only by its owner — the same rule the platform's own derived

@@ -53,6 +53,28 @@ WORKDIR /workspace
 # COPY --chown=vertair:vertair requirements.txt ./
 # RUN pip install --no-cache-dir -r requirements.txt
 
+# The user of a verifier's session. The runtime starts it through the one rule
+# below, and it has no rule of its own. The runtime's user joins the verifier's
+# group, never the reverse, and its home lets other users pass, to reach the
+# transcript folder.
+# scripts/init-project.sh prints these lines for a project that lacks them.
+RUN if command -v apk > /dev/null; then \
+        apk add --no-cache sudo \
+        && addgroup -S verifier \
+        && adduser -S -D -H -s /bin/sh -G verifier verifier \
+        && addgroup vertair verifier; \
+    else \
+        apt-get update \
+        && apt-get install -y --no-install-recommends sudo \
+        && rm -rf /var/lib/apt/lists/* \
+        && useradd --system --user-group --no-create-home --shell /bin/sh verifier \
+        && usermod -aG verifier vertair; \
+    fi \
+    && chmod 0711 /home/vertair \
+    && printf '%s\n' 'Defaults>verifier !env_reset' 'vertair ALL=(verifier) NOPASSWD: ALL' > /etc/sudoers.d/verifier \
+    && chmod 0440 /etc/sudoers.d/verifier \
+    && visudo -c
+
 # Switch to non-root user
 USER vertair
 
