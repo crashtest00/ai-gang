@@ -72,6 +72,8 @@ async function serve(answer) {
     });
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  // `npm test` also runs this file by itself, with no test that would end it.
+  server.unref();
   servers.push(server);
   return `http://127.0.0.1:${server.address().port}`;
 }
