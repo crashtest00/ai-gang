@@ -1,0 +1,9 @@
+.git
+.env
+node_modules
+docker-compose*.yml
+test
+
+# The container takes its settings from env_file in docker-compose.yml, and the
+# image's npm ci installs its own dependencies: a local .env or node_modules
+# never enters the image.
