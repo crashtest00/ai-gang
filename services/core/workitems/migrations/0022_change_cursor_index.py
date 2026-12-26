@@ -9,9 +9,6 @@ the A2A tables the same index; this does it for the nine work item tables, in
 the same way.
 
 Schema only: no row is written. Going back drops the nine indexes.
-
-``workitems/models.py`` does not declare these indexes yet. Until each model's
-``Meta.indexes`` names the one below, ``makemigrations`` proposes removing it.
 """
 
 from django.db import migrations, models

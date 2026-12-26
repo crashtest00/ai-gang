@@ -86,6 +86,7 @@ class WorkItem(models.Model):
     class Meta:
         db_table = 'work_item'
         indexes = [
+            models.Index(fields=['change_xid'], name='idx_work_item_change'),
             models.Index(fields=['project', 'status'], name='idx_work_item_project_status'),
             models.Index(fields=['parent'], name='idx_work_item_parent',
                          condition=models.Q(parent__isnull=False)),
@@ -138,6 +139,7 @@ class WorkItemStoryDetail(models.Model):
 
     class Meta:
         db_table = 'work_item_story_detail'
+        indexes = [models.Index(fields=['change_xid'], name='idx_wi_story_detail_change')]
 
     def __str__(self) -> str:
         return f'story detail for {self.work_item_id}'
@@ -168,6 +170,7 @@ class WorkItemReleaseDetail(models.Model):
 
     class Meta:
         db_table = 'work_item_release_detail'
+        indexes = [models.Index(fields=['change_xid'], name='idx_wi_release_detail_change')]
 
     def __str__(self) -> str:
         return f'release detail for {self.work_item_id}'
@@ -194,6 +197,7 @@ class WorkItemLink(models.Model):
     class Meta:
         db_table = 'work_item_link'
         indexes = [
+            models.Index(fields=['change_xid'], name='idx_work_item_link_change'),
             models.Index(fields=['from_work_item', 'link_type'], name='idx_work_item_link_from'),
             models.Index(fields=['to_work_item', 'link_type'], name='idx_work_item_link_to'),
         ]
@@ -235,6 +239,7 @@ class WorkItemHistory(models.Model):
     class Meta:
         db_table = 'work_item_history'
         indexes = [
+            models.Index(fields=['change_xid'], name='idx_wi_history_change'),
             models.Index(fields=['work_item', 'occurred_at'], name='idx_work_item_history_item'),
         ]
 
@@ -268,6 +273,7 @@ class WorkItemArtifact(models.Model):
     class Meta:
         db_table = 'work_item_artifact'
         indexes = [
+            models.Index(fields=['change_xid'], name='idx_wi_artifact_change'),
             models.Index(fields=['work_item'], name='idx_work_item_artifact_item'),
             # canonical-delivery-state.md REQ-02 — the reverse lookup. V4's
             # only index on this table is by `work_item`, which answers
@@ -331,6 +337,7 @@ class WorkItemSpecificationLink(models.Model):
     class Meta:
         db_table = 'work_item_specification_link'
         indexes = [
+            models.Index(fields=['change_xid'], name='idx_wi_spec_link_change'),
             # Backs the REQ-06 forward query: enumerate every work item
             # recording a given (artifact id, requirement id) pair.
             models.Index(fields=['artifact', 'requirement_id'], name='idx_wi_spec_link_artifact_req'),
@@ -373,6 +380,7 @@ class WorkItemArtifactLink(models.Model):
         db_table = 'work_item_artifact_link'
         ordering = ['position']
         indexes = [
+            models.Index(fields=['change_xid'], name='idx_wi_artifact_link_change'),
             models.Index(fields=['work_item', 'position'], name='idx_wi_artifact_link_item'),
         ]
         constraints = [
@@ -414,6 +422,7 @@ class WorkItemComment(models.Model):
     class Meta:
         db_table = 'work_item_comment'
         indexes = [
+            models.Index(fields=['change_xid'], name='idx_wi_comment_change'),
             models.Index(fields=['work_item', 'created_at'], name='idx_work_item_comment_item'),
         ]
 
