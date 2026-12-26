@@ -199,8 +199,12 @@ async function commentReleaseTriggerFailed(job, ref, messageId, err) {
   }
 }
 
-// A release work item reached `done`, the single production-approval gate:
-// promote the exact SHA that was previewed. `ref` is `{ workItemId, project }`
+// A release work item reached `done`: start production-promote. In a project
+// where Core records status, only a person's approval in the work item modal
+// moves a release to `done`, and the job checks that approval and ships the
+// candidate that Core recorded. In a project with an external tracker, the move
+// of the release ticket to Done starts it, and the job ships the candidate
+// passed here. `ref` is `{ workItemId, project }`
 // — dispatchConsumer.js resolves every release event to a canonical work item
 // before calling in, and logs as unresolved any it cannot. The second
 // argument carries the release event envelope's `messageId`, which keys the
@@ -225,22 +229,25 @@ async function handleDone(ref, { messageId } = {}) {
     () => jenkins.triggerProductionPromote({ workItemId }, project, candidateSha));
 }
 
-// A release work item's request (a local Release's `proposed` -> `in-progress`
-// move; a Jira Release's creation) was validated. The
-// beta-queue-clean check runs in Django BEFORE this event is ever published
-// (store.py's transition_status), so there is nothing left to re-check here —
-// an event reaching this handler at all already means the queue was clean.
+// A release work item was requested: start release-candidate. In a project
+// where Core records status, the request is the release's `proposed` ->
+// `in-progress` move, and it checks nothing about the queue. The job pins the
+// commit that Beta runs, and Core applies the gate to what that candidate
+// contains when the job reports the cut. In a project with an external tracker,
+// the request is the release ticket's creation, and the gate runs at the
+// request, before this event is published. Either way, nothing is checked here.
 async function handleReleaseRequested(ref, { messageId } = {}) {
   const { workItemId, project } = ref;
 
   console.log(`[handler] Release requested: ${workItemId}`);
   await runReleaseTrigger('release-candidate', ref, messageId,
     () => jenkins.triggerReleaseCandidate({ workItemId }, project));
-  console.log(`[handler] Release ${workItemId} — queue already validated by Django, triggered release-candidate for ${project}`);
+  console.log(`[handler] Release ${workItemId} — triggered release-candidate for ${project}`);
 }
 
-// A release work item reached `cancelled`. Tears down its preview container
-// so it doesn't outlive the release.
+// A release work item reached `cancelled`: start release-preview-teardown,
+// which tears down its preview container, closes its release/<sha> -> prod
+// pull request and deletes its branch, so none of them outlives the release.
 async function handleReleaseAbandoned(ref, { messageId } = {}) {
   const { workItemId, project } = ref;
 
