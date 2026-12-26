@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { createElement } from 'react';
 import { vi } from 'vitest';
 import App from '../App';
-import type { Acceptance } from '../platform/acceptance';
+import type { Acceptance, AcceptanceRecord, AcceptanceWrite } from '../platform/acceptance';
 import type { DocumentStatus, Listing, TreeEntry } from '../platform/library';
 import type { SearchAnswer } from '../platform/search';
 import type { WorkItem, WorkItemComment, WorkItemDetail } from '../platform/workItems';
@@ -32,7 +32,10 @@ export interface MockOptions {
   /** What `GET /api/work-items/<id>` adds to a listed item (Work Item Modal REQ-03), by id; the default is a plain item, commentable, with no comments and the null that Core sends for no description. */
   details?: Record<string, Partial<Pick<WorkItemDetail, 'description' | 'comments' | 'decision' | 'commentable'>>>;
   unmerged?: Record<string, number>;
-  /** What `GET /api/work-items/<id>/acceptance` answers (Story Acceptance REQ-07), by id; an item with none answers 404, as one that is not a story does. */
+  /**
+   * What `GET /api/work-items/<id>/acceptance` answers (Story Acceptance REQ-07), by id; an item with none answers 404, as one that
+   * is not a story does. `POST` to the same path writes a record against it (REQ-03), as below.
+   */
   acceptance?: Record<string, Acceptance>;
   /** The answer to `GET /api/search` (Universal Search), or a function of the searched text that gives it; three empty groups when none is given. */
   search?: SearchAnswer | ((q: string) => SearchAnswer);
@@ -83,6 +86,10 @@ export function mockApi(options: MockOptions = {}) {
   const resumes: string[] = [];
   /** The work items, copied so that a Resume changes this mock's items and never the test's own array. */
   const workItems: WorkItem[] = [...(options.workItems ?? [])];
+  /** Each story's acceptance, copied so that a write changes this mock's answer and never the test's own. */
+  const acceptances: Record<string, Acceptance> = { ...(options.acceptance ?? {}) };
+  /** The bodies of the acceptance writes that Core answered 201, in order, with the item's id. */
+  const acceptanceWrites: { id: string; body: AcceptanceWrite }[] = [];
 
   function tree(repo: string): TreeEntry[] {
     const root: TreeEntry[] = [];
@@ -151,11 +158,44 @@ export function mockApi(options: MockOptions = {}) {
     }
     // A story's acceptance: the answer the test gave for the item, read only; anything else is 404, as Core answers for an item that is not a story.
     const acceptance = /^\/api\/work-items\/([^/?]+)\/acceptance$/.exec(path);
+    // A write checks the story is in review and the read's review id is current, then stores the record, moves the story to `done`
+    // or, with a rejected entry, to `in-progress`, and answers 201 with the record (REQ-03). A test scripts any other refusal with `on`.
     if (acceptance) {
-      const found = options.acceptance?.[decodeURIComponent(acceptance[1])];
-      if (found === undefined) return { status: 404, body: { error: 'no such story' } };
-      if (method !== 'GET') return { status: 405, body: { error: 'GET only.' } };
-      return { status: 200, body: found };
+      const id = decodeURIComponent(acceptance[1]);
+      const found = acceptances[id];
+      if (found === undefined) return { status: 404, body: { error: 'not-found', message: 'No such story.' } };
+      if (method === 'GET') return { status: 200, body: found };
+      if (method !== 'POST') return { status: 405, body: { error: 'GET or POST only.' } };
+      const body = JSON.parse(String(req.body)) as AcceptanceWrite;
+      if (found.status !== 'in-review' || body.reviewId !== found.reviewId)
+        return { status: 409, body: { error: 'conflict', message: 'The story is no longer in review as you saw it.' } };
+      acceptanceWrites.push({ id, body });
+      const rejected = body.entries.some((e) => e.decision === 'rejected');
+      const next = rejected ? 'in-progress' : 'done';
+      const record: AcceptanceRecord = {
+        id: `rec${acceptanceWrites.length}`,
+        workItemId: id,
+        projectId: workItems.find((i) => i.id === id)?.project ?? '',
+        outcome: rejected ? 'rejected' : 'accepted',
+        acceptedBy: username,
+        recordedAt: '2026-12-26T10:00:00Z',
+        deploymentId: body.deploymentId,
+        revision: found.deployment?.revision ?? null,
+        buildIdentifier: found.deployment?.build ?? null,
+        betaUrl: found.deployment?.betaUrl ?? null,
+        checkId: body.checkId,
+        verdict: found.check?.verdict ?? null,
+        verdictAt: body.verdictAt,
+        reviewId: body.reviewId,
+        entries: body.entries.map((e) => {
+          const c = found.criteria.find((x) => x.criterion === e.criterion);
+          return { position: c?.position ?? 0, criterion: e.criterion, decision: e.decision, note: e.note ?? null, acceptedRisk: e.acceptedRisk ?? null, verifierVerdict: c?.verdict ?? null };
+        }),
+      };
+      acceptances[id] = { ...found, status: next, canAccept: false, reason: 'The story is not in review.', records: [record, ...found.records] };
+      const index = workItems.findIndex((i) => i.id === id);
+      if (index >= 0) workItems[index] = { ...workItems[index], status: next };
+      return { status: 201, body: record };
     }
     const one = /^\/api\/work-items\/([^/?]+)(\/comments)?$/.exec(path);
     if (one) {
@@ -258,6 +298,11 @@ export function mockApi(options: MockOptions = {}) {
     },
     unmerged,
     resumes,
+    acceptanceWrites,
+    /** Replaces a story's acceptance, as Core's would change behind the page: the next read gives it. */
+    setAcceptance(id: string, a: Acceptance) {
+      acceptances[id] = a;
+    },
     /** Answers matching calls with `fn`'s answer before the default handling; return undefined to pass. */
     on(fn: Override) {
       overrides.push(fn);

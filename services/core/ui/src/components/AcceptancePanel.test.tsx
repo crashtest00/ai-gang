@@ -87,11 +87,12 @@ test('a row per criterion, each with its verdict and proof, in order', async () 
   expect(within(shown[0]).getByText('Pass')).toHaveAttribute('data-field', 'verdict');
   expect(within(shown[0]).getByText('The login test passed.')).toHaveAttribute('data-field', 'proof');
   expect(api.requests.filter((r) => r.path === '/api/work-items/s1/acceptance')).toHaveLength(1);
-  // The overall verdict links to the check in the modal; the section has no controls in this release.
+  // The overall verdict links to the check in the modal; each row offers three choices, none chosen in advance, and no text field yet.
   expect(within(s).getByRole('link', { name: 'Pass' })).toHaveAttribute('href', expect.stringContaining('item=chk1'));
-  expect(within(s).queryAllByRole('button')).toHaveLength(0);
-  expect(within(s).queryAllByRole('radio')).toHaveLength(0);
+  expect(within(s).getAllByRole('radio')).toHaveLength(12);
+  for (const r of within(s).getAllByRole('radio')) expect(r).not.toBeChecked();
   expect(within(s).queryAllByRole('textbox')).toHaveLength(0);
+  expect(within(s).getByRole('button', { name: 'Accept story' })).toBeDisabled();
 });
 
 test('a criterion with no verdict says "Not checked"', async () => {
@@ -154,6 +155,8 @@ test('an account that may not accept sees the rows, no controls, and the reason'
   expect(rows(s)).toHaveLength(4);
   expect(within(s).getByText('Your account is not one that may accept stories in this project.')).toHaveAttribute('data-field', 'reason');
   expect(within(s).queryAllByRole('button')).toHaveLength(0);
+  expect(within(s).queryAllByRole('radio')).toHaveLength(0);
+  expect(within(s).queryAllByRole('textbox')).toHaveLength(0);
 });
 
 test('a javascript: address is shown as text, never as a link', async () => {
