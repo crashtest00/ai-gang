@@ -51,8 +51,8 @@ Each project lives entirely on its own droplet. There is no shared CI/CD infrast
 │ Django/core — the canonical work record                      │
 │  - Work items created / updated                              │
 │  - ScrumMaster reads core’s events, routes work to dev agents│
-│  - Human creates a Release work item → ScrumMaster → Jenkins │
-│  - Human moves the Release to done → ScrumMaster → Jenkins   │
+│  - Human requests a Release → ScrumMaster → Jenkins          │
+│  - Human approves the Release → ScrumMaster → Jenkins        │
 │  Jira is optional, off for a new project. Where one is in    │
 │  Jira mode, core — never ScrumMaster — is its only client.   │
 └─────────────────┬──────────────────────────────────────────┬─┘
@@ -60,7 +60,7 @@ Each project lives entirely on its own droplet. There is no shared CI/CD infrast
                   ↓                                          ↓
 ┌─────────────────────────────────┐   ┌────────────────────────────────────┐
 │ GitHub                          │   │ Project Droplet — Jenkins          │
-│  - Branch created per ticket    │   │  - release-candidate: pins beta's  │
+│  - Branch created per ticket    │   │  - release-candidate: pins Beta's  │
 │  - Agent commits code           │   │    SHA, cuts release/<sha>, opens  │
 │  - PR opened → triggers Jenkins │   │    the frozen PR, deploys preview  │
 └────────────────┬────────────────┘   │  - production-promote: merges the │
@@ -364,24 +364,22 @@ see The Full Lifecycle and Production Promotion below for the full flow.
      promotion.
 
 7. CUTTING A RELEASE (batched, deliberate)
-   - When enough has accumulated on beta, a human creates a Release work
-     item in `core` (Target Project required) and requests it: a local
-     Release moves `proposed` → `in-progress` (in Jira mode the ticket's
-     creation is the request, and `core` pushes In Progress)
-   - `core` confirms beta's queue is clean and publishes the release event;
-     ScrumMaster then triggers the release-candidate Jenkins job with the
-     Release's canonical work item id
-   - Jenkins pins beta's SHA, cuts release/<sha>, opens the frozen
+   - When enough has accumulated on beta, a human creates a release in
+     Vertair's Tasks view and chooses "Request release" in its work item
+     modal: the release moves `proposed` → `in-progress`
+   - ScrumMaster triggers the release-candidate Jenkins job, which pins the
+     commit that Beta runs and asks `core` to cut it; `core` applies the gate
+     to what the candidate contains
+   - On a cut, Jenkins cuts release/<sha>, opens the frozen
      release/<sha> → prod PR, deploys a private SHA-pinned preview to the
-     Beta VM, and reports the preview link back to `core`, which records it
-     on the Release (a local Release it also moves to `in-review`; release-mode-parity.md
-     REQ-09, REQ-13)
+     Beta VM, and reports it back to `core`; the release moves to `in-review`
+   - See Production Promotion section below
 
-8. PROMOTION TO PRODUCTION (Release ticket Done — the only approval gate)
-   - Human opens the preview, reviews the exact candidate that would ship
-   - Human moves the Release ticket to Done
-   - Jenkins merges the frozen PR and redeploys that exact already-built
-     artifact to production — never rebuilding
+8. PROMOTION TO PRODUCTION (the person's approval)
+   - Human opens the release in its work item modal, reviews the preview,
+     decides each criterion and approves; the release moves to `done`
+   - Jenkins checks the approval, merges the frozen PR, redeploys that exact
+     already-built artifact to production — never rebuilding — and tags it
    - See Production Promotion section below
 ```
 
@@ -397,7 +395,7 @@ dev        ← integration branch; a merge here promotes to beta and deploys
   └── bugfix/GANG-99-fix-login         ← bug fixes same pattern
   └── chore/GANG-7-deps-update         ← maintenance work
 
-release/<sha>  ← cut from beta's HEAD when a Release ticket is created;
+release/<sha>  ← cut from the commit Beta runs when a Release is requested;
                  frozen — never receives further commits; deleted once
                  its PR merges to prod
 ```
@@ -415,9 +413,9 @@ canonical Release work item's release event, not by any branch event:
 |---|---|---|---|
 | PR opened/updated against `dev` | Install, Test, Build, then queue auto-merge to `dev` | GitHub merges once the build's status lands; work item stays as it is | No tracker write; `pipeline_retry` names the promoted pull requests and carries the failing stage and the end of the build log, `core` resolves them and comments, ScrumMaster redispatches with both in the agent's prompt |
 | Push to `dev` (the merge above) | Delete the merged branch, Install, Test, Build, then promote to beta + deploy | Publishes a canonical event naming the promoted pull requests; `core` comments the Beta URL + SHA and moves each resolved subtask of a story to Done, and any other resolved work item to In Review; a story moves to In Review only when its story check passes on Beta | No tracker write; `pipeline_retry` names the promoted pull requests and carries the failing stage and the end of the build log, `core` resolves them and comments, ScrumMaster redispatches with both in the agent's prompt |
-| Release requested (`release-candidate` job) | Pin SHA, cut `release/<sha>`, open frozen PR, deploy preview | Comment preview link + SHA on the Release work item in `core` | Comment failure on the Release work item |
+| Release requested (`release-candidate` job) | Pin the commit Beta runs, ask `core` to cut it, cut `release/<sha>`, open frozen PR, deploy preview | Comment preview link + SHA on the Release work item in `core`; a refused cut ends the build without a failure, and `core` comments what blocks | Comment failure on the Release work item |
 | Release abandoned (`release-preview-teardown` job) | Tear down preview, close the frozen PR into `prod`, delete `release/<sha>` | Nothing is left mergeable | Job fails; re-run it |
-| Release → done (`production-promote` job) | Merge frozen PR, redeploy same artifact, teardown preview | Comment confirmation on the Release work item | Comment failure naming the failed stage and the PR's actual state; a re-run completes the remaining stages |
+| Release → done (`production-promote` job) | Check the approval and the candidate, merge frozen PR, redeploy same artifact, tag, teardown preview | Comment confirmation on the Release work item | A failed check stops before the merge and comments the values that differ; any other failure comments the failed stage; a re-run continues after the last completed step |
 
 Nothing here re-tests: the dev pipeline is the only quality gate. What
 reaches the Beta VM, the preview, and production is exactly the artifact
@@ -429,41 +427,27 @@ that passed there — built once, never rebuilt.
 
 ### Release Promotion (beta → release/<sha> → prod)
 
-The release promotion flow:
+The release promotion flow is stated once, in `setup/JenkinsConfig.md` §6 ("beta → release candidate" and "Release reaches `done` → production"). In short, for a project where Core records status:
 
-1. Human creates a Release work item in `core` (Target Project required) once
-   enough has landed on beta, and requests it: a local Release moves
-   `proposed` → `in-progress` (Jira mode: `core` pushes In Progress)
-2. `core` confirms beta's queue is clean and publishes the release event;
-   ScrumMaster triggers Jenkins' `release-candidate` job, which pins
-   beta's HEAD as the candidate SHA, cuts `release/<sha>`, opens the
-   `release/<sha> → prod` PR, and deploys a private SHA-pinned preview to
-   the Beta VM — the report back to `core` records the link on the Release work
-   item (a local Release it also moves to `in-review`)
-3. Human opens the preview, reviews the exact candidate, and moves the
-   Release work item to **done**
-4. Jenkins' `production-promote` job merges the frozen PR with a merge
-   commit, never a squash, so `prod` keeps `dev`'s history, its tree equals
-   the candidate, and the next `release/<sha> → prod` PR merges without
-   conflict. It reads the PR's state first and skips a merge that already
-   happened, so a re-run after a later stage failed completes the rest. It
-   then redeploys that same already-built artifact to production, never
-   rebuilding
+1. A person creates a release in Vertair's Tasks view and chooses "Request release" in its work item modal. The release goes from `proposed` to `in-progress`.
+2. `release-candidate` pins the commit that Beta runs (`refs/vertair/beta-deployed`, or the tip of `beta` when that ref does not exist) and sends `core` the facts of the cut. `core` applies the gate to what the candidate contains and answers `cut`, `refused` or `not-requested`. A refused release goes back to `proposed`, with one comment that names what blocks. On a cut, the job opens the `release/<sha> → prod` PR, deploys the preview and reports the candidate. The release goes to `in-review`.
+3. The person opens the release in the work item modal, looks at the preview, decides each criterion, edits the notes, confirms or changes the version, and approves. This moves the release to `done`. Nothing else can move a release to `done`: not the Django admin, a command, an agent or a route. A person who does not accept the release cancels it.
+4. `production-promote` checks the approval and the candidate before it changes anything, merges the frozen PR with a merge commit, redeploys the candidate's existing artifact without a new build, and places an annotated tag with the approved version on the merge commit. A failed check stops the job before the merge, with a comment on the release. The person cancels the release and requests a new one. No person merges the pull request by hand.
 
-No test gate is applied at promotion time — the dev pipeline already
-validated this exact artifact. Production promotion is a deliberate human
-decision, executed entirely through `core`'s work items; the frozen PR stays open and
-mergeable the whole time in case a human wants to inspect or merge it
-manually instead.
+**What the approval check does not protect.** The pipeline's one code host credential serves a project's own builds and the `production-promote` job alike. A project's build could therefore merge into `prod`, or push a tag, without an approval. The job's checks make sure that Vertair's own release flow ships only what a person approved. They do not guard the credential.
+
+No test gate is applied at promotion time — the dev pipeline already validated this exact artifact.
+
+A project with an external tracker keeps its flow: the gate stays at the request, a move of the release ticket to Done starts the promotion, no approval is recorded, and only a desktop project is tagged, with the next patch number as a lightweight tag on the candidate.
 
 ### Reference Point for Rollback
 
 `release/<sha>` (kept around after merge, not deleted) is the reference
 point for rollback — it names the exact commit that shipped, with a PR
-history showing exactly what it contained. A separate version-tag scheme is
-not needed for the hosted web/server lane; desktop production builds are
-tagged separately for GitHub Releases distribution — see
-`/agent-docs/DESKTOP_HANDBOOK_v1.md`.
+history showing exactly what it contained. Every project where Core records
+status also gets an annotated tag with the approved version on the merge
+commit, web and desktop alike. In a desktop project, that tag starts the
+GitHub Releases distribution — see `/agent-docs/DESKTOP_HANDBOOK_v1.md`.
 
 ---
 
@@ -488,8 +472,8 @@ git revert <bad-commit-hash>
 git push origin beta
 ```
 
-Then create a new Release work item as usual. Its candidate SHA will
-include the revert; review the preview, move it to done, and
+Once Beta runs the revert, create and request a new release as usual. Its
+candidate will include the revert; review the preview, approve it, and
 `production-promote` ships the reverted state — no manual Jenkins step,
 no direct push to `prod`.
 
