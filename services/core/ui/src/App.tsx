@@ -175,7 +175,6 @@ export default function App() {
             has a base width of zero and grows into the room left, and the spacer takes no part. */}
         <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 bg-inverse px-4 py-2 text-on-inverse md:flex-nowrap md:gap-x-6 md:px-6">
           <span className="score-subheading shrink-0">Vertair</span>
-          {/* BLOCKED 3db23ce5-939a-546f-9ad3-f5a5002129f3 This button's required name "Search" collides with the ontology view's own submit button: five tests in views/ontology/OntologyView.test.tsx call screen.getByRole('button', { name: 'Search' }) and now find two. That file is outside this track's allowed files. */}
           <button
             ref={searchButton}
             type="button"
