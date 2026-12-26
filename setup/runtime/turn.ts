@@ -4,7 +4,8 @@
 //
 // Where a turn works (setup/runtime/checkout.ts): a writer's turn runs in its
 // thread's own working tree (setup/runtime/trees.ts), and a verifier's in a
-// snapshot of the checkout, with no remote and no repository credential.
+// snapshot of the checkout, with no remote and no repository credential, as a
+// user of its own (setup/runtime/verifier-user.ts).
 //
 // What a turn reads and writes is its own (Concurrent Sessions REQ-04 to
 // REQ-06): its dispatch directory holds its skills and the record of its
@@ -41,6 +42,9 @@ import { openTree, ports, TreeHeld, turnStarted } from './trees.ts';
 import type { Tree } from './trees.ts';
 import { launchWithSkills, sessionCommand } from './launch.ts';
 import type { Launch } from './launch.ts';
+import {
+  checkVerifierUser, closeWriterTranscripts, commandEnv, removeLeftTurnFiles, shareDispatch, VERIFIER_USER, verifierPrefix, VerifierUserUnavailable,
+} from './verifier-user.ts';
 
 const require = createRequire(import.meta.url);
 const snapshots = require('../dispatch-snapshot.js');
@@ -71,15 +75,31 @@ const START = [
 // output streams to close.
 const CLOSE_WAIT_MS = 2000;
 
-// The command that signals a PM Agent's session as the agent's own user
-// (services/pm-agents/Dockerfile's sudo rule for it): this runtime's user may
-// not signal that user's processes.
+// The command that signals a session of another user as that user
+// (services/pm-agents/Dockerfile's sudo rule for it, and the project image's
+// for the verifier's user): this runtime's user may not signal its processes.
 const KILL_AS_USER = '/bin/kill';
 const runFile = promisify(execFile);
 
-function signalAsSessionUser(user: string) {
+// The user a turn's session runs as when it is not this runtime's own: a PM
+// Agent's, reached through the launcher, or the verifier's, reached by sudo
+// alone. The verifier's is recorded with the turn. A turn with no record of a
+// user ran as this runtime's, or, where there is a launcher, as its agent.
+interface SessionUser { name: string; launcher: string }
+
+function sessionUser(user: string | undefined, agentId: string | undefined): SessionUser | null {
+  if (user) return { name: user, launcher: '' };
+  const launcher = process.env.VERTAIR_SESSION_LAUNCHER || '';
+  return launcher && agentId ? { name: agentId, launcher } : null;
+}
+
+// A command as the verifier's user is readable by any verifier that runs, so
+// it is not given this process's environment.
+const envFor = (user: SessionUser) => (user.launcher ? process.env : commandEnv());
+
+function signalAsSessionUser(user: SessionUser) {
   return async (pids: number[], signal: SignalName) => {
-    await runFile('sudo', ['-n', '-u', user, '--', KILL_AS_USER, `-${signal.slice(3)}`, ...pids.map(String)], { timeout: 5000 });
+    await runFile('sudo', ['-n', '-u', user.name, '--', KILL_AS_USER, `-${signal.slice(3)}`, ...pids.map(String)], { timeout: 5000, env: envFor(user) });
   };
 }
 
@@ -87,16 +107,17 @@ function signalAsSessionUser(user: string) {
 // VERTAIR_COMMONS_DIR every process of its turn inherits. The process tree
 // cannot find these once the turn's root is gone: a process in a session of
 // its own is then re-parented away from the turn. Another user's environment
-// is unreadable, so a PM Agent's processes are looked for as the agent's
-// user, through the launcher, with the image's BusyBox tools.
+// is unreadable, so another user's processes are looked for as that user, with
+// tools that BusyBox and Debian both have.
 const FIND_AS_USER = [
   'for file in /proc/[0-9]*/environ; do',
+  '  [ -r "$file" ] || continue',
   '  { tr "\\0" "\\n" < "$file"; } 2>/dev/null | grep -qxF -- "$1" && echo "$file"',
   'done',
   'exit 0',
 ].join('\n');
 
-async function processesOf(dispatchDir: string, agentId: string | undefined, launcher: string): Promise<number[]> {
+async function processesOf(dispatchDir: string, user: SessionUser | null): Promise<number[]> {
   const variable = `VERTAIR_COMMONS_DIR=${path.join(dispatchDir, 'commons')}`;
   const found: number[] = [];
   for (const name of fs.readdirSync('/proc')) {
@@ -105,11 +126,12 @@ async function processesOf(dispatchDir: string, agentId: string | undefined, lau
       if (fs.readFileSync(`/proc/${name}/environ`, 'utf8').split('\0').includes(variable)) found.push(Number(name));
     } catch { /* gone, or another user's */ }
   }
-  if (launcher && agentId) {
-    const { stdout } = await runFile('sudo', ['-n', '-u', agentId, '--', launcher, 'sh', '-c', FIND_AS_USER, 'sh', variable], {
+  if (user) {
+    const through = user.launcher ? [user.launcher] : [];
+    const { stdout } = await runFile('sudo', ['-n', '-u', user.name, '--', ...through, 'sh', '-c', FIND_AS_USER, 'sh', variable], {
       timeout: 5000,
       // The search itself is no process of the turn.
-      env: { ...process.env, VERTAIR_COMMONS_DIR: path.dirname(dispatchDir) },
+      env: { ...envFor(user), VERTAIR_COMMONS_DIR: path.dirname(dispatchDir) },
     });
     for (const match of stdout.matchAll(/^\/proc\/(\d+)\//gm)) if (!found.includes(Number(match[1]))) found.push(Number(match[1]));
   }
@@ -118,18 +140,17 @@ async function processesOf(dispatchDir: string, agentId: string | undefined, lau
 
 // Ends every process of a turn: those in its root's tree, when `rootPid` is
 // given, then any the tree no longer reaches.
-async function endProcesses(rootPid: number | null, dispatchDir: string, agentId: string | undefined, graceMs: number): Promise<KillResult> {
-  const launcher = process.env.VERTAIR_SESSION_LAUNCHER || '';
-  const options = { graceMs, signalAs: launcher && agentId ? signalAsSessionUser(agentId) : undefined };
+async function endProcesses(rootPid: number | null, dispatchDir: string, user: SessionUser | null, graceMs: number): Promise<KillResult> {
+  const options = { graceMs, signalAs: user ? signalAsSessionUser(user) : undefined };
   const started = Date.now();
   let found = 0;
-  let pids = rootPid === null ? await processesOf(dispatchDir, agentId, launcher) : [rootPid];
+  let pids = rootPid === null ? await processesOf(dispatchDir, user) : [rootPid];
   while (pids.length) {
     const ends = await Promise.all(pids.map(pid => killTree(pid, options)));
     found += Math.max(...ends.map(end => end.found));
     const survivors = [...new Set(ends.flatMap(end => end.survivors))];
     if (survivors.length) return { confirmed: false, found, survivors, elapsedMs: Date.now() - started };
-    pids = await processesOf(dispatchDir, agentId, launcher);
+    pids = await processesOf(dispatchDir, user);
   }
   return { confirmed: true, found, survivors: [], elapsedMs: Date.now() - started };
 }
@@ -143,9 +164,9 @@ const walkFailed = (err: any): Left => ({ survivors: [], reason: `the process wa
 // Ends what a turn in a project container left running once its harness had
 // ended: any process of its dispatch directory, and, for a writer, any other
 // of its working tree. Null when none is left.
-async function endRest(dispatchDir: string, tree: Tree | null, spec: TurnSpec): Promise<Left | null> {
+async function endRest(dispatchDir: string, tree: Tree | null, spec: TurnSpec, user: SessionUser | null): Promise<Left | null> {
   try {
-    const end = await endProcesses(null, dispatchDir, spec.launch.agentId, spec.graceMs);
+    const end = await endProcesses(null, dispatchDir, user, spec.graceMs);
     if (!end.confirmed) return unended(end.survivors);
     let found = end.found;
     for (let pids = tree?.processes() ?? []; pids.length; pids = tree!.processes()) {
@@ -164,17 +185,19 @@ async function endRest(dispatchDir: string, tree: Tree | null, spec: TurnSpec): 
 // Ends what is left of a turn whose runtime is gone, for the start-up sweep
 // (pruneSnapshotRoot in setup/dispatch-snapshot.js). The recorded root is
 // signalled only while the process id still names the process that wrote the
-// record.
+// record. A verifier's files are removed as its user, before the sweep removes
+// the rest.
 export async function endLeftTurn(
-  left: { dispatchDir: string; agentId?: string; threadId?: string; root: { pid: number; start: string } | null },
+  left: { dispatchDir: string; agentId?: string; threadId?: string; user?: string; root: { pid: number; start: string } | null },
   graceMs: number,
 ): Promise<KillResult> {
   const running = left.root !== null && snapshots.processStart(left.root.pid) === left.root.start;
-  const end = await endProcesses(running ? left.root!.pid : null, left.dispatchDir, left.agentId, graceMs);
+  const end = await endProcesses(running ? left.root!.pid : null, left.dispatchDir, sessionUser(left.user, left.agentId), graceMs);
   if (end.found) {
     console.log(`[runtime] Thread ${left.threadId ?? 'unknown'} had a turn left running by an earlier runtime: `
       + `${end.found} processes found, ${end.survivors.length} still running after ${end.elapsedMs} ms`);
   }
+  if (end.confirmed && left.user) await removeLeftTurnFiles(left.dispatchDir, left.threadId);
   return end;
 }
 
@@ -271,6 +294,8 @@ export function runTurn(spec: TurnSpec): Turn {
     let port: number | null = null;
     let workTree: Tree | null = null;
     let verified: Snapshot | null = null;
+    let verifierGroup = 0;
+    const user = sessionUser(role.kind === 'verifier' ? VERIFIER_USER : undefined, spec.launch.agentId);
     // Set when the turn's processes could not be confirmed ended: its files
     // then stay as they are.
     let left: Left | null = null;
@@ -281,6 +306,7 @@ export function runTurn(spec: TurnSpec): Turn {
         if (port === null) return { outcome: 'failed', reason: 'port_unavailable', diagnostic: 'no port from 20000 to 20999 is free', output: '' };
       }
       let snapshot: any;
+      let credentials: string | null = null;
       try {
         if (cancelled) return cancelledResult();
         if (role.kind === 'writer') {
@@ -293,9 +319,10 @@ export function runTurn(spec: TurnSpec): Turn {
         }
         if (role.kind === 'verifier') {
           try {
-            verified = await makeSnapshot(role.dir, spec.threadId, spec.launch.pin);
+            verifierGroup = await checkVerifierUser();
+            verified = await makeSnapshot(role.dir, spec.threadId, spec.launch.pin, verifierGroup);
           } catch (err: any) {
-            return { outcome: 'failed', reason: 'checkout_snapshot_failed', diagnostic: err.message, output: '' };
+            return { outcome: 'failed', reason: err instanceof VerifierUserUnavailable ? 'verifier_user_unavailable' : 'checkout_snapshot_failed', diagnostic: err.message, output: '' };
           }
           if (cancelled) return cancelledResult();
         }
@@ -304,9 +331,15 @@ export function runTurn(spec: TurnSpec): Turn {
         try {
           snapshot = snapshots.createSnapshot({ skills: spec.launch.skills, tree: workTree?.dir });
           overNow = turnStarted(snapshot.commonsDir);
-          command = sessionCommand(launchWithSkills(spec.launch, snapshot), launcher);
-          rootRecord = snapshots.recordTurn(snapshot, { agentId: spec.launch.agentId, threadId: spec.threadId, outputFile: spec.outputFile });
+          command = sessionCommand(launchWithSkills(spec.launch, snapshot), launcher, verified ? verifierPrefix(verified.home, snapshots.sessionEnv(snapshot).PATH) : []);
+          rootRecord = snapshots.recordTurn(snapshot, { agentId: spec.launch.agentId, threadId: spec.threadId, outputFile: spec.outputFile, user: verified ? VERIFIER_USER : undefined });
           if (launcher) shareSnapshotWithSession(snapshot);
+          if (verified) {
+            // The turn's root writes this file. Made here, it is shared for
+            // reading with the rest.
+            fs.writeFileSync(rootRecord, '');
+            credentials = shareDispatch(snapshot, spec.launch.agentId, verifierGroup);
+          }
         } catch (err: any) {
           if (snapshot) { try { snapshots.removeSnapshot(snapshot); } catch { /* best effort */ } }
           snapshot = undefined;
@@ -341,14 +374,15 @@ export function runTurn(spec: TurnSpec): Turn {
           ...snapshots.sessionEnv(snapshot),
         };
         // REQ-12: a verifier cannot push.
-        if (role.kind === 'verifier') env = verifierEnv(env);
+        if (verified) env = { ...verifierEnv(env), VERTAIR_MEMORY_TOKEN_DIR: credentials as string };
+        if (workTree) closeWriterTranscripts(workTree.dir);
         const cwd = workTree?.dir ?? verified?.dir;
         console.log(
           `[runtime] Starting a turn on ${spec.threadId} as ${spec.launch.agentId}, model ${spec.launch.model}, `
           + `tools ${spec.launch.tools.join(', ') || 'none'}, skills ${spec.launch.skills.join(', ') || 'none'}`
           + `${spec.launch.maxSteps ? `, at most ${spec.launch.maxSteps} steps` : ''}`
           + (workTree ? `, as a writer in the working tree ${workTree.dir}` : '')
-          + (verified ? `, as a verifier in a snapshot at ${verified.commit}` : '')
+          + (verified ? `, as a verifier in a snapshot at ${verified.commit}, as the user ${VERIFIER_USER}` : '')
           + (launcher ? `, as that agent's own user through ${launcher}` : ''),
         );
         const ran = await new Promise<{ result: TurnResult; left: Left | null }>(resolve => {
@@ -388,7 +422,7 @@ export function runTurn(spec: TurnSpec): Turn {
           const endWith = (what: string, resultOf: () => TurnResult) => {
             if (ended || ending || pid === undefined) return;
             ending = true;
-            endProcesses(pid, snapshot.dispatchDir, spec.launch.agentId, spec.graceMs).then(async (k: KillResult) => {
+            endProcesses(pid, snapshot.dispatchDir, user, spec.graceMs).then(async (k: KillResult) => {
               if (!k.confirmed) {
                 console.error(`[runtime] The ${what} turn on ${spec.threadId} still has processes ${k.survivors.join(', ')} `
                   + `after ${k.elapsedMs} ms; their end cannot be confirmed`);
@@ -503,7 +537,7 @@ export function runTurn(spec: TurnSpec): Turn {
         // In a project container the turn's working files outlive it or are
         // shared, so nothing it started may outlive it either.
         if (!left && role.kind !== 'none') {
-          left = await endRest(snapshot.dispatchDir, workTree, spec);
+          left = await endRest(snapshot.dispatchDir, workTree, spec, user);
           if (left) console.error(`[runtime] The turn on ${spec.threadId} has ended, but ${left.reason}`);
         }
         return ran.result;
@@ -511,6 +545,10 @@ export function runTurn(spec: TurnSpec): Turn {
         // With processes that may still run, the directory and its record
         // stay for the next start-up's sweep to end them.
         overNow();
+        if (verified && !left) {
+          await verified.remove(snapshot?.dispatchDir);
+          verified = null;
+        }
         if (snapshot && !left) {
           try { snapshots.removeSnapshot(snapshot); } catch (err: any) {
             console.error(`[runtime] Could not remove snapshot ${snapshot.dispatchDir}: ${err.message}`);
@@ -519,7 +557,6 @@ export function runTurn(spec: TurnSpec): Turn {
       }
     } finally {
       if (port !== null && !left) ports.giveBack(port);
-      if (verified && !left) verified.remove();
       if (workTree) {
         if (left) workTree.hold(left.survivors, left.reason);
         else await workTree.release();

@@ -476,14 +476,15 @@ function removeSnapshot(snapshot) {
 }
 
 /**
- * Record, before the turn starts, whose it is: the agent, the thread and the
- * step's output file. Returns the file the turn's root process writes its own
+ * Record, before the turn starts, whose it is: the agent, the thread, the
+ * step's output file and `user`, the user its session runs as when that is not
+ * the runtime's own. Returns the file the turn's root process writes its own
  * process id, start time and process session to as it starts
  * (setup/runtime/turn.ts), so no root runs without its record. Both files sit
  * beside the snapshotted entries, outside the content hash.
  */
-function recordTurn(snapshot, { agentId, threadId, outputFile }) {
-  fs.writeFileSync(path.join(snapshot.dispatchDir, 'turn.json'), `${JSON.stringify({ agentId, threadId, outputFile })}\n`);
+function recordTurn(snapshot, { agentId, threadId, outputFile, user }) {
+  fs.writeFileSync(path.join(snapshot.dispatchDir, 'turn.json'), `${JSON.stringify({ agentId, threadId, outputFile, user })}\n`);
   return path.join(snapshot.dispatchDir, 'turn.root');
 }
 
@@ -510,7 +511,7 @@ function readTurn(dispatchDir) {
  *
  *   - its owner, the runtime its name records, is alive: it is left alone,
  *     whether its session is running or it is still being filled;
- *   - its owner is gone: `endTurn({ dispatchDir, agentId, threadId, root })`
+ *   - its owner is gone: `endTurn({ dispatchDir, agentId, threadId, user, root })`
  *     ends what is left of its turn, which can outlive its runtime, and
  *     answers `{ confirmed, survivors }`. The directory is removed once that
  *     end is confirmed, and is otherwise left and reported in `kept`.

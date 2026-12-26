@@ -156,6 +156,9 @@ export function cancelHome() {
   fs.writeFileSync(path.join(home.bin, HARNESS_COMMAND), HARNESS, { mode: 0o755 });
   home.harness = path.join(home.bin, HARNESS_COMMAND);
   home.of = kind => home.calls().filter(c => c.kind === kind);
+  // Stands in for sudo and a verifier's user: runs the command after `--` as
+  // the test's own user, whose group is then the verifier's.
+  fs.writeFileSync(path.join(home.bin, 'sudo'), '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n', { mode: 0o755 });
   return home;
 }
 
