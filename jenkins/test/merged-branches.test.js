@@ -557,7 +557,9 @@ test('S13: nothing else in the pipeline deletes branches (REQ-02/branch-deleters
   visit(path.join(ROOT, 'jenkins'));
   visit(path.join(ROOT, 'setup', 'Jenkinsfile.template'));
   assert.deepEqual(found.sort(),
-    ['jenkins/jenkins.yaml', 'jenkins/scripts/close-release-pr.sh', 'jenkins/scripts/merged-branches.sh']);
-  const yaml = fs.readFileSync(path.join(ROOT, 'jenkins', 'jenkins.yaml'), 'utf8');
-  assert.deepEqual(yaml.match(/--delete-branch\S*/g), ['--delete-branch=false'], 'the release job keeps its branch');
+    ['jenkins/scripts/close-release-pr.sh', 'jenkins/scripts/merged-branches.sh', 'jenkins/scripts/release-promote.sh']);
+  const promote = fs.readFileSync(path.join(ROOT, 'jenkins', 'scripts', 'release-promote.sh'), 'utf8');
+  const merges = promote.split('\n').filter(line => line.includes('gh pr merge'));
+  assert.deepEqual(merges.map(line => line.match(/--delete-branch\S*/g)), [['--delete-branch=false'], ['--delete-branch=false']],
+    'both merges of the production job keep the release branch');
 });
