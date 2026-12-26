@@ -679,8 +679,35 @@ def test_req11_the_command_starts_the_first_kind_only_and_prints_each_open_story
     assert '5 open stories evaluated.' in printed
 
     again = evaluate_command()
-    assert len(events()) == 1 and story_gate.STARTED in again
+    assert len(events()) == 1 and story_gate.NO_CHECK in again
     assert statuses() == before
+
+
+def test_req11_an_event_with_no_check_says_so_and_is_not_written_again(gate):
+    story, _ = delivered_story()
+    [event] = events(story)
+
+    result = story_gate.evaluate(story)
+
+    assert result == story_gate.NO_CHECK
+    assert 'replay the event with services/scrummaster/scripts/redis-streams-replay.js' in result
+    assert events(story) == [event]
+
+
+def test_req11_an_event_whose_check_exists_was_started_before(gate):
+    story, _ = delivered_story()
+    start_check(story)
+
+    assert story_gate.evaluate(story) == story_gate.STARTED
+    assert len(events(story)) == 1
+
+
+def test_req11_an_event_whose_check_the_admin_marked_deleted_was_started_before(gate):
+    story, _ = delivered_story()
+    store.mark_work_item_deleted(start_check(story), actor='admin')
+
+    assert story_gate.evaluate(story) == story_gate.STARTED
+    assert len(events(story)) == 1
 
 
 def test_req11_the_command_skips_a_project_with_an_external_tracker(gate):

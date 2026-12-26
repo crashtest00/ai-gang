@@ -301,15 +301,16 @@ async function park(story, check, reason, { checks, fixes }) {
 // message ids, so this only spares each check of the project the command.
 const reported = new Set();
 
-// The reason that gateway.js gave on the check when its last turn failed, or
-// null.
+// The reason that gateway.js gave on the check when its last turn failed, and
+// the diagnostic that it gave below the reason (null when it gave none). Null
+// when no turn failed.
 function failureReason(check) {
   const { statusRows } = require('./verifications');
   const ready = statusRows(check).filter(({ new_value: value }) => value === 'ready').at(-1);
   const since = ready ? Date.parse(ready.occurred_at) : 0;
   for (const { body } of (check.comments || []).filter(({ created_at: at }) => Date.parse(at) > since).reverse()) {
-    const failure = /^\[[^\]\n]*\] Execution failed for this task[^\n]*\n\nReason: ([\s\S]*?)(?:\n\nDiagnostic: [\s\S]*)?\nTicket: /.exec(body || '');
-    if (failure) return failure[1];
+    const failure = /^\[[^\]\n]*\] Execution failed for this task[^\n]*\n\nReason: ([\s\S]*?)(?:\n\nDiagnostic: ([\s\S]*?))?\nTicket: /.exec(body || '');
+    if (failure) return { reason: failure[1], diagnostic: failure[2] === undefined || failure[2] === '' ? null : failure[2] };
   }
   return null;
 }
@@ -321,10 +322,11 @@ async function reportWithoutVerdict(check, { storyId }, { isOverTime }) {
   if (reported.has(key)) return;
   const story = await readFull(storyId);
   if (!story || !isOpenStory(story) || await isExternal(story.project)) return;
-  const reason = isOverTime ? null : failureReason(check);
+  const failure = isOverTime ? null : failureReason(check);
   await comment(story, `story-check:${key}:no-verdict`, [
-    `The story check ${check.id} ended without a verdict${reason === null ? `: ${isOverTime ? 'it had neither a verdict nor a failure for 60 minutes' : 'its turn failed'}.` : '. The reason of the failed turn:'}`,
-    ...(reason === null ? [] : quoted(reason)),
+    `The story check ${check.id} ended without a verdict${failure === null ? `: ${isOverTime ? 'it had neither a verdict nor a failure for 60 minutes' : 'its turn failed'}.` : '. The reason of the failed turn:'}`,
+    ...(failure === null ? [] : quoted(failure.reason)),
+    ...(failure === null || failure.diagnostic === null ? [] : ['Its diagnostic:', ...quoted(failure.diagnostic)]),
     'The story keeps its status. To run the check again, move it to `ready`. Or move the story by hand to `in-review`, then accept it in the acceptance view on its card. That overrides the check.',
   ]);
   reported.add(key);

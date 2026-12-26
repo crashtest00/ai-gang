@@ -674,6 +674,40 @@ test('REQ-09: a check that failed without a verdict gives one comment on the sto
   assert.deepEqual([w.items.S.status, fixes().length, w.parked('S')], ['in-progress', 0, null]);
 });
 
+// A verifier's failed turn as gateway.js receives it, with a diagnostic when
+// one is given. `w.report` gives a reason alone.
+const { _dispatchGatewayOperation: dispatchGatewayOperation } = require('./gateway');
+let failedTurns = 0;
+async function failsWith(id, reason, diagnostic) {
+  failedTurns += 1;
+  await dispatchGatewayOperation({
+    kind: 'task_status', project: PROJECT, messageId: `failed-turn-${failedTurns}`, taskId: id, contextId: 'ctx', correlationId: w.sentTo(id).at(-1).envelopeId,
+    payload: { status: 'failed', ticket_key: id, agent_name: QE, reason, ...(diagnostic === undefined ? {} : { diagnostic }) },
+  }, PROJECT);
+  await w.settle();
+}
+async function endsWithFailure(t, reason, diagnostic) {
+  const check = await checking(t);
+  w.offset += 3 * MINUTE;
+  w.startTurn(check);
+  w.endTurn(check);
+  await failsWith(check, reason, diagnostic);
+  await w.check(6 * MINUTE);
+  assert.equal(ended().length, 1);
+  return ended()[0];
+}
+
+test('REQ-09: a failed turn with a diagnostic quotes the diagnostic below the reason', async t => {
+  const body = await endsWithFailure(t, 'handler_error', 'the verifier exited with code 1\nno verdict was recorded');
+  assert.match(body, /The reason of the failed turn:\n```\nhandler_error\n```\nIts diagnostic:\n```\nthe verifier exited with code 1\nno verdict was recorded\n```\n/);
+});
+
+test('REQ-09: a failed turn with a reason alone quotes the reason and no diagnostic', async t => {
+  const body = await endsWithFailure(t, 'handler_error');
+  assert.match(body, /The reason of the failed turn:\n```\nhandler_error\n```\n/);
+  assert.doesNotMatch(body, /diagnostic/i);
+});
+
 test('REQ-09: a check with neither a verdict nor a failure for 60 minutes gives the same comment with that reason', async t => {
   const check = await checking(t);
   w.startTurn(check);
