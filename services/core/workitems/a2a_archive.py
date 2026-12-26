@@ -82,15 +82,13 @@ def archive_targets() -> list[dict[str, str]]:
 
 
 def _is_non_a2a_gateway_branch(envelope: dict[str, Any]) -> bool:
-    """The five branches ``dispatchGatewayOperation``
+    """The four branches ``dispatchGatewayOperation``
     (``services/scrummaster/src/gateway.js``) routes away from
     ``handleA2ASubmission``, tested the same way and in the same order (§4,
     "v5.2's gateway relay branch is not A2A content")."""
     if envelope.get('kind') == Kind.TASK_STATUS:
         return True
     payload = envelope.get('payload') or {}
-    if payload.get('operation') == 'materializeDecomposition':
-        return True
     if payload.get('type') == 'beta_deployed':
         return True
     if payload.get('type') == 'pipeline_retry':

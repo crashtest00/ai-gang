@@ -746,33 +746,13 @@ test('Delivery Monitoring REQ-06/REQ-08: the mark, the head commit and the branc
 test('V5.2 REQ-07: beta_deployed is a routing-table entry alone — no second checker and no change to the validator', () => {
   const source = fs.readFileSync(path.join(__dirname, 'a2a-validate.js'), 'utf8');
   const definitionIds = [...source.matchAll(/^\s*id: '([^']+)',$/gm)].map(m => m[1]);
-  assert.deepEqual(definitionIds, ['materializeDecomposition', 'beta_deployed', 'pipeline_retry', 'late_branch_push', 'a2a_submission'],
+  assert.deepEqual(definitionIds, ['beta_deployed', 'pipeline_retry', 'late_branch_push', 'a2a_submission'],
     'in the order gateway.js dispatchGatewayOperation tests them');
   // `validateGatewayPayload` and `definitionFor` are the whole dispatch: the
   // new type added no branch to either.
   assert.match(source, /const definition = definitionFor\(payload\);\n\s*const errors = \[\];\n\s*definition\.check\(payload, errors\);/,
     'the validator still asks the table and nothing else');
   assert.doesNotMatch(source, /beta_deployed[\s\S]{0,40}function/, 'no checker function of its own');
-});
-
-test('REQ-07: materializeDecomposition — an action outside REQ-01\'s set, validated by its definition alone', async () => {
-  const ok = await publish({
-    operation: 'materializeDecomposition',
-    parentWorkItemId: 'a-canonical-parent-work-item-id',
-    subtasks: [{ id: 'sub-1', displayName: 'Backend Agent: do it', agent: 'backend-agent' }],
-  });
-  assert.equal(ok.code, 0, ok.stderr);
-  assert.equal(await client.xLen(STREAM), 1);
-
-  const noParent = await publish({ operation: 'materializeDecomposition', subtasks: [] });
-  assert.notEqual(noParent.code, 0);
-  assert.match(noParent.stderr, /parentWorkItemId must be a non-empty string for the "materializeDecomposition" operation/);
-
-  const noSubtasks = await publish({ operation: 'materializeDecomposition', parentWorkItemId: 'a-canonical-parent-work-item-id' });
-  assert.notEqual(noSubtasks.code, 0);
-  assert.match(noSubtasks.stderr, /subtasks must be an array for the "materializeDecomposition" operation/);
-
-  assert.equal(await client.xLen(STREAM), 1, 'only the well-formed one reached the stream');
 });
 
 test('REQ-07: one checker, two entry points — both require the same validator and nothing else checks', () => {

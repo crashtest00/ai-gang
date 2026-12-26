@@ -30,11 +30,7 @@
  *   { state, message: { taskId, contextId, ... }, artifacts?: [...] }
  * taskId/contextId for the transport envelope come from that message —
  * never from agent-supplied top-level fields, so an agent cannot misroute a
- * submission by writing a different id at the top level. The
- * ticket_key/parent_ticket_key/parentWorkItemId fallbacks below exist only for
- * the operations that define their own structured-data contract outside A2A
- * Message shape: materializeDecomposition, whose id field is the parent work
- * item's canonical id (v5.1 REQ-06).
+ * submission by writing a different id at the top level.
  *
  * Jenkins' three messages, `pipeline_retry`, `beta_deployed` and
  * `late_branch_push`, name no work item at all: they carry pull requests, and
@@ -109,7 +105,7 @@ async function main() {
   const envelope = buildEnvelope({
     kind: KIND.GATEWAY_OPERATION,
     project,
-    taskId: payload.message?.taskId || payload.parent_ticket_key || payload.parentWorkItemId || null,
+    taskId: payload.message?.taskId || null,
     contextId: payload.message?.contextId || null,
     payload,
   });

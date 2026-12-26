@@ -360,14 +360,6 @@ test('REQ-04: a session whose submission throws while it is handled is not re-pr
   assert.deepEqual(w.flight('A').reports, [{ id: report.messageId, silent: false }]);
 });
 
-test('REQ-04: a session that sent a decomposition is not re-prompted', async t => {
-  const w = await running(t, { agent: 'refinement-agent' });
-  await deliver({ kind: 'gateway_operation', project: PROJECT, messageId: nextId(), taskId: null, payload: { operation: 'materializeDecomposition', parentWorkItemId: 'A', requestingAgentId: 'refinement-agent', subtasks: [] } }).catch(() => {});
-  assert.equal(w.flight('A').submitted, true);
-  await endsSilent(w, 'A');
-  assert.equal(w.sentTo('A').length, 1);
-});
-
 for (const status of ['failed', 'interrupted', 'retries_exhausted']) {
   test(`REQ-04: a session reported ${status} is not re-prompted`, async t => {
     const w = await running(t);

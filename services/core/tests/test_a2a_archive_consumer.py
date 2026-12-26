@@ -414,8 +414,6 @@ def test_the_four_non_a2a_gateway_branches_are_acknowledged_and_never_stored(a2a
     entries = [
         gateway_envelope(task_id, {'type': 'beta_deployed', 'sha': 'abc', 'message': message()}),
         gateway_envelope(task_id, {'type': 'pipeline_retry', 'build_url': 'u', 'message': message()}),
-        gateway_envelope(task_id, {'operation': 'materializeDecomposition', 'parentWorkItemId': task_id,
-                                   'subtasks': [], 'message': message()}),
         gateway_envelope(task_id, {'status': 'completed', 'message': message()}, kind=Kind.TASK_STATUS,
                          context_id=task_id),
     ]
