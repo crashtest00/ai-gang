@@ -684,7 +684,9 @@ class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
     def get_queryset(self, request):
         # Every row, deleted ones included: `DeletedFilter` decides what the
         # list shows, and a deleted item's page must still open.
-        return WorkItem.all_objects.get_queryset().select_related('assignee_user')
+        queryset = WorkItem.all_objects.get_queryset()
+        ordering = self.get_ordering(request)
+        return queryset.order_by(*ordering) if ordering else queryset
 
     def has_change_permission(self, request, obj=None):
         # A deleted item's page opens read-only, with its history and comments.
