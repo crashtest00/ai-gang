@@ -22,6 +22,7 @@ from workitems.models import (
     BetaDeploymentRecord, OutboxEvent, WorkItem, WorkItemReleaseDetail, WorkItemStoryDetail,
 )
 
+from tests.acceptance_support import accept
 from tests.jira_fixture import permissive_jira, posted_comment_texts, requests_to  # noqa: F401 - a pytest fixture
 from tests.test_admin import _admin_client, _work_item_form
 from tests.test_expected_status import _sessions_waiting_on_a_lock
@@ -162,7 +163,7 @@ def test_req03_the_request_itself_has_no_gate_and_the_cut_reads_the_status_of_th
     story = make_story('Checkout', status='in-review', pr=1)
     release = requested()
     assert status(release) == 'in-progress', 'a story at in-review does not refuse the request'
-    move(story, 'done')
+    accept(story)
     assert cut(release, 1) == CUT
 
     release = requested()
@@ -183,7 +184,7 @@ def test_req03_a_second_refused_request_leaves_a_second_comment_and_a_repeated_t
     first, second = comments(release)
     assert first.body == second.body and first.source_message_id != second.source_message_id
 
-    move(story, 'done')
+    accept(story)
     move(release, 'in-progress')
     assert cut(release, 1) == CUT
     assert len(comments(release)) == 2 and release_kinds(release) == ['requested'] * 3
@@ -469,8 +470,8 @@ def test_req05_deleted_items_are_left_out_and_their_code_stays_visible(clean_db)
 def test_req05_the_list_does_not_depend_on_the_deployment_reports(clean_db):
     story = make_story('Checkout', status='in-progress')
     make('Subtask', parent=story, pr=1)
-    report(1)
-    move(story, 'in-review', 'done')
+    accept(story)
+    report(1)  # after the acceptance, whose record would otherwise keep the report from its deletion below
     with_report = released(1)['contents']
     assert BetaDeploymentRecord.objects.count() == 1
     BetaDeploymentRecord.objects.all().delete()
