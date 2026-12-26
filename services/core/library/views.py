@@ -20,7 +20,7 @@ REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
                                       person (REQ-24; Governing PRD Link REQ-05)
   POST /api/merge                     Merge to main (REQ-16, REQ-17)
 
-``library/urls.py`` routes six more groups, each listed in its own module:
+``library/urls.py`` routes seven more groups, each listed in its own module:
 
   /api/semantics/...                  the relays to Memory: the graph query, the
                                       vocabulary and the assertion reads
@@ -44,6 +44,9 @@ REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
                                       REQ-09; ``library.decisions`` lists them)
   /api/chat/sessions...               the six chat routes (Chat Panel REQ-02;
                                       ``library.chat`` lists them)
+  GET  /api/search                    decisions, work items and documents by the
+                                      words they hold (Universal Search REQ-05;
+                                      ``library.search``)
 
 ``<ref>`` is an artifact id or ``git/<repo>/<path>``. Every call needs a
 person's session (``library.auth``) except the merge, which an agent token

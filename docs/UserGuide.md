@@ -598,6 +598,30 @@ Running it a second time on an unchanged folder changes nothing: no commit and n
 
 ---
 
+## Searching in Vertair
+
+The **Search** button is in the header of every view, directly after the product name.
+Type 2 to 200 characters and submit them.
+
+The search finds words, not meaning.
+A result holds every word you typed, in any order, and a word also matches inside a longer word.
+Upper and lower case do not matter for the letters A to Z. Every other character, such as `é` or `%`, matches only itself.
+
+This is what it searches:
+
+| Kind of record | What is searched |
+|---|---|
+| Decisions and work items | The id, the external key, the name, the description, a story's fields, and the comments |
+| Documents in the library's repositories | The document's id, its path, and its text, including saved changes that are not merged yet |
+| Documents outside the repositories, such as uploaded files | The document's id and its file name only, not its text |
+
+The results come in three groups: decisions, work items and documents.
+A group shows its first 20 results and the number of all its matches. Add a word to narrow a long list.
+
+The search does not cover agents' session transcripts and messages, chats, prototypes, ontology nodes, history or administration records.
+
+---
+
 ## Connecting VS Code (Optional)
 
 If you want to develop interactively inside the container:
