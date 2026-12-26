@@ -270,7 +270,7 @@ test('no job names a host path; every script a job runs is mounted where the job
     }
   }
   assert.deepEqual([...used].sort(), ['checkout-project.sh', 'close-release-pr.sh', 'disk-usage-sweep.js', 'prune-docker-cache.js',
-    'prune-workspaces.js', 'publish-rebuild-failure.js', 'tag-desktop-release.sh', 'trigger-native-build.sh']);
+    'prune-workspaces.js', 'publish-rebuild-failure.js', 'release-cut.sh', 'tag-desktop-release.sh', 'trigger-native-build.sh']);
   for (const file of used) assert.ok(fs.existsSync(path.join(JENKINS_DIR, 'scripts', file)), file);
 });
 
@@ -284,6 +284,47 @@ test('both release jobs clone into their own workspace with the github-token cre
     assert.equal(checkout.length, 1, name);
     assert.equal(checkout[0].path[0], p.stages[0], `${name} clones in its first stage`);
   }
+});
+
+test('release-candidate runs one build at a time, and the limit is in the job itself (Release in Vertair REQ-03)', async () => {
+  const job = (await renderedJobs()).jobs.find((j) => j.name === 'release-candidate');
+  const outsideThePipeline = job.xml.replace(/<script>[\s\S]*?<\/script>/, '');
+  assert.match(outsideThePipeline,
+    /<properties>[\s\S]*<disableConcurrentBuilds>\s*<abortPrevious>false<\/abortPrevious>\s*<\/disableConcurrentBuilds>[\s\S]*<\/properties>/);
+});
+
+test('release-candidate asks Core first, and pushes only after the answer (Release in Vertair REQ-03)', async () => {
+  const p = pipelineOf(await renderedJobs(), 'release-candidate');
+  const text = (stage) => p.sh.filter((s) => s.path[0] === stage).map(shText);
+  assert.deepEqual(p.stages.slice(0, 2), ['Pin candidate SHA', 'Cut release/<sha> and open the frozen PR']);
+  assert.deepEqual(text(p.stages[0]), [
+    '/opt/vertair/jenkins/scripts/checkout-project.sh "$PROJECT_NAME" origin/beta "$PROJECT_DIR"',
+    '/opt/vertair/jenkins/scripts/release-cut.sh cut "$WORK_ITEM_ID"',
+  ]);
+  assert.deepEqual(text(p.stages[1]), [
+    '/opt/vertair/jenkins/scripts/release-cut.sh open-pr "$WORK_ITEM_ID" "$CANDIDATE_SHA"',
+  ]);
+  for (const step of p.sh) assert.doesNotMatch(shText(step), /git push|gh pr create/);
+});
+
+test('every stage after the first, the preview included, runs only on the decision "cut" (Release in Vertair REQ-03)', async () => {
+  const p = pipelineOf(await renderedJobs(), 'release-candidate');
+  const stages = p.script.split(/\bstage\('/).slice(1);
+  assert.equal(stages.length, p.stages.length);
+  assert.ok(p.stages.includes('Deploy SHA-pinned preview to the Beta VM'));
+  assert.doesNotMatch(stages[0], /when \{/);
+  for (const stage of stages.slice(1)) {
+    assert.match(stage, /^[^\n]*\{\n\s*when \{ expression \{ return env\.CUT_DECISION == 'cut' \} \}\n/, stage.split('\n')[0]);
+  }
+});
+
+test("release-candidate takes the decision and the candidate from release-cut.sh's output (Release in Vertair REQ-03)", async () => {
+  const p = pipelineOf(await renderedJobs(), 'release-candidate');
+  const cut = p.sh.find((s) => shText(s).includes('release-cut.sh cut'));
+  assert.equal(cut.options.returnStdout, true);
+  assert.match(p.script, /env\.CUT_DECISION = values\.DECISION/);
+  assert.match(p.script, /if \(env\.CUT_DECISION == 'cut'\) \{\s*env\.CANDIDATE_SHA = values\.CANDIDATE_SHA/);
+  assert.doesNotMatch(p.script, /rev-parse origin\/beta/);
 });
 
 test("pull-request-rebuild starts the pull request's build without waiting, or publishes its failure (Delivery Monitoring REQ-07)", async () => {
