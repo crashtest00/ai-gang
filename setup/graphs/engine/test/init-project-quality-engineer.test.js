@@ -34,7 +34,8 @@ function withHost(projects, body) {
     }));
     const config = path.join(root, 'config.json');
     const list = path.join(root, 'projects.json');
-    fs.writeFileSync(list, JSON.stringify({ projects }), { mode: 0o644 });
+    fs.writeFileSync(list, JSON.stringify({ projects }));
+    fs.chmodSync(list, 0o644); // A `mode` option is cut by the caller's umask.
     const { VERTAIR_MODULES_PATH: _inherited, ...inherited } = process.env;
     const env = {
       ...inherited,
