@@ -32,6 +32,7 @@ from workitems.models import (
 )
 from workitems.webhook_consumer import handle_webhook_envelope
 
+from tests.acceptance_support import accept
 from tests.jira_fixture import jira_instance, permissive_jira  # noqa: F401 - pytest fixtures, used by name
 from tests.jira_fixture import posted_comment_texts, requests_to
 from tests.test_human_work_items import make_user
@@ -407,7 +408,7 @@ def test_req04_the_effects_of_done_wait_for_the_persons_move(audit_env):  # noqa
     assert status(parent) == 'in-progress'
     assert delivered_tasks(first) == []
 
-    move(first, 'done')
+    accept(first)
 
     assert status(second) == 'ready'
     assert status(parent) == 'done'
@@ -443,7 +444,10 @@ def test_req05_a_cancelled_or_failed_child_holds_the_story_until_a_person_moves_
     report(1)
     assert status(story) == 'in-progress' and history(story) == []
 
-    move(story, to)
+    if to == 'done':
+        accept(story)  # its one delivered child makes it a delivered story
+    else:
+        move(story, to)
     assert status(story) == to
 
 
@@ -686,7 +690,7 @@ def test_req11_a_partly_delivered_story_holds_the_release_until_it_is_accepted(c
     move(story, 'in-review')
     assert refused_locally() == refusal(f'  - Checkout ({story})')
 
-    move(story, 'done')
+    accept(story)
     assert refused_locally() is None
 
 
@@ -696,7 +700,10 @@ def test_req11_closing_a_partly_delivered_story_lets_the_release_proceed(clean_d
     make('Delivered', parent=story, status='done', pr=1)
     assert refused_locally() is not None
 
-    move(story, closed)
+    if closed == 'done':
+        accept(story)
+    else:
+        move(story, closed)
     assert refused_locally() is None
 
 
@@ -739,6 +746,7 @@ def test_req11_custom_statuses_count_as_the_status_they_stand_for(clean_db):
     make('Delivered', parent=story, status='shipped', pr=1)
     assert refused_locally() == refusal(awaiting_check('Checkout', story, 'building'))
 
+    accept(story)
     move(story, 'shipped')
     assert refused_locally() is None
 

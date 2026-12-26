@@ -2,7 +2,8 @@
 Acceptance records (story-acceptance.md REQ-01, REQ-02 and the person rule of
 REQ-05): the one write and the one read that other features use, and the rule
 for who may accept. Below them are what the acceptance view shows of a story
-(REQ-07) and a person's write on a story (REQ-03, REQ-04).
+(REQ-07), a person's write on a story (REQ-03, REQ-04) and the guard that
+makes that write the only way to complete a delivered story (REQ-06).
 
 ``record_acceptance`` stores what a person decided and changes no status. The
 caller decides what follows: ``accept_story`` moves the story, and a release's
@@ -18,7 +19,7 @@ from typing import Any, Iterable, Mapping, Optional
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Q, Subquery
 
 from library.auth import PERSON_PERMISSION
 
@@ -434,8 +435,56 @@ def accept_story(story_id, *, person: str, review_id: Optional[str], check_id: O
                                  origin=write_gate.Origins.ADMIN_UI)
     store._transition_status_core(
         story.id, 'done' if record.outcome == AcceptanceRecord.ACCEPTED else 'in-progress',
-        actor=person, origin=write_gate.Origins.ADMIN_UI)
+        actor=person, origin=write_gate.Origins.ADMIN_UI, accepting=True)
     return record
+
+
+# ---------------------------------------------------------------------------
+# REQ-06: only the acceptance write completes a delivered story
+# ---------------------------------------------------------------------------
+
+def is_delivered(story: WorkItem) -> bool:
+    """§2.1's delivered story: Core records the project's status itself, and
+    the story has or had a status that stands for `in-review`, one of its
+    subtasks has or had one that stands for `done`, or a Beta deployment names
+    the story or a subtask.
+
+    The history is read as well as the present status, so moving a story or a
+    subtask away again changes nothing. Name and assignee do not count,
+    because a command can choose both; `story_gate.is_gated`, which reads the
+    assignee, is therefore not the question here. `_base_manager` and the join
+    from the history find every subtask that has a row, whatever
+    `WorkItem.objects` leaves out."""
+    if story.type != 'story' or write_gate.route(story.project, write_gate.Origins.ROLLUP) != write_gate.RECORD:
+        return False
+    custom_statuses = project_config.get_custom_statuses(story.project)
+
+    def has_or_had(items: dict, rows: dict, baseline: str) -> bool:
+        # The history holds the custom statuses' own names.
+        names = [baseline, *(row['status'] for row in custom_statuses if row['baseline_status'] == baseline)]
+        return (WorkItem._base_manager.filter(**items, status__in=names).exists()
+                or WorkItemHistory.objects.filter(**rows, field='status').filter(
+                    Q(old_value__in=names) | Q(new_value__in=names)).exists())
+
+    if (has_or_had({'id': story.id}, {'work_item_id': story.id}, 'in-review')
+            or has_or_had({'parent_id': story.id}, {'work_item__parent_id': story.id}, 'done')):
+        return True
+    subtasks = WorkItem._base_manager.filter(parent_id=story.id).values_list('id', flat=True)
+    return story_gate.deployments(story.project).filter(
+        work_item_ids__has_any_keys=[str(item_id) for item_id in (story.id, *subtasks)]).exists()
+
+
+def done_refusal(item: WorkItem) -> Optional[str]:
+    """Why ``item`` may not reach a status that stands for `done` by any write
+    but ``accept_story``, or None. A story that is already there may change to
+    another such status. An earlier accepting record does not count: a story
+    that was reopened is accepted again."""
+    baseline = status_vocabulary.baseline_of(item.status, project_config.get_custom_statuses(item.project))
+    if baseline == 'done' or not is_delivered(item):
+        return None
+    return (f'delivered-story-not-accepted: the story {item.id} was delivered, so it is accepted from its '
+            f'acceptance view in Vertair, not by a status change. A story that is not yet in-review is moved to '
+            f'in-review first')
 
 
 def _shown_deployment(story: WorkItem, deployment_id: Optional[str]) -> Optional[BetaDeploymentRecord]:

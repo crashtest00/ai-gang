@@ -14,6 +14,7 @@ routes call.
 
 from __future__ import annotations
 
+from tests.acceptance_support import accept
 from tests.test_v82_audit_story_support import (  # noqa: F401 - audit_env is a fixture
     BARE_PROJECT, DRAFTING, HELLO_WORLD, audit_env, item, make, move, shipped_project,
 )
@@ -63,7 +64,7 @@ def test_req10_a_story_whose_work_is_finished_gets_one_when_a_person_accepts_it(
     assert item(story_id).status == 'in-progress'
     assert delivered_tasks(story_id) == []
 
-    move(story_id, 'done')
+    accept(story_id)
     (task,) = delivered_tasks(story_id)
     assert task.parent_id is None and task.assignee_agent_id == DRAFTING
 

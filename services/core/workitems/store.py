@@ -948,13 +948,18 @@ def transition_status(work_item_id, new_status: str, *, actor: Optional[str] = N
                                     expected_status=expected_status, deploying=deploying)
 
 
-def _validate_transition(item: WorkItem, new_status: str) -> dict:
+def _validate_transition(item: WorkItem, new_status: str, *, accepting: bool = False) -> dict:
     """Every validation a status transition runs apart from the gate
     itself: the status vocabulary, a story's required fields, and the
     dependency gate. Shared by the recording path (inside its transaction,
     under its row lock) and the pushing path (which locks nothing and
     writes nothing), so a Jira-mode push is refused by exactly what refuses
-    the same write in local mode."""
+    the same write in local mode.
+
+    `accepting` is `acceptance.accept_story`'s own: only that write completes
+    a delivered story (story-acceptance.md REQ-06)."""
+    from . import acceptance  # it reaches this module through materialize
+
     custom_statuses = project_config.get_custom_statuses(item.project)
     validity = status_vocabulary.validate_status(new_status, custom_statuses)
     if not validity['ok']:
@@ -979,8 +984,10 @@ def _validate_transition(item: WorkItem, new_status: str) -> dict:
 
     # Shovel Ready Audit Story REQ-14 and REQ-15: an `audit-pass` task
     # reaches `done` only with a verdict, an audit story only with a Pass.
+    # Story Acceptance REQ-06: a delivered story reaches it only by a person's
+    # acceptance, whoever else asks.
     if validity['baseline'] == 'done':
-        refusal = audit_story.done_refusal(item)
+        refusal = audit_story.done_refusal(item) or (None if accepting else acceptance.done_refusal(item))
         if refusal:
             raise ValidationError(f'transitionStatus: {refusal}')
 
@@ -1001,13 +1008,17 @@ def _validate_transition(item: WorkItem, new_status: str) -> dict:
 @transaction.atomic
 def _transition_status_core(work_item_id, new_status: str, *, actor: Optional[str] = None,
                              origin: str = write_gate.Origins.DIRECT,
-                             expected_status: Optional[str] = None, deploying: bool = False) -> WorkItem:
+                             expected_status: Optional[str] = None, deploying: bool = False,
+                             accepting: bool = False) -> WorkItem:
+    """`accepting` passes story-acceptance.md REQ-06's guard. Only
+    `acceptance.accept_story` gives it; `transition_status`, which every
+    route, command and form calls, does not take it."""
     item = WorkItem.objects.select_for_update().filter(id=work_item_id).first()
     if not item:
         raise ValidationError(f'transitionStatus: no work item {work_item_id}')
 
     _assert_expected_status(item, new_status, expected_status)
-    validity = _validate_transition(item, new_status)
+    validity = _validate_transition(item, new_status, accepting=accepting)
 
     changed = _apply_status_change(item, new_status, actor or 'system', origin)
     if changed and item.parent_id:

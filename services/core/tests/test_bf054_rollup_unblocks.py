@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import uuid
 
+from tests.acceptance_support import accept
 from workitems import store
 from workitems.models import WorkItemLink
 
@@ -54,7 +55,7 @@ def test_bf054_finished_story_unblocks_its_dependent_once_accepted(clean_db):
     assert store.get_work_item(story).status == 'in-progress'
     assert store.get_work_item(dependent).status == 'waiting-on-dependency'
 
-    store.transition_status(story, 'done', actor='tester')
+    accept(story)
     assert store.get_work_item(dependent).status == 'ready'
 
 
@@ -68,7 +69,7 @@ def test_bf054_chain_of_stories_does_not_stall_after_the_first(clean_db):
     store.create_link(story_b, story_c, 'blocks', actor='tester')
 
     store.transition_status(sub_a, 'done', actor='tester')
-    store.transition_status(story_a, 'done', actor='tester')
+    accept(story_a)
     assert store.get_work_item(story_b).status == 'ready'
     assert store.get_work_item(story_c).status == 'waiting-on-dependency'
 
@@ -76,7 +77,7 @@ def test_bf054_chain_of_stories_does_not_stall_after_the_first(clean_db):
     store.transition_status(sub_b, 'in-progress', actor='tester')
     store.transition_status(sub_b, 'done', actor='tester')
     assert store.get_work_item(story_b).status == 'ready'
-    store.transition_status(story_b, 'done', actor='tester')
+    accept(story_b)
     assert store.get_work_item(story_c).status == 'ready'
 
 
@@ -89,7 +90,7 @@ def test_bf054_dependent_with_another_open_blocker_stays_waiting(clean_db):
     store.create_link(other, dependent, 'blocks', actor='tester')
 
     store.transition_status(subtask, 'done', actor='tester')
-    store.transition_status(story, 'done', actor='tester')
+    accept(story)
 
     assert store.get_work_item(story).status == 'done'
     assert store.get_work_item(dependent).status == 'waiting-on-dependency'
