@@ -5,7 +5,8 @@
 // Where a turn works (setup/runtime/checkout.ts): a writer's turn runs in its
 // thread's own working tree (setup/runtime/trees.ts), and a verifier's in a
 // snapshot of the checkout, with no remote and no repository credential, as a
-// user of its own (setup/runtime/verifier-user.ts).
+// user of its own (setup/runtime/verifier-user.ts). A verifier may also use the
+// project's container engine (setup/runtime/engine.ts).
 //
 // What a turn reads and writes is its own (Concurrent Sessions REQ-04 to
 // REQ-06): its dispatch directory holds its skills and the record of its
@@ -38,6 +39,8 @@ import { killTree } from './cancel.ts';
 import type { KillResult, SignalName } from './cancel.ts';
 import { checkoutRole, makeSnapshot, verifierEnv } from './checkout.ts';
 import type { Snapshot } from './checkout.ts';
+import { openEngine, withoutEngine } from './engine.ts';
+import type { Engine } from './engine.ts';
 import { openTree, ports, TreeHeld, turnStarted } from './trees.ts';
 import type { Tree } from './trees.ts';
 import { launchWithSkills, sessionCommand } from './launch.ts';
@@ -295,6 +298,7 @@ export function runTurn(spec: TurnSpec): Turn {
     let workTree: Tree | null = null;
     let verified: Snapshot | null = null;
     let verifierGroup = 0;
+    let engine: Engine | null = null;
     const user = sessionUser(role.kind === 'verifier' ? VERIFIER_USER : undefined, spec.launch.agentId);
     // Set when the turn's processes could not be confirmed ended: its files
     // then stay as they are.
@@ -353,7 +357,7 @@ export function runTurn(spec: TurnSpec): Turn {
         // VERTAIR_AGENT_ID, and only a writer's has a VERTAIR_TREE_ID: a value
         // this process inherited is never passed on.
         const { VERTAIR_AGENT_ID: _agent, VERTAIR_TREE_ID: _tree, ...inheritedEnv } = process.env;
-        let env: Record<string, string | undefined> = {
+        let env: Record<string, string | undefined> = withoutEngine({
           ...inheritedEnv,
           ...spec.launch.env,
           PROJECT_NAME: spec.project,
@@ -372,9 +376,15 @@ export function runTurn(spec: TurnSpec): Turn {
           // PATH (snapshot tools first), VERTAIR_COMMONS_DIR and
           // VERTAIR_COMMONS_VERSION. Spread last so its PATH wins.
           ...snapshots.sessionEnv(snapshot),
-        };
-        // REQ-12: a verifier cannot push.
-        if (verified) env = { ...verifierEnv(env), VERTAIR_MEMORY_TOKEN_DIR: credentials as string };
+        });
+        let noEngine = '';
+        if (verified) {
+          const opened = await openEngine(spec.launch, snapshot.dispatchDir);
+          if (typeof opened === 'string') noEngine = opened; else engine = opened;
+          // REQ-12: a verifier cannot push.
+          env = { ...verifierEnv(env), VERTAIR_MEMORY_TOKEN_DIR: credentials as string, ...engine?.env };
+          if (cancelled) return cancelledResult();
+        }
         if (workTree) closeWriterTranscripts(workTree.dir);
         const cwd = workTree?.dir ?? verified?.dir;
         console.log(
@@ -382,7 +392,7 @@ export function runTurn(spec: TurnSpec): Turn {
           + `tools ${spec.launch.tools.join(', ') || 'none'}, skills ${spec.launch.skills.join(', ') || 'none'}`
           + `${spec.launch.maxSteps ? `, at most ${spec.launch.maxSteps} steps` : ''}`
           + (workTree ? `, as a writer in the working tree ${workTree.dir}` : '')
-          + (verified ? `, as a verifier in a snapshot at ${verified.commit}, as the user ${VERIFIER_USER}` : '')
+          + (verified ? `, as a verifier in a snapshot at ${verified.commit}, as the user ${VERIFIER_USER}, ${engine ? 'with the project\'s container engine' : `with no container engine: ${noEngine}`}` : '')
           + (launcher ? `, as that agent's own user through ${launcher}` : ''),
         );
         const ran = await new Promise<{ result: TurnResult; left: Left | null }>(resolve => {
@@ -545,6 +555,7 @@ export function runTurn(spec: TurnSpec): Turn {
         // With processes that may still run, the directory and its record
         // stay for the next start-up's sweep to end them.
         overNow();
+        await engine?.clear();
         if (verified && !left) {
           await verified.remove(snapshot?.dispatchDir);
           verified = null;

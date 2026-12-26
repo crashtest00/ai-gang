@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { checkoutDir } from './checkout.ts';
 import { createCoreClient, readProjectToken } from './core-client.ts';
+import { clearEngine } from './engine.ts';
 import { removeHomeSkills } from './launch.ts';
 import { createLoop } from './loop.ts';
 import { createQueue } from './queue.ts';
@@ -144,6 +145,7 @@ async function main() {
   }
   if (checkoutDir()) {
     await checkVerifierUser().catch(err => console.error(`[runtime] Every verifier of this project fails: ${err.message}`));
+    await clearEngine();
   }
   const passOverTrees = () => removeEndedTrees({ core, holder: `${holder}/trees`, leaseTtlMs: config.leaseTtlMs, stopping: () => stopping });
   await checkLeftTrees();
