@@ -159,7 +159,8 @@ function world(t) {
     // The project's newest Beta deployment record. Null is none, and undefined
     // is a Core that does not know the read.
     beta: { deployedSha: sha('b'), buildIdentifier: 'build-1', betaUrl: 'https://beta.acme.test', recordedAt: '2026-01-01T00:00:00Z' },
-    redis: new Map(), pulls: {}, pullRequests: [], listRequests: 0, unreadableTasks: new Set(),
+    // `expiry` holds, by key, when a key that was given a lifetime lapses.
+    redis: new Map(), expiry: new Map(), pulls: {}, pullRequests: [], listRequests: 0, unreadableTasks: new Set(),
     // The clock never goes back, also from one world to the next.
     offset: w ? w.offset : 0,
   };
@@ -226,6 +227,9 @@ function world(t) {
   // Core, applying one command. A refused one leaves a comment, as Core does.
   const apply = payload => {
     const refuse = why => { w.rejected.push(`${payload.command}: ${why}`); };
+    // `w.refuses(payload)` names why Core refuses a command it would apply.
+    const refused = w.refuses && w.refuses(payload);
+    if (refused) return refuse(refused);
     if (payload.command === 'create') {
       const { input } = payload;
       if (w.items[input.id]) return refuse('exists');
@@ -286,10 +290,12 @@ function world(t) {
     async sMembers() { alive(); return []; },
     async xRange() { alive(); return []; },
     async xAdd(stream, id, fields) { alive(); publish(fromStreamFields(fields)); return '1-0'; },
-    async eval(script, { keys: [, idemKey], arguments: [messageId, , ...pairs] }) {
+    async eval(script, { keys: [, idemKey], arguments: [messageId, ttlSeconds, ...pairs] }) {
       alive();
+      if (w.expiry.has(idemKey) && w.expiry.get(idemKey) <= Date.now()) w.redis.delete(idemKey);
       if (w.redis.has(idemKey)) return null;
       w.redis.set(idemKey, messageId);
+      w.expiry.set(idemKey, Date.now() + Number(ttlSeconds) * 1000);
       publish(fromStreamFields({ [pairs[0]]: pairs[1] }));
       return '1-0';
     },

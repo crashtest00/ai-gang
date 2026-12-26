@@ -122,14 +122,16 @@ async function getNewestBetaDeployment(project, { client = axios } = {}) {
 // Publish a command onto the internal API's Streams command
 // channel. `payload` is the same { command, actor, ... } shape
 // services/core/workitems/command_consumer.py expects.
-async function publishCommand(project, payload, { redisClient, dedupeKey } = {}) {
+// `dedupeTtlSeconds` is how long `dedupeKey` holds back the same command, and
+// is streams.publish's seven days when it is not given.
+async function publishCommand(project, payload, { redisClient, dedupeKey, dedupeTtlSeconds } = {}) {
   const client = redisClient || redis.getClient();
   const envelope = buildEnvelope({
     kind: KIND.WORK_ITEM_COMMAND,
     project: registry.normalizeProjectName(project),
     payload,
   });
-  return streams.publish(client, commandStreamName(project), envelope, { dedupeKey });
+  return streams.publish(client, commandStreamName(project), envelope, { dedupeKey, dedupeTtlSeconds });
 }
 
 module.exports = { READ_TIMEOUT_MS, commandStreamName, getMode, getWorkItem, getA2ATask, listChildren, listWorkItemsForPullRequest, listParkedItems, getNewestBetaDeployment, publishCommand };

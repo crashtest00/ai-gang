@@ -128,6 +128,28 @@ for (const command of ['create', 'createLink', 'transitionStatus']) {
   });
 }
 
+test('REQ-03: a `create` that Core refuses is sent again when the event comes after 30 minutes, with one complete check and one dispatch', async t => {
+  story(t);
+  // Core has not yet read that the project has the Quality Engineer.
+  w.refuses = payload => (payload.command === 'create' && payload.input.assigneeAgentId === QE ? 'AGENT_NOT_AVAILABLE' : null);
+  const due = await delivers();
+  assert.deepEqual(checks(), []);
+  assert.deepEqual(w.rejected, ['create: AGENT_NOT_AVAILABLE', 'createLink: no such item', 'transitionStatus: no such item']);
+  w.refuses = null;
+  const published = w.commands.length;
+  w.offset += 20 * MINUTE;
+  await redelivers(due);
+  assert.equal(w.commands.length, published, 'the event within 30 minutes publishes nothing');
+  assert.deepEqual(checks(), []);
+  w.offset += 11 * MINUTE;
+  await redelivers(due);
+  const [check, ...more] = checks();
+  assert.equal(more.length, 0);
+  assert.deepEqual([check.id, check.status, check.links.length, w.sentTo(check.id).length], [due.data.checkId, 'in-progress', 1, 1]);
+  assert.deepEqual([w.made('create'), w.made('createLink')], [2, 2]);
+  assert.equal(w.rejected.length, 3, 'nothing more is refused');
+});
+
 test('REQ-03: a child that is reopened during a check and finishes again supersedes the first check and gives one new one', async t => {
   const first = await checking(t);
   w.move('C1', 'in-progress');

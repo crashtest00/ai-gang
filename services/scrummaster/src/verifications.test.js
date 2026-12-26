@@ -65,6 +65,31 @@ for (const step of ['create', 'createLink', 'transitionStatus']) {
   });
 }
 
+test('REQ-03: a `create` that Core refuses is sent again by the first check after 30 minutes, which makes one complete verification and one dispatch', async t => {
+  world(t);
+  await building();
+  w.pull(1);
+  // Core has not yet read that the project has the Quality Engineer.
+  w.refuses = payload => (payload.command === 'create' && payload.input.assigneeAgentId === QE ? 'AGENT_NOT_AVAILABLE' : null);
+  await reports();
+  w.endTurn('A');
+  assert.deepEqual(w.verifications(), []);
+  assert.deepEqual(w.rejected, ['create: AGENT_NOT_AVAILABLE', 'createLink: no such item', 'transitionStatus: no such item']);
+  w.refuses = null;
+  const published = w.commands.length;
+  await w.check(3 * MINUTE);
+  await w.check(20 * MINUTE);
+  assert.equal(w.commands.length, published, 'a check within 30 minutes publishes nothing');
+  assert.deepEqual(w.verifications(), []);
+  await w.check(10 * MINUTE);
+  await w.checks(2);
+  const [item, ...more] = w.verifications();
+  assert.equal(more.length, 0);
+  assert.deepEqual([item.status, item.links.length, w.sentTo(item.id).length], ['in-progress', 1, 1]);
+  assert.deepEqual([w.made('create'), w.made('createLink')], [2, 2]);
+  assert.equal(w.rejected.length, 3, 'nothing more is refused');
+});
+
 test('REQ-03: every dispatch of a verification gets the full task prompt with the criteria and the pin, for each path', async t => {
   const id = await verifying(t);
   // Its second dispatch for the same Task: the failed turn's second try.

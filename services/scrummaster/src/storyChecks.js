@@ -111,7 +111,7 @@ function startCheck(project, { workItemId, checkId }, eventAt) {
 // Create, link, ready. The link comes before `ready`, because it exempts the
 // check from the hold of a repair in flight.
 async function completeCheck(story, id, existing, eventAt) {
-  const { QUALITY_ENGINEER_ID, publishStep } = require('./verifications');
+  const { QUALITY_ENGINEER_ID, publishStep, CREATION_STEP } = require('./verifications');
   const item = { id, project: story.project };
   if (!existing) {
     await publishStep(item, 'create', {
@@ -129,7 +129,7 @@ async function completeCheck(story, id, existing, eventAt) {
           outOfScope: 'Everything that the acceptance criteria do not name.',
         },
       },
-    });
+    }, CREATION_STEP);
   }
   await publishLinkAndReady(item, existing, { to: story.id, linkType: 'verifies' });
   console.log(`[storyChecks] ${story.project}: ${id} checks story ${story.id}`);
@@ -138,13 +138,13 @@ async function completeCheck(story, id, existing, eventAt) {
 // The last steps of an item that this module creates at `proposed`. `between`
 // is what must stand before the item is dispatched.
 async function publishLinkAndReady(item, existing, { to, linkType, between = async () => {} }) {
-  const { publishStep } = require('./verifications');
+  const { publishStep, CREATION_STEP } = require('./verifications');
   const isLinked = existing && (existing.links || []).some(link => link.link_type === linkType && String(link.to_work_item_id) === String(to));
   if (!isLinked) {
-    await publishStep(item, 'link', { command: 'createLink', fromWorkItemId: item.id, toWorkItemId: String(to), linkType });
+    await publishStep(item, 'link', { command: 'createLink', fromWorkItemId: item.id, toWorkItemId: String(to), linkType }, CREATION_STEP);
   }
   await between();
-  await publishStep(item, 'ready', { command: 'transitionStatus', workItemId: item.id, status: 'ready', expectedStatus: 'proposed' });
+  await publishStep(item, 'ready', { command: 'transitionStatus', workItemId: item.id, status: 'ready', expectedStatus: 'proposed' }, CREATION_STEP);
 }
 
 // ---------------------------------------------------------------------------
@@ -235,7 +235,7 @@ function agentFor(story, children, failures) {
 // Create, link, the report, ready. The agent's first prompt then holds the
 // report.
 async function completeFix(story, check, report, { id, existing, agentId, criteria }) {
-  const { publishStep } = require('./verifications');
+  const { publishStep, CREATION_STEP } = require('./verifications');
   const item = { id, project: story.project };
   if (!existing) {
     await publishStep(item, 'create', {
@@ -250,7 +250,7 @@ async function completeFix(story, check, report, { id, existing, agentId, criter
         ].join('\n'),
         assigneeAgentId: agentId,
       },
-    });
+    }, CREATION_STEP);
     console.log(`[storyChecks] ${story.project}: ${id} fixes what ${check.id} found on story ${story.id}, by ${agentId}`);
   }
   await publishLinkAndReady(item, existing, {
