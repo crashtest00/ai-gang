@@ -96,7 +96,24 @@ function download(name: string, data: BlobPart, type: string) {
  * The document view (UI Core Views REQ-09 to REQ-13, REQ-15): Gonq's editor, comment threads, folder sidebar
  * and conflict dialog on Core's library API, with the status control, the content hint and Merge to main.
  */
-export function DocumentView({ username, openRef, go, active }: { username: string; openRef: string | undefined; go: (next: Route) => void; active: boolean }) {
+export function DocumentView({
+  username,
+  openRef,
+  go,
+  active,
+  trayCloses = 0,
+}: {
+  username: string;
+  openRef: string | undefined;
+  go: (next: Route) => void;
+  /** False while the search panel or the work item modal is over the view: its keyboard shortcuts then do nothing. */
+  active: boolean;
+  /**
+   * Counts the document results followed from the search panel (Universal Search REQ-04). Each new count closes the library
+   * tray, also when the result is the document already open, whose `openRef` does not change.
+   */
+  trayCloses?: number;
+}) {
   const session = useDocument();
   const { meta, text } = session;
   const rawAll = session.raw;
@@ -254,6 +271,12 @@ export function DocumentView({ username, openRef, go, active }: { username: stri
     },
     [openFile],
   );
+  const seenTrayCloses = useRef(trayCloses);
+  useEffect(() => {
+    if (trayCloses === seenTrayCloses.current) return;
+    seenTrayCloses.current = trayCloses;
+    setLibraryOpen(false);
+  }, [trayCloses]);
   const closeLibrary = useCallback((_how: TrayClose) => {
     setLibraryOpen(false);
     libraryButton.current?.focus();
@@ -410,7 +433,7 @@ export function DocumentView({ username, openRef, go, active }: { username: stri
     );
   };
 
-  // While this view shows with no work item modal over it: Ctrl/Cmd+S saves, and Ctrl/Cmd+Z and Y outside a text field undo and redo the editor.
+  // While this view shows with no search panel and no work item modal over it: Ctrl/Cmd+S saves, and Ctrl/Cmd+Z and Y outside a text field undo and redo the editor.
   const saveRef = useRef(save);
   saveRef.current = save;
   useEffect(() => {

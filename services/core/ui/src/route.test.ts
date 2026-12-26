@@ -93,3 +93,40 @@ test('itemHref is the current fragment with item set', () => {
   window.location.hash = '#/tasks?project=alpha&item=w0';
   expect(itemHref('w1')).toBe('#/tasks?project=alpha&item=w1');
 });
+
+describe('search in the fragment (Universal Search REQ-03)', () => {
+  test('every view accepts search, which stands beside its own parameters and item and changes none of them', () => {
+    expect(parseHash('#/tasks?project=alpha&search=backup')).toEqual({ view: 'tasks', project: 'alpha', type: undefined, mine: false, status: undefined, search: 'backup' });
+    expect(parseHash('#/overview?search=a+b&item=w1')).toEqual({ view: 'overview', search: 'a b', item: 'w1' });
+    // Both orders are read.
+    expect(parseHash('#/documents?ref=git%2Fa&item=w1&search=x')).toEqual({ view: 'documents', ref: 'git/a', search: 'x', item: 'w1' });
+    expect(parseHash('#/graph?search=x')).toEqual({ view: 'graph', node: undefined, class: undefined, search: 'x' });
+    expect(parseHash('#/workflow?search=x')).toEqual({ view: 'workflow', project: undefined, tab: undefined, search: 'x' });
+    expect(parseHash('#/prototypes?search=x')).toEqual({ view: 'prototypes', project: undefined, search: 'x' });
+    expect(parseHash('#/decisions?mine=0&search=x')).toEqual({ view: 'decisions', project: undefined, mine: false, closed: false, search: 'x' });
+  });
+
+  test('search is written after the view\'s own parameters and before item', () => {
+    expect(formatRoute({ view: 'tasks', project: 'alpha', mine: false, search: 'backup' })).toBe('#/tasks?project=alpha&search=backup');
+    expect(formatRoute({ view: 'tasks', project: 'alpha', mine: true, search: 'backup', item: 'w1' })).toBe('#/tasks?project=alpha&mine=1&search=backup&item=w1');
+    expect(formatRoute({ view: 'overview', search: 'two words' })).toBe('#/overview?search=two+words');
+    expect(formatRoute({ view: 'documents', ref: 'a', search: 'x', item: 'w' })).toBe('#/documents?ref=a&search=x&item=w');
+    const r = { view: 'decisions' as const, project: 'p', mine: false, closed: true, search: 'a&b=c #d', item: 'w' };
+    expect(parseHash(formatRoute(r))).toEqual(r);
+  });
+
+  test('search is trimmed, and an empty one or one of white space only counts as absent', () => {
+    expect(parseHash('#/tasks?search=%20backup%20')).toMatchObject({ search: 'backup' });
+    for (const hash of ['#/tasks?search=', '#/tasks?search=%20%20', '#/tasks?search=%09%0A']) expect('search' in parseHash(hash)).toBe(false);
+    expect(formatRoute({ view: 'tasks', mine: false, search: ' backup ' })).toBe('#/tasks?search=backup');
+    expect(formatRoute({ view: 'tasks', mine: false, search: '' })).toBe('#/tasks');
+    expect(formatRoute({ view: 'tasks', mine: false, search: '   ' })).toBe('#/tasks');
+  });
+
+  test('itemHref keeps search', () => {
+    window.location.hash = '#/tasks?project=alpha&search=backup';
+    expect(itemHref('w1')).toBe('#/tasks?project=alpha&search=backup&item=w1');
+    window.location.hash = '#/tasks?project=alpha&search=backup&item=w0';
+    expect(itemHref('w1')).toBe('#/tasks?project=alpha&search=backup&item=w1');
+  });
+});

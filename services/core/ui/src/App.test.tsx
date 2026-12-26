@@ -158,3 +158,47 @@ describe('the view links on a narrow window (BF-091)', () => {
     expect(nav).toHaveClass('overflow-x-auto', 'min-w-0');
   });
 });
+
+describe('the Search button (Universal Search REQ-01)', () => {
+  const views = ['#/overview', '#/tasks', '#/decisions', '#/documents', '#/graph', '#/workflow', '#/prototypes'];
+
+  test.each(views)('%s has exactly one button named Search, in the header, directly after the product name and outside the list of views', async (hash) => {
+    mockApi({ workItems: WORK, files: { 'git/library/strategy/a.md': 'Hi\n' } });
+    renderApp(hash);
+    const header = await screen.findByRole('banner');
+    await screen.findByLabelText('Signed in as');
+    const buttons = within(header).getAllByRole('button', { name: 'Search' });
+    expect(buttons).toHaveLength(1);
+    const [button] = buttons;
+    // Any other button of that name is a view's own: the ontology view submits its graph search with one.
+    for (const other of screen.getAllByRole('button', { name: 'Search' })) if (other !== button) expect(screen.getByRole('main').contains(other)).toBe(true);
+    expect(screen.getByRole('navigation', { name: 'Views' }).contains(button)).toBe(false);
+    expect(button.previousElementSibling).toHaveTextContent('Vertair');
+    // Before the list of views, so that it stands before it on a wide window and in the first row on a narrow one.
+    expect(button.compareDocumentPosition(screen.getByRole('navigation', { name: 'Views' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(button).toHaveClass('shrink-0', 'whitespace-nowrap');
+  });
+
+  test('the first row of a narrow header cannot wrap: the username starts from no width and grows, and the spacer takes no part', async () => {
+    mockApi({ username: 'a-username-of-thirty-chars-xyz' });
+    renderApp('#/overview');
+    const name = await screen.findByLabelText('Signed in as');
+    expect(name).toHaveTextContent('a-username-of-thirty-chars-xyz');
+    expect(name).toHaveClass('basis-0', 'grow', 'min-w-0', 'truncate', 'text-right', 'md:basis-auto', 'md:grow-0');
+    const spacer = name.previousElementSibling!;
+    expect(spacer).toHaveClass('hidden', 'md:block', 'md:flex-1');
+    // The product name, Search, Admin and Log out are never cut.
+    for (const el of [screen.getByText('Vertair'), screen.getByRole('button', { name: 'Search' }), screen.getByRole('link', { name: 'Admin' }), screen.getByRole('link', { name: 'Log out' })]) {
+      expect(el).toHaveClass('shrink-0');
+    }
+  });
+
+  test('the button opens the search panel, and the view behind stays mounted', async () => {
+    mockApi({ workItems: WORK });
+    const user = renderApp('#/tasks?project=alpha');
+    const story = await screen.findByRole('link', { name: 'Story one' });
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByRole('dialog', { name: 'Search' })).toBeInTheDocument();
+    expect(story.isConnected).toBe(true);
+  });
+});

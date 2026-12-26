@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { vi } from 'vitest';
 import App from '../App';
 import type { DocumentStatus, Listing, TreeEntry } from '../platform/library';
+import type { SearchAnswer } from '../platform/search';
 import type { WorkItem, WorkItemComment, WorkItemDetail } from '../platform/workItems';
 
 /**
@@ -30,7 +31,16 @@ export interface MockOptions {
   /** What `GET /api/work-items/<id>` adds to a listed item (Work Item Modal REQ-03), by id; the default is a plain item, commentable, with no comments and the null that Core sends for no description. */
   details?: Record<string, Partial<Pick<WorkItemDetail, 'description' | 'comments' | 'decision' | 'commentable'>>>;
   unmerged?: Record<string, number>;
+  /** The answer to `GET /api/search` (Universal Search), or a function of the searched text that gives it; three empty groups when none is given. */
+  search?: SearchAnswer | ((q: string) => SearchAnswer);
 }
+
+/** What `GET /api/search` answers when a test gives no answer: three groups with nothing in them. */
+export const EMPTY_SEARCH: SearchAnswer = {
+  decisions: { total: 0, results: [] },
+  workItems: { total: 0, results: [] },
+  documents: { total: 0, results: [] },
+};
 
 export interface Recorded {
   method: string;
@@ -113,6 +123,11 @@ export function mockApi(options: MockOptions = {}) {
     if (path === '/api/documents' && method === 'GET') return { status: 200, body: listing() };
     // No decision, unless a test installs `mockDecisions`.
     if (path.split('?')[0] === '/api/decisions' && method === 'GET') return { status: 200, body: [] };
+    if (path.split('?')[0] === '/api/search' && method === 'GET') {
+      const q = new URL(path, 'http://x').searchParams.get('q') ?? '';
+      const given = options.search;
+      return { status: 200, body: given === undefined ? EMPTY_SEARCH : typeof given === 'function' ? given(q) : given };
+    }
     const one = /^\/api\/work-items\/([^/?]+)(\/comments)?$/.exec(path);
     if (one) {
       const id = decodeURIComponent(one[1]);
