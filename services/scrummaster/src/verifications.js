@@ -15,7 +15,9 @@
 // the verification's id derives from what it judges. Core applies a command a
 // moment after it is published, so each command also has a `dedupeKey` of the
 // verification's id and the step. A step that can come again adds the status
-// row that it leaves.
+// row that it leaves. The key of `create`, `link` and `ready` lasts only
+// CREATION_STEP_TTL_SECONDS, so that a check sends a step again that Core
+// refused.
 //
 // admission.js, dispatchConsumer.js and conflictRecovery.js are required where
 // they are used, because each of them reaches this module.
@@ -36,6 +38,15 @@ const PULL_REQUEST_URL = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\
 // The actor of every command below. A status history then tells ScrumMaster's
 // second try from a person's, and its time limit from a failed turn (REQ-07).
 const ACTOR = 'system:verifications';
+
+// How long the key of a `create`, `link` or `ready` holds back the same step,
+// of a verification, a story check and a fix subtask alike. Core applies a
+// command within moments, so an item that Core still does not show after this
+// was refused, and the next check sends the step again. A second `create` of
+// an item that exists is refused by Core and changes nothing. Every other step
+// keeps streams.publish's seven days: its key names the newest status row.
+const CREATION_STEP_TTL_SECONDS = 30 * 60;
+const CREATION_STEP = { dedupeTtlSeconds: CREATION_STEP_TTL_SECONDS };
 
 // REQ-07: twice the runtime's limit for one turn.
 const VERDICT_LIMIT_MS = 60 * 60 * 1000;
@@ -167,9 +178,9 @@ async function listVerifyItems(project) {
 // ---------------------------------------------------------------------------
 
 // Publish one step of a verification. Resolves to whether it was not published
-// before.
-async function publishStep(full, step, payload) {
-  const result = await canonicalWorkItems.publishCommand(full.project, { actor: ACTOR, ...payload }, { dedupeKey: `verification:${full.id}:${step}` });
+// before. `dedupeTtlSeconds` is how long its key lasts, seven days if not given.
+async function publishStep(full, step, payload, { dedupeTtlSeconds } = {}) {
+  const result = await canonicalWorkItems.publishCommand(full.project, { actor: ACTOR, ...payload }, { dedupeKey: `verification:${full.id}:${step}`, dedupeTtlSeconds });
   return !(result && result.deduped);
 }
 
@@ -231,7 +242,8 @@ const actedAt = new Map();
 
 // REQ-04: whether ScrumMaster may create an item for the Quality Engineer. Core
 // refuses one in a project whose status an external tracker holds, and in one
-// that has not enabled the agent, and a refused command uses up its dedupeKey.
+// that has not enabled the agent. A refused `create` holds back its step for
+// CREATION_STEP_TTL_SECONDS, so asking first saves that wait.
 async function canVerify(project) {
   if (!registry.getEffectiveAgents(project).some(agent => agent.id === QUALITY_ENGINEER_ID)) return false;
   return (await canonicalWorkItems.getMode(project)).mode !== 'jira';
@@ -297,18 +309,18 @@ async function complete(project, { id, url, commit, delivered, lines, existing }
           outOfScope: 'Everything that the acceptance criteria do not name.',
         },
       },
-    });
+    }, CREATION_STEP);
   }
   const isLinked = existing && (existing.links || []).some(link => link.link_type === 'verifies' && String(link.to_work_item_id) === String(delivered.id));
   if (!isLinked) {
     published = await publishStep(item, 'link', {
       command: 'createLink', fromWorkItemId: id, toWorkItemId: String(delivered.id), linkType: 'verifies',
-    }) || published;
+    }, CREATION_STEP) || published;
   }
   if (!existing || statusOf(existing) === 'proposed') {
     published = await publishStep(item, 'ready', {
       command: 'transitionStatus', workItemId: id, status: 'ready', expectedStatus: 'proposed',
-    }) || published;
+    }, CREATION_STEP) || published;
   }
   if (published) console.log(`[verifications] ${project}: ${id} verifies ${url} at ${commit} for ${delivered.id}`);
   return published;
@@ -573,5 +585,6 @@ module.exports = {
   derivedId,
   inTurn,
   publishStep,
+  CREATION_STEP,
   moveWithComment,
 };
