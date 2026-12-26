@@ -13,6 +13,7 @@ import { WorkflowView } from './views/workflow/WorkflowView';
 import { PrototypeView } from './views/prototypes/PrototypeView';
 import { WorkItemModal } from './components/WorkItemModal';
 import { SearchPanel } from './components/SearchPanel';
+import { sidewaysScroll } from './components/ui/sidewaysScroll';
 
 /** Django's admin, one click from every view (UI Core Views REQ-03). */
 const ADMIN_HREF = '/django-admin/';
@@ -183,7 +184,7 @@ export default function App() {
           >
             Search
           </button>
-          <nav ref={nav} aria-label="Views" className="relative order-last flex min-w-0 basis-full gap-1 overflow-x-auto md:order-none md:basis-auto">
+          <nav ref={nav} aria-label="Views" className={`relative order-last flex min-w-0 basis-full gap-1 ${sidewaysScroll} md:order-none md:basis-auto`}>
             {VIEWS.map(({ view, label }) => {
               const current = route.view === view;
               return (

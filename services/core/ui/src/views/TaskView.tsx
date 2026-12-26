@@ -5,6 +5,7 @@ import { refusalText } from '../platform/library';
 import { onWorkItemChanged, parkedOf, readWorkItems, type GoverningDocument, type WorkItem } from '../platform/workItems';
 import { itemHref, type Route } from '../route';
 import { projectsOf, statusOrder } from './counts';
+import { sidewaysScroll } from '../components/ui/sidewaysScroll';
 
 type TasksRoute = Extract<Route, { view: 'tasks' }>;
 
@@ -251,7 +252,7 @@ export function TaskView({ route, go }: { route: TasksRoute; go: (next: Route) =
           {board === null ? (
             <p className="text-muted-foreground">Loading…</p>
           ) : (
-            <div role="list" aria-label="Board" className="flex min-h-0 flex-1 gap-3 overflow-x-auto pb-2">
+            <div role="list" aria-label="Board" className={`flex min-h-0 flex-1 gap-3 ${sidewaysScroll} pb-2`}>
               {shown.map((status) => {
                 const cards = visible.filter((i) => i.status === status);
                 return (
