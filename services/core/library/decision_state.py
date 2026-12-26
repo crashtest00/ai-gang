@@ -79,7 +79,9 @@ def decision_state(item: WorkItem, tasks: list[WorkItem]) -> str | None:
 def decisions():
     """Every decision, open or closed, as a query."""
     return WorkItem.objects.filter(
-        Exists(WorkItemLink.objects.filter(to_work_item_id=OuterRef('id'), link_type=store.RECORDS_LINK_TYPE)),
+        # BF-042: a deleted record task does not make its item a decision.
+        Exists(WorkItemLink.objects.filter(to_work_item_id=OuterRef('id'), link_type=store.RECORDS_LINK_TYPE,
+                                           from_work_item__deleted_at__isnull=True)),
         assignee_user__isnull=False,
     )
 

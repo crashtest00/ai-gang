@@ -20,6 +20,7 @@ from django.test import Client
 
 from tests.artifacts_support import admin_client
 from tests.decision_support import decision_db, decision_payload, send  # noqa: F401 - decision_db is a fixture
+from tests.test_library_app_support import lib  # noqa: F401 - lib is a fixture
 from tests.test_work_item_references_store import make_artifact, make_work_item
 from workitems import admin as admin_module, readstore, redis_client, store
 from workitems.models import DecisionWorkItem, OutboxEvent, WorkItem, WorkItemHistory, WorkItemParking
@@ -86,6 +87,14 @@ def get(path, **params):
     response = Client().get(path, params)
     assert response.status_code == 200, response.content
     return response
+
+
+def without_history(value):
+    """The answer without the history rows of live items: they are append-only,
+    so a live item's own history still says that the link was made."""
+    if isinstance(value, dict):
+        return {k: without_history(v) for k, v in value.items() if k != 'history'}
+    return [without_history(v) for v in value] if isinstance(value, list) else value
 
 
 def every_page(path, key) -> list[dict]:
@@ -307,7 +316,7 @@ def test_the_full_form_leaves_out_a_link_to_a_deleted_item(clean_db):
     world = a_deleted_item_with_everything()
     body = get(f"/work-items/{world['other'].id}", full='true').json()
     assert body['links'] == []
-    assert str(world['deleted'].id) not in json.dumps(body)
+    assert str(world['deleted'].id) not in json.dumps(without_history(body))
 
 
 def test_the_change_feed_leaves_out_a_link_to_a_deleted_item(clean_db):
@@ -403,7 +412,7 @@ def test_no_list_route_of_core_returns_a_deleted_item(clean_db):
     for path, params in routes:
         response = Client().get(path, params, headers={'X-Actor': 'scrummaster'})
         assert response.status_code == 200, (path, response.content)
-        assert needle not in response.content.decode(), path
+        assert needle not in json.dumps(without_history(response.json())), path
     assert str(world['sibling'].id) in get('/work-items', parentId=str(world['parent'].id)).content.decode()
     assert Client().get(f'/work-items/{needle}').status_code == 404
     assert Client().get(f'/work-items/{needle}', {'full': 'true'}).status_code == 404
@@ -467,7 +476,8 @@ def test_a_new_item_with_a_deleted_items_id_or_key_is_refused_with_a_message(cle
 
 
 def test_the_next_decision_number_is_one_above_the_highest_deleted_or_not(lib):
-    from tests.test_library_work_item import new_decision
+    from tests.test_library_work_item import new_decision, person
+    person()
     first, [first_task] = new_decision()
     highest = row(first).decision_number
     assert highest is not None
