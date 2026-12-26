@@ -20,7 +20,6 @@ The actor that decomposes a story, the agent whose subtasks are validated as a b
 | `services/core/workitems/materialize.py` | 190 | `materialize_decomposition`'s default `actor` |
 | `services/core/workitems/command_consumer.py` | 116 | The actor of a `materializeDecomposition` command that names none |
 | `services/core/workitems/webhook_consumer.py` | 489 | A story created by the webhook intake is assigned to the id |
-| `services/scrummaster/src/dependencies.js` | 37 | The actor of the `materializeDecomposition` command ScrumMaster publishes |
 | `services/scrummaster/src/dispatchConsumer.js` | 430 | A dispatch to the id gets the full task prompt with the project's allowed-agent set |
 
 ### 1.2 `pm-drafting-agent` and `pm-adjudicating-agent`
