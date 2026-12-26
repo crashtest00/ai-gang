@@ -199,8 +199,33 @@ status onto. ScrumMaster's own vocabulary is the canonical one — `backlog`,
 | `Shovel Ready` | Ready for an agent to take (canonical `ready`)                                    |
 | `In Progress`  | Agent actively working                                                            |
 | `Blocked`      | Agent waiting for human clarification — note: also reflected in the Blocked field |
-| `In Review`    | A story whose subtasks are all delivered, or any other item delivered to beta (canonical `in-review`), awaiting human review |
+| `In Review`    | A story whose story check passed on Beta (with an external tracker: a story whose subtasks are all delivered), or any other item delivered to beta (canonical `in-review`), awaiting human review |
 | `Done`         | A subtask delivered to beta (set by `core`), or any other item accepted after review on beta (a human's move) |
+
+### Story checks and pull request checks
+
+In a project where `core` records status, a story no longer moves to
+`in-review` when its children are `done`. It moves there after its story
+check passes on Beta (`services/core/workitems/story_gate.py`,
+`services/scrummaster/src/storyChecks.js`):
+
+- When every child of a story is `done` and a Beta deployment contains them,
+  `core` writes `work_item.story_check_due`, and ScrumMaster creates the check
+  `Verify story: <id>` for the Quality Engineer. The check judges the running
+  application at the Beta address that its prompt gives; the pinned commit,
+  the revision Beta runs, is used only to read the code.
+- A pass moves the story to `in-review` (`core`, in the transaction that
+  moves the check to `done`), where it waits for a person.
+- A fail creates a subtask "Fix story check: <story>", at most two for one
+  story. The next failure parks the story for a person, with a comment that
+  lists the ways to continue.
+- A check that ends without a verdict leaves one comment on the story. A
+  person runs it again by moving the check to `ready`.
+- A failed check of a pull request (`services/scrummaster/src/rework.js`)
+  sends the pull request back to its agent, and parks it at the limit.
+- No commit status is published, and no branch protection depends on a
+  verdict: a green build merges whatever the verdict says.
+- A project with an external tracker keeps the earlier behaviour.
 
 ### Webhook Triggers
 
@@ -666,7 +691,7 @@ what to do:
 | `working` | *(none)* | Plain progress comment (the text Part is posted as-is) |
 | `working` | any other value | Refused: a comment naming the unsupported operation and the ones that are supported, and the ticket is left Blocked |
 | `input-required` / `auth-required` | *(none — state carries the meaning)* | Set Blocked field + comment |
-| `completed` with a `pull-request` artifact | — | Post PR-opened comment only — no transition is made here, and the log reports the status the ticket actually holds; `core` owns the transition on the deployment report: a subtask of a story moves to Done and any other item to In Review |
+| `completed` with a `pull-request` artifact | — | Post PR-opened comment only — no transition is made here, and the log reports the status the ticket actually holds; `core` owns the transition on the deployment report: a subtask of a story moves to Done and any other item to In Review, except a story, which moves to In Review only when its story check passes on Beta |
 | `completed` without an artifact | — | Post the closing comment, if any; then a PM Agent task with every child `done` moves to `done`. A subtask of a story, whatever its own type and assignee, also moves to `done`, with the reporting agent as the actor, when `core` has no `pull_request` association for it, its status stands for `ready` or `in-progress`, and every child is `done`. A story never moves to `done` here, because a person accepts it. If the item, its parent or its children cannot be read from `core`, nothing moves and the report is delivered again |
 | `failed` / `canceled` / `rejected` | — | Set Blocked field + comment identifying the terminal failure |
 

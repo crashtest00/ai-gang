@@ -31,7 +31,11 @@
 //      last recorded successful Beta deploy. The platform decides what
 //      follows from it -- the evidence comment and the move to Done (a subtask
 //      of a story) or In Review (any other item) are made by the core service,
-//      not here.
+//      not here. A story itself is never moved by this event: in a project
+//      where core records status it moves to In Review only after its story
+//      check passes on Beta. That check publishes no commit status and no
+//      branch protection depends on it, so this build's green status alone
+//      unlocks the merge, whatever any verdict says.
 //
 //      `refs/vertair/beta-deployed` is the record of the last commit whose
 //      Beta deploy succeeded (BF-056). It is neither a branch nor a tag, so

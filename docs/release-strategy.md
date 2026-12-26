@@ -119,15 +119,16 @@ Done authorizes Jenkins to merge the frozen PR and perform
 
 ### Clearing the queue gate
 
-A subtask of a story moves to `done` when its pull request is deployed to `beta`, and its story waits at `in-review` for a person. The gate therefore refuses a release while a story is at `in-review`, and also while an open story has a delivered subtask. Each listed item has a way out:
+A subtask of a story moves to `done` when its pull request is deployed to `beta`. When every subtask of the story is `done` and `beta` runs them, ScrumMaster gives the Quality Engineer a story check of the application that runs on `beta`, and the story moves to `in-review` only when that check passes. It then waits there for a person. The gate therefore refuses a release while a story is at `in-review`, while an open story has a delivered subtask, and while a story's work is delivered but its story check has not passed. Each listed item has a way out:
 
 | Listed item | What the person does |
 |---|---|
 | A story at `in-review` | Accepts it by moving it to `done`, or rejects it and lets the rework finish |
 | A story delivered in part | Lets its remaining subtasks finish and accepts it, or moves it to `done` now to accept what is delivered, or moves it to `cancelled` |
 | Any other item at `in-review`, such as a delivered item with no parent | Moves it to `done` or `cancelled` |
+| A story waiting for its story check (listed as `waiting for its story check`) | Lets the check finish: a pass moves the story to `in-review`. If the check ended without a verdict, runs it again by moving the check to `ready`. If the story is parked after failed checks, continues it in one of the ways its parking comment lists. Or moves the story by hand to `in-review` or `done`, which overrides the check, or to `cancelled` |
 
-A story at `done`, `cancelled` or `failed` is never listed. Cancelling a story does not remove its code from `beta`, and the next release carries that code.
+A story at `done`, `cancelled` or `failed` is never listed. The story check is a step of `core` and ScrumMaster only: it publishes no commit status, and no branch protection depends on its verdict, so a green build still merges whatever the verdict says. A project with an external tracker has no story check, and its story keeps the earlier behaviour. Cancelling a story does not remove its code from `beta`, and the next release carries that code.
 
 ### The local release flow
 

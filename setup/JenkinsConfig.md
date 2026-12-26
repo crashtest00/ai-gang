@@ -204,6 +204,10 @@ after that build has ended:
    a subtask of a story (its story then waits at In Review for a person),
    or to In Review otherwise, through the outbound writer for a Jira-mode project, directly otherwise
    (`canonical-delivery-state.md` REQ-01, REQ-04, REQ-05).
+   The report never moves a story. When every subtask of a story is done and
+   Beta runs them, ScrumMaster gives the Quality Engineer a check of the
+   application at the Beta address, and only a pass moves the story to In
+   Review; a project with an external tracker keeps the earlier behaviour.
 
 Because the `dev` build works off `refs/vertair/beta-deployed..dev`, it copes
 with several PRs merging before it gets an executor, with a human merging from
@@ -425,6 +429,7 @@ provisioned workflow offers from every status; `Done` is not offered from
 `Abandoned`.
 
 - [ ] Move a Story's PR through: merge → beta auto-deploys → comment posted →
+      the story check on Beta passes and moves the Story to `in-review` →
       move the Story to `done` (no promotion fires, and no release event is
       published for it)
 - [ ] With a Story still `in-review` on the target project, request a release
@@ -463,7 +468,11 @@ Set via **GitHub → repo → Settings → Branches → Add rule**.
 | Require branches to be up to date | ❌ (see below) |
 | Do not allow bypassing | ✅ |
 
-This ensures Jenkins tests must pass before any PR can merge to `dev`. Two
+This ensures Jenkins tests must pass before any PR can merge to `dev`. It is
+the only required check: neither a pull request's check nor a story check by
+the Quality Engineer publishes a commit status, and no branch protection
+depends on their verdict, so a green build merges whatever the verdict says.
+Two
 details that are easy to get wrong:
 
 - The required context must be the one a **PR** build posts,
