@@ -1,5 +1,6 @@
 """
-PM Agents (v8.1) — Core's two parts.
+PM Agents (v8.1) — Core's two parts, and Pull Request Verification REQ-10's
+refusal of the other agents the Refinement Agent may not assign.
 
 REQ-03: Core's materializer rejects a decomposition whose actor is the
 Refinement Agent and which names a PM Agent. Driven through
@@ -32,6 +33,8 @@ PROJECT = 'test-project'
 BARE_PROJECT = 'bare-project'
 DRAFTING = 'pm-drafting-agent'
 ADJUDICATING = 'pm-adjudicating-agent'
+QUALITY = 'quality-engineer-agent'
+ARCHIVIST = 'archivist-agent'
 
 
 @pytest.fixture(autouse=True)
@@ -168,6 +171,58 @@ def test_req03_a_project_not_listing_the_pm_agents_keeps_the_existing_reason(cle
     assert 'is a registered agent but is not enabled for this project' in body
     assert 'the Refinement Agent may not assign a PM Agent' not in body
     assert 'Permitted agents for this project: refinement-agent, backend-agent' in body
+
+
+# ---------------------------------------------------------------------------
+# Pull Request Verification REQ-10 — nor any other agent it may not assign
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def quality_engineer_listed(pm_agents_configured, settings, tmp_path):
+    """The checkout's own modules, and a project that lists the Quality
+    Engineer and the Archivist, as project setup or an operator writes it."""
+    projects_path = tmp_path / 'listed.json'
+    projects_path.write_text(json.dumps({'projects': [
+        {'name': PROJECT, 'jiraProjectKey': 'TP',
+         'agents': ['refinement-agent', 'backend-agent', QUALITY, ARCHIVIST]}]}))
+    settings.PROJECTS_CONFIG_PATH = str(projects_path)
+    registry.load(force=True)
+    assert {QUALITY, ARCHIVIST} <= set(registry.get_installed_project_agents(PROJECT))
+
+
+@pytest.mark.parametrize('agent', [QUALITY, ARCHIVIST])
+def test_prv_req10_a_refinement_batch_naming_a_listed_agent_marked_not_assignable_is_refused_for_good(
+        clean_db, quality_engineer_listed, agent):
+    parent_id = new_item()
+    with pytest.raises(MaterializationValidationError) as refused:
+        command_consumer._handler(decomposition(
+            parent_id, [subtask('backend-agent'), subtask(agent, 'Check it')], actor='refinement-agent:session-1'))
+    assert command_consumer.is_permanent_rejection(refused.value), 'it is not retried'
+    assert children_of(parent_id) == 0
+    [body] = bodies_for(parent_id)
+    assert f'the Refinement Agent may not assign "{agent}"' in body
+    assert 'Permitted agents for this project: refinement-agent, backend-agent\n' in body
+
+
+def test_prv_req10_a_refinement_batch_without_the_quality_engineer_passes_in_a_project_that_lists_it(
+        clean_db, quality_engineer_listed):
+    parent_id = new_item()
+    command_consumer._handler(decomposition(parent_id, [subtask('backend-agent')], actor='refinement-agent'))
+    assert children_of(parent_id) == 1
+    assert bodies_for(parent_id) == []
+
+
+@pytest.mark.parametrize('agent', [QUALITY, DRAFTING])
+def test_prv_req10_the_quality_engineer_and_a_pm_agent_are_refused_when_their_entry_lacks_the_marker(
+        clean_db, pm_agents_configured, quality_engineer_listed, monkeypatch, agent):
+    entry = {k: v for k, v in registry.get_agent(agent).items() if k != 'assignableByRefinement'}
+    monkeypatch.setitem(registry._catalog['by_id'], agent, entry)
+    monkeypatch.setitem(registry._projects[PROJECT], 'agents', ['backend-agent', agent])
+    parent_id = new_item()
+    with pytest.raises(MaterializationValidationError):
+        command_consumer._handler(decomposition(parent_id, [subtask(agent)], actor='refinement-agent'))
+    assert 'the Refinement Agent may not assign' in bodies_for(parent_id)[0]
+    assert children_of(parent_id) == 0
 
 
 # ---------------------------------------------------------------------------
