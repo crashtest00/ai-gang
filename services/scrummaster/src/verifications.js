@@ -26,6 +26,7 @@ const registry = require('./registry');
 const { criteriaOf } = require('./criteria');
 const { readChangeRequest } = require('./changeRequests');
 const rework = require('./rework');
+const storyChecks = require('./storyChecks');
 
 const QUALITY_ENGINEER_ID = 'quality-engineer-agent';
 const VERIFY_PULL_REQUEST = /^Verify pull request: (\S+)$/;
@@ -54,12 +55,15 @@ function isVerifyItem(full) {
     && (VERIFY_PULL_REQUEST.test(summaryOf(full)) || VERIFY_STORY.test(summaryOf(full)));
 }
 
-// REQ-03: the id of the verification of one commit, in the form of a UUID.
-function verificationId(deliveredId, url, commit) {
-  const hash = crypto.createHash('sha256').update(`verification\n${deliveredId}\n${url}\n${commit}`).digest('hex');
+// An id in the form of a UUID that always comes out the same for the same text.
+function derivedId(text) {
+  const hash = crypto.createHash('sha256').update(text).digest('hex');
   const variant = ((parseInt(hash[16], 16) & 0x3) | 0x8).toString(16);
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-${variant}${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
+
+// REQ-03: the id of the verification of one commit.
+const verificationId = (deliveredId, url, commit) => derivedId(`verification\n${deliveredId}\n${url}\n${commit}`);
 
 // What an item that Core gave in full verifies, or null:
 //   { kind: 'pull-request', deliveredId, url, commit }   ScrumMaster's own
@@ -190,10 +194,13 @@ async function moveWithComment(full, status, reason) {
 
 // The verdict is in Core and the turn has ended: `done`, for `pass` and `fail`
 // alike. Every caller ends a verification here and nowhere else, so rework.js
-// gets each verdict of a pull request here. It comes first, because a stop
-// after the move is not repeated.
+// gets each verdict of a pull request here, and storyChecks.js each verdict of
+// a story check. They come first, because a stop after the move is not
+// repeated.
 async function close(full, verdict, task) {
-  await rework.recordVerdict(full, verificationOf(full), verdict, task);
+  const verifies = verificationOf(full);
+  if (verifies.kind === 'story') await storyChecks.actOnVerdict(full, verifies, verdict, task);
+  else await rework.recordVerdict(full, verifies, verdict, task);
   console.log(`[verifications] ${full.project}: ${full.id} -> done, verdict ${verdict}`);
   await move(full, 'done');
 }
@@ -520,11 +527,15 @@ async function settle(project, row, touched, now) {
 }
 
 // REQ-07: the second try of a failed verification of a pull request, and the
-// time limit of every verification.
+// time limit of every verification. A story check has no second try (Story Gate
+// REQ-09).
 async function endWithoutVerdict({ full, verifies, task, verdict }, holds, now) {
   if (verdict) return;
   if (statusOf(full) === 'failed') {
-    if (verifies.kind !== 'pull-request') return;
+    if (verifies.kind === 'story') {
+      await storyChecks.reportWithoutVerdict(full, verifies, { isOverTime: statusRows(full).at(-1).actor === ACTOR });
+      return;
+    }
     if (!hasSecondTry(full)) {
       await rework.parkWithoutVerdict(full, verifies);
       return;
@@ -537,7 +548,8 @@ async function endWithoutVerdict({ full, verifies, task, verdict }, holds, now) 
   await moveWithComment(full, 'failed',
     'This verification has had neither a verdict nor a failure for 60 minutes since its newest dispatch, or since its move to `ready` when it was not dispatched. '
     + 'ScrumMaster makes no second try, because the first dispatch may still be waiting to start. A person must see why no verdict came, and can move this item to `ready` to try again.');
-  if (verifies.kind === 'pull-request') await rework.parkWithoutVerdict(full, verifies);
+  if (verifies.kind === 'story') await storyChecks.reportWithoutVerdict(full, verifies, { isOverTime: true });
+  else await rework.parkWithoutVerdict(full, verifies);
 }
 
 module.exports = {
@@ -556,4 +568,10 @@ module.exports = {
   verifyReported,
   closeAtTurnEnd,
   checkVerifications,
+  // What storyChecks.js shares with this module.
+  ACTOR,
+  derivedId,
+  inTurn,
+  publishStep,
+  moveWithComment,
 };

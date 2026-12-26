@@ -29,7 +29,7 @@ test('REQ-03: a report makes one verification of the head commit, linked to the 
   assert.equal(item.storyDetail.acceptance_criteria, CRITERIA);
   assert.deepEqual(item.description.split('\n'), [`Commit: ${sha(1)}`, '', 'Delivered item: A (Orders API Commit: x)']);
   assert.deepEqual(item.links, [{ link_type: 'verifies', from_work_item_id: id, to_work_item_id: 'A' }]);
-  assert.deepEqual(item.history.map(row => row.new_value), ['ready', 'in-progress']);
+  assert.deepEqual(item.history.map(row => row.new_value), ['proposed', 'ready', 'in-progress']);
   const [dispatch, ...more] = w.sentTo(id);
   assert.equal(more.length, 0);
   assert.equal(pinOf(dispatch.prompt), sha(1));

@@ -80,6 +80,9 @@ function fakeRedisClient() {
   };
 }
 
+// What Beta runs (Story Gate REQ-04).
+const DEPLOYED = 'b'.repeat(40);
+
 function harness(t, items) {
   taskStore._reset();
   const fakeRedis = fakeRedisClient();
@@ -90,6 +93,7 @@ function harness(t, items) {
   const out = { dispatched: [], comments: [], commands: [] };
   t.mock.method(canonicalWorkItems, 'getWorkItem', async id => (items[id] ? structuredClone(items[id]) : null));
   t.mock.method(canonicalWorkItems, 'getMode', async () => ({ mode: 'local', jiraProjectKey: null }));
+  t.mock.method(canonicalWorkItems, 'getNewestBetaDeployment', async () => ({ deployedSha: DEPLOYED, buildIdentifier: 'build-1', betaUrl: null, recordedAt: 'x' }));
   t.mock.method(canonicalWorkItems, 'publishCommand', async (project, payload) => {
     out.commands.push({ project, payload });
     if (payload.command === 'appendComment') out.comments.push(payload);
@@ -165,16 +169,16 @@ test('REQ-02: the owner and repository are compared without regard to case, and 
   assert.equal(fields(ssh.dispatched[0].prompt).Pin, 'refs/pull/3/head');
 });
 
-test('REQ-02: a story whose summary is `Verify story: <id>` of a work item of the project is dispatched with Pin: dev', async (t) => {
+test('REQ-02: a story whose summary is `Verify story: <id>` of a work item of the project is dispatched with the commit that Beta runs as its Pin', async (t) => {
   const out = await dispatchOne(t, QE, { summary: 'Verify story: wi-9' }, { 'wi-9': item('wi-9', 'backend-agent', { type: 'subtask' }) });
   assert.equal(out.dispatched.length, 1);
-  assert.equal(fields(out.dispatched[0].prompt).Pin, 'dev');
+  assert.equal(fields(out.dispatched[0].prompt).Pin, DEPLOYED);
 });
 
 test("REQ-02: the runtime's own launch reads each form's block and takes its Pin (Agent Runtime REQ-08)", async (t) => {
   const pull = await dispatchOne(t, QE);
   const story = await dispatchOne(t, QE, { summary: 'Verify story: wi-9' }, { 'wi-9': item('wi-9', 'backend-agent', { type: 'subtask' }) });
-  for (const [out, pin] of [[pull, 'refs/pull/12/head'], [story, 'dev']]) {
+  for (const [out, pin] of [[pull, 'refs/pull/12/head'], [story, DEPLOYED]]) {
     const { ok, error } = subscriberLaunch(out.dispatched[0].prompt);
     assert.equal(error, undefined, `the runtime reads the block: ${error}`);
     assert.equal(ok.agentId, QE);

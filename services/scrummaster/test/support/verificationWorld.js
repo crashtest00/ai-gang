@@ -1,12 +1,13 @@
 'use strict';
 
 // The world of the tests of pull request verifications and of what follows from
-// a verdict: verifications.test.js and rework.test.js. Core and the change
+// a verdict: verifications.test.js, rework.test.js and storyChecks.test.js. Core and the change
 // request source are HTTP servers. Core applies the commands that reach its
 // stream, and its events reach the dispatch consumer. Redis is a Map that
 // outlives a restart.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -84,6 +85,7 @@ function core(address) {
   if (parts[2] === 'parked-items') {
     return [200, Object.entries(w.parking).map(([workItemId, { parked, lastCleared }]) => ({ workItemId, parked, lastCleared }))];
   }
+  if (parts[2] === 'newest-beta-deployment') return w.beta === undefined ? [404, {}] : [200, w.beta];
   if (parts[0] === 'projects') return [200, { project: PROJECT, mode: w.mode, jiraProjectKey: null }];
   if (parts[0] === 'a2a') {
     const id = parts[2];
@@ -154,6 +156,9 @@ function world(t) {
   fs.writeFileSync(path.join(ROOT, PROJECT, '.env'), `GH_TOKEN=${nextId('stand-in')}\n`);
   w = {
     items: {}, archive: {}, steps: {}, values: {}, events: [], held: [], sent: [], commands: [], rejected: [], logs: [], mode: 'local', parking: {},
+    // The project's newest Beta deployment record. Null is none, and undefined
+    // is a Core that does not know the read.
+    beta: { deployedSha: sha('b'), buildIdentifier: 'build-1', betaUrl: 'https://beta.acme.test', recordedAt: '2026-01-01T00:00:00Z' },
     redis: new Map(), pulls: {}, pullRequests: [], listRequests: 0, unreadableTasks: new Set(),
     // The clock never goes back, also from one world to the next.
     offset: w ? w.offset : 0,
@@ -176,6 +181,7 @@ function world(t) {
     // Core clears a marker for these moves (Verdict Check and Rework REQ-08).
     const isPerson = actor === 'a-person';
     if (['done', 'cancelled'].includes(status)) clear(id, status, actor);
+    else if (status === 'in-review' && (w.parked(id) || {}).cause === 'story-check') clear(id, status, actor);
     else if (item.status === 'needs-clarification' && isPerson) clear(id, 'moved', actor);
     item.history.push({ id: nextId('row'), field: 'status', old_value: item.status, new_value: status, actor, occurred_at: now() });
     Object.assign(item, { status, baseline: status });
@@ -224,12 +230,13 @@ function world(t) {
       const { input } = payload;
       if (w.items[input.id]) return refuse('exists');
       const detail = input.storyDetail;
-      for (const name of ['behavior', 'acceptanceCriteria', 'constraints', 'edgeCases', 'outOfScope']) if (!detail[name]) refuse(`no ${name}`);
+      if (input.type === 'story') for (const name of ['behavior', 'acceptanceCriteria', 'constraints', 'edgeCases', 'outOfScope']) if (!detail[name]) refuse(`no ${name}`);
       w.items[input.id] = {
         id: input.id, project: input.project, type: input.type, status: input.status, baseline: input.status, external_key: null, parent_id: input.parentId || null,
         display_name: input.displayName, description: input.description, comments: [], links: [], artifacts: [], assignee_agent_id: input.assigneeAgentId,
-        assignee_user: null, writes_files: null, writes_services: null, history: [], created_at: now(),
-        storyDetail: { behavior: detail.behavior, acceptance_criteria: detail.acceptanceCriteria, constraints: detail.constraints, edge_cases: detail.edgeCases, out_of_scope: detail.outOfScope },
+        assignee_user: null, writes_files: null, writes_services: null, created_at: now(),
+        history: [{ id: nextId('row'), field: 'status', old_value: null, new_value: input.status, actor: payload.actor, occurred_at: now() }],
+        storyDetail: detail ? { behavior: detail.behavior, acceptance_criteria: detail.acceptanceCriteria, constraints: detail.constraints, edge_cases: detail.edgeCases, out_of_scope: detail.outOfScope } : null,
       };
       return w.events.push({ eventType: 'work_item.created', id: input.id });
     }
@@ -296,14 +303,21 @@ function world(t) {
   // Core's events reach the dispatch consumer, until none is left.
   w.settle = async () => {
     while (w.events.length > 0) {
-      const { eventType, id } = w.events.shift();
-      await handleWorkItemEventEnvelope({ messageId: nextId('event'), payload: { eventType, workItemId: id, data: { id } } }, PROJECT);
+      const { eventType, id, data = { id }, messageId = nextId('event'), createdAt } = w.events.shift();
+      await handleWorkItemEventEnvelope({ messageId, createdAt, payload: { eventType, workItemId: id, data } }, PROJECT);
     }
   };
   w.check = async (after = 0) => {
     w.offset += after;
     await conflictRecovery.checkProject(PROJECT);
     if (!w.stopped) await w.settle();
+  };
+  // Core's event for a delivery of a story. Core writes it with the delivery,
+  // and `w.events.push(due)` delivers it again.
+  w.due = (storyId, checkId = crypto.randomUUID()) => {
+    const due = { eventType: 'work_item.story_check_due', id: storyId, messageId: checkId, createdAt: now(), data: { workItemId: storyId, checkId } };
+    w.events.push(due);
+    return due;
   };
   w.checks = async n => { for (let i = 0; i < n; i += 1) await w.check(); };
   w.restart = () => {
