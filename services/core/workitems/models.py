@@ -173,7 +173,14 @@ class WorkItemReleaseDetail(models.Model):
     onto the work item's own `project`, the same field every
     other type already carries. `candidate_sha`/`build_identifier`/
     `preview_url` are automation-populated and empty until candidate cut;
-    write-once-per-candidate, not appended."""
+    write-once-per-candidate, not appended.
+
+    In a project where Core records status, `releases.decide_cut` writes the
+    candidate, the base, the contents, the criteria and the proposal once, in
+    one transaction, and nothing changes them afterwards (Release in Vertair
+    REQ-03, REQ-05, REQ-06; Release Candidate Verdict REQ-01). The approval
+    writes `version`, and the production job's steps write `merge_sha`,
+    `deployed_at` and `tag`. Every field is empty for any other project."""
 
     work_item = models.OneToOneField(
         WorkItem, primary_key=True, on_delete=models.CASCADE,
@@ -183,6 +190,16 @@ class WorkItemReleaseDetail(models.Model):
     candidate_sha = models.TextField(null=True, blank=True)
     build_identifier = models.TextField(null=True, blank=True)
     preview_url = models.TextField(null=True, blank=True)
+    base_sha = models.TextField(null=True, blank=True)
+    contents = models.JSONField(null=True, blank=True)
+    criteria = models.JSONField(null=True, blank=True)
+    last_version_tag = models.TextField(null=True, blank=True)
+    proposed_version = models.TextField(null=True, blank=True)
+    proposal_rule = models.TextField(null=True, blank=True)
+    version = models.TextField(null=True, blank=True)
+    merge_sha = models.TextField(null=True, blank=True)
+    deployed_at = models.DateTimeField(null=True, blank=True)
+    tag = models.TextField(null=True, blank=True)
 
     # The enumeration's change cursor (corpus-indexing.md REQ-11): stamped by the
     # database on every insert and update (migration 0010), never by code.

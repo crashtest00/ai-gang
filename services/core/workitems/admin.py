@@ -255,17 +255,19 @@ class WorkItemStoryDetailInline(admin.StackedInline):
 
 
 class WorkItemReleaseDetailInline(admin.StackedInline):
-    """Release schema field contract. `candidate_sha`/
-    `build_identifier`/`preview_url` are rendered but not meant for direct
-    hand-editing — they're written by store.record_release_candidate's
-    writeback path; left editable here anyway rather than
-    read-only, matching WorkItemStoryDetailInline's precedent of not
-    inventing field-level history/permission machinery the Node reference
-    implementation never had either."""
+    """Release schema field contract, read-only in every mode (Release in
+    Vertair REQ-05): an edit here would change the candidate, the contents or
+    the notes past every rule of the cut and the approval."""
 
     model = WorkItemReleaseDetail
     can_delete = False
     extra = 0
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 class _ReadOnlyLinkInline(admin.TabularInline):
@@ -866,8 +868,8 @@ class WorkItemAdmin(GatedAdminMixin, admin.ModelAdmin):
             _raise_as_form_error(err)
 
     def save_formset(self, request, form, formset, change):
-        """The story- and release-detail inlines are edited through here,
-        and they are plain ORM saves. REQ-09 refuses them in Jira mode like
+        """The story-detail inline is edited through here, and it is a plain
+        ORM save. REQ-09 refuses it in Jira mode like
         any other admin write to the item (no inline on this page offers
         delete any more, now that the two link inlines are read-only)."""
         self._refuse_if_not_recorded(form.instance, 'editing a work item\'s detail')
