@@ -70,6 +70,21 @@ RUN if command -v apk > /dev/null; then \
     && chmod 0440 /etc/sudoers.d/verifier \
     && visudo -c
 
+# The browser that checks a running page, its driver, and the client of the
+# project's container engine (Pull Request Verification REQ-08), all outside
+# every home folder. The client has the engine's own version.
+# scripts/init-project.sh prints these lines for a project that lacks them.
+RUN if command -v apk > /dev/null; then \
+        apk add --no-cache chromium-headless-shell; \
+    else \
+        apt-get update \
+        && apt-get install -y --no-install-recommends chromium-headless-shell \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi \
+ && npm install -g playwright-core@1.57.0
+COPY --from=docker:29.10.2-dind-rootless@sha256:e56c5ebc87cf108b571f65b11955793eeeda593c7ef40565e368a222c28f9ad9 /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker:29.10.2-dind-rootless@sha256:e56c5ebc87cf108b571f65b11955793eeeda593c7ef40565e368a222c28f9ad9 /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
+
 # Switch to non-root user
 USER vertair
 
