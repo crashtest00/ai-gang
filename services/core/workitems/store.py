@@ -335,6 +335,12 @@ def create_work_item(input: dict, *, actor: Optional[str] = None, origin: str = 
     if input.get('type') == 'story' and validity['baseline'] != 'proposed':
         _assert_story_fields_present(input.get('storyDetail'))
 
+    # Release in Vertair REQ-08: no validation of a move sees a creation.
+    if (input.get('type') == 'release' and validity['baseline'] == 'done'
+            and audit_story.records_in_local_mode(input['project'])):
+        raise ValidationError('createWorkItem: release-not-approved: a release is completed by its approval in '
+                              'Vertair, so it cannot be created at a status that stands for `done`')
+
     # Shovel Ready Audit Story REQ-07: no `audit-pass` task under an
     # `audit-pass` task.
     audit_story.refuse_nested_pass_task(input)
@@ -643,6 +649,8 @@ def _recompute_parent_rollup(parent_id, actor: Optional[str], *, deploying: bool
     # call `transition_status` — the rollup is not a caller's transition and
     # must not re-run its release gate or its release event.
     verdict = write_gate.route(parent.project, write_gate.Origins.ROLLUP)
+    if verdict == write_gate.RECORD and parent.type == 'release':
+        return  # Release in Vertair REQ-08: only its approval completes a release.
     if verdict == write_gate.RECORD:
         parent = WorkItem.objects.select_for_update().filter(id=parent_id).first()
         if not parent:
@@ -965,9 +973,10 @@ def _validate_transition(item: WorkItem, new_status: str, *, accepting: bool = F
     writes nothing), so a Jira-mode push is refused by exactly what refuses
     the same write in local mode.
 
-    `accepting` is `acceptance.accept_story`'s own: only that write completes
-    a delivered story (story-acceptance.md REQ-06)."""
-    from . import acceptance  # it reaches this module through materialize
+    `accepting` is `acceptance.accept_story`'s and `release_approval.approve`'s
+    own: only those writes complete a delivered story (story-acceptance.md
+    REQ-06) and a release (Release in Vertair REQ-08)."""
+    from . import acceptance, release_approval  # they reach this module themselves
 
     custom_statuses = project_config.get_custom_statuses(item.project)
     validity = status_vocabulary.validate_status(new_status, custom_statuses)
@@ -1000,6 +1009,12 @@ def _validate_transition(item: WorkItem, new_status: str, *, accepting: bool = F
         if refusal:
             raise ValidationError(f'transitionStatus: {refusal}')
 
+    # Release in Vertair REQ-08: a release reaches `done` only by its
+    # approval, and leaves it, or a recorded merge, by almost nothing.
+    refusal = release_approval.transition_refusal(item, new_status, approving=accepting)
+    if refusal:
+        raise ValidationError(f'transitionStatus: {refusal}')
+
     # A dependent MUST NOT reach 'ready' until every declared
     # blocker has reached 'done'.
     if validity['baseline'] == 'ready':
@@ -1019,8 +1034,9 @@ def _transition_status_core(work_item_id, new_status: str, *, actor: Optional[st
                              origin: str = write_gate.Origins.DIRECT,
                              expected_status: Optional[str] = None, deploying: bool = False,
                              accepting: bool = False) -> WorkItem:
-    """`accepting` passes story-acceptance.md REQ-06's guard. Only
-    `acceptance.accept_story` gives it; `transition_status`, which every
+    """`accepting` passes story-acceptance.md REQ-06's guard and Release in
+    Vertair REQ-08's. Only `acceptance.accept_story` and
+    `release_approval.approve` give it; `transition_status`, which every
     route, command and form calls, does not take it."""
     item = WorkItem.objects.select_for_update().filter(id=work_item_id).first()
     if not item:

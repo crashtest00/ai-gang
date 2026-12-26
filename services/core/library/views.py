@@ -20,7 +20,7 @@ REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
                                       person (REQ-24; Governing PRD Link REQ-05)
   POST /api/merge                     Merge to main (REQ-16, REQ-17)
 
-``library/urls.py`` routes seven more groups, each listed in its own module:
+``library/urls.py`` routes eight more groups, each listed in its own module:
 
   /api/semantics/...                  the relays to Memory: the graph query, the
                                       vocabulary and the assertion reads
@@ -44,6 +44,11 @@ REQ-23, REQ-24. JSON on Core's origin, under ``/api``.
   POST /api/work-items/<id>/acceptance  accept a story or send it back, as a session's
                                       person who may accept (Story Acceptance REQ-03,
                                       REQ-05; ``library.acceptance``)
+  POST /api/releases                  create a release (Release in Vertair REQ-01;
+                                      ``library.releases``)
+  /api/work-items/<id>/release...     read, request, cancel and approve a release
+                                      (Release in Vertair REQ-01, REQ-07;
+                                      ``library.releases`` lists them)
   /api/decisions...                   the decisions: the list, one decision, a put
                                       and an answer (Decision Card REQ-01, REQ-06,
                                       REQ-09; ``library.decisions`` lists them)

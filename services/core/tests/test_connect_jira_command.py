@@ -68,12 +68,17 @@ def run(project=PROJECT, key='TP'):
 
 def make_item(*, status='proposed', item_type='task', display_name='A task', parent_id=None,
                assignee=None, external_key=None, project=PROJECT, story_detail=None):
+    # Only its approval completes a release that Core records (Release in
+    # Vertair REQ-08), so this one is as an older version left it.
+    completed = item_type == 'release' and status == 'done'
     item_id = uuid.uuid4()
     store.create_work_item({
         'id': item_id, 'project': project, 'type': item_type, 'displayName': display_name,
-        'status': status, 'parentId': parent_id, 'assigneeAgentId': assignee,
+        'status': 'in-review' if completed else status, 'parentId': parent_id, 'assigneeAgentId': assignee,
         'externalKey': external_key, 'storyDetail': story_detail,
     })
+    if completed:
+        WorkItem.objects.filter(id=item_id).update(status='done')
     return item_id
 
 

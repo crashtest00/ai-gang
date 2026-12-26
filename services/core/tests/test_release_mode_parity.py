@@ -33,6 +33,7 @@ from workitems.webhook_consumer import handle_webhook_envelope
 
 from tests.jira_fixture import jira_instance, permissive_jira  # noqa: F401 - pytest fixtures, used by name
 from tests.jira_fixture import posted_comment_texts, requests_to
+from tests.test_release_approval import approve_as
 from tests.test_subtask_completion import CANDIDATE, contained_pull_request, cut
 
 PROJECT = 'test-project'
@@ -83,12 +84,17 @@ def status_sequence(work_item_id):
 
 def make_item(*, item_type='task', status='proposed', display_name='An item', external_key=None,
               project=PROJECT):
+    # Only its approval completes a release that Core records (Release in
+    # Vertair REQ-08), so this one is as an older version left it.
+    completed = item_type == 'release' and status == 'done'
     item_id = uuid.uuid4()
     store.create_work_item({
         'id': item_id, 'project': project, 'type': item_type, 'displayName': display_name,
-        'status': status, 'externalKey': external_key,
+        'status': 'in-review' if completed else status, 'externalKey': external_key,
         'storyDetail': STORY_DETAIL if item_type == 'story' else None,
     })
+    if completed:
+        WorkItem.objects.filter(id=item_id).update(status='done')
     return item_id
 
 
@@ -360,7 +366,9 @@ def local_release_at(status):
     if status in ('in-review', 'done'):
         cut(release_id, 9)
         assert report(release_id, candidateSha=CANDIDATE).status_code == 200
-    if status in ('done', 'cancelled'):
+    if status == 'done':
+        approve_as(release_id)
+    if status == 'cancelled':
         command_consumer.handle_command(command({
             'command': 'transitionStatus', 'actor': 'scrummaster',
             'workItemId': str(release_id), 'status': status}))
@@ -402,7 +410,8 @@ def test_local_a_release_finished_after_the_first_check_refuses_the_report_and_k
         clean_db, monkeypatch, status):
     """The race REQ-09 rules out: the report passes its first, unlocked check
     at `in-progress`, and a cancel or Done commits before the record. The
-    status change is made through the store's own transition from inside
+    cancel is made through the store's own transition, and Done, which only
+    an approval gives (Release in Vertair REQ-08), on the row, from inside
     `native_build_comment_text`, which the report calls after that check and
     before its locked block; the report must then be refused under the lock
     and leave nothing — no reopened Release, no candidate, no comment, no
@@ -412,7 +421,10 @@ def test_local_a_release_finished_after_the_first_check_refuses_the_report_and_k
     real_text = store.native_build_comment_text
 
     def finish_then_text(*args, **kwargs):
-        store.transition_status(release_id, status, actor='scrummaster')
+        if status == 'done':
+            WorkItem.objects.filter(id=release_id).update(status=status)
+        else:
+            store.transition_status(release_id, status, actor='scrummaster')
         after_race.update(local_snapshot(release_id))
         after_race['kinds'] = kinds(release_id)
         return real_text(*args, **kwargs)
@@ -427,7 +439,7 @@ def test_local_a_release_finished_after_the_first_check_refuses_the_report_and_k
     assert WorkItemReleaseDetail.objects.filter(work_item_id=release_id, candidate_sha__isnull=False).count() == 0
     assert candidate_events(release_id) == [], 'no release_candidate_recorded event'
     assert WorkItemComment.objects.filter(work_item_id=release_id).count() == 0, 'no note, no native-build comment'
-    assert kinds(release_id) == after_race['kinds'] == ['requested', 'done' if status == 'done' else 'abandoned']
+    assert kinds(release_id) == after_race['kinds'] == (['requested'] if status == 'done' else ['requested', 'abandoned'])
     snapshot = local_snapshot(release_id)
     assert snapshot == {k: v for k, v in after_race.items() if k != 'kinds'}, 'the report left nothing behind'
 

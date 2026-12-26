@@ -14,6 +14,7 @@ from workitems import project_config, store, write_gate
 from workitems.models import OutboxEvent, WorkItemHistory, WorkItemReleaseDetail
 
 from tests.jira_fixture import permissive_jira, posted_comment_texts  # noqa: F401 - a pytest fixture, used by name
+from tests.test_release_approval import approve_as
 
 PROJECT = 'test-project'
 
@@ -335,8 +336,9 @@ def test_release_done_req05_publishes_release_event_kind_done(clean_db):
     release_id = _make_release(clean_db)
     store.transition_status(release_id, 'in-progress', actor='tester')
     store.transition_status(release_id, 'in-review', actor='tester')
-    item = store.transition_status(release_id, 'done', actor='tester')
-    assert item.status == 'done'
+    WorkItemReleaseDetail.objects.create(work_item_id=release_id, candidate_sha='c' * 40, contents={})
+    approve_as(release_id)
+    assert store.get_work_item(release_id).status == 'done'
 
     kinds = [e.payload['kind'] for e in outbox_events_for(release_id) if e.event_type == store.RELEASE_EVENT_TYPE]
     assert kinds == ['requested', 'done']

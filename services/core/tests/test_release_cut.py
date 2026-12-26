@@ -149,7 +149,9 @@ def test_req03_a_repeated_cut_answers_with_the_recorded_candidate_and_changes_no
 @pytest.mark.parametrize('at', ['proposed', 'in-review', 'done', 'cancelled'])
 def test_req03_a_release_at_any_other_status_is_not_requested_and_changes_nothing(clean_db, at):
     release = make('A release', type_='release', status='proposed')
-    if at != 'proposed':
+    if at == 'done':
+        WorkItem.objects.filter(id=release).update(status=at)
+    elif at != 'proposed':
         move(release, 'in-progress', at)
     before = written(release)
 

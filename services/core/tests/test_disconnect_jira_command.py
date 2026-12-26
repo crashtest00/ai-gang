@@ -17,6 +17,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 
 from workitems import project_config, store
+from workitems.models import WorkItem
 
 from tests.jira_fixture import fixture_jira  # noqa: F401 - a pytest fixture, used by name
 
@@ -24,11 +25,16 @@ PROJECT = 'test-project'
 
 
 def make_item(*, item_type='task', status='proposed', display_name='A task', external_key=None):
+    # Only its approval completes a release that Core records (Release in
+    # Vertair REQ-08), so this one is as an older version left it.
+    completed = item_type == 'release' and status == 'done'
     item_id = uuid.uuid4()
     store.create_work_item({
         'id': item_id, 'project': PROJECT, 'type': item_type, 'displayName': display_name,
-        'status': status, 'externalKey': external_key,
+        'status': 'in-review' if completed else status, 'externalKey': external_key,
     })
+    if completed:
+        WorkItem.objects.filter(id=item_id).update(status='done')
     return item_id
 
 
