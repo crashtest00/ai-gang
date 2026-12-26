@@ -1,7 +1,8 @@
 """
 Acceptance records (story-acceptance.md REQ-01, REQ-02 and the person rule of
 REQ-05): the one write and the one read that other features use, and the rule
-for who may accept.
+for who may accept. Below them is what the acceptance view shows of a story
+(REQ-07).
 
 ``record_acceptance`` stores what a person decided and changes no status. The
 caller decides what follows: a story's write moves the story, and a release's
@@ -11,15 +12,23 @@ approval does what the release needs.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, Optional
+from uuid import UUID
 
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 
 from library.auth import PERSON_PERMISSION
 
+from . import project_config, status_vocabulary, story_gate, write_gate
 from .assignment import ASSIGNABLE_USERS_GROUP
 from .materialize import _normalize_criterion
-from .models import AcceptanceEntry, AcceptanceRecord, WorkItem, WorkItemHistory
+from .models import (
+    AcceptanceEntry, AcceptanceRecord, BetaDeploymentRecord, ThreadValue, WorkItem, WorkItemHistory,
+    WorkItemStoryDetail,
+)
 
 _REQUIRED_ENTRY_KEYS = {'criterion', 'decision'}
 _ENTRY_KEYS = _REQUIRED_ENTRY_KEYS | {'note', 'acceptedRisk'}
@@ -163,3 +172,194 @@ def newest_accepting(work_item_id) -> Optional[AcceptanceRecord]:
     been reopened since, so read its status too."""
     return (AcceptanceRecord.objects.filter(work_item_id=work_item_id, outcome=AcceptanceRecord.ACCEPTED)
             .prefetch_related('entries').order_by('-recorded_at', '-id').first())
+
+
+# ---------------------------------------------------------------------------
+# REQ-07: what the acceptance view shows
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class CriterionVerdict:
+    """The verifier's verdict for one criterion. ``needs`` is what an
+    ``unverifiable`` one needs, and ``readings`` are those of an ``ambiguous``
+    one."""
+
+    verdict: Optional[str] = None
+    proof: Optional[str] = None
+    needs: Optional[str] = None
+    readings: Optional[list[str]] = None
+
+
+@dataclass(frozen=True)
+class CurrentCheck:
+    """A story's current check with a verdict that counts. ``criteria`` maps a
+    criterion's text to its verdict and is empty without a readable report."""
+
+    id: UUID
+    verdict: str
+    verdict_at: datetime
+    criteria: Mapping[str, CriterionVerdict]
+
+    @property
+    def verifier_verdicts(self) -> dict[str, str]:
+        """As ``record_acceptance`` takes them."""
+        return {criterion: found.verdict for criterion, found in self.criteria.items()}
+
+
+def current_check(story: WorkItem) -> Optional[CurrentCheck]:
+    """§2.1: the check of the story's newest delivery, when it is `done` and
+    has a verdict that counts, else None.
+
+    One statement reads the check, its newest move to `ready`, the verdict and
+    the report, because recording a verdict does not take the story's lock:
+    separate reads could join one run's verdict to another run's report. A
+    value from before that move belongs to an earlier run and does not count
+    (Verdict Check and Rework REQ-01)."""
+    delivery = story_gate.newest_delivery(story)
+    if delivery is None:
+        return None
+    check_id = story_gate._check_id(story, delivery)
+    custom_statuses = project_config.get_custom_statuses(story.project)
+    # The history holds the custom statuses' own names.
+    ready = ['ready', *(row['status'] for row in custom_statuses if row['baseline_status'] == 'ready')]
+    moves = (WorkItemHistory.objects.filter(work_item_id=OuterRef('id'), field='status', new_value__in=ready)
+             .exclude(old_value__in=ready).order_by('-occurred_at', '-id'))
+    verdict = ThreadValue.objects.filter(thread_id=str(check_id), key='qe-verdict')
+    report = ThreadValue.objects.filter(thread_id=str(check_id), key='qe-report')
+    row = WorkItem.objects.filter(id=check_id).values(
+        'status',
+        ready_at=Subquery(moves.values('occurred_at')[:1]),
+        verdict=Subquery(verdict.values('value')[:1]), verdict_at=Subquery(verdict.values('updated_at')[:1]),
+        report=Subquery(report.values('value')[:1]), report_at=Subquery(report.values('updated_at')[:1]),
+    ).first()
+    if row is None or status_vocabulary.baseline_of(row['status'], custom_statuses) != 'done':
+        return None
+
+    def counts(recorded_at: Optional[datetime]) -> bool:
+        return row['ready_at'] is not None and recorded_at is not None and recorded_at > row['ready_at']
+
+    if not counts(row['verdict_at']) or not isinstance(row['verdict'], str):
+        return None
+    return CurrentCheck(check_id, row['verdict'], row['verdict_at'],
+                        _report_verdicts(row['report']) if counts(row['report_at']) else {})
+
+
+def _report_verdicts(report: Any) -> dict[str, CriterionVerdict]:
+    """The verdicts of a `qe-report` value by criterion. What has another form
+    than the tool writes is left out: it is not an error (REQ-07)."""
+    verdicts = {}
+    for entry in report if isinstance(report, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        criterion, verdict = entry.get('criterion'), entry.get('verdict')
+        if not _is_text(criterion) or not _is_text(verdict):
+            continue
+        proof = entry['proof'] if _is_text(entry.get('proof')) else None
+        if verdict == 'ambiguous':
+            readings = entry.get('readings')
+            found = CriterionVerdict(verdict, readings=[
+                reading for reading in readings if _is_text(reading)] if isinstance(readings, list) else None)
+        elif verdict == 'unverifiable':
+            # The tool stores what the verifier needs under `proof`.
+            found = CriterionVerdict(verdict, needs=proof)
+        else:
+            found = CriterionVerdict(verdict, proof=proof)
+        verdicts[_normalize_criterion(criterion)] = found
+    return verdicts
+
+
+def _is_text(value: Any) -> bool:
+    return isinstance(value, str) and value.strip() != ''
+
+
+def newest_deployment(story: WorkItem) -> Optional[BetaDeploymentRecord]:
+    """The project's newest Beta deployment, whether or not it names the
+    story: it is what Beta runs."""
+    return story_gate.deployments(story.project).first()
+
+
+def story_criteria(story: WorkItem) -> list[str]:
+    """§2.1: the story's criteria, in order."""
+    return split_criteria(WorkItemStoryDetail.objects.filter(work_item_id=story.id)
+                          .values_list('acceptance_criteria', flat=True).first())
+
+
+def refusal_reason(story: WorkItem, user, criteria: list[str]) -> Optional[str]:
+    """Why this account cannot accept the story now, in one sentence, or None
+    when it can. Only the first reason that holds is given."""
+    if story.status != 'in-review':
+        return f'The story is `{story.status}`, and only a story at `in-review` can be accepted.'
+    if not may_accept(user):
+        return f'Your account is not in the group `{ASSIGNABLE_USERS_GROUP}`, whose members may accept a story.'
+    if not criteria:
+        return 'The story has no acceptance criteria to accept.'
+    if write_gate.route(story.project, write_gate.Origins.ADMIN_UI) != write_gate.RECORD:
+        return "The project's statuses are kept in its external tracker, so change the story's status there."
+    return None
+
+
+def read_acceptance(story: WorkItem, user) -> dict:
+    """REQ-07: the whole answer of the read."""
+    criteria = story_criteria(story)
+    reason = refusal_reason(story, user, criteria)
+    review, deployment, check = newest_status_row(story.id), newest_deployment(story), current_check(story)
+    records = (AcceptanceRecord.objects.filter(work_item_id=story.id)
+               .prefetch_related('entries').order_by('-recorded_at', '-id'))
+    return {
+        'status': story.status,
+        'canAccept': reason is None,
+        'reason': reason,
+        'reviewId': str(review.id) if review else None,
+        'deployment': {
+            'id': str(deployment.id), 'revision': deployment.deployed_sha, 'build': deployment.build_identifier,
+            # The view takes text here, and shows what is not an address as it is.
+            'betaUrl': deployment.beta_url or '',
+        } if deployment else None,
+        'check': {
+            'id': str(check.id), 'verdict': check.verdict, 'verdictAt': timestamp(check.verdict_at),
+        } if check else None,
+        'criteria': [
+            _serialize_criterion(position, criterion, check.criteria.get(criterion) if check else None)
+            for position, criterion in enumerate(criteria, start=1)
+        ],
+        'records': [serialize_record(record) for record in records],
+    }
+
+
+def _serialize_criterion(position: int, criterion: str, found: Optional[CriterionVerdict]) -> dict:
+    found = found or CriterionVerdict()
+    return {'position': position, 'criterion': criterion, 'verdict': found.verdict, 'proof': found.proof,
+            'needs': found.needs, 'readings': found.readings}
+
+
+def serialize_record(record: AcceptanceRecord) -> dict:
+    return {
+        'id': str(record.id),
+        'workItemId': str(record.work_item_id),
+        'projectId': record.project,
+        'outcome': record.outcome,
+        'acceptedBy': record.accepted_by,
+        'recordedAt': timestamp(record.recorded_at),
+        'deploymentId': _text(record.deployment_id),
+        'revision': record.revision,
+        'buildIdentifier': record.build_identifier,
+        'betaUrl': record.beta_url,
+        'checkId': _text(record.check_item_id),
+        'verdict': record.verdict,
+        'verdictAt': timestamp(record.verdict_at) if record.verdict_at else None,
+        'reviewId': str(record.review_id),
+        'entries': [{
+            'position': entry.position, 'criterion': entry.criterion, 'decision': entry.decision,
+            'note': entry.note, 'acceptedRisk': entry.accepted_risk, 'verifierVerdict': entry.verifier_verdict,
+        } for entry in record.entries.all()],
+    }
+
+
+def _text(value) -> Optional[str]:
+    return None if value is None else str(value)
+
+
+def timestamp(at: datetime) -> str:
+    """Every digit of the stored time. The JSON encoder keeps milliseconds
+    only, and two verdicts of one second must differ (REQ-07)."""
+    return at.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
