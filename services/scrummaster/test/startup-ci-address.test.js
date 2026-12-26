@@ -137,6 +137,12 @@ for (const [label, value] of [['unset', undefined], ['empty', ''], ['blank', '  
       assert.equal(signal, null);
       assert.notEqual(code, 0, 'the process must exit with a non-zero code');
       assert.match(session.stderr(), /JENKINS_URL/);
+      // The error names the step that fills the address and the file it
+      // fills, not scripts/init-jenkins.sh, which writes only the platform's
+      // own .env (Delivery Monitoring audit F1).
+      assert.match(session.stderr(), /scripts\/startup\/derive-env\.sh/);
+      assert.match(session.stderr(), /services\/scrummaster\/\.env/);
+      assert.doesNotMatch(session.stderr(), /init-jenkins/);
       assert.equal(redisStandIn.connections(), 0, 'nothing may connect to Redis, so no stream is read');
       assert.doesNotMatch(session.stdout(), /\[redis\] Connected|Stream topology bootstrapped|Listening on port/);
     } finally {

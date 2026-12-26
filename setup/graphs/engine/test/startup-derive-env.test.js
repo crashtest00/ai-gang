@@ -284,7 +284,20 @@ test("a fresh install's ScrumMaster .env gets Jenkins' address on the vertair ne
   assert.match(result.stdout, new RegExp(`set JENKINS_URL=${SM_JENKINS_URL} in `));
 });
 
-for (const [label, value] of [['empty', ''], ['only blanks', '   \t']]) {
+for (const [label, value] of [
+  ['empty', ''],
+  ['only blanks', '   \t'],
+  // Two quotation marks are no value (Delivery Monitoring audit F6): dotenv
+  // reads each as empty or blank, so ScrumMaster would refuse to start.
+  ['two double quotation marks', '""'],
+  ['two single quotation marks', "''"],
+  ['two double quotation marks with blanks around them', '  ""  '],
+  ['two single quotation marks with blanks around them', "  ''  "],
+  ['two double quotation marks with blanks inside', '"  \t "'],
+  ['two single quotation marks with blanks inside', "' \t  '"],
+  ['two double quotation marks with blanks around and inside', ' " " \t'],
+  ['two single quotation marks with blanks around and inside', "\t' ' "],
+]) {
   test(`a ScrumMaster .env whose JENKINS_URL is ${label} gets the address, on exactly one line`, () => {
     const root = makeRoot({ scrummasterEnv: `PORT=9000\nJENKINS_URL=${value}\nSTREAM_RETENTION_DAYS=7\n` });
     const result = run(root);
@@ -314,6 +327,24 @@ test('a JENKINS_URL already in the ScrumMaster .env is kept byte for byte and ne
   assert.equal(output.includes('ci.example.invalid'), false, 'the existing value reached the step output');
   assert.equal(output.includes('JENKINS_URL'), false, 'a line was logged although no value was set');
 });
+
+for (const [label, quoted] of [
+  ['double', '"https://ci-user:a-test-only-jenkins-token@ci.example.invalid:8443"'],
+  ['single', "'https://ci-user:a-test-only-jenkins-token@ci.example.invalid:8443'"],
+  ['double, with blanks inside', '" https://ci-user:a-test-only-jenkins-token@ci.example.invalid:8443 "'],
+]) {
+  test(`a JENKINS_URL in ${label} quotation marks is a value: kept byte for byte and never printed`, () => {
+    const existing = `JENKINS_URL=${quoted}`;
+    const root = makeRoot({ scrummasterEnv: `PORT=9000\n${existing}\n` });
+    const result = run(root);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(jenkinsUrlLines(scrummasterEnvText(root)), [existing]);
+    const output = `${result.stdout}${result.stderr}`;
+    assert.equal(output.includes('a-test-only-jenkins-token'), false, 'the existing value reached the step output');
+    assert.equal(output.includes('ci.example.invalid'), false, 'the existing value reached the step output');
+    assert.equal(output.includes('JENKINS_URL'), false, 'a line was logged although no value was set');
+  });
+}
 
 test('a second run leaves the filled-in JENKINS_URL unchanged and logs nothing about it', () => {
   const root = makeRoot();

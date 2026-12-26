@@ -381,6 +381,40 @@ test('REQ-10: a trigger that runs out of time is commented with its timeout code
   assertTriggerComment(core.comments()[0], 'release-candidate', /ECONNABORTED/);
 });
 
+// The reason comes from the status or the code alone, never from the error's
+// own message (Delivery Monitoring audit F5). An error with neither, whose
+// message holds the address and the token, leaves both out of the comment.
+for (const [name, job, handler] of RELEASE_JOBS) {
+  test(`REQ-10: ${name} — a ${job} trigger failing with neither a status nor a code keeps the error's message out of the comment`, async (t) => {
+    withCiUrl(t);
+    t.mock.method(console, 'error', () => {});
+    const core = fakeCore(t);
+    let raised;
+    ciAnswers(t, [(url, payload, config) => {
+      raised = axiosError(url, payload, config, { message: `socket closed while posting to ${url}?token=${config.params.token}` });
+      return raised;
+    }]);
+
+    await assert.rejects(
+      () => handler({ workItemId: 'wi-release-1', project: 'hello-world' }, { messageId: RELEASE_MESSAGE_ID }),
+      err => err === raised,
+      'the trigger\'s own error continues'
+    );
+
+    assert.equal('response' in raised, false, 'the error has no status');
+    assert.equal('code' in raised, false, 'the error has no code');
+    assert.ok(raised.message.includes(CI_URL), 'the error\'s message holds the address');
+    assert.ok(raised.message.includes(`token=${job}`), 'the error\'s message holds the token');
+    const comments = core.comments();
+    assert.equal(comments.length, 1);
+    assertTriggerComment(comments[0], job, /the request could not be sent/);
+    assert.equal(comments[0].body.includes(raised.message), false, 'the comment holds the error\'s message');
+    assert.equal(comments[0].body.includes(CI_URL), false, 'the comment holds the address');
+    assert.equal(comments[0].body.includes(`token=${job}`), false, 'the comment holds the token');
+    assert.doesNotMatch(comments[0].body, /socket closed/);
+  });
+}
+
 test('REQ-10: a comment that cannot be posted does not replace the trigger\'s error', async (t) => {
   withCiUrl(t);
   t.mock.method(console, 'error', () => {});
