@@ -119,7 +119,7 @@ generic permissions error, not an obvious one:
 | Read/write commit statuses | `repo:status` | Commit statuses: Read and write | PR checks showing up at all (§2 above: the GitHub plugin). ScrumMaster also reads the status `continuous-integration/jenkins/pr-merge` with the project's own token, so that token needs at least Read |
 | Merge PRs | `repo` | Pull requests: Read and write | Auto-merge to `dev`; merging the frozen `release/<sha> → prod` PR |
 | Trigger workflows | `workflow` | Actions: Read and write | `gh workflow run build-desktop.yml` |
-| Push tags | `repo` | Contents: Read and write | Pushing the `vX.Y.Z` release tag on production approval |
+| Push tags | `repo` | Contents: Read and write | `production-promote` pushing the release tag: the approved `vX.Y.Z` for every project where Core records status, web and desktop alike; the next patch number for a desktop project with an external tracker |
 | Repository settings | `repo` | Administration: Read and write | `scripts/init-project.sh` applying §7's branch protection and allowing auto-merge (the same token, as the project's `GH_TOKEN`) |
 | Read repository metadata | `repo` | Metadata: Read | Required by GitHub for every fine-grained PAT |
 
@@ -300,46 +300,32 @@ Body: { "projectName": "hello-world", "changeId": "42", "changeUrl": "https://gi
 
 ### beta → release candidate (`release-candidate` job)
 
-`core` runs the beta-queue-clean check itself (`store.py`'s
-`transition_status`) before publishing a local-mode release's `requested`
-event, which a local Release's request (`proposed` → `in-progress`) triggers
-(release-mode-parity.md REQ-09); a Jira-mode release's `requested` is published by the webhook
-consumer instead, on the Release ticket's creation, after the same
-canonical beta-queue query (`canonical-delivery-state.md` REQ-04, REQ-08).
-Either way ScrumMaster's `handleReleaseRequested` reacts to the event and
-triggers this job with the release's canonical work-item id — a Jira-mode
-release event triggers the same job the same way a local-mode one does:
+This section and the next state the release flow once. Other sections link here. Everything here is for a project where Core records the status of work items itself, unless it says otherwise.
+
+A person creates a release in Vertair's Tasks view, opens it in the work item modal and chooses "Request release". The release goes from `proposed` to `in-progress`. The request checks nothing about the queue. `core` publishes the release's `requested` event, and ScrumMaster's `handleReleaseRequested` triggers this job with the release's canonical work-item id:
 
 ```
 POST http://<JENKINS_URL>/generic-webhook-trigger/invoke?token=release-candidate
 Body: { "workItemId": "8c1d4a7e-3b52-4f09-9a6d-2e7f1b508c43", "projectName": "hello-world" }
 ```
 
-The job pins `beta`'s current SHA as the candidate, cuts `release/<sha>`,
-opens the `release/<sha> → prod` PR, deploys a SHA-pinned preview container
-to the Beta VM (reusing the image already built there — no rebuild), writes
-Candidate SHA / Build Identifier / Preview URL onto the Release work item in
-`core` through `core`'s release-candidate report endpoint (in Jira mode one edit
-that pushes the three fields to the ticket), and `core` posts the candidate
-note there; when a native build ran, the report also carries its URL and
-status and `core` posts a separate comment `Native build (<status>): <URL>`,
-keyed `release-candidate:<sha>:native-build` (release-mode-parity.md
-REQ-12, REQ-13).
+The job's stages, in `jenkins/jenkins.yaml`:
 
-`core` accepts the report only while it holds the Release at `in-progress`,
-in both modes (release-mode-parity.md REQ-09). A report for a Release at any
-other status (`proposed`, `in-review`, `done` or `cancelled`) is refused with
-a 400 `VALIDATION_ERROR` before anything happens: the report records nothing,
-posts no candidate or native-build comment and pushes nothing to Jira. The
-report call then fails the job, and the job's `post { failure }` step posts its
-usual `Failed to cut a release candidate` comment with the build log. That one
-comment (in Jira mode, its one Jira write) is the visible failure; it is a
-known limitation of REQ-09 (release-mode-parity.md §5). To report a new candidate for a Release already `in-review`, move it
-back to `in-progress` first; that move triggers no new candidate.
+1. **Pin candidate SHA.** `jenkins/scripts/release-cut.sh cut` pins the commit that Beta runs. It reads that commit from the ref `refs/vertair/beta-deployed`, not from the tip of `beta`. When the ref does not exist, the pin is the tip of `beta`. When the code host cannot be read, the job fails and cuts nothing. The script sends `core` the facts of the cut (`POST /admin/work-items/<id>/release-cut`): the pinned commit, the tip of `prod`, the merged pull requests between them, the version tags, a desktop project's declared version, and the text of `docs/release-definition-of-done.md` if the project has that file.
+2. `core` applies the gate to what the candidate contains. An item at `in-review` blocks only when its code is in the candidate. An open story blocks when part of it is in the candidate. A candidate that holds nothing new is refused too. A `cancelled` or a deleted item does not block. `core` answers `cut`, `refused` or `not-requested`. On `refused`, `core` writes one comment on the release that names what blocks, and moves the release back to `proposed`. The person accepts or cancels what is listed, and requests the release again. On `refused` and `not-requested`, the job ends without a cut and without a failure.
+3. With the cut, `core` records the candidate, its contents, the release's criteria, a draft of the release notes and a proposed version. These never change for this release, except that the person edits the notes and the version at the approval. A new candidate needs a new release.
+4. **Cut release/<sha> and open the frozen PR.** `release-cut.sh open-pr` pushes `release/<candidate>` and opens the pull request into `prod`. A cut that cannot open its pull request fails.
+5. **Deploy SHA-pinned preview to the Beta VM**, reusing the image already built there, without a rebuild.
+6. **Trigger native validation build**, for a desktop project only (below).
+7. **Report candidate back to the release.** The job reports the candidate SHA, build identifier and preview URL to `core`'s `/admin/work-items/<id>/release-candidate` endpoint, in every mode (`canonical-delivery-state.md` REQ-06). The release goes to `in-review`. When a native build ran, the report also carries its URL and status, and `core` posts a separate comment `Native build (<status>): <URL>`, keyed `release-candidate:<sha>:native-build` (release-mode-parity.md REQ-12, REQ-13).
 
-To cut a new candidate after a failed one, create a new Release and move it
-from `proposed` to `in-progress`. That move is the only request that triggers
-`release-candidate`; moving the failed Release again does not.
+The Quality Engineer, where the project has enabled it, checks the candidate against the release's criteria. Its verdict does not move the release.
+
+`core` accepts the candidate report only while it holds the Release at `in-progress`, in both modes (release-mode-parity.md REQ-09). A report for a Release at any other status is refused with a 400 `VALIDATION_ERROR` before anything happens. The report call then fails the job, and the job's `post { failure }` step posts its usual `Failed to cut a release candidate` comment with the build log.
+
+The job runs one build at a time. The cuts of two projects therefore wait for each other. A waiting build is not dropped.
+
+**Projects with an external tracker.** The release's `requested` event is published by the webhook consumer, on the Release ticket's creation, after the canonical beta-queue query (`canonical-delivery-state.md` REQ-04, REQ-08): the gate stays at the request. The job is triggered the same way, and the pin and the limit of one build at a time apply too. In Jira mode the candidate report is one edit that pushes the three fields to the ticket.
 
 For a desktop-lane project (detected by the presence of
 `.github/workflows/build-desktop.yml` in the job's own clone of the repo — no separate
@@ -370,34 +356,39 @@ from `services/core/.env`, not by Jenkins; nothing passes them through
 
 ### Release reaches `done` → production (`production-promote` job)
 
-`core` publishes the release event only for a release work item, so
-ScrumMaster's `handleDone` receives an already-resolved `release` and branches
-on nothing: it reads the Candidate SHA and triggers this job — the single
-production-approval gate. A Story or Sub-task reaching `done` publishes no
-release event at all, so no trigger exists for it (beta already has the code):
+**The approval.** The person opens the release in the work item modal, looks at the preview, decides each criterion, edits the notes, confirms or changes the version, and approves. This moves the release to `done`. Nothing else can move a release to `done`: not the Django admin, a command, an agent or a route. A failed criterion needs a written accepted risk. A person who does not accept the release cancels it. The person can cancel a release until its merge into `prod` is recorded. For a desktop project, the person's native check of the built application comes before the approval.
+
+**What the approval check does not protect.** The pipeline's one code host credential (`GITHUB_TOKEN`, §3) serves a project's own builds and this job alike. A project's build could therefore merge into `prod`, or push a tag, without an approval. The job's checks make sure that Vertair's own release flow ships only what a person approved. They do not guard the credential.
+
+`core` publishes the release's `done` event, and ScrumMaster's `handleDone` triggers this job. A Story or Sub-task reaching `done` publishes no release event, so no trigger exists for it:
 
 ```
 POST http://<JENKINS_URL>/generic-webhook-trigger/invoke?token=production-promote
 Body: { "workItemId": "8c1d4a7e-3b52-4f09-9a6d-2e7f1b508c43", "projectName": "hello-world", "candidateSha": "abc1234..." }
 ```
 
-The job checks out the candidate in its own workspace, reads the frozen `release/<sha> → prod` PR's state, and merges it with a merge commit — never a squash, so `prod` keeps `dev`'s history, its tree equals the candidate, and the next release PR merges without conflict — skipping the merge if the PR is already merged. It then redeploys the *same already-built* artifact to the Production VM — never rebuilding — and tears down the preview. A re-run after a partial failure completes the remaining stages.
+The job's stages, in `jenkins/jenkins.yaml`:
 
-A failed prod deploy doesn't prevent the tag: the tag stage still runs, then the job fails before the preview teardown and the confirmation. A re-run reuses the candidate's existing tag rather than adding another. The failure comment names the failed stage and the PR's actual state.
+1. **Check out the project.**
+2. **Check the release.** Before it changes anything, `jenkins/scripts/release-promote.sh check` checks that: the approval exists and names the recorded candidate; the release branch and the pull request still have that candidate as their head; `prod` has not moved since the cut; a trial merge gives exactly the candidate's files; the version is above every version tag. When a check fails, the job stops before the merge and writes a comment on the release with the values that differ. The person cancels the release and requests a new one. After a temporary fault, an operator runs the job again. No person merges the pull request by hand.
+3. **Merge the frozen release PR** with a merge commit (`release-promote.sh merge`), never a squash, so `prod` keeps `dev`'s history and its tree equals the candidate.
+4. **Redeploy the already-built artifact to production**: the candidate's existing artifact, without a new build.
+5. **Tag the release.** `jenkins/scripts/tag-release.sh` places an annotated tag with the approved version on the merge commit. Every project where Core records status gets the tag, web and desktop alike. In a desktop project, the pushed tag starts `release-desktop.yml` on GitHub, which builds from the merge commit and publishes the cross-platform GitHub Release. A failure here fails the job.
+6. **Fail on a failed production deploy.** A failed deploy does not prevent the tag. The job fails here, before the teardown and the confirmation.
+7. **Tear down the preview container.**
+8. **Confirm on the release.**
 
-For a desktop-lane project, the job also tags and pushes the next `vX.Y.Z`
-at the approved SHA via `jenkins/scripts/tag-desktop-release.sh` — this push
-is what triggers `release-desktop.yml` on GitHub, which builds and publishes
-the cross-platform GitHub Release. Unlike the native-build stage above, a
-failure here fails the job (the tag *is* the desktop production artifact),
-and is reported through the same failure comment as any other
-production-promote failure.
+After each of the merge, the deployment and the tag, `release-promote.sh report` reports it to `core`, which shows it on the release. A report that fails stops the job. A run that stopped part way can be run again. It continues after the last completed step and never moves a tag. The failure comment names the failed stage and quotes the reason the script left.
+
+The job runs one build at a time, so two promotions wait for each other.
+
+**Projects with an external tracker.** A move of the release ticket to Done starts this job, and no approval is recorded. The job ships the candidate that the trigger names, and the pull request's state decides the merge. Only a desktop project is tagged, with the next patch number as a lightweight tag on the candidate.
 
 - [ ] Verify job exists: Jenkins UI → `production-promote`
 - [ ] `PROD_VM_HOST` set in `~/vertair/.env` and passed through
       `jenkins/docker-compose.yml`
 - [ ] The deploy public key installed for `prod-deploy` and the Prod VM's host key in the deploy known_hosts file (§3, "Prod")
-- [ ] `prod` branch protection restricts merges to this frozen PR (see §7)
+- [ ] `prod` branch protection applied (see §7)
 
 ### Release abandoned → preview teardown (`release-preview-teardown` job)
 
