@@ -1,15 +1,11 @@
 'use strict';
 
-// Container-side copy of services/scrummaster/src/a2a/schema.js. Kept in
-// setup/commons/tools (mounted read-only into every project container at
-// /agent-docs/commons/tools, and snapshotted per dispatch) so the construction
-// tool can require it without depending on the scrummaster package: the two
-// have never shared a package.json, and the commons arrives as plain files
-// rather than as an installed dependency. The rules below must stay identical
-// to the ScrumMaster copy — the same convention setup/commons/tools/envelope.js
-// already states for envelope construction (strategy/v1.0/features/
-// redis-streams.md §4). Everything from the next comment down is that file
-// verbatim; only this header differs.
+// The one copy of Vertair's A2A message rules. Agents load it from the
+// commons, mounted read-only into every project container at
+// /agent-docs/commons/tools and snapshotted per dispatch. ScrumMaster loads
+// this same file through services/scrummaster/src/a2a/schema.js, from its own
+// /agent-docs mount, so a rule changed here changes both sides at once.
+// It needs nothing but Node itself: it is plain files, not an installed package.
 //
 
 // Canonical A2A-aligned schema validation for Vertair.
