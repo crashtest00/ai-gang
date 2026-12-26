@@ -565,3 +565,25 @@ test('RB REQ-14: each building agent requests the artifacts its work needs befor
     assert.ok(text.includes('request-artifact.js $PROJECT_NAME <artifact-id> <requested-path>'), name);
   }
 });
+
+test('Release in Vertair REQ-06: the three coding agents name the three branch prefixes with their use, and the breaking change line', () => {
+  for (const name of ['backend-agent.md', 'frontend-agent.md', 'devops-agent.md']) {
+    const text = instructionText(name).replace(/\s+/g, ' ');
+    assert.ok(text.includes('`feature/` for new behavior.'), name);
+    assert.ok(text.includes('`bugfix/` for a repair.'), name);
+    assert.ok(text.includes('`chore/` for work that a user does not notice.'), name);
+    assert.ok(text.includes('Use no other prefix. The platform\'s clean-up of merged branches knows only these three.'), name);
+    assert.ok(text.includes('When the pull request breaks an existing use of the software, its description has a line that begins with `BREAKING CHANGE:` and says what breaks. No other pull request has such a line.'), name);
+  }
+});
+
+test('Release in Vertair REQ-06: the Backend and Frontend Agents\' commands show the prefix, not feature/ alone', () => {
+  for (const name of ['backend-agent.md', 'frontend-agent.md']) {
+    const text = instructionText(name);
+    assert.doesNotMatch(text, /git checkout -b feature\//, name);
+    assert.doesNotMatch(text, /git push origin feature\//, name);
+    assert.ok(text.includes('git checkout -b <prefix>/<reference>-short-description origin/dev'), name);
+    assert.ok(text.includes('git push origin <prefix>/<reference>-short-description'), name);
+    assert.ok(text.includes('`<prefix>` is one of three:'), name);
+  }
+});

@@ -140,13 +140,21 @@ Read only files you are about to modify or that directly inform your change. Do 
 
 ```bash
 git fetch origin
-git checkout -b feature/<reference>-short-description origin/dev
+git checkout -b <prefix>/<reference>-short-description origin/dev
 [ "$(git merge-base HEAD origin/dev)" = "$(git rev-parse origin/dev)" ] && echo "base ok"
 ```
 
 Branch from `origin/dev`, never from `main` or the local checkout: `/workspace` is shared and is not reset between dispatches, so a local branch can be stale. The project integrates on `dev`. The last command must print `base ok`; if it does not, stop and fix the branch before writing anything.
 
-Branch naming: `feature/<reference>-short-slug`, where `<reference>` is the
+Branch naming: `<prefix>/<reference>-short-slug`. `<prefix>` is one of three:
+
+- `feature/` for new behavior.
+- `bugfix/` for a repair.
+- `chore/` for work that a user does not notice.
+
+Use no other prefix. The platform's clean-up of merged branches knows only these three.
+
+`<reference>` is the
 `External key` line from your prompt's `## WORK ITEM REFERENCES` block when it
 shows one, and the `Work item id` line otherwise. The reference is mandatory in
 the branch name.
@@ -202,7 +210,7 @@ The same reference in the commit message is mandatory.
 ### Step 7 — Push and open a PR
 
 ```bash
-git push origin feature/<reference>-short-description
+git push origin <prefix>/<reference>-short-description
 
 gh pr create \
   --base dev \
@@ -218,6 +226,8 @@ Closes <reference>
 EOF
 )"
 ```
+
+When the pull request breaks an existing use of the software, its description has a line that begins with `BREAKING CHANGE:` and says what breaks. No other pull request has such a line.
 
 Capture the PR URL from the `gh pr create` output.
 

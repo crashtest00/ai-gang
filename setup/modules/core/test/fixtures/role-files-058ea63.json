@@ -4,17 +4,17 @@
     ".json`)"
   ],
   "sha256": {
-    "backend-agent.md": "23cdcba71c075567cedd060cd19cb3f9c8fc0b8129a17b4f9710740c935ad6ca",
-    "devops-agent.md": "4201b119a8d5eeae2c9c35ddc7a6662a1234e841a3df0b2df6662995a94c8333",
-    "frontend-agent.md": "701e13a7881776499fdf0cbd3d391d3d989c08a892e2098dca10729c913eed03",
+    "backend-agent.md": "1a5a7031bcfdbcb751e229bca2f282d65dcb0a6f05ffb0f05d967412e6c9a247",
+    "devops-agent.md": "75bb8d92134ad9f1ee17e5ba4c7c5312a2b553bc50707082d6d4af1af0ce851a",
+    "frontend-agent.md": "301004682076e363ea446f9227d3f4eb93e7fe4b11b1368af395a369813045e5",
     "pm-adjudicating-agent.md": "d17f08d543c5bbb7073731dee07db5598ef52960639dd50efa9e1a08d2a81948",
     "pm-drafting-agent.md": "f1b4792bca0650e646d99c19ce71e7647d78ea004217b369fd2f6c71ffc9ac87",
     "refinement-agent.md": "b982b65201b7c48f239265a9e8cbefab15ff006d85f0abc4a0985d51cf8fbad0"
   },
   "carried": {
-    "backend-agent.md": "Refinement Blockers and Write Sets REQ-11 and REQ-13 replaced Step 5 and added the sentence on an out-of-date list of folders, so its hash is this file with those rules; REQ-14 of the same specification then changed when a linked artifact is requested",
-    "devops-agent.md": "Subtask Completion REQ-10 changed the sentence on the move of a delivered work item, so its hash is this file with that rule; Refinement Blockers and Write Sets REQ-13 then added the sentence on an out-of-date list of folders; REQ-14 of the same specification then changed when a linked artifact is requested; Story Gate REQ-12 then added the story check to the same sentence",
-    "frontend-agent.md": "Refinement Blockers and Write Sets REQ-11 and REQ-13 replaced Step 5 and added the sentence on an out-of-date list of folders, so its hash is this file with those rules; REQ-14 of the same specification then changed when a linked artifact is requested",
+    "backend-agent.md": "Refinement Blockers and Write Sets REQ-11 and REQ-13 replaced Step 5 and added the sentence on an out-of-date list of folders, so its hash is this file with those rules; REQ-14 of the same specification then changed when a linked artifact is requested; Release in Vertair REQ-06 then added the branch prefixes and the breaking change line",
+    "devops-agent.md": "Subtask Completion REQ-10 changed the sentence on the move of a delivered work item, so its hash is this file with that rule; Refinement Blockers and Write Sets REQ-13 then added the sentence on an out-of-date list of folders; REQ-14 of the same specification then changed when a linked artifact is requested; Story Gate REQ-12 then added the story check to the same sentence; Release in Vertair REQ-06 then added the branch prefixes and the breaking change line",
+    "frontend-agent.md": "Refinement Blockers and Write Sets REQ-11 and REQ-13 replaced Step 5 and added the sentence on an out-of-date list of folders, so its hash is this file with those rules; REQ-14 of the same specification then changed when a linked artifact is requested; Release in Vertair REQ-06 then added the branch prefixes and the breaking change line",
     "pm-adjudicating-agent.md": "Decision Card REQ-11 added the relayed answer and the decision an outside session put, so its hash is this file with those rules; REQ-14 of the same specification then added the own answer",
     "pm-drafting-agent.md": "release/v9.3 e497d36 (v8.2 #184, the agent link resolution) changed this role file after 058ea63; the merge into release/v10.1 carried it here; Governing PRD Link REQ-08 then added the governing PRD to the type and register steps, so its hash is this file with those rules",
     "refinement-agent.md": "Subtask Completion REQ-12 added the two rules for a rejected story to One subtask per agent role, so its hash is this file with those rules; Refinement Blockers and Write Sets REQ-09, REQ-10, REQ-12 and REQ-04 then added the listing step, the blocker and write-set rules and the CLAUDE.md rule; REQ-14 of the same specification then removed the delivery request"

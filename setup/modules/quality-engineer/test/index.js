@@ -133,6 +133,20 @@ test('the quality-engineer skill is in the module\'s skills/ and names itself (R
   assert.ok(instructions.length > 0, 'the prompt names an instruction file');
 });
 
+test('the instructions name the release check, its preview address and its proof per criterion, and let fetch-web read the prompt\'s address (Release in Vertair REQ-06, Release Candidate Verdict REQ-03)', () => {
+  const text = prompt.instructions.map(p => fs.readFileSync(path.join(moduleDir, p), 'utf8')).join('\n').replace(/\s+/g, ' ');
+  // The two existing forms stay.
+  assert.ok(text.includes('`Verify pull request: <url>` means the change is that pull request\'s head.'));
+  assert.ok(text.includes('`Verify story: <id>` means the change is the revision that Beta runs'));
+  // The third form.
+  assert.ok(text.includes('`Verify release: <id>` means the change is the release\'s candidate commit.'));
+  assert.match(text, /Your prompt names that commit, the build and the preview address\. Judge the running software at the preview address\./);
+  assert.match(text, /When the prompt gives no preview address, you can start the software yourself/);
+  assert.match(text, /A release check is about the stories working together in one build\. Each criterion still needs its own proof\./);
+  // fetch-web reads the prompt's address, besides a page a criterion names.
+  assert.match(text, /Use `fetch-web` only for the address your prompt gives \(the Beta address or the preview address\) and to read a page a criterion names\./);
+});
+
 // ---- REQ-07: qe_turn with a stub session
 
 // `calls` holds the turn and the reads; `log` holds those and the writes too,

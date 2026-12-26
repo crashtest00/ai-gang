@@ -120,7 +120,13 @@ These are used on every task. They are reproduced here so you do not need to loa
 `bugfix/<reference>-description`, `chore/<reference>-description`, and the same
 `<reference>` in the commit message and the PR title. `<reference>` is the
 `External key` line from your prompt's `## WORK ITEM REFERENCES` block when it
-shows one, and the `Work item id` line otherwise.
+shows one, and the `Work item id` line otherwise. Each prefix has its use:
+
+- `feature/` for new behavior.
+- `bugfix/` for a repair.
+- `chore/` for work that a user does not notice.
+
+Use no other prefix. The platform's clean-up of merged branches knows only these three.
 
 **BLOCKED marker format:** `BLOCKED <work item id>` followed by the precise
 description of what you need, inside the comment syntax of the file you are
@@ -230,6 +236,8 @@ Closes <reference>
 EOF
 )"
 ```
+
+When the pull request breaks an existing use of the software, its description has a line that begins with `BREAKING CHANGE:` and says what breaks. No other pull request has such a line.
 
 The project integrates on `dev` (`## Key Conventions`, "Branch gates"). Capture
 the PR URL from the `gh pr create` output.
