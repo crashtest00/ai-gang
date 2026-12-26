@@ -1,4 +1,4 @@
-import { cleanup, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { mockApi, renderApp } from '../testing/mockApi';
 import type { WorkItem } from '../platform/workItems';
 
@@ -471,5 +471,124 @@ describe('REQ-09: the Parked filter', () => {
   test('the other filters still narrow the parked items', async () => {
     await openParked('#/tasks?project=alpha&type=story&parked=1', 'Parked done');
     expect(cards()).toEqual(['Parked done']);
+  });
+});
+
+// Release REQ-01: a person creates a release in the open project, from the task view.
+describe('REQ-01: create a release', () => {
+  const newRelease = () => screen.getByRole('button', { name: 'New release' });
+  const nameField = () => screen.getByRole('textbox', { name: 'Name' });
+  const createButton = () => screen.getByRole('button', { name: 'Create release' });
+  const creates = (api: ReturnType<typeof mockApi>) => api.requests.filter((r) => r.method === 'POST' && r.path === '/api/releases');
+
+  test('REQ-01: the request carries the open project and the trimmed name, and no version', async () => {
+    const { api, user } = await open();
+    await user.click(newRelease());
+    expect(nameField()).toHaveFocus();
+    expect(screen.queryByText(/version/i)).toBeNull();
+    expect(screen.getAllByRole('textbox')).toHaveLength(1);
+    await user.type(nameField(), '  Spring  ');
+    await user.click(createButton());
+    await vi.waitFor(() => expect(creates(api)).toHaveLength(1));
+    expect(JSON.parse(String(creates(api)[0].body))).toEqual({ project: 'alpha', name: 'Spring' });
+    expect(api.requests.some((r) => r.path.includes('/django-admin/'))).toBe(false);
+  });
+
+  test('REQ-01: after a success the form closes, the board shows the new release and its modal opens', async () => {
+    const { api, user } = await open();
+    await user.click(newRelease());
+    await user.type(nameField(), 'Spring');
+    await user.click(createButton());
+    expect(await screen.findByRole('link', { name: 'Spring' })).toBeInTheDocument();
+    expect(within(screen.getByRole('listitem', { name: 'Column proposed' })).getByRole('link', { name: 'Spring' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/tasks?project=alpha&item=rel1');
+    expect(screen.queryByRole('form', { name: 'New release' })).toBeNull();
+    expect(api.releaseWrites).toEqual([{ act: 'create', id: 'rel1', body: { project: 'alpha', name: 'Spring' } }]);
+    expect(api.requests.some((r) => r.path.includes('/django-admin/'))).toBe(false);
+  });
+
+  test('REQ-01: "Create release" is disabled while the name is blank; "Keep as it is" closes and gives focus back', async () => {
+    const { api, user } = await open();
+    await user.click(newRelease());
+    expect(createButton()).toBeDisabled();
+    await user.type(nameField(), '   ');
+    expect(createButton()).toBeDisabled();
+    await user.type(nameField(), '{Enter}');
+    expect(creates(api)).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Keep as it is' }));
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+    expect(newRelease()).toHaveFocus();
+  });
+
+  test('REQ-01: a double submit sends one request', async () => {
+    const { api, user } = await open();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    api.on(async (req) => {
+      if (req.path === '/api/releases') await held;
+      return undefined;
+    });
+    await user.click(newRelease());
+    await user.type(nameField(), 'Spring');
+    const form = screen.getByRole('form', { name: 'New release' });
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(createButton()).toBeDisabled();
+    release();
+    await screen.findByRole('link', { name: 'Spring' });
+    expect(creates(api)).toHaveLength(1);
+  });
+
+  test("REQ-01: a refusal keeps the typed name and shows Core's sentence", async () => {
+    const { api, user } = await open();
+    api.on((req) => (req.path === '/api/releases' ? { status: 409, body: { error: 'conflict', message: 'A release is already open.' } } : undefined));
+    await user.click(newRelease());
+    await user.type(nameField(), 'Spring');
+    await user.click(createButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent('A release is already open.');
+    expect(nameField()).toHaveValue('Spring');
+    expect(createButton()).toBeEnabled();
+    expect(window.location.hash).toBe('#/tasks');
+  });
+
+  test('REQ-01: a lost answer keeps the name, says so, and reads the board again', async () => {
+    const { api, user } = await open();
+    api.on((req) => {
+      if (req.path === '/api/releases') throw new TypeError('Failed to fetch');
+      return undefined;
+    });
+    await user.click(newRelease());
+    await user.type(nameField(), 'Spring');
+    const before = api.requests.filter((r) => r.path === '/api/work-items?project=alpha').length;
+    await user.click(createButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent('The release may or may not have been created. Look at the board before you create it again.');
+    expect(nameField()).toHaveValue('Spring');
+    await vi.waitFor(() => expect(api.requests.filter((r) => r.path === '/api/work-items?project=alpha').length).toBeGreaterThan(before));
+  });
+
+  test('REQ-01: changing the project closes the form, and the request then carries the new project', async () => {
+    const { api, user } = await open();
+    await user.click(newRelease());
+    await user.type(nameField(), 'Spring');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), 'beta');
+    await screen.findByRole('link', { name: 'Beta bug' });
+    expect(screen.queryByRole('form', { name: 'New release' })).toBeNull();
+    await user.click(newRelease());
+    expect(nameField()).toHaveValue('');
+    await user.type(nameField(), 'Autumn');
+    await user.click(createButton());
+    await vi.waitFor(() => expect(creates(api)).toHaveLength(1));
+    expect(JSON.parse(String(creates(api)[0].body))).toEqual({ project: 'beta', name: 'Autumn' });
+  });
+
+  test('REQ-01: the control shows beside the board even with the filters hidden, and not before a project is open', async () => {
+    mockApi({ username: 'alice', workItems: [] });
+    renderApp('#/tasks');
+    await screen.findByText('No work items.');
+    expect(screen.queryByRole('button', { name: 'New release' })).toBeNull();
+    cleanup();
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: /^Filters/ }));
+    expect(newRelease()).toBeInTheDocument();
   });
 });
